@@ -314,9 +314,9 @@ public:
         saveTimer_.setSingleShot(true);
         saveTimer_.setInterval(400);
         connect(&saveTimer_, &QTimer::timeout, this, [this] { save(); });
-        connect(h, &QHeaderView::sectionResized, this, [this](int logical, int, int) {
+        connect(h, &QHeaderView::sectionResized, this, [this](int logical, int oldSize, int newSize) {
             if (fitting_) return;
-            fit(logical);
+            drag(logical, newSize - oldSize);
             saveTimer_.start();
         });
         connect(h, &QHeaderView::sectionCountChanged, this, [this] { QTimer::singleShot(0, this, [this] { fit(-1); }); });
@@ -372,6 +372,36 @@ private:
             w = std::max(minW, w);
             left -= w;
             if (h->sectionSize(c) != w) h->resizeSection(c, w);
+        }
+        fitting_ = false;
+    }
+
+    // The user drags the right edge of one column: only the nearest stretching column to its right gives or takes the
+    // space, so the columns on the left stay where they are. Without such a column the table simply gets wider or
+    // narrower (scrolls); any slack at the right end goes to the last stretching column.
+    void drag(int logical, int delta)
+    {
+        QHeaderView *h = view_->horizontalHeader();
+        const int avail = view_->viewport()->width();
+        if (avail <= 0) return;
+        const int minW = 60;
+        fitting_ = true;
+        int target = -1;
+        for (int v = h->visualIndex(logical) + 1; v < h->count(); ++v) {
+            const int c = h->logicalIndex(v);
+            if (!h->isSectionHidden(c) && flex_.contains(c)) { target = c; break; }
+        }
+        if (target >= 0) h->resizeSection(target, std::max(minW, h->sectionSize(target) - delta));
+        int total = 0;
+        for (int c = 0; c < h->count(); ++c)
+            if (!h->isSectionHidden(c)) total += h->sectionSize(c);
+        if (total < avail) {
+            int last = -1;
+            for (int v = h->count() - 1; v >= 0; --v) {
+                const int c = h->logicalIndex(v);
+                if (!h->isSectionHidden(c) && flex_.contains(c) && c != logical) { last = c; break; }
+            }
+            if (last >= 0) h->resizeSection(last, h->sectionSize(last) + (avail - total));
         }
         fitting_ = false;
     }

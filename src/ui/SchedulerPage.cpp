@@ -915,6 +915,15 @@ QWidget *SchedulerPage::buildClockPanel()
     slotTime_->setAccessibleName(TR("Fix időpont"));
     row2->addWidget(slotFixed_);
     row2->addWidget(slotTime_);
+    slotFixMode_ = new QComboBox;
+    slotFixMode_->setObjectName("slotFixMode");
+    slotFixMode_->setAccessibleName(TR("Fix időpont típusa"));
+    slotFixMode_->addItem(TR("Mint az általános szabály"), QString());
+    slotFixMode_->addItem(TR("HARD: az időben kiúsztat"), QStringLiteral("hard"));
+    slotFixMode_->addItem(TR("SOFT: megvárja a szólót"), QStringLiteral("soft"));
+    slotFixMode_->setToolTip(TR("HARD fix idő (például az óra eleje): pontosan az időben indul, a szóló elem kiúszik. SOFT fix idő (például "
+                                "a félóra): megvárja, amíg a szóló elem véget ér, és csak utána indul."));
+    row2->addWidget(slotFixMode_);
     row2->addSpacing(16);
     // Energiasáv: csak ilyen energiájú elem kerülhet ide (az ismeretlen energiájú is).
     slotEnergyLabel_ = new QLabel(TR("Energia"));
@@ -1398,6 +1407,7 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(slotCategory_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotCount_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     connect(slotFixed_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
+    connect(slotFixMode_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotUpToFit_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotEnergyMin_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotEnergyMax_, &QComboBox::activated, this, &SchedulerPage::applySlot);
@@ -1650,6 +1660,8 @@ void SchedulerPage::showSlot()
     slotFixed_->setChecked(s.fixedOffsetS >= 0);
     const int off = std::max(0, s.fixedOffsetS);
     slotTime_->setTime(QTime(0, off / 60, off % 60));
+    slotFixMode_->setCurrentIndex(std::max(0, slotFixMode_->findData(s.trans.fixedMode)));
+    slotFixMode_->setVisible(s.type != "fill" && s.type != "note" && s.fixedOffsetS >= 0);
     slotItemLabel_->setText(s.label.isEmpty() ? TR("(nincs kiválasztva)") : s.label);
     slotEnergyMin_->setCurrentIndex(std::max(0, slotEnergyMin_->findData(s.energyMin)));
     slotEnergyMax_->setCurrentIndex(std::max(0, slotEnergyMax_->findData(s.energyMax)));
@@ -1746,6 +1758,8 @@ void SchedulerPage::applySlot()
     if (s.energyMin && s.energyMax && s.energyMin > s.energyMax) std::swap(s.energyMin, s.energyMax);
     const QTime t = slotTime_->time();
     s.fixedOffsetS = s.type != "fill" && slotFixed_->isChecked() ? t.minute() * 60 + t.second() : -1;
+    s.trans.fixedMode = s.fixedOffsetS >= 0 ? slotFixMode_->currentData().toString() : QString();
+    slotFixMode_->setVisible(s.fixedOffsetS >= 0 && s.type != "note");
     db_->updateSlot(s);
     reloadSlots(s.id);
 }

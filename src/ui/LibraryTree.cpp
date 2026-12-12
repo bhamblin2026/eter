@@ -42,7 +42,8 @@ LibraryTree::LibraryTree(QWidget *parent) : QTreeWidget(parent)
     header()->setStretchLastSection(false);
     header()->setSectionResizeMode(0, QHeaderView::Stretch);
     header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    setIndentation(14);
+    setIndentation(16);
+    setStyleSheet(QStringLiteral("QTreeWidget::item { padding: 5px 4px; }"));   // levegősebb sorok a kategóriák között
     setUniformRowHeights(true);
     setFrameShape(QFrame::NoFrame);
     setIconSize(QSize(12, 12));

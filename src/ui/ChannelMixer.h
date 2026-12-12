@@ -16,6 +16,7 @@ public:
     static constexpr double kMinDb = -60.0, kMaxDb = 6.0;
 
     explicit ChannelMixer(QWidget *parent = nullptr);
+    ~ChannelMixer() override { flushStore(); }
 
     void feed(int strip, float peakL, float peakR);   // a 30 ms-os időzítőből: a csatorna csúcsszintje (lineáris)
     double db(int strip) const { return strips_[strip].db; }   // a fader állása; kMinDb alatt: −∞
@@ -80,5 +81,8 @@ private:
     static QColor color(int i);
     static QString name(int i);
     void store(int strip);
+    void flushStore();
     void toggleMute(int strip);
+    unsigned dirty_ = 0;
+    class QTimer *saveTimer_ = nullptr;
 };

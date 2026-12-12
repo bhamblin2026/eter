@@ -619,7 +619,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     fillMax = slot.energyMax;
                 }
             }
-            if (!slot.trans.isAuto() && !slotEntries.isEmpty()) {
+            if ((!slot.trans.isAuto() || !slot.trans.fixedMode.isEmpty()) && !slotEntries.isEmpty()) {
                 // Az átmenet: a belépés a hely első elemére, a kilépés az utolsóra kerül.
                 if (slotEntries.size() == 1) {
                     db_->setEntryTrans(slotEntries.first(), slot.trans);
@@ -627,7 +627,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     ClockTrans first = slot.trans, last = slot.trans;
                     first.out = QStringLiteral("auto");
                     last.in = QStringLiteral("auto");
-                    if (!first.isAuto()) db_->setEntryTrans(slotEntries.first(), first);
+                    last.fixedMode.clear();       // a fix idő az első elemé
+                    if (!first.isAuto() || !first.fixedMode.isEmpty()) db_->setEntryTrans(slotEntries.first(), first);
                     if (!last.isAuto()) db_->setEntryTrans(slotEntries.last(), last);
                 }
             }

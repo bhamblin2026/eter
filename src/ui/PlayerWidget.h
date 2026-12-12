@@ -78,6 +78,7 @@ signals:
     void outputChosen(const QString &deviceName);
     void stateChanged();
     void finished();                      // végére ért vagy kiúszott
+    void ejecting();                      // a Kiadás gomb: a sor kihagyódik, még mielőtt a lejátszó kiürül
     void ejected();                       // a felhasználó kiadta
     void filesDropped(const QStringList &paths);
     void itemsDropped(const QVector<int> &itemIds);

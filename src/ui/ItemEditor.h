@@ -23,7 +23,8 @@ class QTimer;
 class MarkerWave : public QWidget {
     Q_OBJECT
 public:
-    enum Marker { CueIn = 0, Intro = 1, Outro = 2, None = -1 };
+    enum Marker { CueIn = 0, Intro = 1, Outro = 2, CueOut = 3, MixIn = 4, None = -1 };
+    static constexpr int kMarkers = 5;
     explicit MarkerWave(QWidget *parent = nullptr);
     void setWave(const QVector<float> &peaks, qint64 durMs);
     void setDuration(qint64 durMs);
@@ -81,7 +82,7 @@ private:
     Marker hit(const QPointF &pos) const;
     QVector<float> peaks_;
     qint64 durMs_ = 0, autoOutro_ = 0, playhead_ = -1;
-    qint64 ms_[3] = {0, 0, 0};
+    qint64 ms_[kMarkers] = {0, 0, 0, 0, 0};
     Marker drag_ = None;
 };
 
@@ -120,7 +121,7 @@ private:
     void togglePreview();
     qint64 cursorMs_ = -1;                        // a hullámformán kijelölt pont (ahonnan a lejátszás indul)
     int currentMarker_ = 0;                       // a billentyűvel léptetett jelölő
-    class QLabel *markerName_[3] = {nullptr, nullptr, nullptr};
+    class QLabel *markerName_[MarkerWave::kMarkers] = {};
     void setCurrentMarker(int m);
     class QCheckBox *clickPlays_ = nullptr;
     void stopPreview();
@@ -144,7 +145,7 @@ private:
     QVector<qint64> taps_;
     std::thread bpmThread_, keyThread_;
     MarkerWave *wave_;
-    QDoubleSpinBox *spin_[3];
+    QDoubleSpinBox *spin_[MarkerWave::kMarkers];
     QPushButton *play_, *save_;
     QLabel *pos_, *info_, *status_;
     QTimer *timer_;

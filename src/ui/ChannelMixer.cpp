@@ -8,6 +8,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSettings>
+#include <QTimer>
 #include <QToolTip>
 #include <QWheelEvent>
 
@@ -72,9 +73,27 @@ float ChannelMixer::gain(int strip) const
     return float(std::pow(10.0, s.db / 20.0));
 }
 
+// A fader mozgatásakor másodpercenként több száz érték jön (MIDI): a lemezre írás (QSettings) késleltetve, egyszerre történik,
+// hogy ne akassza meg a felületet.
 void ChannelMixer::store(int strip)
 {
-    QSettings().setValue(QStringLiteral("mixer/db%1").arg(strip), strips_[strip].db);
+    dirty_ |= 1u << strip;
+    if (!saveTimer_) {
+        saveTimer_ = new QTimer(this);
+        saveTimer_->setSingleShot(true);
+        saveTimer_->setInterval(400);
+        connect(saveTimer_, &QTimer::timeout, this, &ChannelMixer::flushStore);
+    }
+    saveTimer_->start();
+}
+
+void ChannelMixer::flushStore()
+{
+    if (!dirty_) return;
+    QSettings s;
+    for (int i = 0; i < 32; ++i)
+        if (dirty_ & (1u << i)) s.setValue(QStringLiteral("mixer/db%1").arg(i), strips_[i].db);
+    dirty_ = 0;
 }
 
 void ChannelMixer::setDb(int strip, double db)

@@ -41,8 +41,9 @@ static bool run(QSqlQuery &q)
     "i.cue_in_ms, COALESCE(i.fade_out_ms, -1), COALESCE(i.fade_curve, ''), COALESCE(i.intro_ms, 0), " \
     "COALESCE(i.cue_out_ms, 0), i.energy, i.bpm, i.dayparts, i.volume_env, i.music_key, i.analysis_ver, i.vocal, " \
     "COALESCE(i.auto_intro_ms, -1), i.added_at, i.play_count, COALESCE(i.file_size, 0), " \
-    "i.enabled, COALESCE(i.disabled_reason, ''), COALESCE(i.disabled_at, 0), COALESCE(i.trans, ''), i.genre"
-static const int kItemColumns = 33;
+    "i.enabled, COALESCE(i.disabled_reason, ''), COALESCE(i.disabled_at, 0), COALESCE(i.trans, ''), i.genre, " \
+    "COALESCE(i.mix_in_ms, 0)"
+static const int kItemColumns = 34;
 static const char *kItemSelect = "SELECT " ETER_ITEM_COLS " FROM items i JOIN categories c ON c.id = i.category_id ";
 
 static Item readItem(const QSqlQuery &q, int o = 0)
@@ -81,6 +82,7 @@ static Item readItem(const QSqlQuery &q, int o = 0)
     it.disabledAt = q.value(o + 30).toLongLong();
     it.trans = ClockTrans::fromString(q.value(o + 31).toString());
     it.genre = q.value(o + 32).toString();
+    it.mixInMs = q.value(o + 33).toLongLong();
     return it;
 }
 
@@ -453,6 +455,14 @@ bool Database::open(const QString &path, QString *err)
                 return false;
             }
         v = 25;
+    }
+    if (v == 25) {
+        // 26. séma: Mix in pont (a következő elem ide illeszkedik az előző outro kezdetéhez).
+        if (!q.exec("ALTER TABLE items ADD COLUMN mix_in_ms INTEGER") || !q.exec("PRAGMA user_version = 26")) {
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+            return false;
+        }
+        v = 26;
     }
     housekeeping();
     return true;
@@ -934,6 +944,17 @@ void Database::setItemMarkers(int id, qint64 cueInMs, qint64 introMs, qint64 out
     q.addBindValue(std::max<qint64>(0, cueInMs));
     q.addBindValue(introMs > 0 ? QVariant(introMs) : QVariant());
     q.addBindValue(outroMs > 0 ? QVariant(outroMs) : QVariant());
+    q.addBindValue(id);
+    run(q);
+}
+
+void Database::setItemEnds(int id, qint64 cueOutMs, qint64 mixInMs)
+{
+    if (remoteHook) remoteHook("setItemEnds", QJsonObject{{"item", id}, {"cueOut", cueOutMs}, {"mixIn", mixInMs}});
+    QSqlQuery q;
+    q.prepare("UPDATE items SET cue_out_ms = ?, mix_in_ms = ? WHERE id = ?");
+    q.addBindValue(cueOutMs > 0 ? QVariant(cueOutMs) : QVariant());
+    q.addBindValue(mixInMs > 0 ? QVariant(mixInMs) : QVariant());
     q.addBindValue(id);
     run(q);
 }

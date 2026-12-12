@@ -286,6 +286,31 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     root->addSpacing(8);
 
     {
+        // Bemenetek: milyen felvevő eszközöket lát a rendszer, és melyik funkció melyiket használja.
+        auto *inCap = new QLabel(TR("BEMENETEK"));
+        inCap->setObjectName("caption");
+        root->addWidget(inCap);
+        QStringList lines;
+        for (const eter::DeviceInfo &d : main_->engine()->captureDevices())
+            lines << QStringLiteral("• ") + QString::fromStdString(d.name) + (d.isDefault ? TR(" (alapértelmezett)") : QString());
+        auto *inList = new QLabel(lines.isEmpty() ? TR("Nem található bemeneti eszköz.") : lines.join(QLatin1Char('\n')));
+        inList->setObjectName("inputList");
+        inList->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        root->addWidget(inList);
+        const QString talk = QSettings().value(QStringLiteral("talk/source")).toString();
+        const QString talkUse = !talk.startsWith(QLatin1String("in:")) ? TR("az adás (a program kimenete)")
+                               : talk.size() == 3                      ? TR("az alapértelmezett bemenet")
+                                                                       : talk.mid(3);
+        auto *inNote = new QLabel(TR("A bemeneteket a funkciók külön választják: a stream-kódolók forrása a Stream oldalon, a hangbeszéd "
+                                     "rögzítése a Logger oldalon (most: %1), a gyors voice track az alapértelmezett bemenetet használja. "
+                                     "A mikrofon a keverőpulton keveredik, a programon nem megy át.").arg(talkUse));
+        inNote->setObjectName("small");
+        inNote->setWordWrap(true);
+        root->addWidget(inNote);
+        root->addSpacing(8);
+    }
+
+    {
         // Élő stream: meddig próbál újrakapcsolódni adásban, mielőtt továbblép a következő elemre.
         auto *cap = new QLabel(TR("ÉLŐ STREAM"));
         cap->setObjectName("caption");
@@ -1546,6 +1571,16 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         });
         connect(fpxReset, &QPushButton::clicked, this, [fpx] { fpx->setValue(13); });
 
+        auto *tips = new QCheckBox(TR("Súgó-szövegek (tooltip) megjelenítése"));
+        tips->setObjectName("uiTooltips");
+        tips->setToolTip(TR("Kikapcsolva a gombok fölé húzott egér nem ír ki magyarázatot."));
+        tips->setChecked(QSettings().value(QStringLiteral("ui/tooltips"), true).toBool());
+        root->addWidget(tips);
+        connect(tips, &QCheckBox::toggled, this, [this](bool on) {
+            QSettings().setValue(QStringLiteral("ui/tooltips"), on);
+            if (main_) main_->setTooltipsEnabled(on);
+        });
+
         cap(TR("A FELÜLET MÉRETE"));
         small(TR("Minden felirat, gomb és ablak ennyivel nagyobb. A program következő indításakor lép életbe."));
         auto *scale = new QComboBox;
@@ -1632,8 +1667,15 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         thr->setValue(mc->faderStartThreshold());
         auto *clearAll = new QPushButton(TR("Összes hozzárendelés törlése"));
         clearAll->setObjectName("midiClearAll");
+        auto *faderEnds = new QCheckBox(TR("A fader lehúzása befejezi az elemet (betölti a következőt)"));
+        faderEnds->setObjectName("midiFaderEnds");
+        faderEnds->setToolTip(TR("Bekapcsolva a lehúzott fader lejátszottnak veszi az elemet, és a következő töltődik a lejátszóba. Kikapcsolva az elem megáll a kezdőpontján, és a fader újra felhúzva elölről indítja."));
+        faderEnds->setChecked(QSettings().value(QStringLiteral("midi/faderEnds"), true).toBool());
+        connect(faderEnds, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("midi/faderEnds"), on); });
         opts->addWidget(thrLabel);
         opts->addWidget(thr);
+        opts->addSpacing(12);
+        opts->addWidget(faderEnds);
         opts->addStretch(1);
         opts->addWidget(clearAll);
         root->addLayout(opts);

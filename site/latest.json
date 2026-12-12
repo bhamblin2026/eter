@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.80.0",
- "name": "Éter 0.80.0",
+ "tag_name": "v0.82.0",
+ "name": "Éter 0.82.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-12T02:07:20Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.80.0",
- "body": "### Added\n- Brazilian Portuguese interface (Settings → Language → Português (Brasil)), complete: all 3309 texts translated.\n  Restart the program after changing the language. Translation corrections are welcome (see CONTRIBUTING.md).",
+ "published_at": "2026-12-12T18:04:01Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.82.0",
+ "body": "### Added\n- Item editor: two new markers on the waveform, next to cue in, intro end and outro start.\n  - **Cue out**: where the item ends (instead of the end of the file); a handle on the waveform and a field of its own.\n  - **Mix in**: the point of an item that lines up with the previous item's outro start. The item starts earlier by\n    (mix in − cue in), while the outgoing item keeps its full level until its own outro start and fades from there. This\n    gives deeper segues for songs with a quiet or fading-in opening. It is ignored for a manually saved transition\n    (Mix editor), for \"back to back\" and \"hard fade\" clock transitions and for streams.\n  - Keys 1–5 select the markers. The markers are saved with the item and shared with remote editors.\n- Early outro start for short items (jingles, voice tracks) already works with the outro marker: set it where the dry tail\n  begins and the next song starts there, under the item. The tooltip now says so.\n\n### Changed\n- Database schema 26 (a new `mix_in_ms` column; older databases are upgraded automatically).",
  "assets": []
 }

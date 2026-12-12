@@ -56,6 +56,7 @@ CREATE TABLE items (
     intro_ms      INTEGER,                      -- intro vége (ének kezdete)
     mix_out_ms    INTEGER,                      -- itt indul a következő elem; NULL = automatikus
     cue_out_ms    INTEGER,                      -- itt áll meg; NULL = fájl vége
+    mix_in_ms     INTEGER,                      -- a következő elem ide illeszkedik az előző outro kezdetéhez; NULL = a kezdőpont
     fade_out_ms   INTEGER,                      -- NULL = globális alapérték
     fade_curve    TEXT CHECK (fade_curve IN ('linear','log','scurve')),
     auto_mix_out_ms INTEGER,                    -- a program által megtalált mix pont (a hullámformából)
@@ -355,6 +356,6 @@ CREATE TABLE item_categories (
 ) STRICT;
 CREATE INDEX idx_item_categories_cat ON item_categories(category_id);
 
-PRAGMA user_version = 25;
+PRAGMA user_version = 26;
 
 COMMIT;

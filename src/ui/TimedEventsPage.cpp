@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSplitter>
+#include <QSettings>
 #include <QTableWidget>
 #include <QTimeEdit>
 #include <QVBoxLayout>
@@ -95,6 +96,15 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     hh->addStretch(1);
     hh->addWidget(new_);
     lv->addWidget(head);
+    auto *autoStart = new QCheckBox(TR("Manuális módban az „azonnal indul” elem magától elindul"));
+    autoStart->setObjectName("timedAutoStart");
+    autoStart->setToolTip(TR("Kikapcsolva az időzített elem manuális módban is csak a jobb Ctrl-lal (vagy kézzel) indul; a helyére kerül és betöltve vár."));
+    autoStart->setChecked(QSettings().value(QStringLiteral("timed/autoStartManual"), true).toBool());
+    connect(autoStart, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("timed/autoStartManual"), on); });
+    auto *ac = new QHBoxLayout;
+    ac->setContentsMargins(10, 6, 10, 6);
+    ac->addWidget(autoStart);
+    lv->addLayout(ac);
 
     table_ = new QTableWidget;
     table_->setColumnCount(6);

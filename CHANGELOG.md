@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.82.0
+
+### Added
+- Item editor: two new markers on the waveform, next to cue in, intro end and outro start.
+  - **Cue out**: where the item ends (instead of the end of the file); a handle on the waveform and a field of its own.
+  - **Mix in**: the point of an item that lines up with the previous item's outro start. The item starts earlier by
+    (mix in − cue in), while the outgoing item keeps its full level until its own outro start and fades from there. This
+    gives deeper segues for songs with a quiet or fading-in opening. It is ignored for a manually saved transition
+    (Mix editor), for "back to back" and "hard fade" clock transitions and for streams.
+  - Keys 1–5 select the markers. The markers are saved with the item and shared with remote editors.
+- Early outro start for short items (jingles, voice tracks) already works with the outro marker: set it where the dry tail
+  begins and the next song starts there, under the item. The tooltip now says so.
+
+### Changed
+- Database schema 26 (a new `mix_in_ms` column; older databases are upgraded automatically).
+
+## 0.81.1
+
+### Fixed
+- The Eject button on a player did not empty it: the item was put back as pending and the same song was loaded into the
+  same player again. Now the ejected item is skipped and the next queued item is loaded.
+- Deleting a timed event's item in the playlist made the next added song show the TIMED label (the label was kept by
+  the entry id, which the database reuses). The label is now removed with the item.
+
+### Added
+- Timed events: "In Manual mode an 'start immediately' item starts by itself" can be turned off, so a timed item waits
+  loaded for the right Ctrl.
+
+## 0.81.0
+
+### Added
+- HARD and SOFT fixed times, set per clock slot (Scheduler → slot → "Fixed time type"): HARD starts exactly on time and
+  fades out the playing item (e.g. the top of the hour), SOFT waits for the playing item to end (e.g. the half hour).
+  "Same as the general rule" keeps the old global "At a fixed time" setting.
+- Three playout modes: Manual (you start every item), Assist (plays everything by itself, stops at a "Stop after this"
+  marker) and Auto (plays everything, ignores stop markers). An existing "Auto" setting becomes Assist, so nothing
+  changes for current users.
+- Settings → Appearance: a switch to turn tooltips off.
+- Settings → General and audio: an Inputs section listing the capture devices and which function uses which input.
+- Item editor: the data fields are now in three tabs (Data / Scheduling and analysis / Transition); the waveform and the
+  markers stay visible below.
+
+### Changed
+- The "next fixed time" bar is one fixed-height line (`Next fixed time 08:00:00 gap 0:44 over · 08:30:00 gap 2:00
+  under`) with the Adjust button; the title and details are in its tooltip, so a long title no longer resizes the
+  playlist.
+- Library columns: dragging a column edge only changes the nearest stretching column to its right (the columns on the
+  left no longer move); the widths are still remembered.
+- More padding between the categories in the library tree.
+- The stop button was removed from the playlist rows; the marker is still set from the right-click menu ("Stop after
+  this") and shown as a red line.
+
+## 0.80.1
+
+### Fixed
+- MIDI fader start: pulling the fader down now finishes the item (it counts as played, the player is freed and, in
+  Assist mode, the next item is loaded), so a short fader-up/fader-down no longer keeps replaying the same song.
+  Settings → MIDI → "Pulling the fader down finishes the item" turns this off to get the old behaviour (stop at the
+  start point, item stays loaded).
+- MIDI lag: every fader message wrote the mixer level to the settings file on the GUI thread, which made the
+  interface stall and delayed or dropped controller messages (a fader sometimes stopped short of the maximum). The
+  levels are now saved a moment after the fader stops moving.
+
 ## 0.80.0
 
 ### Added

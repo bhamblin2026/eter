@@ -159,7 +159,15 @@ public:
     int rowCountForTest() const { return int(rows_.size()); }
     int rowPlayerForTest(int index) const { return index >= 0 && index < rows_.size() ? rows_[index].player : -2; }
     int rowStateForTest(int index) const { return index >= 0 && index < rows_.size() ? int(rows_[index].state) : -1; }
+    void loadRowIntoForTest(int index, int player) { if (index >= 0 && index < rows_.size()) loadRowInto(rows_[index].id, player); }
+    void ejectClickForTest(int p);
+    void stopPlayerForTest(int p);
+    QString rowTitleForTest(int i) const { return i >= 0 && i < rows_.size() ? rows_[i].item.title : QString(); }
+    bool playerLoadedForTest(int p) const;
+    QString playerStatusForTest(int p) const;   // „pozíció ms, szól, halkul”
     int rowIdForTest(int index) const { return index >= 0 && index < rows_.size() ? rows_[index].id : -1; }
+    void setTooltipsEnabled(bool on) { tooltipsOn_ = on; }
+    void setModeKind(int kind);           // 0 Manuális, 1 Asszisztált, 2 Automata
     void toggleStopAfterForTest(int rowId) { toggleStopAfter(rowId); }
     bool stopAfterForTest(int rowId) const { return stopAfter_.contains(rowId); }
     void setPlaylistViewForTest(int view) { setPlaylistView(view); }
@@ -263,7 +271,8 @@ private:
 
     // Egy átmenet érvényes beállításai adáshoz: egyedi mix, a számok alapértelmezése vagy automatikus.
     struct MixPlan {
-        qint64 mixOutFrames = -1;         // −1: még nem ismert
+        qint64 mixOutFrames = -1;         // −1: még nem ismert (mix in pontnál ez a következő elem indulása: a kimenő mix pontja előtt)
+        qint64 fadeStartFrames = -1;      // ≥ 0: a kimenő elem csak itt kezd halkulni (a Mix in miatt a következő korábban indult)
         int fadeOutMs = -1;               // −1: az általános kiúsztatás
         qint64 outEndFrames = -1;         // a kimenő elem beállított vége; −1: a mix ponttól úszik ki
         eter::FadeCurve curve = eter::FadeCurve::Quadratic;
@@ -290,6 +299,7 @@ private:
     QString rowPlayerStatus(const Row &row) const;   // „ADÁSBAN · B”, „KIÚSZIK · A”, „KÉSZENLÉT · C”
     int autoMixMode(const Row *from, const Row *to, bool hasSaved) const;
     MixPlan planForBase(int outPlayer, int inPlayer);
+    void applyMixIn(MixPlan &plan, int outPlayer, int inPlayer);
     void applyClockTrans(MixPlan &plan, int outPlayer, int inPlayer);
     ClockTrans effTrans(const Row &row) const;   // a sor érvényes átmenete (óraséma, elem, kategória)
     void reloadCatTrans();
@@ -302,8 +312,10 @@ private:
     qint64 deadSince_ = 0;
     bool autoMixApplies(const Row *from, const Row *to) const;   // automatikus mix érvényes erre a párra
     QSet<int> mixOff_;                    // ezekből a sorokból a mentett mix most nem érvényes (automatikus mix)
+    bool tooltipsOn_ = true;
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától
     bool holdAfter(int player) const;     // a lejátszó szóló eleme után megáll a lejátszás
+    bool fixFades(const Row &r) const;
     void toggleStopAfter(int rowId);
     void saveStopAfter();
     bool canStopAfter(int index) const;
@@ -526,7 +538,9 @@ private:
     QLabel *clock_ = nullptr, *date_ = nullptr, *toHour_ = nullptr, *masterDb_ = nullptr;
     MeterWidget *master_ = nullptr;
     QPushButton *nextBtn_ = nullptr, *pflBtn_ = nullptr;
-    QToolButton *modeAuto_ = nullptr, *modeAssist_ = nullptr;
+    QToolButton *modeAuto_ = nullptr, *modeAssist_ = nullptr, *modeSemi_ = nullptr;
+    bool semi_ = false;                   // Auto módban: a „Megállás ez után” jelölőt tiszteletben tartja (Asszisztált)
+    void updateModeButtons();
     QAction *autoAction_ = nullptr;
     QLabel *pflTitle_ = nullptr;
     QProgressBar *pflProgress_ = nullptr;
@@ -560,6 +574,8 @@ private:
     void fireTimedEvent(const TimedEvent &e, const QDateTime &at);
     QHash<int, int> timedEntries_;     // időzített eseményből bekerült bejegyzések: 1 = következőként, 2 = azonnal
     void saveTimedEntries();
+    void dropTimedEntry(int entryId);
+    void markEjected(int player);
     QSet<int> timedStarted_;           // Asszisztált mód: már elindított „Azonnal indul” sorok
     int pendingStartRowId_ = -1;          // időzítve indítandó sor, amint készenlétbe kerül
     QDateTime pendingStartUntil_;

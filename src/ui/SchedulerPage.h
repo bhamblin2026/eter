@@ -85,6 +85,7 @@ private:
     QLabel *slotEnergyLabel_, *slotEnergyDash_;
     QCheckBox *slotFixed_;
     QTimeEdit *slotTime_;
+    QComboBox *slotFixMode_;
     QLabel *slotHint_;
     class QLineEdit *slotNote_ = nullptr;           // „Jegyzet”: a felirat
     QComboBox *slotSweeper_ = nullptr;              // sweeper az ide vezető átmenetre

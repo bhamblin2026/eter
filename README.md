@@ -46,6 +46,7 @@ for Icecast and a backup playout in one desktop application.
   then freely adjustable; voice tracks are recorded where you click on the timeline) and render it to one MP3 or WAV file, which also goes into the library's "Mixdown"
   category.
 - **Mini mixer** in the clock panel: level meters and faders for the three players, the voice track, the cartwall and
+- Three playout modes (Manual / Assist / Auto), HARD and SOFT fixed times per clock slot (hard fades out the playing item on time, soft waits for it to end), an optional tooltip switch and a tabbed item editor.
   the main output, with mute.
 - **Vocal rule**: tag tracks as male, female, group, mixed or instrumental (one by one or many at once from the
   library), and limit how many of the same vocal play in a row.
@@ -168,8 +169,8 @@ for Icecast and a backup playout in one desktop application.
 ### Preparation
 
 - **Library** in SQLite with user-defined categories (an item can also be in additional categories, e.g. a song in Music and in Christmas), import of files, whole folders and lists (CSV, TXT, M3U; e.g. from StationPlaylist), and an item editor
-  for title, artist, album, year, category, cue-in, intro and outro markers (markers can be nudged from the keyboard:
-  1–3 to pick, ← → with Shift/Alt for 1 s / 10 ms steps, times typed as 1:23.45).
+  for title, artist, album, year, category, cue-in, mix-in, intro, outro and cue-out markers (the mix-in point is lined up with the previous item's outro start, so a song with a quiet or fading-in opening segues deeper; an early outro start on a short item lets its dry tail sweep over the next intro; markers can be nudged from the keyboard:
+  1–5 to pick, ← → with Shift/Alt for 1 s / 10 ms steps, times typed as 1:23.45).
 - **Customisable keyboard shortcuts** for every action (Settings > Keyboard shortcuts): conflict check, per-key reset,
   export/import; Next and Mic can be a right-hand modifier on its own; the cartwall's first nine buttons on 1–9.
 - **Clean main window** (the default on new installations; Layout menu or Settings → Appearance): one header row with a ☰ menu, the on-air switches in the On-air control

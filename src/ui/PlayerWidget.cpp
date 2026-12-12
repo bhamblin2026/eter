@@ -204,6 +204,7 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     connect(cueBtn_, &QPushButton::clicked, this, [this] { heldByUser = true; stop(); });
     connect(fadeBtn_, &QPushButton::clicked, this, [this] { fadeOut(); });
     connect(ejectBtn_, &QPushButton::clicked, this, [this] {
+        emit ejecting();
         eject();
         emit ejected();
     });

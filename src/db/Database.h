@@ -28,10 +28,12 @@ struct ClockTrans {
     QString in = QStringLiteral("auto"), out = QStringLiteral("auto");
     int align = 0;
     double duckDb = -6;
+    QString fixedMode;              // fix időpontú elemnél: "" = az általános szabály, "hard" = az időben kiúsztat, "soft" = megvárja a szólót
     bool isAuto() const { return in == QLatin1String("auto") && out == QLatin1String("auto"); }
     QString toString() const
     {
-        return isAuto() ? QStringLiteral("") : QStringLiteral("%1:%2:%3:%4").arg(in, out).arg(align).arg(duckDb);
+        if (isAuto() && fixedMode.isEmpty()) return QStringLiteral("");
+        return QStringLiteral("%1:%2:%3:%4:%5").arg(in, out).arg(align).arg(duckDb).arg(fixedMode);
     }
     static ClockTrans fromString(const QString &s)
     {
@@ -43,6 +45,7 @@ struct ClockTrans {
         }
         if (p.size() >= 3) t.align = p[2].toInt();
         if (p.size() >= 4) t.duckDb = std::clamp(p[3].toDouble(), -30.0, 0.0);
+        if (p.size() >= 5 && (p[4] == QLatin1String("hard") || p[4] == QLatin1String("soft"))) t.fixedMode = p[4];
         return t;
     }
 };
@@ -63,6 +66,7 @@ struct Item {
     QString fadeCurve;              // "linear", "log", "scurve" vagy üres
     qint64 introMs = 0;             // az intro vége (az ének kezdete); 0 = nincs megadva
     qint64 cueOutMs = 0;            // a számhoz mentett vég (itt hallgat el); 0 = nincs megadva
+    qint64 mixInMs = 0;             // ez a pont illeszkedik az előző elem outro kezdetéhez (a kezdőpont után); 0 = a kezdőpont
     int energy = 0;                 // 1 nagyon nyugodt … 5 nagyon pörgős; 0 = nincs megadva
     double bpm = 0;                 // tempó; 0 = nem ismert
     int musicKey = 0;               // hangnem 1..24 (core/MusicKey.h); 0 = nem ismert
@@ -243,7 +247,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 25;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 26;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
 
@@ -313,6 +317,7 @@ public:
     int acceptAutoIntros(const QVector<int> &ids);        // a javaslatok elfogadása, ahol még nincs intró; hány lett
     // introMs: 0 = nincs; outroMs (az outro kezdete, vagyis a mix pont): 0 = automatikus.
     void setItemMarkers(int id, qint64 cueInMs, qint64 introMs, qint64 outroMs);
+    void setItemEnds(int id, qint64 cueOutMs, qint64 mixInMs);   // 0 = nincs megadva
     void setItemLastPlayed(int id, qint64 unixSecs);      // csak előre viszi (átköltözéskor a régi rendszer adata)
     bool deleteItem(int id, QString *err = nullptr);
     // Duplikátumok összevonása: a removeIds elemek minden hivatkozása a keepId-re kerül, utána törlődnek a hangtárból

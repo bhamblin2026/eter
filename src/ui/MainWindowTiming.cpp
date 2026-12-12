@@ -56,45 +56,54 @@ void MainWindow::updateFixBar()
         return;
     }
     const bool fade = db_->setting("fixed_time_policy", "fade") == QLatin1String("fade");
-    const QString head = QStringLiteral("<b>%1</b> · %2").arg(f->fixedAt.toString("HH:mm:ss"), row->item.title.toHtmlEscaped());
-    QString text, color;
-    bool action = true;
-    if (std::llabs(f->diffMs) < 5000) {
-        text = TR("%1 — pontosan érkezik").arg(head);
-        color = QStringLiteral("#1b2e24");
-        action = false;
-    } else if (f->diffMs > 0) {
-        text = TR("%1 — <span style=\"color:#ffb4ae\"><b>%2 hiányzik</b></span>").arg(head, mmssText(f->diffMs));
-        text += mode_ == Auto ? TR(" (előtte csend lenne)") : TR(" (előtte elfogy a műsor)");
-        color = QStringLiteral("#3a1d1f");
-    } else {
-        text = TR("%1 — <span style=\"color:#ffd27a\"><b>%2-vel túllóg</b></span>").arg(head, mmssText(f->diffMs));
-        text += fade ? TR(" (az előtte szóló elem ki lesz úsztatva)") : TR(" (a fix elem ennyit késik)");
-        color = QStringLiteral("#33291a");
+    // Egyetlen, fix magasságú sor: „Következő fix 08:00:00 eltérés 0:44 túl · 08:30:00 eltérés 2:00 alatt”.
+    // A cím és a részletek a súgó-szövegben vannak, hogy a hosszú cím ne méretezze át a playlistet.
+    auto part = [&](const FixInfo &fx, bool &ok, QString &color) {
+        QString t = QStringLiteral("<b>%1</b> ").arg(fx.fixedAt.toString("HH:mm:ss"));
+        ok = std::llabs(fx.diffMs) < 5000;
+        if (ok) t += TR("<span style=\"color:#7ee2a8\"><b>pontos</b></span>");
+        else if (fx.diffMs > 0) {
+            t += TR("eltérés <span style=\"color:#ffb4ae\"><b>%1 alatt</b></span>").arg(mmssText(fx.diffMs));
+            color = QStringLiteral("#3a1d1f");
+        } else {
+            t += TR("eltérés <span style=\"color:#ffd27a\"><b>%1 túl</b></span>").arg(mmssText(fx.diffMs));
+            color = QStringLiteral("#33291a");
+        }
+        return t;
+    };
+    QString color = QStringLiteral("#1b2e24");
+    bool action = false;
+    bool ok = true;
+    QString text = TR("Következő fix") + QLatin1Char(' ') + part(*f, ok, color);
+    action = !ok;
+    QString tip = QStringLiteral("%1 · %2").arg(f->fixedAt.toString("HH:mm:ss"), row->item.title);
+    if (!ok) {
+        if (f->diffMs > 0) tip += QLatin1Char('\n') + (mode_ == Auto ? TR("Előtte csend lenne.") : TR("Előtte elfogy a műsor."));
+        else tip += QLatin1Char('\n') + (fade ? TR("Az előtte szóló elem ki lesz úsztatva.") : TR("A fix elem ennyit késik."));
     }
-    // Automata módban: mit tesz magától a program (vagy miért nem).
+    if (fixes_.size() > 1) {
+        const FixInfo &f2 = fixes_.at(1);
+        if (const Row *r2 = const_cast<MainWindow *>(this)->rowById(f2.rowId); r2 && now.secsTo(f2.fixedAt) <= 90 * 60) {
+            bool ok2 = true;
+            QString c2;
+            text += QStringLiteral(" <span style=\"color:#9aa3af\">·</span> ") + part(f2, ok2, c2);
+            tip += QStringLiteral("\n%1 · %2").arg(f2.fixedAt.toString("HH:mm:ss"), r2->item.title);
+        }
+    }
+    // Automata módban: mit tesz magától a program (vagy miért nem) – csak a súgó-szövegben.
     if (action && mode_ == Auto) {
         const QString how = db_->setting("fix_adjust", "manual");
         const bool gapFill = db_->setting("fix_gap_fill", "0") == QLatin1String("1");
         const qint64 secs = now.secsTo(f->fixedAt);
-        QString note, tip;
-        if (how == QLatin1String("manual") && (!gapFill || f->diffMs < 0)) {
-            note = TR("magától nem igazít");
-            tip = TR("Az automatikus igazítás ki van kapcsolva. Bekapcsolható: Ütemező → Fix pontok igazítása, vagy az "
-                     "„Igazítás…” ablakban.");
-        } else if (f->diffMs < 0 && how != QLatin1String("both")) {
-            note = TR("a túllógást magától nem javítja");
-            tip = TR("A túllógást csak az „automatikus kitöltés, rövidítés és csere” beállítás javítja magától (Ütemező → Fix "
-                     "pontok igazítása).");
-        } else if (secs > 30 * 60 && !(f->diffMs > 0 && now.secsTo(f->arrive) < 180)) {
+        QString note;
+        if (how == QLatin1String("manual") && (!gapFill || f->diffMs < 0)) note = TR("magától nem igazít");
+        else if (f->diffMs < 0 && how != QLatin1String("both")) note = TR("a túllógást magától nem javítja");
+        else if (secs > 30 * 60 && !(f->diffMs > 0 && now.secsTo(f->arrive) < 180))
             note = TR("magától igazít %1-tól").arg(f->fixedAt.addSecs(-30 * 60).toString(QStringLiteral("HH:mm")));
-            tip = TR("Az automatikus igazítás a fix pont előtt legfeljebb 30 perccel indul, amikor a becslés már pontos.");
-        } else {
-            note = TR("magától igazít");
-        }
-        fixText_->setToolTip(tip);
-        text += QStringLiteral(" <span style=\"color:#9aa3af\">· %1</span>").arg(note.toHtmlEscaped());
+        else note = TR("magától igazít");
+        tip += QLatin1Char('\n') + note;
     }
+    fixText_->setToolTip(tip);
     fixText_->setText(theme::css(text));
     fixBtn_->setVisible(action);
     fixBar_->setStyleSheet(QStringLiteral("#fixBar { background: %1; border-bottom: 1px solid #0f1114; }").arg(color));

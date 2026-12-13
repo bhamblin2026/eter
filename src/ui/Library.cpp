@@ -532,18 +532,21 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
 
     auto *head = new QFrame;
     head->setObjectName("panelHeader");
-    auto *h = new QHBoxLayout(head);
-    h->setContentsMargins(10, 8, 10, 8);
+    // Két sor: fent a fülek, a Kategóriák… és az Infó; lent a fa gombja, az útvonal, a keresés, a Szűrő és az Importálás.
+    auto *headCol = new QVBoxLayout(head);
+    headCol->setContentsMargins(10, 8, 10, 8);
+    headCol->setSpacing(6);
+    auto *top = new QHBoxLayout;
+    top->setContentsMargins(0, 0, 0, 0);
+    top->setSpacing(6);
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(6);
-    // A cím helyén legördülő: a hangtár vagy a lejátszott elemek listája.
-    viewMode_ = new QComboBox;
+    headCol->addLayout(top);
+    headCol->addLayout(h);
+    // A panel tetején három fül: Hangtár / Cartwall / Lejátszott elemek (a kikapcsolt elemek a kategóriafában vannak).
+    viewMode_ = new ViewTabs;
     viewMode_->setObjectName("libraryView");
-    viewMode_->addItem(TR("Adatbázis"));
-    viewMode_->addItem(TR("Lejátszott elemek"));
-    viewMode_->addItem(TR("Cartwall"));
-    viewMode_->addItem(TR("Kikapcsolt elemek"));
-    viewMode_->setFocusPolicy(Qt::NoFocus);
-    viewMode_->setToolTip(TR("Váltás a hangtár, az adásba ment elemek, a cartwall és a kikapcsolt elemek között"));
     auto *title = viewMode_;
     search_ = new QLineEdit;
     search_->setObjectName("librarySearch");
@@ -567,9 +570,9 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     rightLay->setContentsMargins(0, 0, 0, 0);
     rightLay->setSpacing(0);
     QWidget *split = buildTree(right);
+    top->addWidget(title);
+    top->addStretch(1);
     h->addWidget(treeBtn_);
-    h->addWidget(title);
-    h->addSpacing(6);
     h->addWidget(crumbBtn_);
     h->addWidget(search_, 1);
     h->addWidget(makeFilterButton());
@@ -579,8 +582,8 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     infoBtn_->setToolTip(TR("Infó panel: a kijelölt elem albuma, éve, az előadó adatai és életrajza (Ctrl+I)"));
     connect(infoBtn_, &QPushButton::clicked, this, &LibraryPanel::infoRequested);
     h->addWidget(importBtn);
-    h->addWidget(catBtn);
-    h->addWidget(infoBtn_);
+    top->addWidget(catBtn);
+    top->addWidget(infoBtn_);
     layout_->addWidget(head);
     layout_->addWidget(makeToolBars());
 
@@ -681,12 +684,8 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
         view_->viewport()->update();    // éjfélkor a „ma játszott” jelölés eltűnik
     });
     logTimer_->start();
-    connect(viewMode_, &QComboBox::activated, this, [this](int i) {
-        if (i == 3) {                    // a hangtár panelen belül marad
-            setDisabledView(true);
-            return;
-        }
-        if (i == 2) viewMode_->setCurrentIndex(logMode_ ? 1 : model_->disabledView() ? 3 : 0);   // a cartwallt a főablak cseréli ide
+    connect(viewMode_, &ViewTabs::activated, this, [this](int i) {
+        if (i == 2) viewMode_->setCurrent(logMode_ ? 1 : 0);   // a cartwall külön panel: a főablak hozza előre
         else setLogMode(i == 1);
         emit viewRequested(i);
     });
@@ -1967,8 +1966,7 @@ void LibraryPanel::setDisabledView(bool on)
     }
     model_->setDisabledView(on);
     disabledHint_->setVisible(on);
-    if (on && viewMode_->currentIndex() != 3) viewMode_->setCurrentIndex(3);
-    if (!on && viewMode_->currentIndex() == 3) viewMode_->setCurrentIndex(0);
+    viewMode_->setCurrent(0);                          // a kikapcsolt elemek a Hangtár fül alatt, a fában vannak
     if (importBtn_) importBtn_->setVisible(!on && !remote_);
     if (catBtn_) catBtn_->setVisible(!on && !remote_);
     search_->setPlaceholderText(on ? TR("Keresés a kikapcsolt elemek között…") : TR("Keresés cím, előadó szerint…"));
@@ -1991,7 +1989,7 @@ void LibraryPanel::setLogMode(bool on)
         disabledHint_->hide();
     }
     logMode_ = on;
-    if (viewMode_->currentIndex() != (on ? 1 : 0)) viewMode_->setCurrentIndex(on ? 1 : 0);
+    viewMode_->setCurrent(on ? 1 : 0);
     if (importBtn_) importBtn_->setVisible(!on && !remote_);
     if (catBtn_) catBtn_->setVisible(!on && !remote_);
     search_->setPlaceholderText(on ? TR("Keresés a lejátszott elemek között…") : TR("Keresés cím, előadó szerint…"));
@@ -2187,4 +2185,29 @@ void LibraryPanel::editStream(int itemId)
     dlg.exec();
     if (dlg.result() == QDialog::Accepted)
         emit message(itemId ? TR("A stream beállításai elmentve.") : TR("Élő stream a hangtárban: %1").arg(title->text().trimmed()));
+}
+
+// ---- billentyűzetes navigáció
+
+QWidget *LibraryPanel::listWidget() const
+{
+    return logMode_ ? static_cast<QWidget *>(log_) : static_cast<QWidget *>(view_);
+}
+
+QWidget *LibraryPanel::searchWidget() const { return search_; }
+
+bool LibraryPanel::searchVisible() const { return !logMode_ && search_ && search_->isVisible(); }
+
+void LibraryPanel::focusList()
+{
+    QWidget *w = listWidget();
+    if (w && w->isVisible()) w->setFocus(Qt::ShortcutFocusReason);
+    else focusSearch();                                  // üres hangtárnál nincs lista: a kereső kapja a fókuszt
+}
+
+void LibraryPanel::focusSearch()
+{
+    if (!search_) return;
+    search_->setFocus(Qt::ShortcutFocusReason);
+    search_->selectAll();
 }

@@ -697,13 +697,10 @@ void MainWindow::buildUi()
     playlistPanel_ = buildPlaylistPanel();
     cartPanel_ = new CartwallPanel(db_, &engine_);
     {
-        auto *view = new QComboBox;
+        auto *view = new ViewTabs;
         view->setObjectName("cartView");
-        view->addItems({TR("Adatbázis"), TR("Lejátszott elemek"), TR("Cartwall")});
-        view->setCurrentIndex(2);
-        view->setFocusPolicy(Qt::NoFocus);
-        view->setToolTip(TR("Váltás a hangtár, az adásba ment elemek és a cartwall között"));
-        connect(view, &QComboBox::activated, this, [this](int i) { showRight(i); });
+        view->setCurrent(2);
+        connect(view, &ViewTabs::activated, this, [this](int i) { showRight(i); });
         cartPanel_->setHeaderWidget(view);
     }
     connect(cartPanel_, &CartwallPanel::message, this, [this](const QString &m) { say(m, 8000); });
@@ -1086,6 +1083,17 @@ void MainWindow::setServerSync(ServerSync *sync)
         sqlStatus_->setToolTip(TR("SQL szerver: %1").arg(sync_->statusText()));
     };
     connect(sync_, &ServerSync::statusChanged, this, update);
+    // Külső eszköz által a szerveren végzett változások átvétele után a felület is frissül.
+    connect(sync_, &ServerSync::externalChanges, this, [this](const QStringList &tables, int) {
+        if (!db_) return;
+        if (tables.contains(QStringLiteral("categories")) || tables.contains(QStringLiteral("item_categories"))) emit db_->categoriesChanged();
+        if (tables.contains(QStringLiteral("clocks")) || tables.contains(QStringLiteral("clock_slots"))
+            || tables.contains(QStringLiteral("clock_slot_weights")) || tables.contains(QStringLiteral("clock_injects"))
+            || tables.contains(QStringLiteral("week_grids")) || tables.contains(QStringLiteral("week_grid"))
+            || tables.contains(QStringLiteral("week_grid_periods")) || tables.contains(QStringLiteral("grid_overrides")))
+            emit db_->clocksChanged();
+        db_->notifyItemsChanged();
+    });
     update();
 }
 
@@ -1112,7 +1120,7 @@ void MainWindow::showRight(int view)
     view = std::clamp(view, 0, 2);
     // A hangtár és a cartwall külön panel: a kért panel előre kerül (ha fülcsoportban vannak, az lesz a látható fül).
     if (view == 2) {
-        if (auto *c = cartPanel_->findChild<QComboBox *>("cartView")) c->setCurrentIndex(2);
+        if (auto *c = cartPanel_->findChild<ViewTabs *>("cartView")) c->setCurrent(2);
         if (QDockWidget *d = docks_.value(QStringLiteral("cart"))) {
             d->show();
             d->raise();
@@ -1719,8 +1727,39 @@ QStringList MainWindow::deviceNames()
     return out;
 }
 
+static QString outProcKey(const QString &device)
+{
+    return QStringLiteral("audio/outproc/") + (device.isEmpty() ? QStringLiteral("default") : QString::fromLatin1(device.toUtf8().toHex()));
+}
+
+int MainWindow::outputPreset(const QString &device) const
+{
+    return std::clamp(QSettings().value(outProcKey(device), 0).toInt(), 0, 3);
+}
+
+void MainWindow::setOutputPreset(const QString &device, int preset)
+{
+    QSettings().setValue(outProcKey(device), std::clamp(preset, 0, 3));
+    applyOutputProcessing();
+}
+
+QString MainWindow::outputDeviceOf(int ch) const
+{
+    if (ch == kCartRoute) return cartRoute_ == QLatin1String("@player1") ? routes_[Engine::Player1] : cartRoute_;
+    return routes_[ch];
+}
+
+void MainWindow::applyOutputProcessing()
+{
+    for (int ch : {int(Engine::Player1), int(Engine::Player2), int(Engine::Player3), int(kCartRoute)}) {
+        const QString dev = outputDeviceOf(ch);
+        engine_.setOutputProcessing(dev.toStdString(), stream::ProcConfig::fromPreset(outputPreset(dev)));
+    }
+}
+
 void MainWindow::refreshDeviceLists()
 {
+    applyOutputProcessing();
     const QStringList names = deviceNames();
     pflOutput_->blockSignals(true);
     pflOutput_->clear();
@@ -6124,6 +6163,21 @@ void MainWindow::openSettings()
 }
 
 // A MIDI-gombok és a gyorsbillentyűk közös műveletei (next, stop_all, play_a…c, fade_a…c, mic, cart_N, cart_stop).
+QString MainWindow::focusNameForTest() const
+{
+    QWidget *w = QApplication::focusWidget();
+    if (!w) return QStringLiteral("-");
+    if (w == table_) return QStringLiteral("playlist");
+    if (w == library_->searchWidget()) return QStringLiteral("keresés");
+    if (w == library_->listWidget()) return QStringLiteral("hangtár-lista");
+    return QString::fromLatin1(w->metaObject()->className());
+}
+
+void MainWindow::focusPane(int pane)
+{
+    if (pane == 0 && table_) table_->setFocus(Qt::ShortcutFocusReason);
+}
+
 void MainWindow::runControl(const QString &id)
 {
     auto playerOf = [](const QString &id) { return int(id.back().toLatin1() - 'a'); };
@@ -6141,6 +6195,32 @@ void MainWindow::runControl(const QString &id)
         if (i >= 0 && i < kPlayers && players_[i]->isPlaying()) players_[i]->fadeOut(fadeMs_);
     } else if (id == QLatin1String("mic")) {
         toggleMic();
+    } else if (id == QLatin1String("view_library") || id == QLatin1String("view_played") || id == QLatin1String("view_cart")) {
+        const int view = id == QLatin1String("view_library") ? 0 : id == QLatin1String("view_played") ? 1 : 2;
+        showRight(view);
+        if (view != 2) library_->focusList();
+    } else if (id == QLatin1String("focus_search")) {
+        showRight(0);
+        library_->focusSearch();
+    } else if (id == QLatin1String("focus_playlist")) {
+        focusPane(0);
+    } else if (id == QLatin1String("focus_next_pane") || id == QLatin1String("focus_prev_pane")) {
+        // Körbejárás: playlist → hangtár lista → keresés (csak a hangtár nézetben).
+        QVector<QWidget *> panes{table_};
+        const bool libVisible = library_->isVisible();
+        if (libVisible) {
+            if (library_->listWidget()->isVisible()) panes << library_->listWidget();   // üres hangtárnál a lista rejtett
+            if (library_->searchVisible()) panes << library_->searchWidget();
+        }
+        int cur = -1;
+        QWidget *fw = QApplication::focusWidget();
+        for (int i = 0; i < panes.size() && fw; ++i)
+            if (panes[i] == fw || panes[i]->isAncestorOf(fw)) cur = i;
+        const int step = id == QLatin1String("focus_next_pane") ? 1 : -1;
+        const int n = panes.size();
+        QWidget *to = panes[((cur < 0 ? (step > 0 ? -1 : 0) : cur) + step + n) % n];
+        to->setFocus(Qt::TabFocusReason);
+        say(to == table_ ? TR("Playlist") : to == library_->searchWidget() ? TR("Hangtár keresés") : TR("Hangtár"), 1500);
     } else if (id == QLatin1String("cart_stop")) {
         if (cartPanel_) cartPanel_->stopAll();
     } else if (id.startsWith(QLatin1String("cart_"))) {

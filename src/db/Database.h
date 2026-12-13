@@ -191,6 +191,17 @@ struct ClockSlot {
     ClockTrans trans;               // az elem átmenete (belépés, kilépés)
     QString label;                  // megjelenítéshez: kategória vagy elem neve
     QString kind, color;
+    // Súlyozott kategóriaválasztás: (kategória, százalék) párok; üres = csak a categoryId kategóriából választ.
+    QVector<QPair<int, int>> weights;
+};
+
+// Beszórás az óraséma szintjén: a zenei nyílások elemét `percent` százalék eséllyel a kategória egy eleme váltja.
+struct ClockInject {
+    int id = 0, clockId = 0, categoryId = 0;
+    int percent = 10;
+    QString fromMd, toMd;           // „HH-NN” időablak (évente ismétlődik); üres = mindig él
+    QString label, color;           // megjelenítéshez: a kategória neve és színe
+    bool activeOn(const QDate &day) const;
 };
 
 // Cartwall: színes, névvel ellátott gombfal; a gombjai (cartok) azonnal indítható hangok.
@@ -247,7 +258,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 26;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 27;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
 
@@ -391,6 +402,10 @@ public:
     int addSlot(const ClockSlot &slot);
     void updateSlot(const ClockSlot &slot);
     void deleteSlot(int slotId);
+    QVector<QPair<int, int>> slotWeights(int slotId);
+    void setSlotWeights(int slotId, const QVector<QPair<int, int>> &weights);
+    QVector<ClockInject> clockInjects(int clockId);
+    void setClockInjects(int clockId, const QVector<ClockInject> &rules);
     void reorderSlots(int clockId, const QVector<int> &slotIds);
     QHash<int, int> weekGrid();                          // az aktív rács (ma érvényes): nap*100+óra → séma
     QHash<int, int> weekGrid(int gridId);

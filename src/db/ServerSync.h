@@ -32,6 +32,8 @@ struct Config {
     // saját aláírású tanúsítványt (más gépen futó szerver a helyi hálózaton) elutasítja; a TLS nélküli szerverhez sem
     // kapcsolódik. Ugyanazon a gépen (localhost) nem ellenőriz, ezért ott nem jön elő.
     bool verifyCert = true;
+    // A szerver „eter_” tábláiba külső eszközök által írt változások átvétele a helyi adatbázisba (a szerveren lévő a nyer).
+    bool pull = true;
     static Config load();       // QSettings sql/…
     void save() const;
     bool complete() const { return !host.trimmed().isEmpty() && !user.isEmpty() && !database.trimmed().isEmpty(); }
@@ -98,13 +100,18 @@ public:
     QString statusText() const;
     qint64 pending() const { return pending_; }
     QDateTime lastSync() const { return lastSync_; }
+    void requestRefresh();       // azonnali ellenőrzés: a szerveren külső eszközök által írt változások átvétele
+    qint64 pulledRows() const { return pulled_; }
 
 signals:
     void statusChanged();
+    // A háttérszál külső változásokat vett át a szerverről: mely táblák, és hány sor változott/törlődött.
+    void externalChanges(const QStringList &tables, int rows);
 
 private:
     friend class SyncWorker;
     void setStatus(State s, qint64 pending, const QDateTime &last, const QString &detail);
+    void noteExternal(const QStringList &tables, int rows);
     QString dbPath_;
     QThread *thread_ = nullptr;
     class SyncWorker *worker_ = nullptr;
@@ -112,4 +119,5 @@ private:
     qint64 pending_ = 0;
     QDateTime lastSync_;
     QString detail_;
+    qint64 pulled_ = 0;
 };

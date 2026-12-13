@@ -46,6 +46,12 @@ struct Engine::OutDev {
     std::atomic<bool> tap{false};
     std::vector<float> tapRing;
     std::atomic<int64_t> tapWr{0}, tapRd{0};
+    // Kiegyenlítés a kimeneten: a beállítást a felület szála írja (pörgő zár), a hangszál átveszi.
+    stream::Processor proc;
+    stream::ProcConfig pend;
+    std::atomic_flag cfgLock = ATOMIC_FLAG_INIT;
+    std::atomic<bool> dirty{false}, procOn{false};
+    std::atomic<float> mLufs{-70}, mGain{0}, mLim{0};
 
     OutDev()
     {
@@ -116,6 +122,30 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
             if (n < frames) im->monPrimed = false;  // kifogyott: újra pufferel
         }
         im->monRd.store(rd, std::memory_order_release);
+    }
+    // Kiegyenlítés (a kimenet eszköz hangszálán): új beállítás átvétele, majd a teljes kevert jel feldolgozása.
+    if (!o->cfgLock.test_and_set(std::memory_order_acquire)) {
+        if (o->dirty.load(std::memory_order_relaxed)) {
+            const bool wasOn = o->procOn.load(std::memory_order_relaxed);
+            const bool on = o->pend.active();
+            o->proc.configure(o->pend);
+            if (on && !wasOn) o->proc.reset();
+            o->procOn.store(on, std::memory_order_relaxed);
+            o->dirty.store(false, std::memory_order_relaxed);
+        }
+        o->cfgLock.clear(std::memory_order_release);
+    }
+    if (o->procOn.load(std::memory_order_relaxed)) {
+        bool program = false;
+        for (int c = 0; c < Engine::ChannelCount && !program; ++c)
+            program = isProgramChannel(c) && o->slots[c].load(std::memory_order_relaxed);
+        if (program) {
+            o->proc.process(out, static_cast<int>(frames));
+            const stream::ProcMeters m = o->proc.takeMeters();
+            o->mLufs.store(m.shortTermLufs, std::memory_order_relaxed);
+            o->mGain.store(m.agcGainDb, std::memory_order_relaxed);
+            o->mLim.store(m.limGrDb, std::memory_order_relaxed);
+        }
     }
     int tone = o->toneLeft.load(std::memory_order_relaxed);
     if (tone > 0) {
@@ -514,11 +544,39 @@ bool Engine::setRouteOne(Channel ch, const std::string &deviceName, std::string 
         }
         dev->tapRing.assign(static_cast<size_t>(OutDev::kTapFrames) * 2, 0.f);
         dev->tap.store(tapOn_);
+        if (auto pc = outProc_.find(deviceName); pc != outProc_.end()) {
+            dev->pend = pc->second;
+            dev->dirty.store(true);
+        }
         it = outs_.emplace(deviceName, std::move(dev)).first;
     }
     it->second->slots[ch].store(&sources_[ch], std::memory_order_release);
     routed_[ch] = true;
     return true;
+}
+
+void Engine::setOutputProcessing(const std::string &deviceName, const stream::ProcConfig &cfg)
+{
+    outProc_[deviceName] = cfg;
+    auto it = outs_.find(deviceName);
+    if (it == outs_.end()) return;
+    OutDev *o = it->second.get();
+    while (o->cfgLock.test_and_set(std::memory_order_acquire)) {}   // a hangszál csak rövid ideig tartja
+    o->pend = cfg;
+    o->dirty.store(true, std::memory_order_relaxed);
+    o->cfgLock.clear(std::memory_order_release);
+}
+
+Engine::OutProcMeters Engine::outputProcMeters(const std::string &deviceName)
+{
+    OutProcMeters m;
+    auto it = outs_.find(deviceName);
+    if (it == outs_.end()) return m;
+    m.active = it->second->procOn.load(std::memory_order_relaxed);
+    m.lufs = it->second->mLufs.load(std::memory_order_relaxed);
+    m.gainDb = it->second->mGain.load(std::memory_order_relaxed);
+    m.limGrDb = it->second->mLim.load(std::memory_order_relaxed);
+    return m;
 }
 
 void Engine::setProgramTap(bool on)

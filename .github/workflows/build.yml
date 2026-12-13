@@ -56,6 +56,9 @@ jobs:
           sh scripts/build_wp_plugin.sh
           sh scripts/build_web_module.sh
 
+      - name: Pack the Stream Deck plugin
+        run: sh scripts/build_streamdeck.sh
+
       - name: Audio engine self-test
         run: |
           python3 - <<'PY'
@@ -78,8 +81,9 @@ jobs:
         with:
           files: |
             build/Eter-*-x86_64.AppImage
-            build/eter-radio.zip
-            build/eter-web.zip
+            build/eter-radio-*.zip
+            build/eter-web-*.zip
+            build/hu.eter.streamdeck-*.streamDeckPlugin
 
   windows:
     runs-on: windows-latest

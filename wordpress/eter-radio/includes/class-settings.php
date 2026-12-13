@@ -32,6 +32,8 @@ class Settings
             'language' => in_array($lang, self::LANGUAGES, true) ? $lang : 'en_US',
             'refresh' => max(5, min(120, (int) (isset($s['refresh']) ? $s['refresh'] : 10))),
             'offline_after' => max(30, min(3600, (int) (isset($s['offline_after']) ? $s['offline_after'] : 90))),
+            'request_wait' => max(0, min(3600, (int) (isset($s['request_wait']) ? $s['request_wait'] : 60))),
+            'behind_proxy' => !empty($s['behind_proxy']),
             'preset' => Presets::is_valid($preset) ? $preset : Presets::DEFAULT_PRESET,
             'custom_css' => isset($s['custom_css']) ? (string) $s['custom_css'] : '',
         ];
@@ -45,6 +47,8 @@ class Settings
         return [
             'refresh' => max(5, min(120, (int) (isset($in['refresh']) ? $in['refresh'] : 10))),
             'offline_after' => max(30, min(3600, (int) (isset($in['offline_after']) ? $in['offline_after'] : 90))),
+            'request_wait' => max(0, min(3600, (int) (isset($in['request_wait']) ? $in['request_wait'] : 60))),
+            'behind_proxy' => !empty($in['behind_proxy']),
             'language' => in_array($lang, self::LANGUAGES, true) ? $lang : 'en_US',
             'preset' => Presets::is_valid($preset) ? $preset : Presets::DEFAULT_PRESET,
             'custom_css' => self::clean_css(isset($in['custom_css']) ? (string) wp_unslash($in['custom_css']) : ''),

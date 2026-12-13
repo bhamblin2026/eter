@@ -35,6 +35,13 @@ public:
         bool allMusic = true;             // minden zene kérhető (különben: categories)
         QList<int> categories;
         bool always = true;               // mindig lehet kérni (különben: a clocks sémák óráiban)
+        // Védelem a kérésáradat ellen (csak a magától a playlistbe kerülő kéréseknél): legfeljebb batch kérés kerül be
+        // holdSecs másodpercen belül, a többi „tartva” vár; alertCount kérés egy percen belül riasztást ad, és a
+        // kéréseket addig nem dolgozza fel, amíg a műsorvezető nem törli a riasztást.
+        bool throttle = true;
+        int batch = 3;
+        int holdSecs = 180;
+        int alertCount = 50;
         QList<int> clocks;
     };
     static Config loadConfig();

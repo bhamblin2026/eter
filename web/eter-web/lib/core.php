@@ -6,7 +6,7 @@ if (!defined('ETER_WEB')) {
     exit;
 }
 
-const ETER_WEB_VERSION = '1.0.1';
+const ETER_WEB_VERSION = '1.1.0';
 const ETER_STATUSES = ['new', 'pending', 'queued', 'played', 'rejected', 'invalid', 'removed'];
 const ETER_LANGUAGES = ['en_US' => 'English', 'nl_NL' => 'Nederlands', 'hu_HU' => 'Magyar'];
 
@@ -86,7 +86,70 @@ function eter_settings()
         'language' => isset(ETER_LANGUAGES[$lang]) ? $lang : 'en_US',
         'refresh' => max(5, min(120, (int) ($s['refresh'] ?? 10))),
         'offline_after' => max(30, min(3600, (int) ($s['offline_after'] ?? 90))),
+        'request_wait' => max(0, min(3600, (int) ($s['request_wait'] ?? 60))),
+        'behind_proxy' => !empty($s['behind_proxy']),
     ];
+}
+
+// ---- Request throttle -------------------------------------------------------------------------------------------------
+
+// The visitor's address. Behind a proxy or CDN (a setting) it comes from the header the proxy adds, otherwise from the
+// connection itself, because a header sent by the visitor can be faked. An IPv6 address counts by its /64 network.
+function eter_client_ip()
+{
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    if (eter_settings()['behind_proxy']) {
+        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR'] as $h) {
+            if (empty($_SERVER[$h])) {
+                continue;
+            }
+            $v = trim(explode(',', (string) $_SERVER[$h])[0]);
+            if (filter_var($v, FILTER_VALIDATE_IP)) {
+                $ip = $v;
+                break;
+            }
+        }
+    }
+    $bin = @inet_pton($ip);
+    if ($bin !== false && strlen($bin) === 16) {
+        $ip = bin2hex(substr($bin, 0, 8));
+    }
+    return $ip;
+}
+
+function eter_throttle_key()
+{
+    return substr(hash('sha256', eter_client_ip() . '|' . eter_settings()['key']), 0, 24);
+}
+
+// Seconds the visitor still has to wait for the next request (0: can request now).
+function eter_wait_left()
+{
+    if (eter_settings()['request_wait'] <= 0) {
+        return 0;
+    }
+    $map = eter_read('throttle', []);
+    $until = (int) ($map[eter_throttle_key()] ?? 0);
+    return $until > time() ? $until - time() : 0;
+}
+
+function eter_mark_requested()
+{
+    $wait = eter_settings()['request_wait'];
+    if ($wait <= 0) {
+        return;
+    }
+    $key = eter_throttle_key();
+    eter_update('throttle', [], function (&$map) use ($key, $wait) {
+        $now = time();
+        foreach ($map as $k => $until) {
+            if ($until <= $now) {
+                unset($map[$k]);          // the entries that ran out go, so the file stays small
+            }
+        }
+        $map[$key] = $now + $wait;
+        return true;
+    });
 }
 
 function eter_new_key()

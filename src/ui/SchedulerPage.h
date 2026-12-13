@@ -72,6 +72,9 @@ private:
     class QPushButton *overflowFix_ = nullptr;
     QVector<int> overflowSlots_;          // ezek a sorok csordulnak túl
     class QCheckBox *slotUpToFit_ = nullptr;
+    QPushButton *slotWeights_ = nullptr, *injectBtn_ = nullptr;   // arányok a nyíláson; beszórás az órasémán
+    void editWeights();
+    void editInjects();
     void fixOverflow();
     QVector<ClockSlot> slots_;
     QHash<int, qint64> categoryAvgMs_;

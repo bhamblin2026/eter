@@ -464,6 +464,23 @@ bool Database::open(const QString &path, QString *err)
         }
         v = 26;
     }
+    if (v == 26) {
+        // 27. séma: súlyozott kategóriaválasztás a nyílásokban, és beszórás az óraséma szintjén.
+        if (!q.exec("CREATE TABLE clock_slot_weights (slot_id INTEGER NOT NULL REFERENCES clock_slots(id) ON DELETE CASCADE, "
+                    "category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE, "
+                    "percent INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 100), position INTEGER NOT NULL DEFAULT 0, "
+                    "PRIMARY KEY (slot_id, category_id)) STRICT")
+            || !q.exec("CREATE TABLE clock_injects (id INTEGER PRIMARY KEY, "
+                       "clock_id INTEGER NOT NULL REFERENCES clocks(id) ON DELETE CASCADE, "
+                       "category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE, "
+                       "percent INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 100), "
+                       "from_md TEXT NOT NULL DEFAULT '', to_md TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0) STRICT")
+            || !q.exec("PRAGMA user_version = 27")) {
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+            return false;
+        }
+        v = 27;
+    }
     housekeeping();
     return true;
 }
@@ -1750,6 +1767,8 @@ int Database::duplicateClock(int id, const QString &newName)
         s.clockId = copy;
         addSlot(s);
     }
+    QVector<ClockInject> rules = clockInjects(id);
+    if (!rules.isEmpty()) setClockInjects(copy, rules);
     emit clocksChanged();
     return copy;
 }
@@ -1783,6 +1802,7 @@ QVector<ClockSlot> Database::clockSlots(int clockId)
         s.sweeperCategoryId = q.value(18).toInt();
         s.sweeperDuckDb = q.value(19).toDouble();
         s.trans = ClockTrans::fromString(q.value(20).toString());
+        s.weights = slotWeights(s.id);
         if (s.type == "note") {
             s.label = s.note;
             s.kind = QStringLiteral("note");
@@ -1822,7 +1842,99 @@ int Database::addSlot(const ClockSlot &slot)
     q.addBindValue(std::clamp(slot.sweeperDuckDb, -30.0, 0.0));
     q.addBindValue(slot.type == "note" ? QString("") : slot.trans.toString());
     if (!run(q)) return 0;
-    return q.lastInsertId().toInt();
+    const int id = q.lastInsertId().toInt();
+    if (id && !slot.weights.isEmpty()) setSlotWeights(id, slot.weights);
+    return id;
+}
+
+QVector<QPair<int, int>> Database::slotWeights(int slotId)
+{
+    QVector<QPair<int, int>> out;
+    QSqlQuery q;
+    q.prepare("SELECT category_id, percent FROM clock_slot_weights WHERE slot_id = ? ORDER BY position, category_id");
+    q.addBindValue(slotId);
+    if (run(q))
+        while (q.next()) out.push_back({q.value(0).toInt(), q.value(1).toInt()});
+    return out;
+}
+
+void Database::setSlotWeights(int slotId, const QVector<QPair<int, int>> &weights)
+{
+    QSqlQuery q;
+    q.prepare("DELETE FROM clock_slot_weights WHERE slot_id = ?");
+    q.addBindValue(slotId);
+    run(q);
+    int pos = 0;
+    QSet<int> seen;
+    for (const auto &w : weights) {
+        if (w.first <= 0 || seen.contains(w.first)) continue;
+        seen.insert(w.first);
+        QSqlQuery i;
+        i.prepare("INSERT INTO clock_slot_weights (slot_id, category_id, percent, position) VALUES (?, ?, ?, ?)");
+        i.addBindValue(slotId);
+        i.addBindValue(w.first);
+        i.addBindValue(std::clamp(w.second, 1, 100));
+        i.addBindValue(pos++);
+        run(i);
+    }
+}
+
+QVector<ClockInject> Database::clockInjects(int clockId)
+{
+    QVector<ClockInject> out;
+    QSqlQuery q;
+    q.prepare("SELECT i.id, i.category_id, i.percent, i.from_md, i.to_md, c.name, c.color FROM clock_injects i "
+              "JOIN categories c ON c.id = i.category_id WHERE i.clock_id = ? ORDER BY i.position, i.id");
+    q.addBindValue(clockId);
+    if (run(q))
+        while (q.next()) {
+            ClockInject r;
+            r.id = q.value(0).toInt();
+            r.clockId = clockId;
+            r.categoryId = q.value(1).toInt();
+            r.percent = q.value(2).toInt();
+            r.fromMd = q.value(3).toString();
+            r.toMd = q.value(4).toString();
+            r.label = q.value(5).toString();
+            r.color = q.value(6).toString();
+            out.push_back(r);
+        }
+    return out;
+}
+
+void Database::setClockInjects(int clockId, const QVector<ClockInject> &rules)
+{
+    QSqlQuery q;
+    q.prepare("DELETE FROM clock_injects WHERE clock_id = ?");
+    q.addBindValue(clockId);
+    run(q);
+    int pos = 0;
+    for (const ClockInject &r : rules) {
+        if (r.categoryId <= 0) continue;
+        QSqlQuery i;
+        i.prepare("INSERT INTO clock_injects (clock_id, category_id, percent, from_md, to_md, position) VALUES (?, ?, ?, ?, ?, ?)");
+        i.addBindValue(clockId);
+        i.addBindValue(r.categoryId);
+        i.addBindValue(std::clamp(r.percent, 1, 100));
+        i.addBindValue(r.fromMd.isNull() ? QStringLiteral("") : r.fromMd);   // a NULL nem engedett
+        i.addBindValue(r.toMd.isNull() ? QStringLiteral("") : r.toMd);
+        i.addBindValue(pos++);
+        run(i);
+    }
+    emit clocksChanged();
+}
+
+// Az „HH-NN” időablak: a mai nap benne van-e (az év végén átfordulhat, például 12-20 … 01-05).
+bool ClockInject::activeOn(const QDate &day) const
+{
+    if (fromMd.isEmpty() && toMd.isEmpty()) return true;
+    auto parse = [](const QString &s) {
+        const QStringList p = s.split(QLatin1Char('-'));
+        return p.size() == 2 ? p[0].toInt() * 100 + p[1].toInt() : 0;
+    };
+    const int from = fromMd.isEmpty() ? 101 : parse(fromMd), to = toMd.isEmpty() ? 1231 : parse(toMd);
+    const int today = day.month() * 100 + day.day();
+    return from <= to ? (today >= from && today <= to) : (today >= from || today <= to);
 }
 
 void Database::updateSlot(const ClockSlot &slot)
@@ -1844,6 +1956,7 @@ void Database::updateSlot(const ClockSlot &slot)
     q.addBindValue(slot.type == "note" ? QString("") : slot.trans.toString());
     q.addBindValue(slot.id);
     run(q);
+    setSlotWeights(slot.id, slot.type == "category" ? slot.weights : QVector<QPair<int, int>>());
 }
 
 void Database::deleteSlot(int slotId)

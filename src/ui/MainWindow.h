@@ -84,6 +84,11 @@ public:
     void setAutoMix(bool on);
     QString routeOf(int ch) const { return ch == kCartRoute ? cartRoute_ : routes_[ch]; }
     QString backendSetting() const { return backend_; }
+    // Kiegyenlítés a kimeneten (eszközönként; 0 = ki, 1 enyhe, 2 közepes, 3 erős). A beállítás a gépen marad.
+    int outputPreset(const QString &device) const;
+    void setOutputPreset(const QString &device, int preset);
+    QString outputDeviceOf(int ch) const;      // az a kimeneti eszköz, amelyiken a csatorna szól
+    void applyOutputProcessing();
     bool channelBusy(int ch);
     bool anythingPlaying();
     bool changeRoute(int ch, const QString &deviceName);
@@ -161,6 +166,8 @@ public:
     int rowStateForTest(int index) const { return index >= 0 && index < rows_.size() ? int(rows_[index].state) : -1; }
     void loadRowIntoForTest(int index, int player) { if (index >= 0 && index < rows_.size()) loadRowInto(rows_[index].id, player); }
     void ejectClickForTest(int p);
+    void runControlForTest(const QString &id) { runControl(id); }
+    QString focusNameForTest() const;
     void stopPlayerForTest(int p);
     QString rowTitleForTest(int i) const { return i >= 0 && i < rows_.size() ? rows_[i].item.title : QString(); }
     bool playerLoadedForTest(int p) const;
@@ -708,6 +715,9 @@ private:
         qint64 diffMs = 0;                             // > 0: ennyi hiányzik (csend lenne); < 0: ennyivel túllóg
     };
     QVector<FixInfo> fixes_;
+    // Túllógásnál: a fix pont előtti, még el nem indult sorok közül azok, amelyek a fix időpontig már nem férnek el
+    // (a becsült kezdésük a fix időpont előtti fél percnél későbbi). „Kihagyás a fix pontig” gomb.
+    QVector<int> rowsPastFix(int fixRowId, const QDateTime &fixedAt) const;
     QFrame *fixBar_ = nullptr;
     QLabel *fixText_ = nullptr;
     QPushButton *fixBtn_ = nullptr;
@@ -722,6 +732,10 @@ private:
     QPointer<QDialog> fixDialog_;
     void updateFixBar();
     void autoAdjustFixes();
+public:
+    QString applyAdjustForTest();
+    QString skipUntilFixForTest();
+private:
     const FixInfo *nextFix() const;
     static qint64 rowAirMs(const Row &r);
 public:
@@ -838,11 +852,17 @@ public:
     void toggleMic() { setMic(!micOn_); }
     void reloadMicSettings();
     void applyShortcuts();   // a beállított billentyűk a műveletekre (a Gyorsbillentyűk oldal változásakor is)
+    void focusPane(int pane);
     void runControl(const QString &id);   // MIDI-gomb vagy gyorsbillentyű: next, play_a, fade_b, cart_3…
     void openRequestsDialog();
     void approveRequest(int requestId);            // web_requests.id
     void rejectRequest(int requestId);
     int pendingRequestCount() const;
+    bool requestAlert() const { return requestAlert_; }
+    int heldRequestCount() const;
+    void clearRequestAlertForTest() { clearRequestAlert(); }
+    void releaseHeldForTest() { releaseHeldRequests(); }
+    void ageAutoQueuedForTest(int secs) { for (qint64 &t : autoQueuedAt_) t -= secs; }
     bool isRequestRow(int entryId) const { return requestEntries_.contains(entryId); }
     // fejlesztéshez: a weboldalról érkezett kérések feldolgozása hálózat nélkül
     void injectRequestsForTest(const QVector<std::pair<int, int>> &remoteAndItem);
@@ -874,6 +894,13 @@ private:
     QToolButton *requestsBtn_ = nullptr;
     QPointer<QWidget> requestsDlg_;      // a Számkérések panel tartalma
     QTimer *requestTimer_ = nullptr;
+    // Kérésáradat elleni védelem
+    QList<qint64> autoQueuedAt_;                   // mikor kerültek be magától kérések a playlistbe (unix mp)
+    QList<qint64> arrivalTimes_;                   // mikor érkeztek kérések (unix mp, az utolsó percből)
+    bool requestAlert_ = false;                    // riasztás: a kérések feldolgozása áll, amíg a műsorvezető nem törli
+    void releaseHeldRequests();
+    void noteRequestArrival();
+    void clearRequestAlert();
     void initWeb();
     void updateWeb();
     void onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem);

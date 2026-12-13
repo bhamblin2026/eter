@@ -231,6 +231,13 @@ public:
     void selectCategoryNode(int categoryId, const QString &kind = {});   // fejlesztői ellenőrzéshez is
     void dropForTest(const QVector<int> &ids, int categoryId, bool move) { dropOnCategory(ids, categoryId, move); }
     class QTreeWidget *treeWidget() const;
+    // Billentyűzetes navigáció: a lista és a keresőmező fókuszba állítása; a körbejáráshoz a célok.
+    void focusList();
+    void focusSearch();
+    QWidget *listWidget() const;
+    QWidget *searchWidget() const;
+    bool searchVisible() const;
+    void showDisabledForTest() { setDisabledView(true); }
     void setSmartFilter(const QString &key) { applySmart(key); }   // fejlesztői ellenőrzéshez is
 private:
 
@@ -244,7 +251,7 @@ private:
     QPushButton *importBtn_ = nullptr, *catBtn_ = nullptr, *infoBtn_ = nullptr;
     bool remote_ = false;
     // A fejléc legördülője: Adatbázis vagy Lejátszott elemek (az adásnapló, a legfrissebb felül).
-    QComboBox *viewMode_ = nullptr;
+    class ViewTabs *viewMode_ = nullptr;
     class QTableWidget *log_ = nullptr;
     QTimer *logTimer_ = nullptr;
     QVector<LogRow> logRows_;

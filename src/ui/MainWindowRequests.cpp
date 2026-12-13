@@ -37,6 +37,7 @@ bool musicKind(const QString &kind) { return kind.isEmpty() || kind == QLatin1St
 QString statusText(const QString &s)
 {
     if (s == QLatin1String("pending")) return TR("jóváhagyásra vár");
+    if (s == QLatin1String("hold")) return TR("tartva (sorra vár)");
     if (s == QLatin1String("queued")) return TR("a playlistben");
     if (s == QLatin1String("played")) return TR("lejátszva");
     if (s == QLatin1String("rejected")) return TR("elutasítva");
@@ -60,6 +61,7 @@ void MainWindow::initWeb()
     requestTimer_->setInterval(1000);
     connect(requestTimer_, &QTimer::timeout, this, [this] {
         checkRequests();
+        releaseHeldRequests();
         updateWeb();
         if (++tempVtTick_ % 5 == 0) cleanupTempVoiceTracks();
     });
@@ -219,7 +221,7 @@ void MainWindow::onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem
     for (const auto &[remote, itemId] : remoteAndItem) {
         const WebRequest known = db_->webRequestByRemote(remote);
         if (known.id) {                                    // a weboldal nem kapta meg a nyugtát: újra
-            web_->ack(remote, known.status);
+            web_->ack(remote, known.status == QLatin1String("hold") ? QStringLiteral("pending") : known.status);
             continue;
         }
         const Item it = db_->item(itemId);
@@ -232,16 +234,33 @@ void MainWindow::onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem
         if (!it.id || !web_->requestable(itemId) || missingItems_.contains(itemId)) r.status = QStringLiteral("invalid");
         else if (!web_->requestsOpen()) r.status = QStringLiteral("rejected");
         else r.status = QStringLiteral("pending");
+        noteRequestArrival();
+        // Magától a playlistbe kerülő kérés: a védelem szerint azonnal bekerül, tartva vár (a puffer megtelt), vagy
+        // riasztásnál jóváhagyásra vár (a műsorvezető dönt).
+        bool hold = false;
+        if (r.status == QLatin1String("pending") && !approve) {
+            if (requestAlert_) {
+                // marad „jóváhagyásra vár”
+            } else if (web_->config().throttle) {
+                const qint64 now = QDateTime::currentSecsSinceEpoch();
+                const int recent = std::count_if(autoQueuedAt_.begin(), autoQueuedAt_.end(), [&](qint64 t) { return t > now - web_->config().holdSecs; });
+                if (recent >= web_->config().batch || heldRequestCount() > 0) hold = true;   // a sorrend megmarad
+            }
+        }
+        if (hold) r.status = QStringLiteral("hold");
         r.id = db_->addWebRequest(r);
         if (!r.id) continue;
-        if (r.status == QLatin1String("pending") && !approve) {
+        if (hold) {
+            web_->ack(remote, QStringLiteral("pending"));      // a weboldal felé: az Éter megkapta, vár
+        } else if (r.status == QLatin1String("pending") && !approve && !requestAlert_) {
+            autoQueuedAt_.push_back(QDateTime::currentSecsSinceEpoch());
             if (!queueRequest(r)) {
                 db_->setWebRequestStatus(r.id, QStringLiteral("invalid"));
                 web_->ack(remote, QStringLiteral("invalid"));
                 continue;
             }
             say(TR("Számkérés a weboldalról: %1").arg(it.artist.isEmpty() ? it.title : it.artist + QStringLiteral(" – ") + it.title), 9000);
-        } else {
+        } else if (!hold) {
             web_->ack(remote, r.status);
             if (r.status == QLatin1String("pending"))
                 say(TR("Számkérés jóváhagyásra vár: %1").arg(it.artist.isEmpty() ? it.title : it.artist + QStringLiteral(" – ") + it.title), 9000);
@@ -274,6 +293,73 @@ void MainWindow::checkRequests()
     if (changed) refreshRequestsDialog();
 }
 
+int MainWindow::heldRequestCount() const
+{
+    return db_->webRequests({QStringLiteral("hold")}).size();
+}
+
+// Egy kérés érkezett: ha egy percen belül alertCount darab jött, riasztás: a kéréseket addig nem dolgozzuk fel, amíg a
+// műsorvezető nem avatkozik be (a beérkezők jóváhagyásra várnak).
+void MainWindow::noteRequestArrival()
+{
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    arrivalTimes_.push_back(now);
+    while (!arrivalTimes_.isEmpty() && arrivalTimes_.first() <= now - 60) arrivalTimes_.removeFirst();
+    if (!requestAlert_ && web_ && web_->config().throttle && arrivalTimes_.size() >= web_->config().alertCount) {
+        requestAlert_ = true;
+        elog::warning(QStringLiteral("Számkérés"), QStringLiteral("Riasztás: %1 kérés egy percen belül; a feldolgozás áll, amíg a műsorvezető nem törli a riasztást.").arg(arrivalTimes_.size()));
+        say(TR("RIASZTÁS: túl sok számkérés érkezett egyszerre – a feldolgozás leállt (Kérések panel)."), 20000);
+        updateRequestsButton();
+    }
+}
+
+void MainWindow::clearRequestAlert()
+{
+    if (!requestAlert_) return;
+    requestAlert_ = false;
+    arrivalTimes_.clear();
+    elog::info(QStringLiteral("Számkérés"), QStringLiteral("A riasztást a műsorvezető törölte; a kérések feldolgozása folytatódik."));
+    updateRequestsButton();
+    refreshRequestsDialog();
+}
+
+// A tartva várakozó kérések bekerülnek a playlistbe, amint a puffer (batch kérés holdSecs másodpercenként) enged.
+void MainWindow::releaseHeldRequests()
+{
+    if (!web_ || requestAlert_) return;
+    const QVector<WebRequest> held = db_->webRequests({QStringLiteral("hold")});
+    if (held.isEmpty()) return;
+    const WebSync::Config &c = web_->config();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    while (!autoQueuedAt_.isEmpty() && autoQueuedAt_.first() <= now - c.holdSecs) autoQueuedAt_.removeFirst();
+    bool changed = false;
+    int room = c.throttle ? c.batch - int(autoQueuedAt_.size()) : int(held.size());
+    for (const WebRequest &r : held) {
+        if (!c.enabled || !c.requests || c.approve || !web_->requestsOpen()) {
+            // a beállítás vagy az óra közben megváltozott: a kérés nem várhat tovább
+            const QString st = c.approve ? QStringLiteral("pending") : QStringLiteral("rejected");
+            db_->setWebRequestStatus(r.id, st);
+            web_->ack(r.remoteId, st);
+            changed = true;
+            continue;
+        }
+        if (room <= 0) break;
+        --room;
+        autoQueuedAt_.push_back(now);
+        if (!queueRequest(r)) {
+            db_->setWebRequestStatus(r.id, QStringLiteral("invalid"));
+            web_->ack(r.remoteId, QStringLiteral("invalid"));
+        } else {
+            say(TR("Számkérés a weboldalról: %1").arg(r.artist.isEmpty() ? r.title : r.artist + QStringLiteral(" – ") + r.title), 9000);
+        }
+        changed = true;
+    }
+    if (changed) {
+        updateRequestsButton();
+        refreshRequestsDialog();
+    }
+}
+
 int MainWindow::pendingRequestCount() const
 {
     return db_->webRequests({QStringLiteral("pending")}).size();
@@ -281,7 +367,7 @@ int MainWindow::pendingRequestCount() const
 
 void MainWindow::approveRequest(int requestId)
 {
-    for (const WebRequest &r : db_->webRequests({QStringLiteral("pending")})) {
+    for (const WebRequest &r : db_->webRequests({QStringLiteral("pending"), QStringLiteral("hold")})) {
         if (r.id != requestId) continue;
         if (!queueRequest(r)) {
             db_->setWebRequestStatus(r.id, QStringLiteral("invalid"));
@@ -294,7 +380,7 @@ void MainWindow::approveRequest(int requestId)
 
 void MainWindow::rejectRequest(int requestId)
 {
-    for (const WebRequest &r : db_->webRequests({QStringLiteral("pending")})) {
+    for (const WebRequest &r : db_->webRequests({QStringLiteral("pending"), QStringLiteral("hold")})) {
         if (r.id != requestId) continue;
         db_->setWebRequestStatus(r.id, QStringLiteral("rejected"));
         if (web_) web_->ack(r.remoteId, QStringLiteral("rejected"));
@@ -308,8 +394,8 @@ void MainWindow::updateRequestsButton()
     if (!requestsBtn_ || !web_) return;
     const WebSync::Config &c = web_->config();
     const int pending = pendingRequestCount();
-    requestsBtn_->setVisible((c.enabled && c.requests) || pending > 0);
-    requestsBtn_->setText(pending > 0 ? TR("Kérések (%1)").arg(pending) : TR("Kérések"));
+    requestsBtn_->setVisible((c.enabled && c.requests) || pending > 0 || requestAlert_);
+    requestsBtn_->setText(requestAlert_ ? TR("Kérések – RIASZTÁS (%1)").arg(pending) : pending > 0 ? TR("Kérések (%1)").arg(pending) : TR("Kérések"));
     requestsBtn_->setProperty("pending", pending > 0);
     if (DockTitleBar *t = dockTitle(docks_.value(QStringLiteral("requests"))))
         t->setExtra(pending > 0 ? TR("%1 ÚJ").arg(pending) : QString(), theme::hex("#5cb0ff"));
@@ -338,6 +424,31 @@ void MainWindow::openRequestsDialog()
     info->setObjectName("requestsInfo");
     info->setWordWrap(true);
     v->addWidget(info);
+    auto *alertRow = new QWidget;
+    alertRow->setObjectName("requestsAlert");
+    auto *ar = new QHBoxLayout(alertRow);
+    ar->setContentsMargins(0, 0, 0, 0);
+    auto *alertText = new QLabel(TR("RIASZTÁS: túl sok kérés érkezett egyszerre, a feldolgozás leállt. A beérkezők jóváhagyásra várnak; törölheted a riasztást, vagy előbb elutasíthatod a feleslegeseket."));
+    alertText->setWordWrap(true);
+    alertText->setObjectName("requestsAlertText");
+    alertText->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(theme::red.name()));
+    auto *alertClear = new QPushButton(TR("Riasztás törlése"));
+    alertClear->setObjectName("requestsAlertClear");
+    alertClear->setProperty("accent", true);
+    alertClear->setToolTip(TR("A kérések feldolgozása folytatódik; a tartva várók a puffer szerint kerülnek be."));
+    auto *alertRejectAll = new QPushButton(TR("Mind elutasítása"));
+    alertRejectAll->setObjectName("requestsAlertRejectAll");
+    alertRejectAll->setProperty("danger", true);
+    alertRejectAll->setToolTip(TR("Az összes jóváhagyásra vagy sorra váró kérés elutasítása"));
+    ar->addWidget(alertText, 1);
+    ar->addWidget(alertRejectAll);
+    ar->addWidget(alertClear);
+    alertRow->setVisible(false);
+    v->addWidget(alertRow);
+    connect(alertClear, &QPushButton::clicked, dlg, [this] { clearRequestAlert(); });
+    connect(alertRejectAll, &QPushButton::clicked, dlg, [this] {
+        for (const WebRequest &r : db_->webRequests({QStringLiteral("pending"), QStringLiteral("hold")})) rejectRequest(r.id);
+    });
     auto *table = new QTableWidget(0, 4);
     table->setObjectName("requestsTable");
     table->setHorizontalHeaderLabels({TR("Idő"), TR("Előadó"), TR("Cím"), TR("Állapot")});
@@ -376,7 +487,7 @@ void MainWindow::openRequestsDialog()
         for (int id : selectedPending()) rejectRequest(id);
     });
     connect(all, &QPushButton::clicked, dlg, [this] {
-        for (const WebRequest &r : db_->webRequests({QStringLiteral("pending")})) approveRequest(r.id);
+        for (const WebRequest &r : db_->webRequests({QStringLiteral("pending"), QStringLiteral("hold")})) approveRequest(r.id);
     });
     requestsDlg_ = dlg;
     refreshRequestsDialog();
@@ -391,15 +502,16 @@ void MainWindow::refreshRequestsDialog()
     QVector<WebRequest> all = db_->webRequests();
     // Elöl a jóváhagyásra várók, utánuk a legutóbbiak (legfeljebb 50).
     QVector<WebRequest> list;
+    auto waiting = [](const WebRequest &r) { return r.status == QLatin1String("pending") || r.status == QLatin1String("hold"); };
     for (const WebRequest &r : all)
-        if (r.status == QLatin1String("pending")) list << r;
+        if (waiting(r)) list << r;
     const int pending = list.size();
     for (int i = all.size() - 1; i >= 0 && list.size() < pending + 50; --i)
-        if (all[i].status != QLatin1String("pending")) list << all[i];
+        if (!waiting(all[i])) list << all[i];
     table->setRowCount(list.size());
     for (int i = 0; i < list.size(); ++i) {
         const WebRequest &r = list[i];
-        const bool p = r.status == QLatin1String("pending");
+        const bool p = r.status == QLatin1String("pending") || r.status == QLatin1String("hold");
         auto *t = new QTableWidgetItem(QDateTime::fromSecsSinceEpoch(r.requestedAt).toString("HH:mm"));
         t->setData(Qt::UserRole, r.id);
         t->setData(Qt::UserRole + 1, p);
@@ -418,6 +530,7 @@ void MainWindow::refreshRequestsDialog()
         if (web_ && c.enabled && c.requests) text += QLatin1Char(' ') + (web_->requestsOpen() ? TR("Most lehet kérni.") : TR("Most nem lehet kérni."));
         info->setText(text);
     }
+    if (QWidget *ar = requestsDlg_->findChild<QWidget *>("requestsAlert")) ar->setVisible(requestAlert_);
 }
 
 void MainWindow::injectRequestsForTest(const QVector<std::pair<int, int>> &remoteAndItem)

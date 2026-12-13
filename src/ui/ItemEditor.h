@@ -146,7 +146,7 @@ private:
     std::thread bpmThread_, keyThread_;
     MarkerWave *wave_;
     QDoubleSpinBox *spin_[MarkerWave::kMarkers];
-    QPushButton *play_, *save_;
+    QPushButton *play_, *save_, *saveClose_;
     QLabel *pos_, *info_, *status_;
     QTimer *timer_;
     qint64 durMs_ = 0;

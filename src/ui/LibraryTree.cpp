@@ -456,7 +456,6 @@ void LibraryPanel::treeNodeActivated(QTreeWidgetItem *node)
     if (model_->disabledView()) {
         model_->setDisabledView(false);
         disabledHint_->hide();
-        if (viewMode_->currentIndex() == 3) viewMode_->setCurrentIndex(0);
         if (importBtn_) importBtn_->setVisible(!remote_);
         if (catBtn_) catBtn_->setVisible(!remote_);
         search_->setPlaceholderText(TR("Keresés cím, előadó szerint…"));

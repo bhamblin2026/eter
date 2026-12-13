@@ -397,6 +397,15 @@ class Admin
                         <td><input id="eter-offline" name="offline_after" type="number" min="30" max="3600" value="<?php echo (int) $set['offline_after']; ?>" class="small-text"> <?php esc_html_e('seconds without an update from Éter (requests are closed meanwhile)', 'eter-radio'); ?></td>
                     </tr>
                     <tr>
+                        <th scope="row"><label for="eter-wait"><?php esc_html_e('Wait between requests', 'eter-radio'); ?></label></th>
+                        <td>
+                            <input id="eter-wait" name="request_wait" type="number" min="0" max="3600" value="<?php echo (int) $set['request_wait']; ?>" class="small-text"> <?php esc_html_e('seconds (0 = no limit)', 'eter-radio'); ?>
+                            <p class="description"><?php esc_html_e('A visitor (by IP address) can request one song, then has to wait this long for the next one. This protects Éter from being flooded with requests.', 'eter-radio'); ?></p>
+                            <p><label><input name="behind_proxy" type="checkbox" value="1"<?php echo $set['behind_proxy'] ? ' checked' : ''; ?>> <?php esc_html_e('My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)', 'eter-radio'); ?></label></p>
+                            <p class="description"><?php esc_html_e('Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other.', 'eter-radio'); ?></p>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row"><?php esc_html_e('Preset', 'eter-radio'); ?></th>
                         <td>
                             <?php self::preset_cards($set['preset']); ?>

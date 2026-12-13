@@ -1,6 +1,7 @@
 // A főablak: pontos időre igazítás. A fix idejű elemek (például az óra eleji hírek) előtt kiszámolja, mennyit késik
 // vagy siet hozzájuk a playlist, és kitöltést vagy rövidítést javasol, beállítástól függően végre is hajtja.
 #include "MainWindow.h"
+#include "PlayerWidget.h"
 #include "core/ArtistSplit.h"
 #include "core/MusicKey.h"
 #include "sched/Scheduler.h"
@@ -373,10 +374,25 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
 
 void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
 {
-    if (!plan.remove.isEmpty()) {
-        autoRemoving_ = true;
-        removeRows(plan.remove);
-        autoRemoving_ = false;
+    // A kivett elemek nem törlődnek: „kihagyva” állapotú sorként a listában maradnak (szürkítve, nem számítanak az időbe).
+    bool skippedAny = false;
+    for (int id : plan.remove) {
+        Row *r = nullptr;
+        for (Row &x : rows_)
+            if (x.id == id) { r = &x; break; }
+        if (!r || (r->state != Row::Pending && r->state != Row::Cued)) continue;
+        const int pl = r->player;
+        const bool cued = r->state == Row::Cued && pl >= 0;
+        r->state = Row::Skipped;
+        r->player = -1;
+        db_->setEntryStatus(r->id, "skipped");
+        if (cued) players_[pl]->eject();   // előbb a sor zárul, utána ürül a lejátszó
+        skippedAny = true;
+    }
+    if (skippedAny) {
+        persistOrder();
+        reconcile();
+        refreshTable();
     }
     QVector<int> ids;
     for (const Item &it : plan.add) ids << it.id;
@@ -403,6 +419,19 @@ QString MainWindow::adjustReportForTest()
         if (const Row *r = rowById(id)) rem << r->item.title;
     return QStringLiteral("eltérés %1 → %2; szint %3; bekerül: %4; kimarad: %5")
         .arg(diffText(f->diffMs), diffText(p.afterMs)).arg(p.tier).arg(add.join(", "), rem.join(", "));
+}
+
+QString MainWindow::applyAdjustForTest()
+{
+    updateStartTimes();
+    const FixInfo *f = nextFix();
+    if (!f) return QStringLiteral("nincs fix pont");
+    const int rowId = f->rowId;
+    const AdjustPlan p = planAdjust(rowId, f->diffMs, defaultFillCategory(rowId), true);
+    applyAdjust(rowId, p);
+    QStringList out;
+    for (const Row &r : rows_) out << QStringLiteral("%1[%2]").arg(r.item.title).arg(int(r.state));
+    return QStringLiteral("kimarad terv: %1 db; sorok: %2").arg(p.remove.size()).arg(out.join(", "));
 }
 
 void MainWindow::autoAdjustFixes()
@@ -550,6 +579,39 @@ bool MainWindow::gapFillOne(int fixRowId, qint64 gapMs, qint64 *left, const QSet
     return true;
 }
 
+QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) const
+{
+    QVector<int> out;
+    const int at = indexOfRow(fixRowId);
+    if (at < 0 || !fixedAt.isValid()) return out;
+    const QDateTime limit = fixedAt.addSecs(-30);
+    for (int i = at - 1; i >= 0; --i) {
+        const Row &r = rows_[i];
+        if (r.state == Row::Playing || r.state == Row::Played) break;
+        if (r.state != Row::Pending && r.state != Row::Cued) continue;
+        const QDateTime start = plannedStart_.value(r.id);
+        if (!start.isValid() || start < limit) break;    // innen visszafelé már mind elfér a fix pont előtt
+        out.prepend(r.id);
+    }
+    return out;
+}
+
+QString MainWindow::skipUntilFixForTest()
+{
+    updateStartTimes();
+    const FixInfo *f = nextFix();
+    if (!f) return QStringLiteral("nincs fix pont");
+    AdjustPlan p;
+    p.remove = rowsPastFix(f->rowId, f->fixedAt);
+    applyAdjust(f->rowId, p);
+    updateStartTimes();
+    QStringList out;
+    for (const Row &r : rows_) out << QStringLiteral("%1[%2]").arg(r.item.title).arg(int(r.state));
+    const FixInfo *g = nextFix();
+    return QStringLiteral("kihagyva %1 db; utána %2; sorok: %3").arg(p.remove.size())
+        .arg(g ? diffText(g->diffMs) : QStringLiteral("-")).arg(out.join(", "));
+}
+
 void MainWindow::openFixDialog()
 {
     if (fixDialog_) fixDialog_->close();
@@ -579,6 +641,14 @@ void MainWindow::openFixDialog()
     allowRemove->setChecked(true);
     allowRemove->setToolTip(TR("Az ütemező által betett, még el nem indult zenéket kiveheti, és jobban illő számokat tehet a helyükre"));
     auto *again = new QPushButton(TR("Másik javaslat"));
+    // Nagy túllógás: ami a fix időpontig már nem fér el, egy lépésben „kihagyva” állapotba kerül (visszaállítható).
+    const QVector<int> past = f.diffMs < 0 ? rowsPastFix(f.rowId, f.fixedAt) : QVector<int>();
+    auto *skipAll = new QPushButton(TR("Kihagyás a fix pontig (%1 elem)").arg(past.size()));
+    skipAll->setObjectName("fixSkipAll");
+    skipAll->setToolTip(TR("Azok a sorok, amelyek a fix időpontig már nem kezdődnének el, „kihagyva” állapotba kerülnek: a "
+                           "listában maradnak, szürkítve, és visszaállíthatók. Ráfektetett elemek, jinglék és kézzel betett "
+                           "sorok is, ha a fix pont után kezdődnének."));
+    skipAll->setVisible(!past.isEmpty());
     catRow->addWidget(new QLabel(TR("Kitöltés ebből")));
     catRow->addWidget(cat, 1);
     catRow->addWidget(allowRemove);
@@ -622,7 +692,11 @@ void MainWindow::openFixDialog()
         for (int id : plan->remove)
             if (const Row *r = rowById(id)) addRow(TR("− kimarad"), theme::c("#ffb4ae"), r->item, rowAirMs(*r));
         for (const Item &it : plan->add) addRow(TR("+ bekerül"), theme::c("#9be8b8"), it, it.airMs());
-        if (!plan->changes()) sum->setText(TR("Nincs jobb megoldás: a hangtárban nincs ide illő elem."));
+        if (!plan->changes())
+            sum->setText(diff < 0 ? TR("Nincs kivehető szám a fix pont előtt: csak az ütemező által betett, ráfektetés nélküli, "
+                                       "legalább másfél perc múlva induló zenét vesz ki, és legfeljebb kettőt. Nagy túllógásnál "
+                                       "használd a „Kihagyás a fix pontig” gombot.")
+                                  : TR("Nincs jobb megoldás: a hangtárban nincs ide illő elem."));
         else sum->setText(TR("Utána: %1.").arg(diffText(plan->afterMs))
                           + (plan->afterMs < -1500 && db_->setting("fixed_time_policy", "fade") == QLatin1String("fade")
                                  ? TR(" A fix időpontban az éppen szóló elem kiúszik.") : QString()));
@@ -654,7 +728,17 @@ void MainWindow::openFixDialog()
         applyAdjust(rowId, *plan);
         dlg->close();
     });
+    connect(skipAll, &QPushButton::clicked, dlg, [this, dlg, rowId, fixedAt = f.fixedAt] {
+        if (indexOfRow(rowId) < 0) return;
+        AdjustPlan p;
+        p.remove = rowsPastFix(rowId, fixedAt);
+        if (p.remove.isEmpty()) return;
+        applyAdjust(rowId, p);
+        say(TR("%1 elem kihagyva a fix pontig; a listában maradnak, visszaállíthatók.").arg(p.remove.size()), 8000);
+        dlg->close();
+    });
     buttons->addStretch(1);
+    buttons->addWidget(skipAll);
     buttons->addWidget(apply);
     buttons->addWidget(close);
     v->addLayout(buttons);

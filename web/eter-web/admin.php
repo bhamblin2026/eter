@@ -46,6 +46,8 @@ if ($in && $_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals($csrf, (string) 
             $s['language'] = isset(ETER_LANGUAGES[$lang]) ? $lang : 'en_US';
             $s['refresh'] = max(5, min(120, (int) ($_POST['refresh'] ?? 10)));
             $s['offline_after'] = max(30, min(3600, (int) ($_POST['offline_after'] ?? 90)));
+            $s['request_wait'] = max(0, min(3600, (int) ($_POST['request_wait'] ?? 60)));
+            $s['behind_proxy'] = !empty($_POST['behind_proxy']);
         });
         header('Location: admin.php?msg=saved');
         exit;
@@ -205,6 +207,11 @@ $base = eter_base_url();
       <div class="row"><input id="refresh" type="number" name="refresh" min="5" max="120" value="<?php echo (int) $set['refresh']; ?>" style="width:90px"> <span><?php echo h(__e('seconds')); ?></span></div>
       <label for="offline"><?php echo h(__e('Show the station as offline after')); ?></label>
       <div class="row"><input id="offline" type="number" name="offline_after" min="30" max="3600" value="<?php echo (int) $set['offline_after']; ?>" style="width:90px"> <span><?php echo h(__e('seconds without an update from Éter (requests are closed meanwhile)')); ?></span></div>
+      <label for="wait"><?php echo h(__e('Wait between requests')); ?></label>
+      <div class="row"><input id="wait" type="number" name="request_wait" min="0" max="3600" value="<?php echo (int) $set['request_wait']; ?>" style="width:90px"> <span><?php echo h(__e('seconds (0 = no limit)')); ?></span></div>
+      <p class="muted"><?php echo h(__e('A visitor (by IP address) can request one song, then has to wait this long for the next one. This protects Éter from being flooded with requests.')); ?></p>
+      <div class="row"><label><input type="checkbox" name="behind_proxy" value="1"<?php echo $set['behind_proxy'] ? ' checked' : ''; ?>> <?php echo h(__e('My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)')); ?></label></div>
+      <p class="muted"><?php echo h(__e('Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other.')); ?></p>
       <p><button class="primary" type="submit"><?php echo h(__e('Save')); ?></button></p>
     </form>
   </section>

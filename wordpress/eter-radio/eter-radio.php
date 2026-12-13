@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Éter Radio
  * Description:       Now playing, up next, most played and song requests on your site, fed live by the Éter radio playout. Every part of the output can be restyled with CSS.
- * Version:           2.4.0
+ * Version:           2.5.0
  * Requires at least: 5.8
  * Requires PHP:      7.3
  * Author:            Éter
@@ -23,7 +23,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('ETER_RADIO_VERSION', '2.4.0');
+define('ETER_RADIO_VERSION', '2.5.0');
 define('ETER_RADIO_FILE', __FILE__);
 define('ETER_RADIO_DIR', plugin_dir_path(__FILE__));
 

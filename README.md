@@ -75,7 +75,8 @@ for Icecast and a backup playout in one desktop application.
   for Discord bots, OBS scene switching or overlays, an ON AIR light. Settings → Webhooks.
 - **Mic (ON AIR) button**: a simple talkover switch on the on-air control (button, key F8, MIDI; toggle or
   push-to-talk): it ducks the players, logs the mic time, shows ON AIR at the clock and fires the mic webhooks.
-- **Website (WordPress)**: with the Éter Radio plugin (`eter-radio.zip`, attached to each release) the site gets
+- **Request flood protection**: a visitor can request one song per minute (by IP address, in the plugin and in Éter Web), Éter itself lets in only a few requests at a time (3 per 3 minutes by default, the rest wait on hold) and raises an alert if 50+ requests arrive within a minute, until the presenter clears it.
+- **Website (WordPress)**: with the Éter Radio plugin (`eter-radio-<version>.zip`, attached to each release) the site gets
   *Now playing*, *Up next* and *Song request* blocks (and the shortcodes `[eter_now_playing]`, `[eter_up_next]`,
   `[eter_request]`). Éter sends what is on air every few seconds and collects the requests; it always opens the
   connection itself (signed HTTPS), so the studio computer does not have to be reachable from the internet.
@@ -84,7 +85,7 @@ for Icecast and a backup playout in one desktop application.
   button in the top bar), can be limited to selected categories and to the hours of selected clocks.
   Settings → Website; in WordPress: Settings → Éter Radio (also the plugin's language: English by default, Dutch,
   Hungarian, or the site's language). A *Most played* block shows the top songs of the last day, week or month.
-- **Éter Web** (`eter-web.zip`): the same widgets for any website without WordPress – one folder on any PHP web host,
+- **Éter Web** (`eter-web-<version>.zip`): the same widgets for any website without WordPress – one folder on any PHP web host,
   embedded with a script line (or an iframe). See `web/eter-web/README.txt`.
 - **Playlist** with planned air times and hour separators. Each row shows the start time, a type icon,
   the length, title and artist, and marks for custom mixes (MIX), voice tracks (VT) and fixed times (FIX).
@@ -100,7 +101,7 @@ for Icecast and a backup playout in one desktop application.
 - **Overlay**: an item can be laid over the transition between the items before and after it, so all three
   play at once (for example a jingle over a crossfade). It plays on its own channel; right-click a waiting
   item → "Overlay on the transition", or drag in the Mix editor (see below).
-- **Cartwall** in place of the library (the view selector above the library): coloured walls of instant-start buttons, filled from the library or
+- **Cartwall** in place of the library (the three tabs above the library: Library, Cartwall, Played items): coloured walls of instant-start buttons, filled from the library or
   from files, with its own output (by default it follows player A). Each wall has its own grid (up to 8 × 8), and each
   button can have its own colour and size (normal, wide, tall or large).
 - **Artist info** from MusicBrainz (free), Wikipedia and TheAudioDB (*Settings → Artist info*, each optional): photo,
@@ -116,6 +117,15 @@ for Icecast and a backup playout in one desktop application.
   cartwall and song requests are panels that can be docked side by side, stacked, tabbed, resized, or popped out into
   windows of their own (also onto a second monitor). Layouts are saved by name, the default is the usual main window,
   and the layout can be locked during a show. Switched off, every panel stays fixed in the original layout.
+- **Weighted categories and injection in the clock**: a slot can draw from several categories in given percentages
+  (*Ratios…*), and the clock can have injection rules (*Injection…*): a secondary category, for example Christmas, gets into
+  the hour with a probability, optionally within a yearly date window.
+- **Keyboard navigation**: Alt+1/2/3 switch the Library, Cartwall and Played items tabs, Ctrl+F jumps to the library search,
+  Alt+P to the playlist, F6 / Shift+F6 cycle through the panes. All of them can be changed under *Shortcuts*.
+- **Output equalizing** (*Settings → General and audio*, per output): an even volume on an output, for example in front of
+  an external audio processor (Stereo Tool). A slow AGC to −16 LUFS, with a compressor and a true-peak limiter at the
+  stronger levels (Off / Light / Medium / Strong). It runs on the output device's own audio thread, so it never holds up
+  the interface; recording and the stream encoders get the unprocessed signal.
 - **Stream encoders** (*Stream* tab, *Tools → Stream encoder…*): Éter streams to Icecast 2 or Shoutcast (v1, v2)
   servers itself, in MP3 (32–320 kbit/s, CBR or ABR) or Ogg Vorbis (48–320 kbit/s), with sample rate and mono/stereo
   per encoder. Several encoders can run at once (for example a 128 kbit/s MP3 and a 64 kbit/s mobile stream), each from
@@ -130,6 +140,10 @@ for Icecast and a backup playout in one desktop application.
   mic fader can switch the Mic (ON AIR) on when raised and off when pulled down.
 - **External SQL server** (MySQL / MariaDB, *Settings → SQL server*): the server is the main store, with a local
   copy as a reserve so the broadcast never depends on the network; migration of the existing database included.
+  The mirror is two-way: library and scheduling changes that your own tools write into the `eter_` tables are taken
+  over by the running program (see [docs/SQL-EXTERNAL.md](docs/SQL-EXTERNAL.md)).
+- **Stream Deck** (Windows, macOS): a plugin for Next, Auto, Stop and every cartwall button, with the cart's label and
+  colour on the key, over the same paired and signed remote protocol ([guide](docs/stream-deck.md)).
 - **Your layout**: hide the tabs you do not use (*Settings → Tabs*); every list's columns can be resized, and the
   widths are remembered. Interface size is set under *Settings → Appearance*.
 - **Colour schemes** (*Settings → Appearance*): five built-in schemes (Éter dark, Graphite, Midnight blue, High

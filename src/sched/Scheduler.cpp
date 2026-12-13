@@ -488,6 +488,32 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         const QVector<ClockSlot> slots_ = db_->clockSlots(clockId);
         if (slots_.isEmpty()) continue;
 
+        // Beszórás (az óraséma szabályai, az aktuális napra érvényesek) és súlyozott kategóriaválasztás.
+        QVector<ClockInject> injects;
+        for (const ClockInject &r : db_->clockInjects(clockId))
+            if (r.activeOn(hour.date()) && !picker.byCategory[r.categoryId].isEmpty()) injects << r;
+        // Az elem kategóriája: előbb a beszórás dobása (a zenei nyílásoknál), aztán a súlyozott választás; ha egy
+        // kategóriából elfogyott a választható szám, a súlya arányosan a többire kerül (a százalékok újraszámolódnak).
+        auto chooseCat = [&](const ClockSlot &slot) -> int {
+            auto *rng = QRandomGenerator::global();
+            if (slot.kind == QLatin1String("music"))
+                for (const ClockInject &r : injects)
+                    if (rng->bounded(100) < r.percent) return r.categoryId;
+            if (slot.type == "category" && !slot.weights.isEmpty()) {
+                int total = 0;
+                for (const auto &w : slot.weights)
+                    if (!picker.byCategory[w.first].isEmpty()) total += w.second;
+                if (total > 0) {
+                    int roll = rng->bounded(total);
+                    for (const auto &w : slot.weights) {
+                        if (picker.byCategory[w.first].isEmpty()) continue;
+                        if (roll < w.second) return w.first;
+                        roll -= w.second;
+                    }
+                }
+            }
+            return slot.categoryId;
+        };
         const qint64 base = hour.toSecsSinceEpoch();
         picker.daypart = daypartOf(hour.time().hour(), starts);
         qint64 t = 0;                            // ms az óra elejétől
@@ -540,7 +566,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             t += it.airMs();
             ++result.entries;
         };
-        auto fillUntil = [&](int category, qint64 untilMs, int eMin, int eMax) {
+        auto fillUntil = [&](int category, qint64 untilMs, int eMin, int eMax, const ClockSlot *forSlot = nullptr) {
             // Kitöltés a határig: amíg sok idő van hátra, egyenként választ; az utolsó 1–3 elemet együtt, úgy, hogy
             // összesen a lehető legpontosabban (±tolerancia) érjenek a határhoz. Hosszú (például 6–8 perces) számoknál
             // így sem marad nagy csonkítás vagy üres idő a fix pont előtt.
@@ -554,7 +580,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     for (int i : plan) add(picker.all[i], -1);
                     continue;                                   // ha még maradt idő (rövid elemek), újra tervez
                 }
-                const Item *it = picker.pick(category, base + t / 1000, 0, eMin, eMax);
+                const Item *it = picker.pick(forSlot ? chooseCat(*forSlot) : category, base + t / 1000, 0, eMin, eMax);
+                if (!it && forSlot) it = picker.pick(category, base + t / 1000, 0, eMin, eMax);   // a beszórt kategória nem adott elemet
                 if (!it || it->durationMs <= 0) break;
                 add(*it, -1);
             }
@@ -587,7 +614,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 else ++result.empty;
             } else if (slot.type == "fill") {
                 const qint64 before = t;
-                fillUntil(slot.categoryId, nextFixed, slot.energyMin, slot.energyMax);
+                fillUntil(slot.categoryId, nextFixed, slot.energyMin, slot.energyMax, &slot);
                 if (t == before && picker.byCategory[slot.categoryId].isEmpty()) ++result.empty;
                 fillCategory = slot.categoryId;
                 fillMin = slot.energyMin;
@@ -601,14 +628,22 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     if (slot.upToFit && n > 0 && left <= tolMs) break;
                     const int remaining = std::max(1, slot.count) - n;
                     if (slot.upToFit && n > 0 && left <= std::min(remaining, 3) * slotAvg + tolMs) {
-                        const QVector<int> plan = picker.planFit(slot.categoryId, base + t / 1000, left, tolMs, slot.energyMin,
-                                                                 slot.energyMax, std::min(remaining, 3));
+                        const int planCat = chooseCat(slot);
+                        QVector<int> plan = picker.planFit(planCat, base + t / 1000, left, tolMs, slot.energyMin, slot.energyMax,
+                                                           std::min(remaining, 3));
+                        if (plan.isEmpty() && planCat != slot.categoryId)     // a választott kategóriából nincs: az alapból
+                            plan = picker.planFit(slot.categoryId, base + t / 1000, left, tolMs, slot.energyMin, slot.energyMax,
+                                                  std::min(remaining, 3));
                         for (int i : plan)
                             if (picker.all[i].airMs() <= left + tolMs || plan.size() > 1) add(picker.all[i], -1);
                         break;
                     }
-                    const Item *it = picker.pick(slot.categoryId, base + t / 1000, slot.upToFit && left < 480000 ? left : 0,
+                    const int pickCat = chooseCat(slot);
+                    const Item *it = picker.pick(pickCat, base + t / 1000, slot.upToFit && left < 480000 ? left : 0,
                                                  slot.energyMin, slot.energyMax);
+                    if (!it && pickCat != slot.categoryId)           // a választott kategóriából nincs elem: az alapból
+                        it = picker.pick(slot.categoryId, base + t / 1000, slot.upToFit && left < 480000 ? left : 0,
+                                         slot.energyMin, slot.energyMax);
                     if (!it) { ++result.empty; break; }
                     if (slot.upToFit && n > 0 && it->airMs() > left + tolMs) break;
                     add(*it, n == 0 ? fixed : -1);

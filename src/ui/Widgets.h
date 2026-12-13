@@ -3,6 +3,21 @@
 #include <QVector>
 #include <QWidget>
 
+// A hangtár és a cartwall panel tetején lévő három fül: Hangtár / Cartwall / Lejátszott elemek.
+// A nézet száma a régi legördülőé: 0 hangtár, 1 lejátszott elemek, 2 cartwall (a fülek sorrendje: 0, 2, 1).
+class ViewTabs : public QWidget {
+    Q_OBJECT
+public:
+    explicit ViewTabs(QWidget *parent = nullptr);
+    void setCurrent(int view);          // jelzi a megadott fület (jel nélkül)
+    int current() const { return current_; }
+signals:
+    void activated(int view);           // a felhasználó kattintott egy fülre
+private:
+    class QToolButton *btn_[3] = {nullptr, nullptr, nullptr};   // nézet száma szerint
+    int current_ = 0;
+};
+
 class WaveformWidget : public QWidget {
     Q_OBJECT
 public:

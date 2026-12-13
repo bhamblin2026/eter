@@ -22,7 +22,10 @@ void MainWindow::bindShortcut(const QString &id, QAction *a)
 void MainWindow::setupControlShortcuts()
 {
     QStringList ids{QStringLiteral("play_a"), QStringLiteral("play_b"), QStringLiteral("play_c"),
-                    QStringLiteral("fade_a"), QStringLiteral("fade_b"), QStringLiteral("fade_c"), QStringLiteral("cart_stop")};
+                    QStringLiteral("fade_a"), QStringLiteral("fade_b"), QStringLiteral("fade_c"), QStringLiteral("cart_stop"),
+                    QStringLiteral("view_library"), QStringLiteral("view_cart"), QStringLiteral("view_played"),
+                    QStringLiteral("focus_search"), QStringLiteral("focus_playlist"),
+                    QStringLiteral("focus_next_pane"), QStringLiteral("focus_prev_pane")};
     for (int i = 1; i <= 16; ++i) ids << QStringLiteral("cart_%1").arg(i);
     for (const QString &id : ids) {
         auto *a = new QAction(Shortcuts::def(id).label, this);

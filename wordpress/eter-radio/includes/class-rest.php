@@ -280,11 +280,17 @@ class Rest
         if (!State::requests_open()) {
             return new \WP_Error('eter_closed', __('Requests are closed right now.', 'eter-radio'), ['status' => 409]);
         }
+        $left = Requests::wait_left();
+        if ($left > 0) {
+            return new \WP_Error('eter_wait', sprintf(__('Please wait %d seconds before requesting another song.', 'eter-radio'), $left),
+                ['status' => 429, 'wait' => $left]);
+        }
         $item = Catalog::item((int) $r->get_param('item'));
         if (!$item) {
             return new \WP_Error('eter_item', __('This track cannot be requested.', 'eter-radio'), ['status' => 404]);
         }
         $id = Requests::add($item);
+        Requests::mark_requested();
         return self::no_cache(new \WP_REST_Response([
             'id' => $id,
             'status' => 'new',

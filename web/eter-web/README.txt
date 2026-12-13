@@ -1,4 +1,4 @@
-Éter Web 1.0.1
+Éter Web 1.1.0
 ==============
 
 Now playing, Up next, Most played and Song request widgets for any website, fed live by the Éter radio playout.
@@ -51,3 +51,10 @@ Security
   page replaces it (then paste the new one into Éter).
 - The data files cannot be read over the web (each starts with a PHP exit).
 - config.php: $ETER_ALLOWED_ORIGINS limits which websites may show the widgets (default: any).
+
+## Wait between song requests (1.1.0)
+
+A visitor (by IP address) can request one song, then has to wait before the next one. Set the wait on admin.php
+(*Wait between requests*, 60 seconds by default, 0 = no limit). An IPv6 address counts by its /64 network. Behind a proxy
+or CDN tick *My site is behind a proxy or CDN* on the admin page; otherwise all visitors share one address and wait for
+each other.

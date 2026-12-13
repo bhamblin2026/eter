@@ -1,0 +1,97 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "Éter",
+  "Version": "0.1.0.0",
+  "Author": "Éter",
+  "Description": "Control the Éter radio playout from a Stream Deck: Next, Auto, Stop and cartwall buttons.",
+  "Category": "Éter",
+  "CategoryIcon": "imgs/plugin/category-icon",
+  "Icon": "imgs/plugin/marketplace",
+  "CodePath": "bin/plugin.js",
+  "PropertyInspectorPath": "ui/setup.html",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "mac",
+      "MinimumVersion": "12"
+    },
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24",
+    "Debug": "disabled"
+  },
+  "UUID": "hu.eter.streamdeck",
+  "Actions": [
+    {
+      "Name": "Next",
+      "UUID": "hu.eter.streamdeck.next",
+      "Icon": "imgs/actions/next/icon",
+      "Tooltip": "Starts the next item (Éter: the Next button).",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/next/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Auto",
+      "UUID": "hu.eter.streamdeck.auto",
+      "Icon": "imgs/actions/auto/icon",
+      "Tooltip": "Switches Auto mode on or off; lit green while Auto is on.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/auto/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Stop",
+      "UUID": "hu.eter.streamdeck.stop",
+      "Icon": "imgs/actions/stop/icon",
+      "Tooltip": "Stops the broadcast signal. Press twice within 3 seconds.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stop/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Cartwall button",
+      "UUID": "hu.eter.streamdeck.cart",
+      "Icon": "imgs/actions/cart/icon",
+      "Tooltip": "Plays one button of a cartwall, with its label and colour from Éter.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/cart/key",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-# Éter Radio (WordPress plugin) 2.4.0
+# Éter Radio (WordPress plugin) 2.5.0
 
 Now playing, Up next, Recently played, Most played, Most requested and Song request blocks for your site, fed live by the Éter playout.
 Requires PHP 7.3 or newer and WordPress 5.8 or newer.
@@ -184,6 +184,11 @@ your CSS applies both to the first paint and to live updates.
 
 ## Changelog
 
+- **2.5.0**: wait between song requests. A visitor (by IP address) can request one song, then has to wait before the
+  next one (Settings → Éter Radio → *Wait between requests*, 60 seconds by default, 0 = no limit); the page shows how long.
+  An IPv6 address counts by its /64 network. Behind a proxy or CDN tick *My site is behind a proxy or CDN*, otherwise all
+  visitors share one address. This protects Éter from being flooded; Éter itself also limits how many requests it takes
+  into the playlist at once.
 - **2.4.0**: new block *Recently played* (`[eter_recently_played]`, default 5): the tracks that were on air before the
   current one, newest first, built by the site from the changes of the track on air.
 - **2.3.0**: new block *Most requested* (`[eter_most_requested]`) with a counter of how many times each track was requested.

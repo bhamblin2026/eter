@@ -1,0 +1,7 @@
+{
+	"compilerOptions": {
+		"target": "ES2022", "module": "NodeNext", "moduleResolution": "NodeNext", "strict": true, "skipLibCheck": true,
+		"outDir": "test/build", "rootDir": "src", "types": ["node"]
+	},
+	"files": ["src/eter-client.ts", "src/render.ts"]
+}

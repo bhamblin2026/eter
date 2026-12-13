@@ -1,0 +1,161 @@
+<!doctype html>
+<html>
+<head lang="en">
+<meta charset="utf-8" />
+<title>Éter</title>
+<style>
+  body { margin: 0; padding: 8px 10px; font: 12px/1.4 "Segoe UI", system-ui, sans-serif; color: #d8d8d8; background: #2d2d2d; }
+  h2 { font-size: 12px; margin: 12px 0 4px; color: #fff; }
+  label { display: block; margin: 6px 0 2px; color: #bbb; }
+  input, select, button { box-sizing: border-box; width: 100%; font: inherit; color: #fff; background: #3b3b3b; border: 1px solid #555; border-radius: 3px; padding: 4px 6px; }
+  button { cursor: pointer; margin-top: 8px; background: #4a4a4a; }
+  button:hover { background: #5a5a5a; }
+  .row { display: flex; gap: 6px; } .row > * { flex: 1; } .row > .small { flex: 0 0 70px; }
+  .state { margin: 4px 0; padding: 4px 6px; border-radius: 3px; background: #383838; }
+  .ok { color: #7be3a1; } .bad { color: #ff9f95; }
+  .check { font-size: 18px; font-weight: 700; letter-spacing: 2px; color: #fff; }
+  .note { color: #999; font-size: 11px; margin-top: 4px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="state" class="state" role="status"></div>
+
+<section id="pairing" hidden>
+  <h2 id="tPair"></h2>
+  <div class="row">
+    <div><label for="host" id="lHost"></label><input id="host" value="127.0.0.1" autocomplete="off" spellcheck="false"></div>
+    <div class="small"><label for="port" id="lPort"></label><input id="port" value="8770" inputmode="numeric"></div>
+  </div>
+  <label for="code" id="lCode"></label><input id="code" placeholder="ABCD-EFGH-JKMN-PQRS" autocomplete="off" spellcheck="false" maxlength="24">
+  <label for="name" id="lName"></label><input id="name" value="Stream Deck" maxlength="40">
+  <button id="pairBtn"></button>
+  <div id="pairMsg" class="state" hidden></div>
+  <p class="note" id="nHelp"></p>
+</section>
+
+<section id="paired" hidden>
+  <button id="forgetBtn"></button>
+</section>
+
+<section id="cartSec" hidden>
+  <h2 id="tCart"></h2>
+  <label for="wall" id="lWall"></label><select id="wall"></select>
+  <label for="slot" id="lSlot"></label><select id="slot"></select>
+</section>
+
+<script>
+(function () {
+  const HU = {
+    pair: 'Párosítás az Éterrel', host: 'Éter címe', port: 'Port', code: 'Párosító kód', name: 'Az eszköz neve', go: 'Párosítás',
+    help: 'Az Éterben: Beállítások → Távoli vezérlés → Új eszköz párosítása (jogok: élő vezérlés, leállítás). A párosítás után kapcsold be az Éterben a „Távoli élő” kapcsolót.',
+    forget: 'Párosítás törlése', cart: 'Cartwall-gomb', wall: 'Cartwall', slot: 'Gomb',
+    notPaired: 'Nincs párosítva az Éterrel.', connecting: 'Kapcsolódás…', paired: 'Kapcsolódva',
+    live: 'Távoli élő: be', liveOff: 'Távoli élő: ki (az Éterben kapcsold be)', offline: 'Az Éter nem érhető el: ',
+    waiting: 'Küldés az Éternek…', check: 'Ellenőrző szám – egyezzen az Éterben látottal, majd hagyd jóvá ott:',
+    done: 'Párosítva.', error: 'A párosítás nem sikerült: ', chooseWall: '— válassz —', empty: 'üres', none: 'nincs cartwall',
+  };
+  const EN = {
+    pair: 'Pair with Éter', host: 'Éter address', port: 'Port', code: 'Pairing code', name: 'Name of this device', go: 'Pair',
+    help: 'In Éter: Settings → Remote control → Pair a new device (rights: live, stop). After pairing, switch “Remote live” on in Éter.',
+    forget: 'Forget pairing', cart: 'Cartwall button', wall: 'Cartwall', slot: 'Button',
+    notPaired: 'Not paired with Éter.', connecting: 'Connecting…', paired: 'Connected',
+    live: 'Remote live: on', liveOff: 'Remote live: off (switch it on in Éter)', offline: 'Éter is not reachable: ',
+    waiting: 'Sending to Éter…', check: 'Check number – it must match the one in Éter; approve it there:',
+    done: 'Paired.', error: 'Pairing failed: ', chooseWall: '— choose —', empty: 'empty', none: 'no cartwall',
+  };
+  const L = (navigator.language || 'en').toLowerCase().startsWith('hu') ? HU : EN;
+  const $ = (id) => document.getElementById(id);
+  const set = (id, t) => { $(id).textContent = t; };
+  set('tPair', L.pair); set('lHost', L.host); set('lPort', L.port); set('lCode', L.code); set('lName', L.name);
+  set('pairBtn', L.go); set('nHelp', L.help); set('forgetBtn', L.forget); set('tCart', L.cart); set('lWall', L.wall); set('lSlot', L.slot);
+
+  let ws = null, uuid = '', actionInfo = null, settings = {}, carts = [], isCart = false;
+
+  window.connectElgatoStreamDeckSocket = function (port, propertyInspectorUUID, registerEvent, info, actionInfoJson) {
+    uuid = propertyInspectorUUID;
+    actionInfo = JSON.parse(actionInfoJson);
+    isCart = /\.cart$/.test(actionInfo.action || '');
+    settings = (actionInfo.payload && actionInfo.payload.settings) || {};
+    $('cartSec').hidden = !isCart;
+    ws = new WebSocket('ws://127.0.0.1:' + port);
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ event: registerEvent, uuid }));
+      toPlugin({ event: 'getStatus' });
+      if (isCart) toPlugin({ event: 'getCarts' });
+    };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.event === 'sendToPropertyInspector') onPlugin(m.payload);
+      else if (m.event === 'didReceiveSettings') { settings = (m.payload && m.payload.settings) || {}; fillCarts(); }
+    };
+  };
+
+  function toPlugin(payload) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ event: 'sendToPlugin', action: actionInfo.action, context: uuid, payload })); }
+  function saveSettings() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ event: 'setSettings', context: uuid, payload: settings })); }
+
+  function onPlugin(p) {
+    if (!p) return;
+    if (p.event === 'status') showStatus(p);
+    if (p.event === 'carts') { carts = p.carts || []; fillCarts(); }
+  }
+
+  function showStatus(p) {
+    const el = $('state');
+    $('pairing').hidden = !!p.paired;
+    $('paired').hidden = !p.paired;
+    if (!p.paired) { el.className = 'state bad'; el.textContent = L.notPaired; }
+    else if (p.problem === 'connecting') { el.className = 'state'; el.textContent = L.connecting; }
+    else if (p.problem) { el.className = 'state bad'; el.textContent = L.offline + p.problem; }
+    else {
+      el.className = 'state ok';
+      el.textContent = L.paired + (p.station ? ' – ' + p.station : '') + ' · ' + (p.live ? L.live : L.liveOff);
+      if (isCart) toPlugin({ event: 'getCarts' });
+    }
+    const ps = p.pair || { state: 'idle' };
+    const msg = $('pairMsg');
+    msg.hidden = ps.state === 'idle' || p.paired;
+    $('pairBtn').disabled = ps.state === 'waiting' || ps.state === 'check';
+    if (ps.state === 'waiting') msg.textContent = L.waiting;
+    else if (ps.state === 'check') { msg.textContent = L.check + ' '; const b = document.createElement('div'); b.className = 'check'; b.textContent = ps.check; msg.appendChild(b); }
+    else if (ps.state === 'error') msg.textContent = L.error + (ps.message || '');
+    else if (ps.state === 'done') msg.textContent = L.done;
+  }
+
+  $('pairBtn').addEventListener('click', () => {
+    toPlugin({ event: 'pair', host: $('host').value, port: Number($('port').value) || 8770, code: $('code').value, name: $('name').value });
+  });
+  $('forgetBtn').addEventListener('click', () => toPlugin({ event: 'forget' }));
+
+  function fillCarts() {
+    if (!isCart) return;
+    const wall = $('wall'), slot = $('slot');
+    wall.replaceChildren();
+    const first = document.createElement('option'); first.value = ''; first.textContent = carts.length ? L.chooseWall : L.none; wall.appendChild(first);
+    for (const w of carts) { const o = document.createElement('option'); o.value = String(w.id); o.textContent = w.name; wall.appendChild(o); }
+    wall.value = typeof settings.wall === 'number' ? String(settings.wall) : '';
+    slot.replaceChildren();
+    const w = carts.find((x) => x.id === settings.wall);
+    if (w) {
+      for (const c of w.cartSlots.slice().sort((a, b) => a.s - b.s)) {
+        const o = document.createElement('option'); o.value = String(c.s); o.textContent = (c.s + 1) + ' · ' + (c.label || L.empty); slot.appendChild(o);
+      }
+      if (typeof settings.slot === 'number') slot.value = String(settings.slot);
+    }
+  }
+  $('wall').addEventListener('change', () => {
+    const id = $('wall').value;
+    if (id === '') { delete settings.wall; delete settings.slot; }
+    else {
+      settings.wall = Number(id);
+      const w = carts.find((x) => x.id === settings.wall);
+      const first = w && w.cartSlots.length ? w.cartSlots.slice().sort((a, b) => a.s - b.s)[0].s : undefined;
+      if (first === undefined) delete settings.slot; else settings.slot = first;
+    }
+    saveSettings(); fillCarts();
+  });
+  $('slot').addEventListener('change', () => { settings.slot = Number($('slot').value); saveSettings(); });
+})();
+</script>
+</body>
+</html>

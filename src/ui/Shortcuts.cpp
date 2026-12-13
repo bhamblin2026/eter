@@ -40,7 +40,15 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         d.push_back({QStringLiteral("cart_%1").arg(i), cart, TR("%1. gomb (a látható falon)").arg(i),
                      i <= 9 ? QString::number(i) : QString(), 0});
     d.push_back({QStringLiteral("cart_stop"), cart, TR("Minden cart leállítása"), QString(), 0});
+    const QString nav = TR("Navigáció");
     d += QVector<Def>{
+        {QStringLiteral("view_library"), nav, TR("Hangtár fül"), QStringLiteral("Alt+1"), 0},
+        {QStringLiteral("view_cart"), nav, TR("Cartwall fül"), QStringLiteral("Alt+2"), 0},
+        {QStringLiteral("view_played"), nav, TR("Lejátszott elemek fül"), QStringLiteral("Alt+3"), 0},
+        {QStringLiteral("focus_search"), nav, TR("Ugrás a hangtár keresőjére"), QStringLiteral("Ctrl+F"), 0},
+        {QStringLiteral("focus_playlist"), nav, TR("Ugrás a playlistre"), QStringLiteral("Alt+P"), 0},
+        {QStringLiteral("focus_next_pane"), nav, TR("Következő panel (playlist → hangtár → keresés)"), QStringLiteral("F6"), 0},
+        {QStringLiteral("focus_prev_pane"), nav, TR("Előző panel"), QStringLiteral("Shift+F6"), 0},
         {QStringLiteral("import_files"), lib, TR("Fájlok importálása…"), QStringLiteral("Ctrl+O"), 0},
         {QStringLiteral("import_folder"), lib, TR("Mappa importálása…"), QStringLiteral("Ctrl+Shift+O"), 0},
         {QStringLiteral("item_edit"), lib, TR("Elem szerkesztése… (adatok, intro, outro)"), QStringLiteral("Ctrl+E"), 0},

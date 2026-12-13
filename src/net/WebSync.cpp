@@ -59,6 +59,10 @@ WebSync::Config WebSync::loadConfig()
     c.categories = intList(s.value("web/categories"));
     c.always = s.value("web/always", true).toBool();
     c.clocks = intList(s.value("web/clocks"));
+    c.throttle = s.value("web/throttle", true).toBool();
+    c.batch = std::clamp(s.value("web/batch", 3).toInt(), 1, 50);
+    c.holdSecs = std::clamp(s.value("web/holdSecs", 180).toInt(), 5, 3600);
+    c.alertCount = std::clamp(s.value("web/alertCount", 50).toInt(), 5, 1000);
     return c;
 }
 
@@ -76,6 +80,10 @@ void WebSync::saveConfig(const Config &c)
     s.setValue("web/categories", joinInts(c.categories));
     s.setValue("web/always", c.always);
     s.setValue("web/clocks", joinInts(c.clocks));
+    s.setValue("web/throttle", c.throttle);
+    s.setValue("web/batch", c.batch);
+    s.setValue("web/holdSecs", c.holdSecs);
+    s.setValue("web/alertCount", c.alertCount);
 }
 
 WebSync::WebSync(Database *db, QObject *parent)

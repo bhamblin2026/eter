@@ -1,7 +1,8 @@
 msgid ""
-msgstr "Content-Type: text/plain; charset=UTF-8\n"
-"Language: nl_NL\n"
-"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+msgstr "Content-Type: text/plain; charset=UTF-8
+Language: nl_NL
+Plural-Forms: nplurals=2; plural=(n != 1);
+"
 
 msgid "%1$s – last update %2$s ago, Éter %3$s."
 msgstr "%1$s – laatste update %2$s geleden, Éter %3$s."
@@ -9,17 +10,80 @@ msgstr "%1$s – laatste update %2$s geleden, Éter %3$s."
 msgid "%d plays"
 msgstr "%d keer"
 
+msgid "%d requests"
+msgstr "%d verzoeken"
+
 msgid "1 play"
 msgstr "1 keer"
+
+msgid "1 request"
+msgstr "1 verzoek"
+
+msgid "A @import line (Google Fonts) is placed at the start of the CSS automatically, where it has to be. Google Fonts are loaded from Google’s servers, which sends your visitors’ addresses to Google; with your own font file (@font-face) that does not happen."
+msgstr "Een @import-regel (Google Fonts) wordt automatisch vooraan de CSS gezet, waar hij hoort. Google Fonts worden van Google’s servers geladen, waardoor de adressen van je bezoekers naar Google gaan; met een eigen lettertypebestand (@font-face) gebeurt dat niet."
+
+msgid "A Google font (@import)"
+msgstr "Een Google-lettertype (@import)"
+
+msgid "A blinking “live” dot in Now playing"
+msgstr "Een knipperend “live”-puntje bij Nu op de radio"
+
+msgid "A different colour for each block"
+msgstr "Elk blok een andere kleur"
+
+msgid "A different font for the heading only"
+msgstr "Een ander lettertype alleen voor de titel"
+
+msgid "A logo or icon before the heading"
+msgstr "Een logo of icoon voor de titel"
 
 msgid "A new key was created. Paste it into Éter, otherwise Éter can no longer update the site."
 msgstr "Er is een nieuwe sleutel gemaakt. Plak deze in Éter, anders kan Éter de site niet meer bijwerken."
 
+msgid "A picture behind a block, with a dark layer on top"
+msgstr "Een afbeelding achter een blok, met een donkere laag erover"
+
+msgid "A picture in the heading bar"
+msgstr "Een afbeelding in de titelbalk"
+
+msgid "A picture instead of number 1"
+msgstr "Een afbeelding in plaats van nummer 1"
+
+msgid "A tiled pattern as background"
+msgstr "Een herhalend patroon als achtergrond"
+
 msgid "A track"
 msgstr "Een nummer"
 
+msgid "A visitor (by IP address) can request one song, then has to wait this long for the next one. This protects Éter from being flooded with requests."
+msgstr "Een bezoeker (per IP-adres) kan één nummer aanvragen en moet daarna zo lang wachten op het volgende. Zo wordt Éter niet overspoeld met verzoeken."
+
+msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
+msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
+
 msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). In classic themes and page builders use the shortcodes [eter_now_playing], [eter_up_next count=\"5\"], [eter_most_played period=\"week\" count=\"10\"] and [eter_request]."
 msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik in klassieke thema's en paginabouwers de shortcodes [eter_now_playing], [eter_up_next count=\"5\"], [eter_most_played period=\"week\" count=\"10\"] en [eter_request]."
+
+msgid "Add the Now playing, Up next, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
+msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
+
+msgid "Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
+msgstr "Voeg de blokken Nu op de radio, Straks, Zojuist gedraaid, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
+
+msgid "Add to my CSS"
+msgstr "Aan mijn CSS toevoegen"
+
+msgid "Added ✓ – now press Save Changes"
+msgstr "Toegevoegd ✓ – druk nu op Wijzigingen opslaan"
+
+msgid "All requests were deleted and the counters are reset."
+msgstr "Alle verzoeken zijn verwijderd en de tellers zijn op nul gezet."
+
+msgid "All time"
+msgstr "Altijd"
+
+msgid "Another font"
+msgstr "Een ander lettertype"
 
 msgid "Another Éter is also connected to this site: %1$s (Éter %2$s). Only one of them updates the site and receives the song requests; switch off the website connection in the other one."
 msgstr "Er is nog een Éter met deze site verbonden: %1$s (Éter %2$s). Slechts één van beide werkt de site bij en ontvangt de verzoekjes; schakel in de andere de websiteverbinding uit."
@@ -27,14 +91,41 @@ msgstr "Er is nog een Éter met deze site verbonden: %1$s (Éter %2$s). Slechts 
 msgid "Artist"
 msgstr "Artiest"
 
+msgid "Artist and title style"
+msgstr "Stijl van artiest en titel"
+
+msgid "Bigger numbers"
+msgstr "Grotere nummers"
+
+msgid "Bigger text in Now playing"
+msgstr "Grotere tekst bij Nu op de radio"
+
+msgid "Black with cyan and magenta glow and a neon grid in the heading bar."
+msgstr "Zwart met cyaan en magenta gloed en een neonraster in de titelbalk."
+
 msgid "Blocks"
 msgstr "Blokken"
+
+msgid "Change the main colour"
+msgstr "De hoofdkleur veranderen"
 
 msgid "Classes and variables you can style"
 msgstr "Klassen en variabelen die je kunt opmaken"
 
+msgid "Clean white blocks with dark text and a blue accent."
+msgstr "Strakke witte blokken met donkere tekst en een blauw accent."
+
 msgid "Clear finished requests"
 msgstr "Afgehandelde verzoeken wissen"
+
+msgid "Clear rejected requests"
+msgstr "Afgewezen verzoeken wissen"
+
+msgid "Colours and look"
+msgstr "Kleuren en uiterlijk"
+
+msgid "Compact lists"
+msgstr "Compacte lijsten"
 
 msgid "Connecting Éter"
 msgstr "Éter koppelen"
@@ -42,17 +133,86 @@ msgstr "Éter koppelen"
 msgid "Connection"
 msgstr "Verbinding"
 
+msgid "Copied ✓"
+msgstr "Gekopieerd ✓"
+
+msgid "Copy"
+msgstr "Kopiëren"
+
 msgid "Create a new key"
 msgstr "Nieuwe sleutel maken"
+
+msgid "Dark"
+msgstr "Donker"
+
+msgid "Dark grey blocks with light text and a blue accent."
+msgstr "Donkergrijze blokken met lichte tekst en een blauw accent."
+
+msgid "Deep blue blocks with waves in the heading bar and turquoise accents."
+msgstr "Diepblauwe blokken met golven in de titelbalk en turquoise accenten."
+
+msgid "Delete all requests and reset the counters"
+msgstr "Alle verzoeken verwijderen en de tellers resetten"
+
+msgid "Delete all requests? This also resets the Most requested counters."
+msgstr "Alle verzoeken verwijderen? Hiermee worden ook de tellers van Meest aangevraagd gereset."
+
+msgid "Divider lines instead of striped rows"
+msgstr "Scheidingslijnen in plaats van gestreepte rijen"
+
+msgid "Do you not use the block editor? Put a shortcode in a classic editor, a text widget, a page builder or a theme template. They show exactly the same as the blocks and can be styled in the same way."
+msgstr "Gebruik je de blokeditor niet? Zet dan een shortcode in een klassieke editor, een tekstwidget, een paginabouwer of een themasjabloon. Ze tonen precies hetzelfde als de blokken en zijn op dezelfde manier op te maken."
+
+msgid "Editor’s Pick"
+msgstr "Editor’s Pick"
+
+msgid "Editor’s Pick with pink buttons and rings, a dark textured heading bar, Arial and a thicker progress bar."
+msgstr "Editor’s Pick met roze knoppen en ringen, een donkere titelbalk met structuur, Arial en een dikkere voortgangsbalk."
 
 msgid "Every block"
 msgstr "Elk blok"
 
+msgid "Example"
+msgstr "Voorbeeld"
+
+msgid "Examples: click to open, then copy what you like"
+msgstr "Voorbeelden: klik om te openen en kopieer wat je wilt"
+
 msgid "Finished requests were cleared."
 msgstr "Afgehandelde verzoeken zijn gewist."
 
+msgid "Fixed width, centred"
+msgstr "Vaste breedte, gecentreerd"
+
+msgid "Follow device"
+msgstr "Volg apparaat"
+
+msgid "Follow the visitor’s light or dark mode"
+msgstr "Lichte of donkere modus van de bezoeker volgen"
+
+msgid "Fonts"
+msgstr "Lettertypen"
+
+msgid "Frosted glass look"
+msgstr "Matglas-look"
+
 msgid "Heading"
 msgstr "Kop"
+
+msgid "Hide a block on phones"
+msgstr "Een blok verbergen op telefoons"
+
+msgid "Hide parts you do not need"
+msgstr "Onderdelen verbergen die je niet nodig hebt"
+
+msgid "How many tracks, 1 to 20. Default 10."
+msgstr "Aantal nummers, 1 tot 20. Standaard 10."
+
+msgid "How many tracks, 1 to 20. Default 5."
+msgstr "Aantal nummers, 1 tot 20. Standaard 5."
+
+msgid "In a theme template (PHP):"
+msgstr "In een themasjabloon (PHP):"
 
 msgid "In Éter, open Settings → Website, and enter these two values:"
 msgstr "Open in Éter Instellingen → Website en vul deze twee waarden in:"
@@ -72,14 +232,50 @@ msgstr "Afgelopen 30 dagen"
 msgid "Last 7 days"
 msgstr "Afgelopen 7 dagen"
 
+msgid "Layout and extras"
+msgstr "Indeling en extra's"
+
+msgid "Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other."
+msgstr "Laat dit uit tenzij je er een gebruikt: achter een proxy zonder deze optie delen alle bezoekers één adres en wachten ze op elkaar."
+
+msgid "Light"
+msgstr "Licht"
+
+msgid "Light version"
+msgstr "Lichte versie"
+
+msgid "Light, and automatically dark when the visitor’s phone or computer is set to dark mode."
+msgstr "Licht, en automatisch donker als de telefoon of computer van de bezoeker op donkere modus staat."
+
 msgid "Lists and rows"
 msgstr "Lijsten en rijen"
 
 msgid "Loaded after the stylesheet, on every page that has an Éter block, and in the block editor. Example: .eter-block { --eter-primary: #e91e63; --eter-font: Georgia, serif; }"
 msgstr "Wordt na het stijlblad geladen, op elke pagina met een Éter-blok en in de blokeditor. Voorbeeld: .eter-block { --eter-primary: #e91e63; --eter-font: Georgia, serif; }"
 
+msgid "Make the request tag stand out"
+msgstr "Het verzoek-label laten opvallen"
+
+msgid "Medals for the top 3"
+msgstr "Medailles voor de top 3"
+
+msgid "Most of the look is set with variables on .eter-block (they start with --eter-). Change those first; the list of variables is at the top of assets/eter-radio.css."
+msgstr "Het meeste uiterlijk stel je in met variabelen op .eter-block (ze beginnen met --eter-). Verander die eerst; de lijst met variabelen staat bovenaan assets/eter-radio.css."
+
 msgid "Most played"
 msgstr "Meest gedraaid"
+
+msgid "Most played in two columns"
+msgstr "Meest gedraaid in twee kolommen"
+
+msgid "Most requested"
+msgstr "Meest aangevraagd"
+
+msgid "My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)"
+msgstr "Mijn site staat achter een proxy of CDN (het adres van de bezoeker wordt uit de header CF-Connecting-IP of X-Forwarded-For gelezen)"
+
+msgid "Neon night"
+msgstr "Neonnacht"
 
 msgid "No matching tracks."
 msgstr "Geen nummers gevonden."
@@ -87,14 +283,26 @@ msgstr "Geen nummers gevonden."
 msgid "No plays in this period yet."
 msgstr "In deze periode nog niets gedraaid."
 
+msgid "No requests in this period yet."
+msgstr "Nog geen verzoeken in deze periode."
+
 msgid "No requests yet."
 msgstr "Nog geen verzoeken."
+
+msgid "No styling at all: your theme and your own CSS do everything."
+msgstr "Helemaal geen opmaak: je thema en je eigen CSS doen alles."
 
 msgid "No upcoming tracks yet."
 msgstr "Nog geen komende nummers."
 
+msgid "None"
+msgstr "Geen"
+
 msgid "None (plain, style it yourself)"
 msgstr "Geen (kaal, zelf opmaken)"
+
+msgid "Nothing has been played yet."
+msgstr "Er is nog niets gedraaid."
 
 msgid "Nothing is playing right now."
 msgstr "Er speelt nu niets."
@@ -102,8 +310,14 @@ msgstr "Er speelt nu niets."
 msgid "Now playing"
 msgstr "Nu op de radio"
 
+msgid "Now playing as a bar at the bottom of the screen"
+msgstr "Nu op de radio als balk onderaan het scherm"
+
 msgid "Number of tracks"
 msgstr "Aantal nummers"
+
+msgid "Ocean"
+msgstr "Oceaan"
 
 msgid "Offline"
 msgstr "Offline"
@@ -111,8 +325,50 @@ msgstr "Offline"
 msgid "Online"
 msgstr "Online"
 
+msgid "Only on one page (use your theme’s body class)"
+msgstr "Alleen op één pagina (gebruik de body-class van je thema)"
+
+msgid "Options"
+msgstr "Opties"
+
+msgid "Other colours for the top 3 and for 4-10"
+msgstr "Andere kleuren voor de top 3 en voor 4-10"
+
 msgid "Period"
 msgstr "Periode"
+
+msgid "Pick a look to start from. Your CSS below is loaded after it, so you can still change anything. The preset files are in the presets folder of the plugin; copy one if you want to make your own."
+msgstr "Kies een uiterlijk om mee te beginnen. Je eigen CSS hieronder wordt daarna geladen, dus je kunt nog alles aanpassen. De bestanden van de voorinstellingen staan in de map presets van de plugin; kopieer er een als je een eigen variant wilt maken."
+
+msgid "Pictures"
+msgstr "Afbeeldingen"
+
+msgid "Pictures: upload them in the Media Library and use their address, for example url(/wp-content/uploads/picture.jpg)."
+msgstr "Afbeeldingen: upload ze in de Mediabibliotheek en gebruik hun adres, bijvoorbeeld url(/wp-content/uploads/afbeelding.jpg)."
+
+msgid "Pink radio"
+msgstr "Roze radio"
+
+msgid "Plain and neutral: your theme’s font and colours, thin grey lines, no pictures. The best starting point for your own CSS."
+msgstr "Simpel en neutraal: het lettertype en de kleuren van je thema, dunne grijze lijnen, geen afbeeldingen. Het beste startpunt voor je eigen CSS."
+
+msgid "Plain numbers, no circles"
+msgstr "Gewone nummers, zonder cirkels"
+
+msgid "Please wait %d seconds before requesting another song."
+msgstr "Wacht nog %d seconden voordat je weer een nummer aanvraagt."
+
+msgid "Preset"
+msgstr "Voorinstelling"
+
+msgid "Progress bar"
+msgstr "Voortgangsbalk"
+
+msgid "Progress bar between heading and track"
+msgstr "Voortgangsbalk tussen titel en nummer"
+
+msgid "Progress bar: thicker, other colour"
+msgstr "Voortgangsbalk: dikker, andere kleur"
 
 msgid "Rank numbers"
 msgstr "Positienummers"
@@ -120,8 +376,14 @@ msgstr "Positienummers"
 msgid "Recent requests"
 msgstr "Recente verzoeken"
 
+msgid "Recently played"
+msgstr "Zojuist gedraaid"
+
 msgid "Refresh the blocks every"
 msgstr "Blokken verversen elke"
+
+msgid "Rejected and unavailable requests were cleared."
+msgstr "Afgewezen en niet-beschikbare verzoeken zijn gewist."
 
 msgid "Request"
 msgstr "Aanvragen"
@@ -132,17 +394,44 @@ msgstr "Aan te vragen nummers: %d."
 msgid "Requests are closed right now."
 msgstr "Verzoeken zijn nu gesloten."
 
+msgid "Requests that are not rejected stay in the list: the Most requested counters are made of them."
+msgstr "Niet-afgewezen verzoeken blijven in de lijst staan: de tellers van Meest aangevraagd worden daaruit opgebouwd."
+
+msgid "Retro vinyl"
+msgstr "Retro vinyl"
+
+msgid "Scroll a long list"
+msgstr "Een lange lijst laten scrollen"
+
 msgid "Search for an artist or title…"
 msgstr "Zoek op artiest of titel…"
 
 msgid "Sending…"
 msgstr "Versturen…"
 
+msgid "Set a variable on .eter-now, .eter-next, .eter-top or .eter-request to change one block only."
+msgstr "Zet een variabele op .eter-now, .eter-next, .eter-top of .eter-request om alleen dat ene blok te veranderen."
+
 msgid "Settings"
 msgstr "Instellingen"
 
 msgid "Settings saved."
 msgstr "Instellingen opgeslagen."
+
+msgid "Sharp or very round corners"
+msgstr "Scherpe of heel ronde hoeken"
+
+msgid "Shortcode"
+msgstr "Shortcode"
+
+msgid "Shortcodes"
+msgstr "Shortcodes"
+
+msgid "Show how many times it was requested"
+msgstr "Toon hoe vaak het is aangevraagd"
+
+msgid "Show more"
+msgstr "Toon meer"
 
 msgid "Show progress bar"
 msgstr "Voortgangsbalk tonen"
@@ -159,6 +448,12 @@ msgstr "Aantal keer gedraaid tonen"
 msgid "Show the station as offline after"
 msgstr "Station als offline tonen na"
 
+msgid "Showing %1$d of %2$d tracks. Refine your search or show more."
+msgstr "%1$d van %2$d nummers getoond. Verfijn je zoekopdracht of toon meer."
+
+msgid "Solid heading bar instead of the gradient"
+msgstr "Effen titelbalk in plaats van het verloop"
+
 msgid "Something went wrong, please try again."
 msgstr "Er ging iets mis, probeer het opnieuw."
 
@@ -174,20 +469,41 @@ msgstr "Verzoeknummers zijn nu open."
 msgid "Song requests are turned off in Éter."
 msgstr "Verzoeknummers staan uit in Éter."
 
+msgid "Square numbers without glow"
+msgstr "Vierkante nummers zonder gloed"
+
 msgid "Status"
 msgstr "Status"
+
+msgid "Style the request button and search box"
+msgstr "Verzoekknop en zoekveld opmaken"
+
+msgid "Style the request counter"
+msgstr "De verzoekteller opmaken"
 
 msgid "Stylesheet"
 msgstr "Stijlblad"
 
+msgid "Sunset"
+msgstr "Zonsondergang"
+
+msgid "The dark radio look: charcoal blocks, a textured heading bar, lime accents, glowing gold, lime and teal rank numbers, a blinking live dot and Now playing as a bar fixed to the bottom of the screen."
+msgstr "De donkere radiolook: antraciet blokken, een titelbalk met structuur, limoenkleurige accenten, gloeiende goud-, limoen- en groenblauwe positienummers, een knipperend live-puntje en Nu op de radio als balk vast onderaan het scherm."
+
 msgid "The default stylesheet only sets CSS variables and classes, so everything can be overridden. With “None” the blocks have no styling of their own."
 msgstr "Het standaard stijlblad stelt alleen CSS-variabelen en klassen in, dus alles is te overschrijven. Bij “Geen” hebben de blokken geen eigen opmaak."
+
+msgid "The heading text. Empty: the name of the block."
+msgstr "De titeltekst. Leeg: de naam van het blok."
 
 msgid "The language of the blocks on the site and of this page. With “The site’s language”, it follows Settings → General → Site Language (English if the plugin has no translation for it)."
 msgstr "De taal van de blokken op de site en van deze pagina. Met „Taal van de site” volgt hij Instellingen → Algemeen → Taal van de site (Engels als de plugin geen vertaling heeft voor die taal)."
 
 msgid "The most played songs of the last day, week or month."
 msgstr "De meest gedraaide nummers van de afgelopen dag, week of maand."
+
+msgid "The most requested songs, with how many times each was requested."
+msgstr "De meest aangevraagde nummers, met hoe vaak elk nummer is aangevraagd."
 
 msgid "The next tracks in the playlist."
 msgstr "De volgende nummers in de playlist."
@@ -201,6 +517,9 @@ msgstr "Het station is nu offline."
 msgid "The track on air, updated live by Éter."
 msgstr "Het nummer dat nu speelt, live bijgewerkt door Éter."
 
+msgid "The tracks that were on air just before the current one, newest first."
+msgstr "De nummers die vlak voor het huidige nummer op de radio waren, het nieuwste eerst."
+
 msgid "This track cannot be requested."
 msgstr "Dit nummer kan niet worden aangevraagd."
 
@@ -210,11 +529,17 @@ msgstr "Tijd"
 msgid "Title"
 msgstr "Titel"
 
+msgid "Transparent blocks, your page shows through"
+msgstr "Doorzichtige blokken, je pagina schijnt erdoorheen"
+
 msgid "Treat it like a password: with it anyone could change what the site shows."
 msgstr "Behandel hem als een wachtwoord: met deze sleutel kan iedereen veranderen wat de site toont."
 
 msgid "Up next"
 msgstr "Straks"
+
+msgid "Up next: artist and title on one line"
+msgstr "Straks: artiest en titel op één regel"
 
 msgid "Updated by: %s"
 msgstr "Bijgewerkt door: %s"
@@ -225,6 +550,15 @@ msgstr "Variabelen"
 msgid "Visitors search the library and request a track, while requests are open."
 msgstr "Bezoekers zoeken in de muziekbibliotheek en vragen een nummer aan, zolang verzoeken open zijn."
 
+msgid "Wait between requests"
+msgstr "Wachttijd tussen verzoeken"
+
+msgid "Warm brown and amber with serif type and a record in the heading bar."
+msgstr "Warm bruin en amber met schreefletters en een langspeelplaat in de titelbalk."
+
+msgid "Warm cream blocks with an orange-to-pink sunset in the heading bar."
+msgstr "Warme crèmekleurige blokken met een oranje-roze zonsondergang in de titelbalk."
+
 msgid "Website address"
 msgstr "Websiteadres"
 
@@ -234,6 +568,9 @@ msgstr "Je hebt geen toestemming om dit te doen."
 msgid "Your CSS"
 msgstr "Je eigen CSS"
 
+msgid "Your own font file (@font-face, no Google)"
+msgstr "Je eigen lettertypebestand (@font-face, zonder Google)"
+
 msgid "Your request: %s"
 msgstr "Jouw verzoek: %s"
 
@@ -242,6 +579,12 @@ msgstr "wacht op goedkeuring"
 
 msgid "could not be played this time"
 msgstr "kon deze keer niet gedraaid worden"
+
+msgid "day (last 24 hours), week (7 days), month (30 days, default) or all (all time)."
+msgstr "day (afgelopen 24 uur), week (7 dagen), month (30 dagen, standaard) of all (altijd)."
+
+msgid "day (last 24 hours), week (7 days, default) or month (30 days)."
+msgstr "day (afgelopen 24 uur), week (7 dagen, standaard) of month (30 dagen)."
 
 msgid "in the playlist"
 msgstr "in de playlist"
@@ -279,6 +622,9 @@ msgstr "verzoek"
 msgid "seconds"
 msgstr "seconden"
 
+msgid "seconds (0 = no limit)"
+msgstr "seconden (0 = geen limiet)"
+
 msgid "seconds without an update from Éter (requests are closed meanwhile)"
 msgstr "seconden zonder update van Éter (verzoeken zijn dan gesloten)"
 
@@ -291,161 +637,8 @@ msgstr "naamloze computer"
 msgid "waiting for approval in the studio"
 msgstr "wacht op goedkeuring in de studio"
 
-msgid "Éter Radio"
-msgstr "Éter Radio"
-
-msgid "Éter default (dark radio look)"
-msgstr "Éter standaard (donkere radiolook)"
-
-msgid "Éter has not connected yet."
-msgstr "Éter heeft nog geen verbinding gemaakt."
-
-msgid "Progress bar"
-msgstr "Voortgangsbalk"
-
-msgid "Copied ✓"
-msgstr "Gekopieerd ✓"
-
-msgid "Added ✓ – now press Save Changes"
-msgstr "Toegevoegd ✓ – druk nu op Wijzigingen opslaan"
-
-msgid "Copy"
-msgstr "Kopiëren"
-
-msgid "Add to my CSS"
-msgstr "Aan mijn CSS toevoegen"
-
-msgid "Colours and look"
-msgstr "Kleuren en uiterlijk"
-
-msgid "Change the main colour"
-msgstr "De hoofdkleur veranderen"
-
-msgid "Light version"
-msgstr "Lichte versie"
-
-msgid "Follow the visitor’s light or dark mode"
-msgstr "Lichte of donkere modus van de bezoeker volgen"
-
-msgid "Transparent blocks, your page shows through"
-msgstr "Doorzichtige blokken, je pagina schijnt erdoorheen"
-
-msgid "Frosted glass look"
-msgstr "Matglas-look"
-
-msgid "Solid heading bar instead of the gradient"
-msgstr "Effen titelbalk in plaats van het verloop"
-
-msgid "Sharp or very round corners"
-msgstr "Scherpe of heel ronde hoeken"
-
-msgid "Divider lines instead of striped rows"
-msgstr "Scheidingslijnen in plaats van gestreepte rijen"
-
-msgid "A different colour for each block"
-msgstr "Elk blok een andere kleur"
-
-msgid "Make the request tag stand out"
-msgstr "Het verzoek-label laten opvallen"
-
-msgid "Style the request button and search box"
-msgstr "Verzoekknop en zoekveld opmaken"
-
-msgid "Only on one page (use your theme’s body class)"
-msgstr "Alleen op één pagina (gebruik de body-class van je thema)"
-
-msgid "Fonts"
-msgstr "Lettertypen"
-
-msgid "Another font"
-msgstr "Een ander lettertype"
-
-msgid "A Google font (@import)"
-msgstr "Een Google-lettertype (@import)"
-
-msgid "Your own font file (@font-face, no Google)"
-msgstr "Je eigen lettertypebestand (@font-face, zonder Google)"
-
-msgid "A different font for the heading only"
-msgstr "Een ander lettertype alleen voor de titel"
-
-msgid "Artist and title style"
-msgstr "Stijl van artiest en titel"
-
-msgid "Bigger text in Now playing"
-msgstr "Grotere tekst bij Nu op de radio"
-
-msgid "Pictures"
-msgstr "Afbeeldingen"
-
-msgid "A picture behind a block, with a dark layer on top"
-msgstr "Een afbeelding achter een blok, met een donkere laag erover"
-
-msgid "A tiled pattern as background"
-msgstr "Een herhalend patroon als achtergrond"
-
-msgid "A picture in the heading bar"
-msgstr "Een afbeelding in de titelbalk"
-
-msgid "A logo or icon before the heading"
-msgstr "Een logo of icoon voor de titel"
-
-msgid "A picture instead of number 1"
-msgstr "Een afbeelding in plaats van nummer 1"
-
-msgid "Medals for the top 3"
-msgstr "Medailles voor de top 3"
-
-msgid "Bigger numbers"
-msgstr "Grotere nummers"
-
-msgid "Square numbers without glow"
-msgstr "Vierkante nummers zonder gloed"
-
-msgid "Other colours for the top 3 and for 4-10"
-msgstr "Andere kleuren voor de top 3 en voor 4-10"
-
-msgid "Plain numbers, no circles"
-msgstr "Gewone nummers, zonder cirkels"
-
-msgid "Layout and extras"
-msgstr "Indeling en extra's"
-
-msgid "Up next: artist and title on one line"
-msgstr "Straks: artiest en titel op één regel"
-
-msgid "Most played in two columns"
-msgstr "Meest gedraaid in twee kolommen"
-
-msgid "Hide parts you do not need"
-msgstr "Onderdelen verbergen die je niet nodig hebt"
-
-msgid "Compact lists"
-msgstr "Compacte lijsten"
-
-msgid "Fixed width, centred"
-msgstr "Vaste breedte, gecentreerd"
-
-msgid "Scroll a long list"
-msgstr "Een lange lijst laten scrollen"
-
-msgid "Hide a block on phones"
-msgstr "Een blok verbergen op telefoons"
-
-msgid "Progress bar: thicker, other colour"
-msgstr "Voortgangsbalk: dikker, andere kleur"
-
-msgid "Progress bar between heading and track"
-msgstr "Voortgangsbalk tussen titel en nummer"
-
-msgid "A blinking “live” dot in Now playing"
-msgstr "Een knipperend “live”-puntje bij Nu op de radio"
-
-msgid "Now playing as a bar at the bottom of the screen"
-msgstr "Nu op de radio als balk onderaan het scherm"
-
-msgid "The heading text. Empty: the name of the block."
-msgstr "De titeltekst. Leeg: de naam van het blok."
+msgid "yes (default) or no: how many times each track was requested."
+msgstr "yes (standaard) of no: hoe vaak elk nummer is aangevraagd."
 
 msgid "yes (default) or no: show the heading bar."
 msgstr "yes (standaard) of no: de titelbalk tonen."
@@ -453,197 +646,24 @@ msgstr "yes (standaard) of no: de titelbalk tonen."
 msgid "yes (default) or no: the moving bar under the track."
 msgstr "yes (standaard) of no: de bewegende balk onder het nummer."
 
-msgid "How many tracks, 1 to 20. Default 5."
-msgstr "Aantal nummers, 1 tot 20. Standaard 5."
+msgid "yes (default) or no: the number of plays behind each track."
+msgstr "yes (standaard) of no: het aantal keer gedraaid achter elk nummer."
 
 msgid "yes (default) or no: the start time before each track."
 msgstr "yes (standaard) of no: de starttijd voor elk nummer."
 
-msgid "day (last 24 hours), week (7 days, default) or month (30 days)."
-msgstr "day (afgelopen 24 uur), week (7 dagen, standaard) of month (30 dagen)."
-
-msgid "How many tracks, 1 to 20. Default 10."
-msgstr "Aantal nummers, 1 tot 20. Standaard 10."
-
-msgid "yes (default) or no: the number of plays behind each track."
-msgstr "yes (standaard) of no: het aantal keer gedraaid achter elk nummer."
-
-msgid "Shortcodes"
-msgstr "Shortcodes"
-
-msgid "Do you not use the block editor? Put a shortcode in a classic editor, a text widget, a page builder or a theme template. They show exactly the same as the blocks and can be styled in the same way."
-msgstr "Gebruik je de blokeditor niet? Zet dan een shortcode in een klassieke editor, een tekstwidget, een paginabouwer of een themasjabloon. Ze tonen precies hetzelfde als de blokken en zijn op dezelfde manier op te maken."
-
-msgid "Shortcode"
-msgstr "Shortcode"
-
-msgid "Options"
-msgstr "Opties"
-
-msgid "Example"
-msgstr "Voorbeeld"
-
-msgid "In a theme template (PHP):"
-msgstr "In een themasjabloon (PHP):"
-
-msgid "Examples: click to open, then copy what you like"
-msgstr "Voorbeelden: klik om te openen en kopieer wat je wilt"
-
-msgid "“Add to my CSS” puts the example at the end of the box above; press Save Changes to apply it. Change the values (colours, sizes, picture addresses) to what you want. A few tips:"
-msgstr "“Aan mijn CSS toevoegen” zet het voorbeeld onderaan in het vak hierboven; druk op Wijzigingen opslaan om het toe te passen. Pas de waarden (kleuren, maten, adressen van afbeeldingen) aan naar wat je wilt. Een paar tips:"
-
-msgid "Most of the look is set with variables on .eter-block (they start with --eter-). Change those first; the list of variables is at the top of assets/eter-radio.css."
-msgstr "Het meeste uiterlijk stel je in met variabelen op .eter-block (ze beginnen met --eter-). Verander die eerst; de lijst met variabelen staat bovenaan assets/eter-radio.css."
-
-msgid "Set a variable on .eter-now, .eter-next, .eter-top or .eter-request to change one block only."
-msgstr "Zet een variabele op .eter-now, .eter-next, .eter-top of .eter-request om alleen dat ene blok te veranderen."
-
-msgid "A @import line (Google Fonts) is placed at the start of the CSS automatically, where it has to be. Google Fonts are loaded from Google’s servers, which sends your visitors’ addresses to Google; with your own font file (@font-face) that does not happen."
-msgstr "Een @import-regel (Google Fonts) wordt automatisch vooraan de CSS gezet, waar hij hoort. Google Fonts worden van Google’s servers geladen, waardoor de adressen van je bezoekers naar Google gaan; met een eigen lettertypebestand (@font-face) gebeurt dat niet."
-
-msgid "Pictures: upload them in the Media Library and use their address, for example url(/wp-content/uploads/picture.jpg)."
-msgstr "Afbeeldingen: upload ze in de Mediabibliotheek en gebruik hun adres, bijvoorbeeld url(/wp-content/uploads/afbeelding.jpg)."
-
-msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
-
-msgid "Preset"
-msgstr "Voorinstelling"
-
-msgid "Pick a look to start from. Your CSS below is loaded after it, so you can still change anything. The preset files are in the presets folder of the plugin; copy one if you want to make your own."
-msgstr "Kies een uiterlijk om mee te beginnen. Je eigen CSS hieronder wordt daarna geladen, dus je kunt nog alles aanpassen. De bestanden van de voorinstellingen staan in de map presets van de plugin; kopieer er een als je een eigen variant wilt maken."
+msgid "Éter Radio"
+msgstr "Éter Radio"
 
 msgid "Éter default"
 msgstr "Éter standaard"
 
-msgid "Plain and neutral: your theme’s font and colours, thin grey lines, no pictures. The best starting point for your own CSS."
-msgstr "Simpel en neutraal: het lettertype en de kleuren van je thema, dunne grijze lijnen, geen afbeeldingen. Het beste startpunt voor je eigen CSS."
+msgid "Éter default (dark radio look)"
+msgstr "Éter standaard (donkere radiolook)"
 
-msgid "Editor’s Pick"
-msgstr "Editor’s Pick"
+msgid "Éter has not connected yet."
+msgstr "Éter heeft nog geen verbinding gemaakt."
 
-msgid "The dark radio look: charcoal blocks, a textured heading bar, lime accents, glowing gold, lime and teal rank numbers, a blinking live dot and Now playing as a bar fixed to the bottom of the screen."
-msgstr "De donkere radiolook: antraciet blokken, een titelbalk met structuur, limoenkleurige accenten, gloeiende goud-, limoen- en groenblauwe positienummers, een knipperend live-puntje en Nu op de radio als balk vast onderaan het scherm."
+msgid "“Add to my CSS” puts the example at the end of the box above; press Save Changes to apply it. Change the values (colours, sizes, picture addresses) to what you want. A few tips:"
+msgstr "“Aan mijn CSS toevoegen” zet het voorbeeld onderaan in het vak hierboven; druk op Wijzigingen opslaan om het toe te passen. Pas de waarden (kleuren, maten, adressen van afbeeldingen) aan naar wat je wilt. Een paar tips:"
 
-msgid "Pink radio"
-msgstr "Roze radio"
-
-msgid "Editor’s Pick with pink buttons and rings, a dark textured heading bar, Arial and a thicker progress bar."
-msgstr "Editor’s Pick met roze knoppen en ringen, een donkere titelbalk met structuur, Arial en een dikkere voortgangsbalk."
-
-msgid "Light"
-msgstr "Licht"
-
-msgid "Clean white blocks with dark text and a blue accent."
-msgstr "Strakke witte blokken met donkere tekst en een blauw accent."
-
-msgid "Follow device"
-msgstr "Volg apparaat"
-
-msgid "Light, and automatically dark when the visitor’s phone or computer is set to dark mode."
-msgstr "Licht, en automatisch donker als de telefoon of computer van de bezoeker op donkere modus staat."
-
-msgid "Dark"
-msgstr "Donker"
-
-msgid "Dark grey blocks with light text and a blue accent."
-msgstr "Donkergrijze blokken met lichte tekst en een blauw accent."
-
-msgid "Neon night"
-msgstr "Neonnacht"
-
-msgid "Black with cyan and magenta glow and a neon grid in the heading bar."
-msgstr "Zwart met cyaan en magenta gloed en een neonraster in de titelbalk."
-
-msgid "Sunset"
-msgstr "Zonsondergang"
-
-msgid "Warm cream blocks with an orange-to-pink sunset in the heading bar."
-msgstr "Warme crèmekleurige blokken met een oranje-roze zonsondergang in de titelbalk."
-
-msgid "Ocean"
-msgstr "Oceaan"
-
-msgid "Deep blue blocks with waves in the heading bar and turquoise accents."
-msgstr "Diepblauwe blokken met golven in de titelbalk en turquoise accenten."
-
-msgid "Retro vinyl"
-msgstr "Retro vinyl"
-
-msgid "Warm brown and amber with serif type and a record in the heading bar."
-msgstr "Warm bruin en amber met schreefletters en een langspeelplaat in de titelbalk."
-
-msgid "None"
-msgstr "Geen"
-
-msgid "No styling at all: your theme and your own CSS do everything."
-msgstr "Helemaal geen opmaak: je thema en je eigen CSS doen alles."
-
-msgid "Most requested"
-msgstr "Meest aangevraagd"
-
-msgid "The most requested songs, with how many times each was requested."
-msgstr "De meest aangevraagde nummers, met hoe vaak elk nummer is aangevraagd."
-
-msgid "All time"
-msgstr "Altijd"
-
-msgid "Show how many times it was requested"
-msgstr "Toon hoe vaak het is aangevraagd"
-
-msgid "No requests in this period yet."
-msgstr "Nog geen verzoeken in deze periode."
-
-msgid "%d requests"
-msgstr "%d verzoeken"
-
-msgid "1 request"
-msgstr "1 verzoek"
-
-msgid "Show more"
-msgstr "Toon meer"
-
-msgid "Showing %1$d of %2$d tracks. Refine your search or show more."
-msgstr "%1$d van %2$d nummers getoond. Verfijn je zoekopdracht of toon meer."
-
-msgid "Style the request counter"
-msgstr "De verzoekteller opmaken"
-
-msgid "day (last 24 hours), week (7 days), month (30 days, default) or all (all time)."
-msgstr "day (afgelopen 24 uur), week (7 dagen), month (30 dagen, standaard) of all (altijd)."
-
-msgid "yes (default) or no: how many times each track was requested."
-msgstr "yes (standaard) of no: hoe vaak elk nummer is aangevraagd."
-
-msgid "Rejected and unavailable requests were cleared."
-msgstr "Afgewezen en niet-beschikbare verzoeken zijn gewist."
-
-msgid "All requests were deleted and the counters are reset."
-msgstr "Alle verzoeken zijn verwijderd en de tellers zijn op nul gezet."
-
-msgid "Add the Now playing, Up next, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
-
-msgid "Requests that are not rejected stay in the list: the Most requested counters are made of them."
-msgstr "Niet-afgewezen verzoeken blijven in de lijst staan: de tellers van Meest aangevraagd worden daaruit opgebouwd."
-
-msgid "Clear rejected requests"
-msgstr "Afgewezen verzoeken wissen"
-
-msgid "Delete all requests and reset the counters"
-msgstr "Alle verzoeken verwijderen en de tellers resetten"
-
-msgid "Delete all requests? This also resets the Most requested counters."
-msgstr "Alle verzoeken verwijderen? Hiermee worden ook de tellers van Meest aangevraagd gereset."
-
-msgid "Recently played"
-msgstr "Zojuist gedraaid"
-
-msgid "The tracks that were on air just before the current one, newest first."
-msgstr "De nummers die vlak voor het huidige nummer op de radio waren, het nieuwste eerst."
-
-msgid "Nothing has been played yet."
-msgstr "Er is nog niets gedraaid."
-
-msgid "Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Voeg de blokken Nu op de radio, Straks, Zojuist gedraaid, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."

@@ -233,6 +233,12 @@ function eter_api($route)
             eter_error('eter_closed', __e('Requests are closed right now.'), 409);
             return;
         }
+        $left = eter_wait_left();
+        if ($left > 0) {
+            header('Retry-After: ' . $left);
+            eter_error('eter_wait', sprintf(__e('Please wait %d seconds before requesting another song.'), $left), 429);
+            return;
+        }
         $in = json_decode($body, true);
         $id = (int) ($in['item'] ?? ($_POST['item'] ?? 0));
         $item = null;
@@ -259,6 +265,7 @@ function eter_api($route)
             }
             return $q;
         });
+        eter_mark_requested();
         eter_json(['id' => $req['id'], 'status' => 'new', 'title' => $req['title'], 'artist' => $req['artist']]);
         return;
     }

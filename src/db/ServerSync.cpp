@@ -42,6 +42,7 @@ Config Config::load()
     c.password = s.value(QStringLiteral("sql/password")).toString();
     c.database = s.value(QStringLiteral("sql/database")).toString();
     c.verifyCert = s.value(QStringLiteral("sql/verifyCert"), true).toBool();
+    c.pull = s.value(QStringLiteral("sql/pull"), true).toBool();
     return c;
 }
 
@@ -55,6 +56,7 @@ void Config::save() const
     s.setValue(QStringLiteral("sql/password"), password);
     s.setValue(QStringLiteral("sql/database"), database.trimmed());
     s.setValue(QStringLiteral("sql/verifyCert"), verifyCert);
+    s.setValue(QStringLiteral("sql/pull"), pull);
 }
 
 QString clientId()
@@ -86,6 +88,7 @@ static QString sqlErr(const QSqlQuery &q) { return q.lastError().text().trimmed(
 struct Col {
     QString name, type;
     int pk = 0;
+    bool notNull = false;
 };
 
 struct Table {
@@ -115,6 +118,7 @@ static QVector<Table> localTables(QSqlDatabase &db)
             col.name = c.value(1).toString();
             col.type = c.value(2).toString().toUpper();
             col.pk = c.value(5).toInt();
+            col.notNull = c.value(3).toInt() != 0;
             if (col.pk > 0) pk.push_back({col.pk, col.name});
             t.cols.push_back(col);
         }
@@ -224,7 +228,49 @@ static bool setMeta(QSqlDatabase &srv, const QString &k, const QString &v)
 
 // A szerver táblája a helyi tábla oszlopaival (hiányzó oszlop: hozzáadja). Idegen kulcs és egyediség nincs rajta:
 // a szerver a helyi adatbázis tükre, a kulcs szerint.
-static bool ensureServerTable(QSqlDatabase &srv, const Table &t, QString *err)
+// A kívülről írható (átvett) táblák: a hangtár és az ütemezés. A lejátszási lista, a napló, a kérések és a beállítások az
+// Éter élő állapota, azokat külső eszköz nem írhatja.
+static const QStringList &pullTables()
+{
+    static const QStringList l{QStringLiteral("categories"), QStringLiteral("items"), QStringLiteral("clocks"),
+                               QStringLiteral("item_categories"), QStringLiteral("clock_slots"),
+                               QStringLiteral("clock_slot_weights"), QStringLiteral("clock_injects"),
+                               QStringLiteral("week_grids"), QStringLiteral("week_grid_periods"), QStringLiteral("week_grid"),
+                               QStringLiteral("grid_overrides"), QStringLiteral("transitions"),
+                               QStringLiteral("saved_playlists"), QStringLiteral("saved_playlist_items"),
+                               QStringLiteral("cartwalls"), QStringLiteral("carts"), QStringLiteral("timed_events")};
+    return l;
+}
+static const QString kModCol = QStringLiteral("eter_modified");
+
+// A kívülről írható táblákon: egy időbélyeg-oszlop (a szerver maga tölti, beszúráskor és módosításkor is, trigger nélkül), és
+// az egyetlen „id” kulcsú táblákon automatikus azonosító (az 1 000 000 000-tól, hogy ne ütközzön a helyi azonosítókkal).
+static bool ensureExternalColumns(QSqlDatabase &srv, const Table &t, QString *err)
+{
+    QSqlQuery q(srv);
+    bool hasMod = false, auto_ = false;
+    if (q.exec(QStringLiteral("SHOW COLUMNS FROM %1").arg(srvTable(t.name))))
+        while (q.next()) {
+            if (q.value(0).toString() == kModCol) hasMod = true;
+            if (q.value(0).toString() == QLatin1String("id") && q.value(5).toString().contains(QLatin1String("auto_increment"), Qt::CaseInsensitive))
+                auto_ = true;
+        }
+    if (!hasMod
+        && !q.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) "
+                                  "ON UPDATE CURRENT_TIMESTAMP(6), ADD INDEX `idx_eter_modified` (%2)")
+                       .arg(srvTable(t.name), bq(kModCol)))
+        && !sqlErr(q).contains(QLatin1String("Duplicate"), Qt::CaseInsensitive)) {
+        if (err) *err = QStringLiteral("%1: %2").arg(t.name, sqlErr(q));
+        return false;
+    }
+    if (t.pk == QStringList{QStringLiteral("id")} && !auto_) {
+        // Nem végzetes, ha nem sikerül (a külső eszköz ilyenkor maga ad azonosítót).
+        q.exec(QStringLiteral("ALTER TABLE %1 MODIFY `id` BIGINT NOT NULL AUTO_INCREMENT, AUTO_INCREMENT = 1000000000").arg(srvTable(t.name)));
+    }
+    return true;
+}
+
+static bool ensureServerTable(QSqlDatabase &srv, const Table &t, QString *err, bool external = false)
 {
     QSqlQuery q(srv);
     QStringList defs;
@@ -251,6 +297,7 @@ static bool ensureServerTable(QSqlDatabase &srv, const Table &t, QString *err)
             return false;
         }
     }
+    if (external && pullTables().contains(t.name)) return ensureExternalColumns(srv, t, err);
     return true;
 }
 
@@ -291,6 +338,7 @@ bool installTriggers(QSqlDatabase &db, QString *err)
 {
     if (!ensureLocalTables(db, err)) return false;
     QSqlQuery q(db);
+    const QString notPulling = QStringLiteral("NOT EXISTS (SELECT 1 FROM _sync_state WHERE k = 'pulling')");
     for (const Table &t : localTables(db)) {
         auto keys = [&](const char *row) {
             QStringList k;
@@ -304,12 +352,13 @@ bool installTriggers(QSqlDatabase &db, QString *err)
             QStringLiteral("DROP TRIGGER IF EXISTS _sync_%1_ai").arg(t.name),
             QStringLiteral("DROP TRIGGER IF EXISTS _sync_%1_au").arg(t.name),
             QStringLiteral("DROP TRIGGER IF EXISTS _sync_%1_ad").arg(t.name),
-            QStringLiteral("CREATE TRIGGER _sync_%1_ai AFTER INSERT ON \"%1\" BEGIN %2 END").arg(t.name, ins.arg(keys("NEW"))),
+            // A szerverről átvett változások (pulling jelző, ugyanabban a tranzakcióban) nem kerülnek vissza a naplóba.
+            QStringLiteral("CREATE TRIGGER _sync_%1_ai AFTER INSERT ON \"%1\" WHEN %3 BEGIN %2 END").arg(t.name, ins.arg(keys("NEW")), notPulling),
             // Módosításkor az új kulcs; ha a kulcs is változott, a régi is (az onnan törlődik a szerveren).
-            QStringLiteral("CREATE TRIGGER _sync_%1_au AFTER UPDATE ON \"%1\" BEGIN %2 "
+            QStringLiteral("CREATE TRIGGER _sync_%1_au AFTER UPDATE ON \"%1\" WHEN %5 BEGIN %2 "
                            "INSERT INTO _sync_log (tbl, k1, k2, k3) SELECT '%1', %3 WHERE NOT (%4); END")
-                .arg(t.name, ins.arg(keys("NEW")), keys("OLD"), same.join(QStringLiteral(" AND "))),
-            QStringLiteral("CREATE TRIGGER _sync_%1_ad AFTER DELETE ON \"%1\" BEGIN %2 END").arg(t.name, ins.arg(keys("OLD"))),
+                .arg(t.name, ins.arg(keys("NEW")), keys("OLD"), same.join(QStringLiteral(" AND ")), notPulling),
+            QStringLiteral("CREATE TRIGGER _sync_%1_ad AFTER DELETE ON \"%1\" WHEN %3 BEGIN %2 END").arg(t.name, ins.arg(keys("OLD")), notPulling),
         };
         for (const QString &s : sql)
             if (!q.exec(s)) {
@@ -411,7 +460,7 @@ bool upload(const Config &cfg, const QString &dbPath, const Progress &progress, 
             const QVector<Table> tables = localTables(local);
             if (!ensureMeta(srv, &e)) return fail(e);
             for (const Table &t : tables)
-                if (!ensureServerTable(srv, t, &e)) return fail(e);
+                if (!ensureServerTable(srv, t, &e, cfg.pull)) return fail(e);
             // Egységes pillanatkép a helyi adatbázisról, egy tranzakció a szerveren.
             lq.exec(QStringLiteral("BEGIN"));
             qint64 total = 0, done = 0;
@@ -778,6 +827,7 @@ public:
             report(ServerSync::Failed, TR("A helyi adatbázis nem készíthető elő: %1").arg(e));
             return;
         }
+        QSqlQuery(local_).exec(QStringLiteral("PRAGMA foreign_keys = ON"));    // mint a fő kapcsolaton: törléskor lépcsőzés, rossz hivatkozás nem megy át
         tables_.clear();
         for (const Table &t : localTables(local_)) tables_.insert(t.name, t);
         timer_->start();
@@ -823,7 +873,7 @@ private:
             return false;
         }
         for (const Table &t : std::as_const(tables_))
-            if (!ensureServerTable(srv_, t, &err)) {
+            if (!ensureServerTable(srv_, t, &err, cfg_.pull)) {
                 report(ServerSync::Failed, err);
                 return false;
             }
@@ -885,6 +935,7 @@ private:
             }
             lastBeat_ = now;
         }
+        pull();
         report(ServerSync::Online);
     }
 
@@ -1005,8 +1056,356 @@ private:
         return true;
     }
 
+
+    // ---- Külső változások átvétele a szerverről ----------------------------------------------------------------------
+    // A szerver „eter_” tábláin lévő eter_modified oszlop (a szerver tölti) jelzi, melyik sor változott; a törléseket és az
+    // időközben kimaradt sorokat a kulcsok időnkénti összevetése találja meg. A szerveren lévő adat az irányadó: ami eltér,
+    // az a helyi adatbázisban felülíródik (a helyi napló nem kapja meg, így nem megy vissza). Csak akkor fut, ha nincs fel
+    // nem töltött helyi változás, hogy a saját, még el nem küldött szerkesztés ne vesszen el.
+
+    static bool sameValue(const QVariant &a, const QVariant &b)
+    {
+        if (a.isNull() || b.isNull()) return a.isNull() && b.isNull();
+        if (a.typeId() == QMetaType::QByteArray || b.typeId() == QMetaType::QByteArray) return a.toByteArray() == b.toByteArray();
+        bool oa = false, ob = false;
+        const double da = a.toDouble(&oa), db = b.toDouble(&ob);
+        if (oa && ob && (a.typeId() != QMetaType::QString || b.typeId() != QMetaType::QString)) return da == db;
+        return a.toString() == b.toString();
+    }
+
+    static QString sigOf(const QVariantList &keys, int n)
+    {
+        QString s;
+        for (int i = 0; i < n; ++i) s += keys[i].toString() + QChar(31);
+        return s;
+    }
+
+    // Egy szerveroldali sor a helyi adatbázisba (beszúrás vagy a különbségek frissítése). A hívó tranzakcióban van.
+    // Visszatér: 0 nem változott, 1 változott, −1 hiba (például idegen kulcs).
+    int applyRow(const Table &t, const QVariantList &vals)
+    {
+        QStringList where, sel;
+        for (const QString &p : t.pk) where << QStringLiteral("\"%1\" IS ?").arg(p);
+        for (const Col &c : t.cols) sel << QStringLiteral("\"%1\"").arg(c.name);
+        QSqlQuery cur(local_);
+        cur.prepare(QStringLiteral("SELECT %1 FROM \"%2\" WHERE %3").arg(sel.join(QLatin1Char(',')), t.name, where.join(QStringLiteral(" AND "))));
+        for (int i = 0; i < t.cols.size(); ++i)
+            if (t.cols[i].pk > 0) cur.addBindValue(vals[i]);
+        // A kulcsok a pk sorrendben kellenek, nem az oszlopsorrendben.
+        cur.finish();
+        cur.prepare(QStringLiteral("SELECT %1 FROM \"%2\" WHERE %3").arg(sel.join(QLatin1Char(',')), t.name, where.join(QStringLiteral(" AND "))));
+        for (const QString &p : t.pk)
+            for (int i = 0; i < t.cols.size(); ++i)
+                if (t.cols[i].name == p) cur.addBindValue(vals[i]);
+        if (!cur.exec()) return -1;
+        QSqlQuery w(local_);
+        if (!cur.next()) {
+            // A külső eszköz által beszúrt sor üresen hagyott (NULL) mezői helyett a helyi alapértékek lépnek életbe.
+            QStringList cols, ph;
+            QVariantList binds;
+            for (int i = 0; i < t.cols.size(); ++i) {
+                if (vals[i].isNull() && t.cols[i].pk == 0) continue;
+                cols << QStringLiteral("\"%1\"").arg(t.cols[i].name);
+                ph << QStringLiteral("?");
+                binds << vals[i];
+            }
+            w.prepare(QStringLiteral("INSERT INTO \"%1\" (%2) VALUES (%3)").arg(t.name, cols.join(QLatin1Char(',')), ph.join(QLatin1Char(','))));
+            for (const QVariant &v : binds) w.addBindValue(v);
+            return w.exec() ? 1 : -1;
+        }
+        QStringList set;
+        QVariantList binds;
+        for (int i = 0; i < t.cols.size(); ++i) {
+            if (t.cols[i].pk > 0 || sameValue(cur.value(i), vals[i])) continue;
+            if (vals[i].isNull() && t.cols[i].notNull) continue;      // a helyi kötelező mező nem lehet üres
+            set << QStringLiteral("\"%1\" = ?").arg(t.cols[i].name);
+            binds << vals[i];
+        }
+        if (set.isEmpty()) return 0;
+        w.prepare(QStringLiteral("UPDATE \"%1\" SET %2 WHERE %3").arg(t.name, set.join(QLatin1Char(',')), where.join(QStringLiteral(" AND "))));
+        for (const QVariant &v : binds) w.addBindValue(v);
+        for (const QString &p : t.pk)
+            for (int i = 0; i < t.cols.size(); ++i)
+                if (t.cols[i].name == p) w.addBindValue(vals[i]);
+        return w.exec() ? 1 : -1;
+    }
+
+    // Sorok átvétele egy tranzakcióban (a szülők előbb; ami hivatkozás miatt elbukik, második próbára kerül). Az eredmény:
+    // a ténylegesen változott sorok száma, vagy −1, ha helyi, még fel nem töltött változás miatt nem lehet most.
+    int applyBatch(const Table &t, const QVector<QVariantList> &rows)
+    {
+        if (!beginPull()) return -1;
+        int n = 0;
+        QVector<QVariantList> retry;
+        for (const QVariantList &v : rows) {
+            const int r = applyRow(t, v);
+            if (r < 0) retry.push_back(v);
+            else n += r;
+        }
+        for (const QVariantList &v : retry) {
+            const int r = applyRow(t, v);
+            if (r > 0) n += r;
+            else if (r < 0) elog::warning(QStringLiteral("sql"), TR("A szerveren külső eszköz által írt sor nem vehető át (%1): hibás hivatkozás vagy érték.").arg(t.name));
+        }
+        endPull(true);
+        return n;
+    }
+
+    bool beginPull()
+    {
+        QSqlQuery q(local_);
+        if (!q.exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
+        // Ha közben a felület új helyi változást jegyzett fel, nem nyúlunk semmihez: előbb azt fel kell tölteni.
+        if (q.exec(QStringLiteral("SELECT COUNT(*) FROM _sync_log")) && q.next() && q.value(0).toLongLong() > 0) {
+            q.exec(QStringLiteral("ROLLBACK"));
+            return false;
+        }
+        q.exec(QStringLiteral("INSERT OR REPLACE INTO _sync_state (k, v) VALUES ('pulling', 1)"));
+        return true;
+    }
+
+    void endPull(bool commit)
+    {
+        QSqlQuery q(local_);
+        q.exec(QStringLiteral("DELETE FROM _sync_state WHERE k = 'pulling'"));
+        q.exec(commit ? QStringLiteral("COMMIT") : QStringLiteral("ROLLBACK"));
+    }
+
+    QString loadCursor(const QString &tbl)
+    {
+        QSqlQuery q(local_);
+        q.prepare(QStringLiteral("SELECT v FROM _sync_state WHERE k = ?"));
+        q.addBindValue(QStringLiteral("pull_") + tbl);
+        return q.exec() && q.next() ? q.value(0).toString() : QString();
+    }
+
+    void saveCursor(const QString &tbl, const QString &v) { setLocalState(local_, QStringLiteral("pull_") + tbl, v); }
+
+    // A külső írások átvétele (a tick-ből, a push után). full: a kurzorok nullázása (külső eszköz kérte).
+    void pull()
+    {
+        if (!cfg_.pull) return;
+        QSqlQuery sq(srv_);
+        QString req;
+        if (sq.exec(QStringLiteral("SELECT `v` FROM `eter_meta` WHERE `k` = 'refresh_request'")) && sq.next()) req = sq.value(0).toString();
+        bool full = false;
+        if (!req.isEmpty() && req != lastRefreshReq_) {
+            lastRefreshReq_ = req;
+            full = true;
+        }
+        if (manual_.exchange(false)) full = true;
+        if (full) {
+            for (const QString &t : pullTables()) saveCursor(t, QString());
+            lastKeyScan_ = 0;
+        }
+        QStringList changedTables;
+        int changedRows = 0;
+        // 1) A változott sorok (kurzor: az utolsó eter_modified és a kulcs; sorrendben, lapozva).
+        for (const QString &name : pullTables()) {
+            const auto it = tables_.constFind(name);
+            if (it == tables_.constEnd()) continue;
+            const Table &t = *it;
+            for (int page = 0; page < 3; ++page) {
+                QString cur = loadCursor(name);
+                const QStringList curParts = cur.isEmpty() ? QStringList() : cur.split(QChar(31));
+                QStringList cols, keyCols;
+                for (const Col &c : t.cols) cols << bq(c.name);
+                for (const QString &p : t.pk) keyCols << bq(p);
+                QString sql = QStringLiteral("SELECT %1, CAST(%2 AS CHAR) FROM %3").arg(cols.join(QLatin1Char(',')), bq(kModCol), srvTable(name));
+                const bool hasCur = curParts.size() == 1 + t.pk.size();
+                if (hasCur) {
+                    QStringList ph;
+                    for (int i = 0; i < t.pk.size(); ++i) ph << QStringLiteral("?");
+                    sql += QStringLiteral(" WHERE (%1, %2) > (?, %3)").arg(bq(kModCol), keyCols.join(QLatin1Char(',')), ph.join(QLatin1Char(',')));
+                }
+                sql += QStringLiteral(" ORDER BY %1, %2 LIMIT 1000").arg(bq(kModCol), keyCols.join(QLatin1Char(',')));
+                QSqlQuery rq(srv_);
+                rq.setForwardOnly(true);
+                rq.prepare(sql);
+                if (hasCur)
+                    for (const QString &p : curParts) rq.addBindValue(p);
+                if (!rq.exec()) {
+                    if (rq.lastError().nativeErrorCode() == QLatin1String("1054")) break;    // még nincs eter_modified oszlop
+                    elog::warning(QStringLiteral("sql"), TR("A külső változások lekérdezése nem sikerült (%1): %2").arg(name, sqlErr(rq)));
+                    return;
+                }
+                QVector<QVariantList> rows;
+                QStringList lastCursor;
+                while (rq.next()) {
+                    QVariantList v;
+                    for (int i = 0; i < t.cols.size(); ++i) v << rq.value(i);
+                    const QString mod = rq.value(t.cols.size()).toString();
+                    QStringList cc{mod};
+                    for (const QString &p : t.pk)
+                        for (int i = 0; i < t.cols.size(); ++i)
+                            if (t.cols[i].name == p) cc << v[i].toString();
+                    lastCursor = cc;
+                    rows.push_back(v);
+                }
+                rq.finish();
+                if (rows.isEmpty()) break;
+                const int n = applyBatch(t, rows);
+                if (n < 0) return;                      // helyi változás vár: előbb a feltöltés
+                saveCursor(name, lastCursor.join(QChar(31)));
+                if (n > 0) {
+                    changedRows += n;
+                    if (!changedTables.contains(name)) changedTables << name;
+                }
+                if (rows.size() < 1000) break;
+            }
+            // Az utolsó néhány másodperc módosításai újra: egy hosszabb külső tranzakció régebbi időbélyeggel is kommitálhat,
+            // és az a kurzor mögé esne. (Ami már megvan, az változatlanként kimarad.)
+            {
+                QStringList cols;
+                for (const Col &c : t.cols) cols << bq(c.name);
+                QSqlQuery rq(srv_);
+                rq.setForwardOnly(true);
+                if (rq.exec(QStringLiteral("SELECT %1 FROM %2 WHERE %3 >= NOW(6) - INTERVAL 20 SECOND LIMIT 1000")
+                                .arg(cols.join(QLatin1Char(',')), srvTable(name), bq(kModCol)))) {
+                    QVector<QVariantList> rows;
+                    while (rq.next()) {
+                        QVariantList v;
+                        for (int i = 0; i < t.cols.size(); ++i) v << rq.value(i);
+                        rows.push_back(v);
+                    }
+                    rq.finish();
+                    if (!rows.isEmpty()) {
+                        const int n = applyBatch(t, rows);
+                        if (n > 0) {
+                            changedRows += n;
+                            if (!changedTables.contains(name)) changedTables << name;
+                        }
+                    }
+                }
+            }
+        }
+        // 2) A kulcsok összevetése: a szerveren törölt sorok törlése, a kimaradt sorok bevétele (30 mp-enként, vagy kérésre).
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if (now - lastKeyScan_ >= 30) {
+            lastKeyScan_ = now;
+            keyScan(changedTables, changedRows);
+        }
+        if (changedRows > 0) {
+            pulledTotal_ += changedRows;
+            QMetaObject::invokeMethod(owner_, [o = owner_, changedTables, changedRows] { o->noteExternal(changedTables, changedRows); }, Qt::QueuedConnection);
+            elog::info(QStringLiteral("sql"), TR("Külső változás átvéve a szerverről: %1 sor (%2).").arg(changedRows).arg(changedTables.join(QStringLiteral(", "))));
+        }
+    }
+
+    void keyScan(QStringList &changedTables, int &changedRows)
+    {
+        struct Scan { QString name; QSet<QString> server; QVector<QVariantList> serverOnly; };
+        QVector<Scan> scans;
+        for (const QString &name : pullTables()) {
+            const auto it = tables_.constFind(name);
+            if (it == tables_.constEnd()) continue;
+            const Table &t = *it;
+            Scan s{name, {}, {}};
+            QStringList keyCols;
+            for (const QString &p : t.pk) keyCols << bq(p);
+            QSqlQuery rq(srv_);
+            rq.setForwardOnly(true);
+            if (!rq.exec(QStringLiteral("SELECT %1 FROM %2").arg(keyCols.join(QLatin1Char(',')), srvTable(name)))) return;
+            while (rq.next()) {
+                QVariantList k;
+                for (int i = 0; i < t.pk.size(); ++i) k << rq.value(i);
+                s.server.insert(sigOf(k, t.pk.size()));
+            }
+            scans.push_back(s);
+        }
+        if (!beginPull()) return;
+        // Helyi kulcsok: ami a szerveren nincs → törlendő (óvatosan); ami a szerveren van és helyben nincs → bevétel.
+        struct Plan { const Table *t; QVector<QVariantList> del; QSet<QString> missingLocal; };
+        QVector<Plan> plans;
+        bool abort = false;
+        for (const Scan &s : std::as_const(scans)) {
+            const Table &t = tables_[s.name];
+            Plan p{&t, {}, s.server};
+            QStringList keyCols;
+            for (const QString &k : t.pk) keyCols << QStringLiteral("\"%1\"").arg(k);
+            QSqlQuery lq(local_);
+            lq.setForwardOnly(true);
+            if (!lq.exec(QStringLiteral("SELECT %1 FROM \"%2\"").arg(keyCols.join(QLatin1Char(',')), s.name))) continue;
+            qint64 localCount = 0;
+            while (lq.next()) {
+                ++localCount;
+                QVariantList k;
+                for (int i = 0; i < t.pk.size(); ++i) k << lq.value(i);
+                const QString sig = sigOf(k, t.pk.size());
+                if (s.server.contains(sig)) p.missingLocal.remove(sig);
+                else p.del.push_back(k);
+            }
+            // Biztonság: üres vagy nagyrészt hiányzó szerveroldali tábla nem törli a helyit (például hibás kapcsolat, más adatbázis).
+            if (!p.del.isEmpty() && (s.server.isEmpty() || (p.del.size() > 25 && p.del.size() * 4 > localCount))) {
+                elog::warning(QStringLiteral("sql"), TR("A szerveren a(z) %1 tábla %2 sora hiányzik; túl sok ahhoz, hogy törlésnek vegye, ezért a helyi sorok maradnak. "
+                                                      "Ha szándékos, töltsd fel újra az adatbázist a szerverre.").arg(s.name).arg(p.del.size()));
+                p.del.clear();
+            }
+            plans.push_back(p);
+        }
+        if (abort) { endPull(false); return; }
+        // Törlés: a gyerektáblák előbb (a lista fordított sorrendjében).
+        for (int i = int(plans.size()) - 1; i >= 0; --i) {
+            const Table &t = *plans[i].t;
+            int n = 0;
+            for (const QVariantList &k : plans[i].del) {
+                QStringList where;
+                for (const QString &p : t.pk) where << QStringLiteral("\"%1\" IS ?").arg(p);
+                QSqlQuery d(local_);
+                d.prepare(QStringLiteral("DELETE FROM \"%1\" WHERE %2").arg(t.name, where.join(QStringLiteral(" AND "))));
+                for (const QVariant &v : k) d.addBindValue(v);
+                if (d.exec() && d.numRowsAffected() > 0) ++n;
+            }
+            if (n > 0) {
+                changedRows += n;
+                if (!changedTables.contains(t.name)) changedTables << t.name;
+            }
+        }
+        endPull(true);
+        // A bevételre váró sorok: lekérés kulcs szerint, majd a szokásos átvétel (legfeljebb 2000 soronként percenként).
+        for (const Plan &p : std::as_const(plans)) {
+            if (p.missingLocal.isEmpty()) continue;
+            const Table &t = *p.t;
+            QStringList cols, where;
+            for (const Col &c : t.cols) cols << bq(c.name);
+            for (const QString &k : t.pk) where << QStringLiteral("%1 = ?").arg(bq(k));
+            QVector<QVariantList> rows;
+            int budget = 2000;
+            for (const QString &sig : p.missingLocal) {
+                if (budget-- <= 0) break;
+                const QStringList parts = sig.split(QChar(31));
+                QSqlQuery rq(srv_);
+                rq.prepare(QStringLiteral("SELECT %1 FROM %2 WHERE %3").arg(cols.join(QLatin1Char(',')), srvTable(t.name), where.join(QStringLiteral(" AND "))));
+                for (int i = 0; i < t.pk.size(); ++i) rq.addBindValue(parts[i]);
+                if (rq.exec() && rq.next()) {
+                    QVariantList v;
+                    for (int i = 0; i < t.cols.size(); ++i) v << rq.value(i);
+                    rows.push_back(v);
+                }
+            }
+            if (rows.isEmpty() || !beginPull()) continue;
+            int n = 0;
+            QVector<QVariantList> retry;
+            for (const QVariantList &v : rows) {
+                const int r = applyRow(t, v);
+                if (r < 0) retry.push_back(v);
+                else n += r;
+            }
+            for (const QVariantList &v : retry) {
+                const int r = applyRow(t, v);
+                if (r > 0) n += r;
+            }
+            endPull(true);
+            if (n > 0) {
+                changedRows += n;
+                if (!changedTables.contains(t.name)) changedTables << t.name;
+            }
+        }
+    }
+
 public:
     bool forceUpload_ = false;
+    std::atomic<bool> manual_{false};       // „Frissítés most” a felületről
 
 private:
     ServerSync *owner_;
@@ -1019,6 +1418,8 @@ private:
     qint64 lastTry_ = 0, lastBeat_ = 0;
     QDateTime lastSync_;
     QString detail_;
+    QString lastRefreshReq_;
+    qint64 lastKeyScan_ = 0, pulledTotal_ = 0;
 };
 
 ServerSync::ServerSync(const QString &dbPath, QObject *parent) : QObject(parent), dbPath_(dbPath) {}
@@ -1054,6 +1455,17 @@ void ServerSync::stop()
     delete thread_;
     thread_ = nullptr;
     setStatus(Off, 0, lastSync_, {});
+}
+
+void ServerSync::noteExternal(const QStringList &tables, int rows)
+{
+    pulled_ += rows;
+    emit externalChanges(tables, rows);
+}
+
+void ServerSync::requestRefresh()
+{
+    if (worker_) worker_->manual_ = true;
 }
 
 void ServerSync::setStatus(State s, qint64 pending, const QDateTime &last, const QString &detail)

@@ -56,6 +56,57 @@ class Requests
         update_option('eter_radio_db_version', self::DB_VERSION, false);
     }
 
+    // ---- Throttle ---------------------------------------------------------------------------------------------------
+
+    // The visitor's address. Behind a proxy or CDN (a setting) it comes from the header the proxy adds, otherwise from
+    // the connection itself, because a header sent by the visitor can be faked. An IPv6 address counts by its /64
+    // network, so a visitor cannot get around the wait by changing the last part of the address.
+    public static function client_ip()
+    {
+        $ip = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '';
+        if (Settings::all()['behind_proxy']) {
+            foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR'] as $h) {
+                if (empty($_SERVER[$h])) {
+                    continue;
+                }
+                $parts = explode(',', (string) $_SERVER[$h]);
+                $v = trim($parts[0]);
+                if (filter_var($v, FILTER_VALIDATE_IP)) {
+                    $ip = $v;
+                    break;
+                }
+            }
+        }
+        $bin = @inet_pton($ip);
+        if ($bin !== false && strlen($bin) === 16) {
+            $ip = bin2hex(substr($bin, 0, 8));
+        }
+        return $ip;
+    }
+
+    private static function throttle_key()
+    {
+        return 'eter_rw_' . md5(self::client_ip() . wp_salt());
+    }
+
+    // Seconds the visitor still has to wait for the next request (0: can request now).
+    public static function wait_left()
+    {
+        if (Settings::all()['request_wait'] <= 0) {
+            return 0;
+        }
+        $until = (int) get_transient(self::throttle_key());
+        return $until > time() ? $until - time() : 0;
+    }
+
+    public static function mark_requested()
+    {
+        $wait = Settings::all()['request_wait'];
+        if ($wait > 0) {
+            set_transient(self::throttle_key(), time() + $wait, $wait);
+        }
+    }
+
     public static function add(array $item)
     {
         global $wpdb;

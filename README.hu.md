@@ -63,7 +63,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mikrofon (ON AIR) gomb**: egyszerű talkover kapcsoló az adásvezérlésben (gomb, F8 billentyű, MIDI; kapcsoló vagy
   nyomva tartva): halkítja a lejátszókat, naplózza a mikrofon idejét, ON AIR feliratot mutat az óránál, és meghívja a
   mikrofon webhookjait.
-- **Weboldal (WordPress)**: az Éter Radio bővítménnyel (`eter-radio.zip`, minden kiadás mellett) az oldalon
+- **Weboldal (WordPress)**: az Éter Radio bővítménnyel (`eter-radio-<verzió>.zip`, minden kiadás mellett) az oldalon
   *Most szól*, *Következő számok* és *Számkérés* blokk használható (és a `[eter_now_playing]`, `[eter_up_next]`,
   `[eter_request]` rövidkód). Az Éter néhány másodpercenként elküldi, mi szól, és begyűjti a kéréseket; a kapcsolatot
   mindig ő kezdeményezi (aláírt HTTPS), így a stúdió gépét nem kell az internet felől elérhetővé tenni. A kért szám
@@ -72,7 +72,7 @@ tartalék playout egyetlen asztali alkalmazásban.
   korlátozható kijelölt kategóriákra és kijelölt sémák óráira. Beállítások → Weboldal; a WordPressben:
   Beállítások → Éter Radio (itt állítható a bővítmény nyelve is: alapból angol, választható holland, magyar, vagy
   az oldal nyelve). A *Legtöbbet játszott* blokk az elmúlt nap, hét vagy hónap legtöbbet játszott dalait mutatja.
-- **Éter Web** (`eter-web.zip`): ugyanezek a blokkok bármilyen, WordPress nélküli weboldalra – egy mappa bármely PHP-s
+- **Éter Web** (`eter-web-<verzió>.zip`): ugyanezek a blokkok bármilyen, WordPress nélküli weboldalra – egy mappa bármely PHP-s
   tárhelyen, beágyazás egy script sorral (vagy iframe-mel). Lásd: `web/eter-web/README.txt`.
 - **Playlist** tervezett adásidővel és óraelválasztókkal. Minden sor mutatja a kezdést, a típusikont,
   a hosszt, a címet és az előadót, valamint az egyedi mix (MIX), a voice track (VT) és a fix időpont (FIX)

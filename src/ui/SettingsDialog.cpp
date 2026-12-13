@@ -260,12 +260,26 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         test_[ch]->setToolTip(TR("Rövid sípoló hang ezen a kimeneten"));
         state_[ch] = new QLabel;
         state_[ch]->setObjectName("small");
-        state_[ch]->setMinimumWidth(120);
+        state_[ch]->setMinimumWidth(90);
         grid->addWidget(badge, ch, 0);
         grid->addWidget(name, ch, 1);
         grid->addWidget(device_[ch], ch, 2);
         grid->addWidget(test_[ch], ch, 3);
         grid->addWidget(state_[ch], ch, 4);
+        if (ch != 3) {
+            // Kiegyenlítés a kimeneten: külső hangprocesszor (például Stereo Tool) elé egyenletes jelet ad.
+            outProc_[ch] = new QComboBox;
+            outProc_[ch]->addItems({TR("Kiegyenlítés: ki"), TR("Kiegyenlítés: enyhe"), TR("Kiegyenlítés: közepes"), TR("Kiegyenlítés: erős")});
+            outProc_[ch]->setAccessibleName(names[ch] + TR(" kimenetének kiegyenlítése"));
+            outProc_[ch]->setToolTip(TR("Egyenletes hangerő ezen a kimeneten (AGC, kompresszor és limiter, a kimenet saját szálán). "
+                                        "Az eszközre vonatkozik: ha több csatorna ugyanoda szól, közös a beállításuk. A rögzítés és a stream "
+                                        "a feldolgozatlan jelet kapja."));
+            grid->addWidget(outProc_[ch], ch, 5);
+            connect(outProc_[ch], &QComboBox::activated, this, [this, ch](int index) {
+                main_->setOutputPreset(main_->outputDeviceOf(channelOf(ch)), index);
+                reload();
+            });
+        }
 
         connect(device_[ch], &QComboBox::activated, this, [this, ch](int index) {
             main_->changeRoute(channelOf(ch), device_[ch]->itemData(index).toString());
@@ -279,7 +293,9 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
 
     auto *note = new QLabel(TR("Mindegyik lejátszó külön hangkártyára tehető, például ha a keverőpulton saját fadert kapnak. "
         "Ha több csatorna ugyanoda szól, a program belül keveri össze őket. A voice track és a ráfektetett elemek az A "
-        "lejátszó kimenetén szólnak; a cartwall alapból szintén azt követi."));
+        "lejátszó kimenetén szólnak; a cartwall alapból szintén azt követi. A „Kiegyenlítés” egyenletes hangerőt ad a kimeneten, "
+        "például egy külső hangprocesszor (Stereo Tool) elé: lassú AGC a −16 LUFS célhangosságra, és (az erősebb "
+        "fokozatoknál) kompresszor, plusz true-peak limiter. Az eszköz saját hangszálán fut, nem terheli a programot."));
     note->setObjectName("small");
     note->setWordWrap(true);
     root->addWidget(note);
@@ -1836,9 +1852,9 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         auto *about = new QLabel(TR("Az Éter elküldi a weboldalnak, mi szól, mi következik és mi szólt a legtöbbször, és onnan "
                                     "gyűjti a látogatók számkéréseit. A kapcsolatot mindig a program kezdeményezi, ezért a stúdió "
                                     "gépét nem kell az internet felől elérhetővé tenni. WordPress-oldalra az Éter Radio "
-                                    "bővítményt kell telepíteni (eter-radio.zip): a címet és a kulcsot a WordPressben a "
+                                    "bővítményt kell telepíteni (eter-radio-<verzió>.zip): a címet és a kulcsot a WordPressben a "
                                     "Beállítások → Éter Radio oldalon találod. Bármilyen más oldalhoz az Éter Web modul való "
-                                    "(eter-web.zip, egy mappa bármely PHP-s tárhelyen): a címet és a kulcsot az admin.php oldala mutatja."));
+                                    "(eter-web-<verzió>.zip, egy mappa bármely PHP-s tárhelyen): a címet és a kulcsot az admin.php oldala mutatja."));
         about->setObjectName("small");
         about->setWordWrap(true);
         root->addWidget(about);
@@ -1941,6 +1957,43 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         rg->addWidget(clocks, 2, 3);
         root->addLayout(rg);
 
+        // Védelem a kérésáradat ellen (csak a magától a playlistbe kerülő kéréseknél hat).
+        auto *guard = new QCheckBox(TR("Védelem a kérésáradat ellen"));
+        guard->setObjectName("webThrottle");
+        guard->setChecked(cur.throttle);
+        guard->setToolTip(TR("A magától a playlistbe kerülő kéréseknél: legfeljebb néhány kérés kerül be egyszerre, a többi tartva vár; "
+                             "túl sok kérésnél az Éter riaszt, és a műsorvezetőig nem dolgoz fel újabbat."));
+        auto *batch = new QSpinBox;
+        batch->setObjectName("webBatch");
+        batch->setRange(1, 50);
+        batch->setValue(cur.batch);
+        auto *holdSecs = new QSpinBox;
+        holdSecs->setObjectName("webHold");
+        holdSecs->setRange(5, 3600);
+        holdSecs->setValue(cur.holdSecs);
+        auto *alertCount = new QSpinBox;
+        alertCount->setObjectName("webAlert");
+        alertCount->setRange(5, 1000);
+        alertCount->setValue(cur.alertCount);
+        auto *gl = new QGridLayout;
+        gl->setHorizontalSpacing(10);
+        gl->setVerticalSpacing(8);
+        gl->addWidget(guard, 0, 0, 1, 4);
+        gl->addWidget(new QLabel(TR("Egyszerre bekerülő kérés")), 1, 0);
+        gl->addWidget(batch, 1, 1);
+        gl->addWidget(new QLabel(TR("ennyi másodpercenként")), 1, 2);
+        gl->addWidget(holdSecs, 1, 3);
+        gl->addWidget(new QLabel(TR("Riasztás egy percen belül ennyi kérésnél")), 2, 0, 1, 3);
+        gl->addWidget(alertCount, 2, 3);
+        gl->setColumnStretch(4, 1);
+        root->addLayout(gl);
+        auto *guardNote = new QLabel(TR("A többi kérés tartva vár (a weboldalon „vár”), és sorban kerül be. Riasztásnál a kérések feldolgozása leáll, a beérkezők "
+                                        "jóváhagyásra várnak, amíg a műsorvezető a Kérések panelen nem törli a riasztást. A weboldali bővítmény (Éter Radio) és az "
+                                        "Éter Web is korlátozza, hogy egy látogató milyen gyakran kérhet; ez az Éter végső védelme."));
+        guardNote->setObjectName("small");
+        guardNote->setWordWrap(true);
+        root->addWidget(guardNote);
+
         auto *applyRow = new QHBoxLayout;
         auto *apply = new QPushButton(TR("Alkalmazás"));
         apply->setObjectName("webApply");
@@ -1958,13 +2011,15 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             for (QWidget *w : std::initializer_list<QWidget *>{url, key, showKey, nextCount, musicOnly, reqOn})
                 w->setEnabled(on->isChecked());
             const bool r = on->isChecked() && reqOn->isChecked();
-            for (QWidget *w : std::initializer_list<QWidget *>{approve, what, when}) w->setEnabled(r);
+            for (QWidget *w : std::initializer_list<QWidget *>{approve, what, when, guard}) w->setEnabled(r);
+            for (QWidget *w : std::initializer_list<QWidget *>{batch, holdSecs, alertCount}) w->setEnabled(r && guard->isChecked());
             cats->setEnabled(r && what->currentIndex() == 1);
             clocks->setEnabled(r && when->currentIndex() == 1);
         };
         refresh();
         connect(on, &QCheckBox::toggled, this, refresh);
         connect(reqOn, &QCheckBox::toggled, this, refresh);
+        connect(guard, &QCheckBox::toggled, this, refresh);
         connect(what, &QComboBox::currentIndexChanged, this, refresh);
         connect(when, &QComboBox::currentIndexChanged, this, refresh);
         auto checked = [](QListWidget *l) {
@@ -1990,6 +2045,10 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             c.categories = checked(cats);
             c.always = when->currentData().toBool();
             c.clocks = checked(clocks);
+            c.throttle = guard->isChecked();
+            c.batch = batch->value();
+            c.holdSecs = holdSecs->value();
+            c.alertCount = alertCount->value();
             WebSync::saveConfig(c);
             main_->configureWeb();
             showStatus();
@@ -2987,6 +3046,13 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
                                 "kapcsolat titkosított marad (ha a szerver tudja), csak a tanúsítványt nem ellenőrzi: megbízható "
                                 "helyi hálózaton ajánlott, interneten át nem."));
         root->addWidget(noVerify);
+        auto *pullBox = new QCheckBox(TR("A szerveren külső eszközökkel végzett változásokat átveszi (hangtár, ütemezés)"));
+        pullBox->setObjectName("sqlPull");
+        pullBox->setChecked(cfg.pull);
+        pullBox->setToolTip(TR("Más programok (például saját eszközök) írhatják a szerver „eter_” tábláit; az Éter néhány másodpercenként "
+                               "átveszi a változásokat, a törlésekkel együtt. Ütközésnél a szerveren lévő adat az irányadó. A "
+                               "lejátszási lista, a napló és a beállítások nem írhatók kívülről."));
+        root->addWidget(pullBox);
         auto current = [=] {
             sqlsrv::Config c = sqlsrv::Config::load();
             c.host = host->text().trimmed();
@@ -2995,6 +3061,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             c.password = pass->text();
             c.database = dbName->text().trimmed();
             c.verifyCert = !noVerify->isChecked();
+            c.pull = pullBox->isChecked();
             return c;
         };
         auto *testRow = new QHBoxLayout;
@@ -3025,6 +3092,11 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         actRow->addWidget(up);
         actRow->addWidget(down);
         actRow->addWidget(off);
+        auto *refreshNow = new QPushButton(TR("Frissítés most"));
+        refreshNow->setObjectName("sqlRefreshNow");
+        refreshNow->setToolTip(TR("Azonnal ellenőrzi, történt-e külső változás a szerveren (a törlésekkel együtt)."));
+        connect(refreshNow, &QPushButton::clicked, this, [sync = main_->serverSync()] { if (sync) sync->requestRefresh(); });
+        actRow->addWidget(refreshNow);
         actRow->addStretch(1);
         root->addLayout(actRow);
         small(TR("A jelszót a program ezen a gépen, a felhasználó beállításai között tárolja. A felhasználónak a megadott "
@@ -3048,7 +3120,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             const sqlsrv::Config c = current();
             const sqlsrv::Config old = sqlsrv::Config::load();
             if (c.host == old.host && c.port == old.port && c.user == old.user && c.password == old.password && c.database == old.database
-                && c.verifyCert == old.verifyCert)
+                && c.verifyCert == old.verifyCert && c.pull == old.pull)
                 return;
             c.save();
             if (c.enabled && sync) {
@@ -3059,6 +3131,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         for (QLineEdit *e : {host, user, pass, dbName}) connect(e, &QLineEdit::editingFinished, this, saveFields);
         connect(port, &QSpinBox::editingFinished, this, saveFields);
         connect(noVerify, &QCheckBox::toggled, this, saveFields);
+        connect(pullBox, &QCheckBox::toggled, this, saveFields);
 
         auto describe = [](const sqlsrv::ServerInfo &i) {
             if (!i.ok) return TR("Nem sikerült kapcsolódni: %1").arg(i.error);
@@ -3425,7 +3498,13 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             const bool unused = ch == 2 && main_->playerCount() < MainWindow::kPlayers && !busy;
             device_[ch]->setEnabled(!busy && !unused);
             test_[ch]->setEnabled(!unused);
-            state_[ch]->setText(busy ? TR("szól – zárolva") : unused ? TR("nem használt (2 lejátszó)") : QString());
+            QString st = busy ? TR("szól – zárolva") : unused ? TR("nem használt (2 lejátszó)") : QString();
+            if (outProc_[ch]) {
+                outProc_[ch]->setEnabled(!unused);
+                const auto m = main_->engine()->outputProcMeters(main_->outputDeviceOf(channelOf(ch)).toStdString());
+                if (m.active && !unused) st += (st.isEmpty() ? QString() : QStringLiteral(" · ")) + TR("%1 LUFS").arg(m.lufs, 0, 'f', 1);
+            }
+            state_[ch]->setText(st);
         }
     });
     timer->start(250);
@@ -3446,6 +3525,11 @@ void SettingsDialog::reload()
         for (const QString &n : names) device_[ch]->addItem(n, n);
         device_[ch]->setCurrentIndex(std::max(0, device_[ch]->findData(main_->routeOf(channelOf(ch)))));
         device_[ch]->blockSignals(false);
+        if (outProc_[ch]) {
+            outProc_[ch]->blockSignals(true);
+            outProc_[ch]->setCurrentIndex(main_->outputPreset(main_->outputDeviceOf(channelOf(ch))));
+            outProc_[ch]->blockSignals(false);
+        }
     }
     count_->setText(TR("%1 kimenet észlelve · %2")
                         .arg(names.size())

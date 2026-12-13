@@ -1,5 +1,133 @@
 # Changelog
 
+## 0.92.0
+
+### Added
+- **Stream Deck plugin** (Windows and macOS, Stream Deck software 7.1 or newer): Next, Auto, Stop and cartwall-button
+  keys. The cartwall keys show the cart's own label and colour; Auto lights up green while Auto is on; Stop needs two
+  presses; every press shows a check mark or an alert depending on Éter's answer. It uses the existing signed
+  remote-control protocol (pairing with a code and a check number, per-device rights, *Remote live*), so nothing new is
+  opened in Éter. Install `hu.eter.streamdeck-<version>.streamDeckPlugin` from the release page; guide:
+  `docs/stream-deck.md`; source in `streamdeck/`, built by `scripts/build_streamdeck.sh`.
+
+## 0.91.1
+
+### Fixed
+- Two-way SQL server: the takeover now enforces foreign keys like the main connection, so an external delete of a library
+  item or category also removes (or, if it is in use by the playlist, refuses to remove) the rows that depend on it, and a row
+  with a broken reference is no longer taken over.
+- Two-way SQL server: rows an external tool saved moments ago are re-checked for 20 seconds, so a long external
+  transaction that committed with an older timestamp is no longer missed. The initial takeover works in smaller pages,
+  so the main thread's database writes wait less.
+- Scheduler, "up to what fits" slots: when the chosen weighted or injected category has nothing to place, the final
+  fit falls back to the slot's own category instead of leaving the time empty.
+
+## 0.91.0
+
+### Added
+- **Two-way SQL server:** changes that external tools write into the writable `eter_` tables on the MySQL / MariaDB server
+  (library and scheduling) are taken over by the running Éter within seconds, deletions included, and the library,
+  categories and scheduler refresh. The server wins in a conflict; unsent local edits are never overwritten. A new
+  `eter_modified` column (filled by the server, no triggers needed) marks changed rows; `eter_meta.refresh_request` or
+  *Settings → SQL server → Refresh now* forces an immediate full comparison. A safety guard ignores an empty or
+  mostly vanished server table. The playlist, play log and settings stay one-way.
+- *Settings → SQL server:* option to switch the takeover off. New guide for tool authors: `docs/SQL-EXTERNAL.md`.
+
+## 0.90.0
+
+### Added
+- Fixed-time adjustment: a **Skip up to the fixed point** button for a large overrun. Every row that would no longer start
+  before the fixed time (half a minute of margin) becomes *skipped*: it stays in the list, greyed out, and can be restored.
+- When the adjustment finds nothing to remove, it now says why (only scheduler-placed music without overlays, starting at
+  least 90 s from now, at most two songs) instead of "the library has no item that fits".
+- The *Ratios…* and *Injection…* dialogs show the shares on a coloured bar. The injection bar shows the expected share
+  of each rule today (rules roll one after another, so a later rule's real share is smaller; rules outside their date
+  window are left out).
+
+### Changed
+- Scheduler → *Rules…* is reorganised into cards (Repetition, Music flow, Fixed times, Generation and sweepers, Dayparts),
+  each row with a short explanation next to the control.
+
+## 0.89.0
+
+### Added
+- **Weighted category selection in the clock** (GitHub request): a *category* slot can now draw from several categories
+  in given percentages, for example 40% Dutch, 20% polka, 20% country, 20% oldies (*Ratios…* button on the slot). The
+  ratios must add up to 100%; *Equal ratios* and *Sum to 100%* help. If a category runs out of selectable songs, its
+  weight is shared proportionally among the others. All the usual rules (rotation, separation, energy band, flow) still apply.
+- **Injection** (*Injection…* button above the slot list): a secondary category (for example Christmas) gets into the
+  regular hour with a given probability, for example 15%. Every music item of the clock is rolled separately and, on a hit,
+  replaced by an item of that category, so the length of the hour does not change. Each rule can have a yearly repeating
+  date window (for example December 1 – December 26); a window may wrap around the new year.
+- Both settings are copied with *Duplicate clock*. Database schema 27.
+
+### Notes
+- Fill-to-the-fixed-point slots take part in the injection, but not in the ratios (they use one category).
+- The ratios and the injection are not yet synchronised to the MySQL mirror.
+
+## 0.88.0
+
+### Added
+- **Keyboard navigation between panels** (Settings → Shortcuts → *Navigation*; all keys can be changed):
+  - **Alt+1 / Alt+2 / Alt+3** switch to the *Library*, *Cartwall* and *Played items* tabs;
+  - **Ctrl+F** jumps to the library search, **Alt+P** to the playlist;
+  - **F6 / Shift+F6** cycle through the panes: playlist → library list → search.
+- The three tabs can also be reached with Tab (they do not take focus on mouse click) and show a visible focus ring.
+
+## 0.87.0
+
+### Added
+- **Output equalizing** (Settings → General and audio → Outputs, a *Equalizing* box per output; GitHub #24): an even
+  volume on the output, for example in front of an external audio processor such as Stereo Tool. It is a slow AGC to
+  −16 LUFS, with a compressor at the stronger levels and a true-peak limiter (Off / Light / Medium / Strong). The setting
+  belongs to the output device (channels playing to the same device share it), is remembered, and the measured
+  loudness is shown next to the output. It runs on the output device's own audio thread, so the interface is never held
+  up. Recording and the stream encoders still get the unprocessed signal.
+
+## 0.86.0
+
+### Changed
+- Exact-time adjustment (overflow before a fixed point): the items the adjustment takes out of the playlist are no
+  longer deleted. They stay in the list as *skipped* rows (greyed out, not counted in the timing), so nothing the
+  scheduler placed disappears for good. A loaded (cued) item that is taken out is ejected from its player.
+
+## 0.85.0
+
+### Added
+- Item editor: a **Save and close** button next to *Close* and *Save* (it stays disabled until something is changed;
+  if saving fails, for example an empty title, the window stays open).
+
+## 0.84.0
+
+### Changed
+- Clean main window: the library panel now has a three-tab header (**Library | Cartwall | Played items**) in place of
+  the view drop-down, on both the library and the cartwall panel. The second row holds the category-tree toggle,
+  breadcrumb, search, Filter and Import; *Categories…* and *Info* sit at the right of the first row. *Disabled items*
+  are reached through the category tree only.
+
+## 0.83.0
+
+### Added
+- Protection against a flood of song requests from the website, on all three levels:
+  - **Éter Radio plugin 2.5.0** and **Éter Web 1.1.0**: a visitor (by IP address) can request one song, then has to
+    wait (60 seconds by default, adjustable, 0 = no limit). The page tells the visitor how long. An IPv6 address counts
+    by its /64 network. Behind a proxy or CDN there is a checkbox to read the address from `CF-Connecting-IP` or
+    `X-Forwarded-For`.
+  - **Éter**, for requests that go into the playlist by themselves (Settings → Website → *Protection against a flood
+    of requests*): at most 3 requests are let in per 3 minutes (both adjustable); the others wait on hold, in order, and
+    the website shows them as waiting. The held ones can also be approved or rejected by hand in the Requests panel.
+  - **Alert**: when 50 or more requests arrive within a minute (adjustable), Éter stops processing requests. The new
+    ones wait for approval until the presenter clears the alert (or rejects them all) in the Requests panel. The
+    alert is logged, shown in the status line and on the Requests button.
+
+
+## 0.82.1
+
+### Changed
+- The website packages now carry their version in the file name: `eter-radio-<version>.zip` (read from the plugin
+  header) and `eter-web-<version>.zip` (read from `ETER_WEB_VERSION`). The folder inside the zip keeps its name, so
+  WordPress still updates the same plugin. The release workflow attaches the versioned files.
+
 ## 0.82.0
 
 ### Added

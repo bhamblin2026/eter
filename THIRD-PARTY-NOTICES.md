@@ -36,8 +36,8 @@ It uses the following third-party components.
 
 ## Parts of Éter distributed separately
 
-- `wordpress/eter-radio` (the *Éter Radio* WordPress plugin, `eter-radio.zip`) and `web/eter-web` (the *Éter Web*
-  module, `eter-web.zip`) are part of Éter, GPL-3.0-or-later, with the licence text in each package. They contain no
+- `wordpress/eter-radio` (the *Éter Radio* WordPress plugin, `eter-radio-<version>.zip`) and `web/eter-web` (the *Éter Web*
+  module, `eter-web-<version>.zip`) are part of Éter, GPL-3.0-or-later, with the licence text in each package. They contain no
   third-party code; the plugin uses only the WordPress APIs (WordPress is GPL-2.0-or-later, compatible).
 - Neither stores personal data of website visitors: a song request keeps only the track and the time, no IP address,
   name or cookie. (The web server's own access log is outside Éter.)

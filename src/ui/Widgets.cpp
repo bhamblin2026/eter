@@ -1,5 +1,7 @@
 #include "i18n.h"
 #include "Widgets.h"
+#include <QHBoxLayout>
+#include <QToolButton>
 
 #include <QMainWindow>
 #include <QStatusBar>
@@ -431,4 +433,48 @@ void makeColumnsResizable(QTableView *view, const QString &key)
     if (!view || view->horizontalHeader()->property("eterColumns").isValid()) return;
     view->horizontalHeader()->setProperty("eterColumns", key);
     new ColumnFitter(view, key);
+}
+
+
+// ---------------------------------------------------------------- ViewTabs
+
+ViewTabs::ViewTabs(QWidget *parent) : QWidget(parent)
+{
+    auto *outer = new QHBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto *frame = new QWidget;
+    frame->setObjectName("viewSwitch");             // a téma szegmentált kapcsolója festi, mint az Üzemmódot
+    frame->setAttribute(Qt::WA_StyledBackground);
+    outer->addWidget(frame);
+    auto *l = new QHBoxLayout(frame);
+    l->setContentsMargins(2, 2, 2, 2);
+    l->setSpacing(2);
+    struct Tab { int view; QString text; QString tip; };
+    const Tab tabs[3] = {
+        {0, TR("Hangtár"), TR("A hangtár: a kategóriafa, a keresés és az elemek")},
+        {2, TR("Cartwall"), TR("A cartwall: gyorsindító gombok jingle-nek, hatásoknak")},
+        {1, TR("Lejátszott elemek"), TR("Az adásba ment elemek naplója")},
+    };
+    for (const Tab &t : tabs) {
+        auto *b = new QToolButton;
+        b->setText(t.text);
+        b->setToolTip(t.tip);
+        b->setCheckable(true);
+        b->setAutoRaise(false);
+        b->setFocusPolicy(Qt::TabFocus);                 // Tab-bal elérhető, kattintásra nem veszi el a fókuszt
+        const int view = t.view;
+        connect(b, &QToolButton::clicked, this, [this, view] {
+            setCurrent(view);
+            emit activated(view);
+        });
+        btn_[view] = b;
+        l->addWidget(b);
+    }
+    setCurrent(0);
+}
+
+void ViewTabs::setCurrent(int view)
+{
+    current_ = std::clamp(view, 0, 2);
+    for (int v = 0; v < 3; ++v) btn_[v]->setChecked(v == current_);
 }

@@ -356,6 +356,28 @@ CREATE TABLE item_categories (
 ) STRICT;
 CREATE INDEX idx_item_categories_cat ON item_categories(category_id);
 
-PRAGMA user_version = 26;
+-- Súlyozott kategóriaválasztás: a „category” nyílás a sorokban felsorolt kategóriákból húz, a százalékok arányában.
+-- (Ha nincs sora, a nyílás egy kategóriájából választ.)
+CREATE TABLE clock_slot_weights (
+    slot_id     INTEGER NOT NULL REFERENCES clock_slots(id) ON DELETE CASCADE,
+    category_id INTEGER NOT NULL REFERENCES categories(id)  ON DELETE CASCADE,
+    percent     INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 100),
+    position    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (slot_id, category_id)
+) STRICT;
+
+-- Beszórás: az óraséma zenei nyílásainak elemét adott valószínűséggel egy másodlagos kategóriából vett elem váltja.
+-- from_md / to_md: „HH-NN” (évente ismétlődő időablak, a határnapok is benne vannak); üres = mindig él.
+CREATE TABLE clock_injects (
+    id          INTEGER PRIMARY KEY,
+    clock_id    INTEGER NOT NULL REFERENCES clocks(id)     ON DELETE CASCADE,
+    category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+    percent     INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 100),
+    from_md     TEXT NOT NULL DEFAULT '',
+    to_md       TEXT NOT NULL DEFAULT '',
+    position    INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+PRAGMA user_version = 27;
 
 COMMIT;

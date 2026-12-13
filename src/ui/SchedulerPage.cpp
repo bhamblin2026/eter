@@ -6,6 +6,7 @@
 #include "Library.h"
 #include "core/ArtistSplit.h"
 #include "ArtistGroupsDialog.h"
+#include "SchedulerWeights.h"
 #include "Theme.h"
 
 #include <QApplication>
@@ -840,6 +841,9 @@ QWidget *SchedulerPage::buildClockPanel()
     b->addWidget(delSlot);
     b->addWidget(up);
     b->addWidget(down);
+    injectBtn_ = new QPushButton(TR("Beszórás…"));
+    injectBtn_->setToolTip(TR("Egy másodlagos kategóriából (például karácsonyi) valószínűséggel kerüljön be szám a rendes órába"));
+    b->addWidget(injectBtn_);
     b->addStretch(1);
     b->addWidget(total_);
     v->addWidget(bar);
@@ -892,6 +896,9 @@ QWidget *SchedulerPage::buildClockPanel()
     row1->addWidget(slotType_);
     row1->addWidget(slotCategoryLabel_);
     row1->addWidget(slotCategory_, 1);
+    slotWeights_ = new QPushButton(TR("Arányok…"));
+    slotWeights_->setToolTip(TR("Több kategóriából húzzon megadott arányban, például 40% holland, 20% polka, 20% country, 20% oldies"));
+    row1->addWidget(slotWeights_);
     row1->addWidget(slotCountLabel_);
     row1->addWidget(slotCount_);
     slotUpToFit_ = new QCheckBox(TR("legfeljebb, amennyi elfér"));
@@ -1052,12 +1059,14 @@ QWidget *SchedulerPage::buildClockPanel()
     rulesDlg->setObjectName("rulesDialog");
     rulesDlg->setWindowTitle(TR("Ütemező – szabályok"));
     rulesDlg->setModal(false);
+    rulesDlg->setMinimumWidth(820);
     auto *dl = new QVBoxLayout(rulesDlg);
     dl->setContentsMargins(14, 12, 14, 12);
     dl->setSpacing(10);
     auto *rulesScroll = new QScrollArea;
     rulesScroll->setFrameShape(QFrame::NoFrame);
     rulesScroll->setWidgetResizable(true);
+    rulesScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *rulesBody = new QWidget;
     rulesBody->setObjectName("rulesBody");
     rulesScroll->setWidget(rulesBody);
@@ -1068,7 +1077,7 @@ QWidget *SchedulerPage::buildClockPanel()
     dl->addWidget(rulesClose);
     connect(rulesToggle, &QPushButton::clicked, this, [rulesDlg, rulesBody] {
         if (!rulesDlg->isVisible()) {
-            const QSize want = rulesBody->sizeHint() + QSize(60, 90);
+            const QSize want(std::max(900, rulesBody->sizeHint().width() + 60), rulesBody->sizeHint().height() + 90);
             const QRect avail = rulesDlg->screen() ? rulesDlg->screen()->availableGeometry() : QRect(0, 0, 1280, 800);
             rulesDlg->resize(std::min(want.width(), avail.width() - 80), std::min(want.height(), avail.height() - 80));
         }
@@ -1076,111 +1085,138 @@ QWidget *SchedulerPage::buildClockPanel()
         rulesDlg->raise();
         rulesDlg->activateWindow();
     });
+    // A szabályok témák szerint, kártyákon: minden sor egy címke, a vezérlő és egy rövid magyarázat (a részletek a tippben).
     auto *rl = new QVBoxLayout(rulesBody);
-    rl->setContentsMargins(0, 4, 0, 4);
-    rl->setSpacing(8);
-    auto *rr = new QHBoxLayout;
-    rr->setSpacing(8);
-    auto spin = [&](const QString &label, const QString &suffix, int max, const QString &key, const QString &def) {
+    rl->setContentsMargins(0, 4, 10, 4);
+    rl->setSpacing(12);
+    auto section = [&](const QString &title, const QString &desc) {
+        auto *card = new QFrame;
+        card->setObjectName("rulesCard");
+        auto *cv = new QVBoxLayout(card);
+        cv->setContentsMargins(14, 10, 14, 12);
+        cv->setSpacing(4);
+        auto *t = new QLabel(title);
+        t->setObjectName("rulesTitle");
+        cv->addWidget(t);
+        if (!desc.isEmpty()) {
+            auto *d = new QLabel(desc);
+            d->setObjectName("small");
+            d->setWordWrap(true);
+            d->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            cv->addWidget(d);
+        }
+        cv->addSpacing(4);
+        auto *g = new QGridLayout;
+        g->setHorizontalSpacing(12);
+        g->setVerticalSpacing(8);
+        g->setColumnMinimumWidth(0, 170);
+        g->setColumnStretch(2, 1);
+        g->setProperty("rows", 0);
+        cv->addLayout(g);
+        rl->addWidget(card);
+        return g;
+    };
+    auto row = [&](QGridLayout *g, const QString &label, QWidget *control, const QString &hint = QString()) {
+        const int r = g->property("rows").toInt();
+        g->setProperty("rows", r + 1);
         auto *l = new QLabel(label);
+        l->setBuddy(control);
+        g->addWidget(l, r, 0);
+        g->addWidget(control, r, 1, Qt::AlignLeft);
+        if (!hint.isEmpty()) {
+            auto *h = new QLabel(hint);
+            h->setObjectName("small");
+            h->setWordWrap(true);
+            h->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            h->setMinimumWidth(180);
+            g->addWidget(h, r, 2);
+        }
+        if (!control->toolTip().isEmpty()) l->setToolTip(control->toolTip());
+    };
+    auto hbox = [](std::initializer_list<QWidget *> ws) {
+        auto *w = new QWidget;
+        auto *h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(6);
+        for (QWidget *x : ws) h->addWidget(x);
+        h->addStretch(1);
+        return w;
+    };
+    auto spinBox = [&](const QString &suffix, int max, const QString &key, const QString &def) {
         auto *s = new QSpinBox;
         s->setRange(0, max);
         s->setSuffix(suffix);
+        s->setMinimumWidth(110);
         s->setValue(db_->setting(key, def).toInt());
-        l->setBuddy(s);
-        rr->addWidget(l);
-        rr->addWidget(s);
         connect(s, &QSpinBox::valueChanged, this, [this, key](int v) { db_->setSetting(key, QString::number(v)); });
         return s;
     };
-    artistGap_ = spin(TR("Előadó újra"), TR(" perc"), 1440, "artist_separation_min", "90");
-    titleGap_ = spin(TR("Szám újra"), TR(" perc"), 10080, "title_separation_min", "240");
-    ahead_ = spin(TR("Előre"), TR(" óra"), 168, "generate_ahead_hours", "24");
-    ahead_->setMinimum(1);
-    ahead_->setToolTip(TR("Az automatikus generálás legalább ennyi órányi műsort tart a playlistben: az óra szerint a "
-                          "következő órákat, és ha a lista rövidebb (például a lejátszás az óra elé szaladt), a lista "
-                          "utolsó órája utániakat is."));
-    rr->addStretch(1);
-    rl->addLayout(rr);
+
+    // --- Ismétlés
+    QGridLayout *gRep = section(TR("Ismétlés"), TR("Mennyi időnek kell eltelnie, mielőtt ugyanaz az előadó vagy ugyanaz a szám újra szólhat."));
+    artistGap_ = spinBox(TR(" perc"), 1440, "artist_separation_min", "90");
+    titleGap_ = spinBox(TR(" perc"), 10080, "title_separation_min", "240");
+    row(gRep, TR("Előadó újra"), artistGap_, TR("legalább ennyi perc múlva"));
+    row(gRep, TR("Szám újra"), titleGap_, TR("legalább ennyi perc múlva"));
     {
         // Előadók szétválasztása: „A and B” két előadó, mindkettőre külön számít az elválasztás; „&” egy előadó marad.
-        auto *sepRow = new QHBoxLayout;
-        sepRow->setSpacing(8);
-        auto *l = new QLabel(TR("Előadók elválasztói"));
         auto *e = new QLineEdit(db_->setting("artist_separators", artists::defaultSeparators()));
         e->setObjectName("artistSeparators");
         e->setPlaceholderText(TR("nincs: az előadó mező egy előadó"));
         e->setToolTip(TR("Szóközzel elválasztva. „A and B” vagy „A feat. B” két előadó, és az „Előadó újra” mindkettőre külön "
                          "érvényes. Ami egy előadó marad, azt írd „&”-tel (például Simon & Garfunkel); a „&” csak akkor "
                          "választ el, ha ide felveszed."));
-        l->setBuddy(e);
+        e->setMinimumWidth(280);
         auto *reset = new QToolButton;
         reset->setText(TR("Alapérték"));
-        sepRow->addWidget(l);
-        sepRow->addWidget(e, 1);
-        sepRow->addWidget(reset);
         auto *groupsBtn = new QToolButton;
         groupsBtn->setText(TR("Előadócsoportok…"));
         groupsBtn->setObjectName("artistGroupsButton");
         groupsBtn->setToolTip(TR("Zenekar és tagjai szólóban: egy csoport minden neve egy előadónak számít az „Előadó újra” időnél."));
         connect(groupsBtn, &QToolButton::clicked, this, [this] { ArtistGroupsDialog(db_, this).exec(); });
-        sepRow->addWidget(groupsBtn);
-        rl->addLayout(sepRow);
-        connect(e, &QLineEdit::editingFinished, this, [this, e] {
-            db_->setSetting("artist_separators", e->text().simplified());
-        });
+        auto *w = new QWidget;
+        auto *h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(6);
+        h->addWidget(e, 1);
+        h->addWidget(reset);
+        h->addWidget(groupsBtn);
+        const int r = gRep->property("rows").toInt();
+        gRep->setProperty("rows", r + 1);
+        auto *l = new QLabel(TR("Előadók elválasztói"));
+        l->setBuddy(e);
+        l->setToolTip(e->toolTip());
+        gRep->addWidget(l, r, 0);
+        gRep->addWidget(w, r, 1, 1, 2);
+        auto *hint = new QLabel(TR("ezek a szavak választanak szét egy előadó mezőt több előadóra (például „feat.”)"));
+        hint->setObjectName("small");
+        hint->setWordWrap(true);
+        hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        gRep->addWidget(hint, r + 1, 1, 1, 2);
+        gRep->setProperty("rows", r + 2);
+        connect(e, &QLineEdit::editingFinished, this, [this, e] { db_->setSetting("artist_separators", e->text().simplified()); });
         connect(reset, &QToolButton::clicked, this, [this, e] {
             e->setText(artists::defaultSeparators());
             db_->setSetting("artist_separators", e->text());
         });
     }
-    auto *rr2 = new QHBoxLayout;
-    rr2->setSpacing(8);
-    auto *policyLabel = new QLabel(TR("Fix időpontkor"));
-    policy_ = new QComboBox;
-    policy_->addItem(TR("a szóló elemet kiúsztatja"), "fade");
-    policy_->addItem(TR("megvárja a szóló elem végét"), "wait");
-    policy_->setCurrentIndex(std::max(0, policy_->findData(db_->setting("fixed_time_policy", "fade"))));
-    policyLabel->setBuddy(policy_);
-    autoGen_ = new QCheckBox(TR("Automatikus generálás"));
-    autoGen_->setToolTip(TR("Percenként ellenőrzi, és előre elkészíti a hiányzó órák playlistjét"));
-    autoGen_->setChecked(db_->setting("auto_generate", "1") == "1");
-    rr2->addWidget(policyLabel);
-    rr2->addWidget(policy_);
-    rr2->addSpacing(12);
-    rr2->addWidget(autoGen_);
-    auto *sweepLabel = new QLabel(TR("Sweeper"));
-    auto *sweepIntro = new QComboBox;
-    sweepIntro->setObjectName("sweeperIntroOnly");
-    sweepIntro->addItem(TR("csak intróra fekszik rá"), "1");
-    sweepIntro->addItem(TR("mindig ráfekszik a szám elejére"), "0");
-    sweepIntro->setToolTip(TR("Csak intróra: a sweeper csak akkor fekszik rá a szám elejére, ha a számnak van intrója (az "
-                              "elemszerkesztőben vagy a mix editorban megjelölve), és a sweeper belefér; különben önállóan, a szám "
-                              "előtt szól, így nem beszél bele az énekbe. Mindig: intró nélküli számra is ráfekszik."));
-    sweepIntro->setCurrentIndex(std::max(0, sweepIntro->findData(db_->setting("sweeper_intro_only", "1"))));
-    sweepLabel->setBuddy(sweepIntro);
-    connect(sweepIntro, &QComboBox::activated, this, [this, sweepIntro] { db_->setSetting("sweeper_intro_only", sweepIntro->currentData().toString()); });
-    rr2->addSpacing(12);
-    rr2->addWidget(sweepLabel);
-    rr2->addWidget(sweepIntro);
-    rr2->addStretch(1);
-    rl->addLayout(rr2);
-    // Pontos időre igazítás: automata módban a fix pont előtt 20 perccel kitölti vagy rövidíti a playlistet.
-    // A zenei folyam szabályai (energia, tempó) és a napszakok határai.
-    auto *rr4 = new QHBoxLayout;
-    rr4->setSpacing(8);
-    rr = rr4;                                     // a spin() innentől ebbe a sorba tesz
-    auto *slowMax = spin(TR("Lassú egymás után"), QString(), 5, "rule_slow_max", "0");
+
+    // --- Zenei folyam
+    QGridLayout *gFlow = section(TR("Zenei folyam"), TR("Hogyan kövessék egymást a számok. Ha nincs a szabálynak megfelelő jelölt, "
+                                                        "az ütemező lazít rajta, nem marad üres hely."));
+    auto *slowMax = spinBox(QString(), 5, "rule_slow_max", "0");
     slowMax->setSpecialValueText(TR("nincs szabály"));
     slowMax->setToolTip(TR("Legfeljebb ennyi lassú (1-es vagy 2-es energiájú) szám jöhet egymás után. 1: két lassú szám nem jöhet egymás után."));
-    auto *jump = spin(TR("Energiaugrás"), QString(), 4, "rule_energy_jump", "0");
+    row(gFlow, TR("Lassú egymás után"), slowMax, TR("legfeljebb ennyi lassú (1–2-es energiájú) szám egymás után"));
+    auto *jump = spinBox(QString(), 4, "rule_energy_jump", "0");
     jump->setSpecialValueText(TR("nincs szabály"));
     jump->setToolTip(TR("Két egymást követő szám energiája legfeljebb ennyivel térhet el (1: csak fokozatosan változik)"));
-    auto *bpmJump = spin(TR("Tempóváltás"), TR(" %"), 60, "rule_bpm_jump_pct", "0");
+    row(gFlow, TR("Energiaugrás"), jump, TR("két szám energiája legfeljebb ennyit térhet el"));
+    auto *bpmJump = spinBox(TR(" %"), 60, "rule_bpm_jump_pct", "0");
     bpmJump->setSpecialValueText(TR("nincs szabály"));
     bpmJump->setToolTip(TR("Két egymást követő szám tempója legfeljebb ennyi százalékkal térhet el (a fél- és dupla tempó egyezőnek számít)"));
+    row(gFlow, TR("Tempóváltás"), bpmJump, TR("két szám tempója legfeljebb ennyi százalékkal térhet el"));
     {
-        auto *l = new QLabel(TR("Hangnem"));
         auto *keyRule = new QComboBox;
         keyRule->setObjectName("keyRule");
         keyRule->addItem(TR("nincs szabály"), 0);
@@ -1192,17 +1228,10 @@ QWidget *SchedulerPage::buildClockPanel()
                                "Előnyben az illő: ha a soron következő számok között van illő, abból választ.\n"
                                "Csak illő: kötelező, és csak akkor lazít, ha egyáltalán nincs illő jelölt.\n"
                                "Az ismeretlen hangnemű szám mindenhez illik (Beállítások → Elemzés)."));
-        l->setBuddy(keyRule);
-        rr4->addWidget(l);
-        rr4->addWidget(keyRule);
+        row(gFlow, TR("Hangnem"), keyRule, TR("harmonikus keverés a Camelot-kerék szerint"));
         connect(keyRule, &QComboBox::activated, this, [this, keyRule] { db_->setSetting("rule_key", keyRule->currentData().toString()); });
     }
-    rr4->addStretch(1);
-    rl->addLayout(rr4);
-    auto *rrv = new QHBoxLayout;
-    rrv->setSpacing(8);
     {
-        auto *l = new QLabel(TR("Azonos ének egymás után"));
         auto *vocalMax = new QComboBox;
         vocalMax->setObjectName("vocalRule");
         vocalMax->addItem(TR("nincs szabály"), 0);
@@ -1211,14 +1240,10 @@ QWidget *SchedulerPage::buildClockPanel()
         vocalMax->setToolTip(TR("Férfi, női, együttes és vegyes ének egyaránt: legfeljebb ennyi azonos jön egymás után. A nem "
                                 "ismert és az instrumentális szám nem számít bele, és nem is szakítja meg a sorozatot. Az ének "
                                 "az elemszerkesztőben vagy a hangtár jobb klikkes menüjében állítható."));
-        l->setBuddy(vocalMax);
-        rrv->addWidget(l);
-        rrv->addWidget(vocalMax);
+        row(gFlow, TR("Azonos ének egymás után"), vocalMax, TR("férfi, női, együttes vagy vegyes ének"));
         connect(vocalMax, &QComboBox::activated, this, [this, vocalMax] { db_->setSetting("rule_vocal_max", vocalMax->currentData().toString()); });
     }
     {
-        rrv->addSpacing(24);
-        auto *l = new QLabel(TR("Azonos műfaj egymás után"));
         auto *genreMax = new QComboBox;
         genreMax->setObjectName("genreRule");
         genreMax->addItem(TR("nincs szabály"), 0);
@@ -1227,43 +1252,18 @@ QWidget *SchedulerPage::buildClockPanel()
         genreMax->setToolTip(TR("Legfeljebb ennyi azonos műfajú zene jön egymás után. A műfaj nélküli szám nem számít bele, és nem is "
                                 "szakítja meg a sorozatot. A műfaj a fájl címkéjéből jön az importáláskor, és az elemszerkesztőben vagy a "
                                 "hangtár jobb klikkes menüjében (Műfaj beállítása…) állítható."));
-        l->setBuddy(genreMax);
-        rrv->addWidget(l);
-        rrv->addWidget(genreMax);
+        row(gFlow, TR("Azonos műfaj egymás után"), genreMax, TR("a fájl címkéjéből vagy az elemszerkesztőből"));
         connect(genreMax, &QComboBox::activated, this, [this, genreMax] { db_->setSetting("rule_genre_max", genreMax->currentData().toString()); });
     }
-    rrv->addStretch(1);
-    rl->addLayout(rrv);
-    auto *rr5 = new QHBoxLayout;
-    rr5->setSpacing(8);
-    rr5->addWidget(new QLabel(TR("Napszakok kezdete")));
-    {
-        const QVector<int> starts = Scheduler::daypartStarts(db_);
-        QVector<QSpinBox *> hours;
-        for (int p = 1; p < Scheduler::kDayparts; ++p) {
-            auto *h = new QSpinBox;
-            h->setRange(0, 24);
-            h->setSuffix(TR(" óra"));
-            h->setValue(starts[p]);
-            rr5->addWidget(new QLabel(Scheduler::daypartName(p)));
-            rr5->addWidget(h);
-            hours << h;
-        }
-        for (QSpinBox *h : hours)
-            connect(h, &QSpinBox::valueChanged, this, [this, hours] {
-                QStringList parts{QStringLiteral("0")};
-                for (QSpinBox *x : hours) parts << QString::number(x->value());
-                db_->setSetting("daypart_starts", parts.join(QLatin1Char(',')));
-            });
-        for (QSpinBox *h : hours) h->setToolTip(TR("Az Éjjel 0 órakor kezdődik. Az elemek napszakai a hangtárban (jobb gomb → Napszakok…) "
-                                                    "vagy az elemszerkesztőben állíthatók."));
-    }
-    rr5->addStretch(1);
-    rl->addLayout(rr5);
 
-    auto *rr3 = new QHBoxLayout;
-    rr3->setSpacing(8);
-    auto *adjustLabel = new QLabel(TR("Fix pontok igazítása"));
+    // --- Fix időpontok
+    QGridLayout *gFix = section(TR("Fix időpontok"), TR("Mi történjen a fix idejű elemeknél (például hírek az óra elején), ha a playlist "
+                                                        "nem érne oda pontosan."));
+    policy_ = new QComboBox;
+    policy_->addItem(TR("a szóló elemet kiúsztatja"), "fade");
+    policy_->addItem(TR("megvárja a szóló elem végét"), "wait");
+    policy_->setCurrentIndex(std::max(0, policy_->findData(db_->setting("fixed_time_policy", "fade"))));
+    row(gFix, TR("Fix időpontkor"), policy_, TR("pontos kezdés (kiúsztatás) vagy a szóló elem kivárása"));
     fixAdjust_ = new QComboBox;
     fixAdjust_->addItem(TR("kézzel (csak jelzi)"), "manual");
     fixAdjust_->addItem(TR("automatikus kitöltés"), "fill");
@@ -1273,35 +1273,22 @@ QWidget *SchedulerPage::buildClockPanel()
                               "által betett, még el nem indult zenék közül kivesz egyet-kettőt, és jobban illőket tesz a "
                               "helyükre (rövidítés és csere). Kézzel betett elemhez nem nyúl."));
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
-    adjustLabel->setBuddy(fixAdjust_);
-    auto *fillLabel = new QLabel(TR("Kitöltés ebből"));
+    row(gFix, TR("Fix pontok igazítása"), fixAdjust_, TR("automata módban a fix pont előtt legfeljebb 30 perccel"));
     fixCategory_ = new QComboBox;
-    fillLabel->setBuddy(fixCategory_);
     reloadFixCategories();
-    rr3->addWidget(adjustLabel);
-    rr3->addWidget(fixAdjust_);
-    rr3->addSpacing(12);
-    rr3->addWidget(fillLabel);
-    rr3->addWidget(fixCategory_);
-    rr3->addSpacing(12);
-    auto *tolLabel = new QLabel(TR("Kitöltés pontossága"));
+    row(gFix, TR("Kitöltés ebből"), fixCategory_, TR("ebből a kategóriából tesz be számot, ha hiány van"));
     auto *tol = new QSpinBox;
     tol->setRange(0, 120);
     tol->setPrefix(QStringLiteral("± "));
     tol->setSuffix(TR(" mp"));
+    tol->setMinimumWidth(110);
     tol->setValue(db_->setting("fill_tolerance_s", "15").toInt());
     tol->setToolTip(TR("Az ütemező a kitöltés utolsó 1–3 elemét együtt választja ki úgy, hogy a fix pontig hátralévő időtől "
                        "legfeljebb ennyivel térjenek el (ha van ilyen összeállítás)."));
-    tolLabel->setBuddy(tol);
-    rr3->addWidget(tolLabel);
-    rr3->addWidget(tol);
+    row(gFix, TR("Kitöltés pontossága"), tol, TR("ennyi eltérés még pontosnak számít"));
     connect(tol, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("fill_tolerance_s", QString::number(v)); });
-    rr3->addStretch(1);
-    rl->addLayout(rr3);
     {
         // Hiány a fix pont előtt: egy dallal kitölti, kis túllógással.
-        auto *rr6 = new QHBoxLayout;
-        rr6->setSpacing(8);
         auto *gap = new QCheckBox(TR("Hiány esetén egy dallal kitölti"));
         gap->setObjectName("gapFill");
         gap->setChecked(db_->setting("fix_gap_fill", "0") == QLatin1String("1"));
@@ -1317,17 +1304,66 @@ QWidget *SchedulerPage::buildClockPanel()
         over->setValue(db_->setting("fix_gap_over_s", "20").toInt());
         overLabel->setBuddy(over);
         over->setEnabled(gap->isChecked());
-        rr6->addWidget(gap);
-        rr6->addWidget(overLabel);
-        rr6->addWidget(over);
-        rr6->addStretch(1);
-        rl->addLayout(rr6);
+        const int r = gFix->property("rows").toInt();
+        gFix->setProperty("rows", r + 1);
+        gFix->addWidget(hbox({gap, overLabel, over}), r, 0, 1, 3);
         connect(gap, &QCheckBox::toggled, this, [this, over](bool on) {
             db_->setSetting("fix_gap_fill", on ? "1" : "0");
             over->setEnabled(on);
         });
         connect(over, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("fix_gap_over_s", QString::number(v)); });
     }
+
+    // --- Generálás és sweeper
+    QGridLayout *gGen = section(TR("Generálás és sweeper"), QString());
+    autoGen_ = new QCheckBox(TR("bekapcsolva"));
+    autoGen_->setToolTip(TR("Percenként ellenőrzi, és előre elkészíti a hiányzó órák playlistjét"));
+    autoGen_->setChecked(db_->setting("auto_generate", "1") == "1");
+    row(gGen, TR("Automatikus generálás"), autoGen_, TR("percenként elkészíti a hiányzó órák playlistjét"));
+    ahead_ = spinBox(TR(" óra"), 168, "generate_ahead_hours", "24");
+    ahead_->setMinimum(1);
+    ahead_->setToolTip(TR("Az automatikus generálás legalább ennyi órányi műsort tart a playlistben: az óra szerint a "
+                          "következő órákat, és ha a lista rövidebb (például a lejátszás az óra elé szaladt), a lista "
+                          "utolsó órája utániakat is."));
+    row(gGen, TR("Előre"), ahead_, TR("legalább ennyi órányi műsor legyen a playlistben"));
+    {
+        auto *sweepIntro = new QComboBox;
+        sweepIntro->setObjectName("sweeperIntroOnly");
+        sweepIntro->addItem(TR("csak intróra fekszik rá"), "1");
+        sweepIntro->addItem(TR("mindig ráfekszik a szám elejére"), "0");
+        sweepIntro->setToolTip(TR("Csak intróra: a sweeper csak akkor fekszik rá a szám elejére, ha a számnak van intrója (az "
+                                  "elemszerkesztőben vagy a mix editorban megjelölve), és a sweeper belefér; különben önállóan, a szám "
+                                  "előtt szól, így nem beszél bele az énekbe. Mindig: intró nélküli számra is ráfekszik."));
+        sweepIntro->setCurrentIndex(std::max(0, sweepIntro->findData(db_->setting("sweeper_intro_only", "1"))));
+        row(gGen, TR("Sweeper"), sweepIntro, TR("ne beszéljen bele az énekbe"));
+        connect(sweepIntro, &QComboBox::activated, this, [this, sweepIntro] { db_->setSetting("sweeper_intro_only", sweepIntro->currentData().toString()); });
+    }
+
+    // --- Napszakok
+    QGridLayout *gDay = section(TR("Napszakok"), TR("Az elemek napszakai a hangtárban (jobb gomb → Napszakok…) vagy az elemszerkesztőben "
+                                                    "állíthatók. Az Éjjel 0 órakor kezdődik."));
+    {
+        const QVector<int> starts = Scheduler::daypartStarts(db_);
+        QVector<QSpinBox *> hours;
+        for (int p = 1; p < Scheduler::kDayparts; ++p) {
+            auto *h = new QSpinBox;
+            h->setRange(0, 24);
+            h->setSuffix(TR(" óra"));
+            h->setMinimumWidth(110);
+            h->setValue(starts[p]);
+            h->setToolTip(TR("Az Éjjel 0 órakor kezdődik. Az elemek napszakai a hangtárban (jobb gomb → Napszakok…) "
+                             "vagy az elemszerkesztőben állíthatók."));
+            row(gDay, Scheduler::daypartName(p), h, TR("ekkor kezdődik"));
+            hours << h;
+        }
+        for (QSpinBox *h : hours)
+            connect(h, &QSpinBox::valueChanged, this, [this, hours] {
+                QStringList parts{QStringLiteral("0")};
+                for (QSpinBox *x : hours) parts << QString::number(x->value());
+                db_->setSetting("daypart_starts", parts.join(QLatin1Char(',')));
+            });
+    }
+    rl->addStretch(1);
     connect(fixAdjust_, &QComboBox::activated, this, [this] { db_->setSetting("fix_adjust", fixAdjust_->currentData().toString()); });
     connect(fixCategory_, &QComboBox::activated, this, [this] { db_->setSetting("fix_fill_category", fixCategory_->currentData().toString()); });
     connect(db_, &Database::categoriesChanged, this, &SchedulerPage::reloadFixCategories);
@@ -1403,6 +1439,8 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(up, &QPushButton::clicked, this, [this] { moveSlot(-1); });
     connect(down, &QPushButton::clicked, this, [this] { moveSlot(1); });
 
+    connect(slotWeights_, &QPushButton::clicked, this, &SchedulerPage::editWeights);
+    connect(injectBtn_, &QPushButton::clicked, this, &SchedulerPage::editInjects);
     connect(slotType_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotCategory_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotCount_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
@@ -1513,9 +1551,10 @@ void SchedulerPage::reloadSlots(int selectSlotId)
             estimate = TR("változó");
             hasFill = true;
         } else {
-            source = s.count > 1 ? (s.upToFit ? TR("legfeljebb %1 × %2").arg(s.count).arg(s.label)
-                                              : QStringLiteral("%1 × %2").arg(s.count).arg(s.label))
-                                 : s.label;
+            const QString what = s.weights.isEmpty() ? s.label : weightsSummary(db_, s.weights);
+            source = s.count > 1 ? (s.upToFit ? TR("legfeljebb %1 × %2").arg(s.count).arg(what)
+                                              : QStringLiteral("%1 × %2").arg(s.count).arg(what))
+                                 : what;
             ms = categoryAvgMs_.value(s.categoryId, 0) * s.count;
         }
         if (s.sweeperCategoryId > 0) {
@@ -1607,6 +1646,11 @@ void SchedulerPage::reloadSlots(int selectSlotId)
     total_->setText(slots_.isEmpty() ? TR("Üres séma")
                     : hasFill ? TR("Fix hosszú rész: ~%1 · a többit a kitöltés adja").arg(formatMs(total))
                               : TR("Becsült hossz: ~%1 / 60:00").arg(formatMs(total)));
+    {
+        const QVector<ClockInject> inj = currentClockId() ? db_->clockInjects(currentClockId()) : QVector<ClockInject>();
+        injectBtn_->setEnabled(currentClockId() != 0);
+        injectBtn_->setText(inj.isEmpty() ? TR("Beszórás…") : TR("Beszórás (%1)…").arg(inj.size()));
+    }
     loading_ = false;
     showSlot();
 }
@@ -1692,6 +1736,12 @@ void SchedulerPage::showSlot()
     const bool isItem = s.type == "item", isFill = s.type == "fill", isNote = s.type == "note";
     slotCategoryLabel_->setVisible(!isItem && !isNote);
     slotCategory_->setVisible(!isItem && !isNote);
+    slotWeights_->setVisible(s.type == "category");
+    slotWeights_->setText(s.weights.isEmpty() ? TR("Arányok…") : TR("Arányok (%1)…").arg(s.weights.size()));
+    slotWeights_->setToolTip(s.weights.isEmpty()
+        ? TR("Több kategóriából húzzon megadott arányban, például 40% holland, 20% polka, 20% country, 20% oldies")
+        : weightsSummary(db_, s.weights));
+    slotCategory_->setEnabled(s.weights.isEmpty());   // súlyozva a kategóriákat az Arányok ablak adja
     slotCountLabel_->setVisible(!isItem && !isFill && !isNote);
     slotCount_->setVisible(!isItem && !isFill && !isNote);
     slotUpToFit_->setVisible(!isItem && !isFill && !isNote);
@@ -1952,4 +2002,27 @@ void SchedulerPage::refreshFixSettings()
 {
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
     if (auto *gap = findChild<QCheckBox *>("gapFill")) gap->setChecked(db_->setting("fix_gap_fill", "0") == QLatin1String("1"));
+}
+
+// A kijelölt nyílás kategóriái százalékokkal.
+void SchedulerPage::editWeights()
+{
+    const int row = currentSlotRow();
+    if (row < 0 || slots_[row].type != "category") return;
+    ClockSlot s = slots_[row];
+    QVector<QPair<int, int>> weights = s.weights;
+    int primary = s.categoryId;
+    if (!editSlotWeights(this, db_, weights, primary)) return;
+    s.weights = weights;
+    s.categoryId = primary;
+    db_->updateSlot(s);
+    reloadSlots(s.id);
+}
+
+// Beszórás az aktuális órasémán: másodlagos kategória, esély, évente ismétlődő időablak.
+void SchedulerPage::editInjects()
+{
+    const int clock = currentClockId();
+    if (!clock) return;
+    if (editClockInjects(this, db_, clock)) reloadSlots(slots_.value(currentSlotRow()).id);
 }

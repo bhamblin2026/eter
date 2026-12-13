@@ -861,6 +861,11 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     bottom->addWidget(status_, 1);
     bottom->addWidget(cancel);
     bottom->addWidget(save_);
+    saveClose_ = new QPushButton(TR("Mentés és bezárás"));
+    saveClose_->setToolTip(TR("Elmenti a módosításokat, és bezárja az ablakot (Ctrl+Enter)"));
+    saveClose_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
+    saveClose_->setProperty("accent", true);
+    bottom->addWidget(saveClose_);
     root->addLayout(bottom);
 
     for (QLineEdit *e : {title_, artist_, album_, genre_}) connect(e, &QLineEdit::textEdited, this, [this] { markDirty(); });
@@ -933,6 +938,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     });
     connect(cancel, &QPushButton::clicked, this, &ItemEditorDialog::reject);
     connect(save_, &QPushButton::clicked, this, [this] { save(); });
+    connect(saveClose_, &QPushButton::clicked, this, [this] { if (!dirty_ || save()) reject(); });
     connect(play_, &QPushButton::clicked, this, &ItemEditorDialog::togglePreview);
     connect(wave_, &MarkerWave::seekRequested, this, &ItemEditorDialog::seekTo);
     connect(wave_, &MarkerWave::markerMoved, this, [this](int m, qint64 ms) {
@@ -946,6 +952,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     connect(timer_, &QTimer::timeout, this, &ItemEditorDialog::tick);
     loading_ = false;
     save_->setEnabled(false);
+    saveClose_->setEnabled(false);
     updateInfo();
 
     // A hullámforma a háttérben készül; a pontos hossz és az automatikus mix pont is ebből jön.
@@ -1016,6 +1023,7 @@ void ItemEditorDialog::markDirty()
 {
     dirty_ = true;
     save_->setEnabled(true);
+    saveClose_->setEnabled(true);
     status_->setText(TR("Nem mentett módosítások."));
 }
 
@@ -1261,6 +1269,7 @@ bool ItemEditorDialog::save()
     item_ = db_->item(item_.id);
     dirty_ = false;
     save_->setEnabled(false);
+    saveClose_->setEnabled(false);
     setWindowTitle(TR("Elem szerkesztése – %1").arg(item_.title));
     wave_->setAutoOutro(item_.userMixOutMs > 0 ? 0 : item_.mixOutMs);
     status_->setText(TR("Elmentve."));

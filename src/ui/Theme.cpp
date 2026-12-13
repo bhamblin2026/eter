@@ -58,6 +58,7 @@ QToolButton#rateBtn:disabled { color: #4a5160; }
 #viewSwitch QToolButton { border: 0; border-radius: 3px; padding: 3px 14px; color: #c9ced6; font-size: 13px; font-weight: 600; background: transparent; }
 #viewSwitch QToolButton:checked { background: #3a4150; color: #ffffff; }
 #viewSwitch QToolButton:hover:!checked { color: #ffffff; }
+#viewSwitch QToolButton:focus { border: 1px solid #5cb0ff; }
 #modeSwitch QToolButton { border: 0; border-radius: 3px; padding: 3px 12px; color: #c9ced6; font-size: 12px; font-weight: 400; }
 #modeSwitch QToolButton:checked { background: @ACC@; color: @ONACC@; font-weight: 600; border: 0; }
 QLineEdit { background: #121418; border: 1px solid #30353e; border-radius: 4px; padding: 0 8px; min-height: 26px; selection-background-color: #3a4150; }
@@ -84,6 +85,8 @@ QFrame#panel { background: #1b1e24; border: 1px solid #30353e; border-radius: 0;
 QFrame#panel[onair="true"] { border: 1px solid @ACC@; }
 QFrame#panelHeader { border: 0; border-bottom: 1px solid #30353e; }
 QFrame#panelFooter { border: 0; border-top: 1px solid #30353e; }
+QFrame#rulesCard { background: #1b1e24; border: 1px solid #30353e; border-radius: 6px; }
+QLabel#rulesTitle { font-size: 14px; font-weight: 600; }
 
 QLabel#caption { color: #9aa3af; font-size: 11px; letter-spacing: 1px; }
 QToolButton#rulesToggle { color: #9aa3af; font-size: 11px; letter-spacing: 1px; border: 0; background: transparent; padding: 2px 0; }

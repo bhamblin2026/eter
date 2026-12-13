@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.82.0 LANGUAGES C CXX)
+project(eter VERSION 0.92.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -77,6 +77,7 @@ add_executable(eter
     src/midi/MidiControl.cpp
     src/ui/PlaylistTable.cpp
     src/ui/SchedulerPage.cpp
+    src/ui/SchedulerWeights.cpp
     src/ui/ArtistGroupsDialog.cpp
     src/ui/FirstStartWizard.cpp
     src/ui/PresenterView.cpp

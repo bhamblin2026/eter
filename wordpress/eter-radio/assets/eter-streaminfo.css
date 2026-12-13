@@ -1,0 +1,134 @@
+/**
+ * Éter Radio stream info.
+ *
+ * Keep these rules deliberately scoped and specific: WordPress themes commonly
+ * apply broad rules to widget lists and links (for example `.widget a`, `ul li`
+ * and `.entry-content a`). The zero-specificity :where() selectors used by the
+ * other Éter styles can lose to those theme rules. The stream-info component
+ * therefore uses the block + component classes and explicit layout resets.
+ */
+.eter-block.eter-streaminfo {
+    box-sizing: border-box;
+}
+.eter-block.eter-streaminfo,
+.eter-block.eter-streaminfo * ,
+.eter-block.eter-streaminfo *::before,
+.eter-block.eter-streaminfo *::after {
+    box-sizing: border-box;
+}
+
+.eter-block.eter-streaminfo .eter-si-body {
+    display: block;
+    margin: 0;
+    padding: var(--eter-pad, 12px);
+    text-align: center;
+}
+
+.eter-block.eter-streaminfo .eter-si-count {
+    display: block;
+    margin: 0;
+    padding: 0;
+    font-size: 1.1em;
+    line-height: 1.5;
+}
+.eter-block.eter-streaminfo .eter-si-number {
+    font-size: 1.15em;
+    font-weight: 700;
+}
+.eter-block.eter-streaminfo .eter-si-bitrate,
+.eter-block.eter-streaminfo .eter-si-peak {
+    color: var(--eter-text-muted, #888);
+    font-size: 0.8em;
+    white-space: nowrap;
+}
+.eter-block.eter-streaminfo .eter-si-error {
+    color: var(--eter-text-muted, #888);
+    font-style: italic;
+}
+
+.eter-block.eter-streaminfo .eter-si-stats {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    gap: 6px 18px !important;
+    width: 100%;
+    margin: 12px 0 0 !important;
+    padding: 12px 0 0 !important;
+    font-size: 0.9em;
+    line-height: 1.4;
+    text-align: left;
+    list-style: none !important;
+    border-top: 1px solid var(--eter-pill-border, rgba(128,128,128,.25));
+}
+.eter-block.eter-streaminfo .eter-si-stats > .eter-si-stat {
+    display: flex !important;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    list-style: none !important;
+}
+.eter-block.eter-streaminfo .eter-si-stat-value {
+    flex: 0 0 auto;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.eter-block.eter-streaminfo .eter-si-stat-sep,
+.eter-block.eter-streaminfo .eter-si-stat-label {
+    color: var(--eter-text-muted, #888);
+}
+
+.eter-block.eter-streaminfo .eter-si-players {
+    display: flex !important;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 8px !important;
+    width: 100%;
+    margin: 12px 0 0 !important;
+    padding: 0 !important;
+}
+.eter-block.eter-streaminfo .eter-si-players > .eter-si-player {
+    display: flex !important;
+    flex: 1 1 0 !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center;
+    gap: 4px !important;
+    min-width: 0;
+    min-height: 56px;
+    margin: 0 !important;
+    padding: 8px 4px !important;
+    color: inherit;
+    font-size: 0.75em;
+    line-height: 1.25;
+    text-align: center !important;
+    text-decoration: none !important;
+    background: var(--eter-row-current, rgba(128,128,128,.12));
+    border: 1px solid var(--eter-pill-border, rgba(128,128,128,.25));
+    border-radius: var(--eter-radius-small, 6px);
+    box-shadow: none;
+}
+.eter-block.eter-streaminfo .eter-si-players > .eter-si-player:hover {
+    border-color: var(--eter-primary, currentColor);
+}
+.eter-block.eter-streaminfo .eter-si-players > .eter-si-player > svg {
+    display: block;
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+}
+
+@media (max-width: 480px) {
+    .eter-block.eter-streaminfo .eter-si-stats {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    }
+    .eter-block.eter-streaminfo .eter-si-players {
+        flex-wrap: wrap;
+    }
+    .eter-block.eter-streaminfo .eter-si-players > .eter-si-player {
+        flex: 1 1 40% !important;
+    }
+}

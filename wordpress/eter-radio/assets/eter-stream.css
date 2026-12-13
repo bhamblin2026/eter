@@ -1,0 +1,422 @@
+/**
+ * Éter Radio stream player.
+ *
+ * Every part has a class (.eter-sp-*) and the colours are variables on .eter-sp-stage, so all of it can be restyled in
+ * Settings → Éter Radio → Your CSS, which is loaded after this file:
+ *
+ *     .eter-sp-stage { --eter-sp-color-primary: #e91e63; --eter-sp-color-accent: #ffc107; max-width: 600px; }
+ *     .eter-sp-play-btn { width: 64px; height: 64px; }
+ *
+ * Markup: .eter-sp-stage > .eter-sp-speaker--left + .eter-sp-player + .eter-sp-speaker--right
+ *   .eter-sp-player > canvas.eter-sp-visualizer + button.eter-sp-popout-btn + .eter-sp-controls
+ *   .eter-sp-controls > button.eter-sp-play-btn + .eter-sp-track-info (.eter-sp-status, .eter-sp-track-text) + .eter-sp-volume
+ *
+ * The status label uses the font Orbitron (SIL Open Font License, fonts/OFL.txt), which comes with the plugin: nothing
+ * is loaded from Google.
+ */
+@font-face {
+	font-family: 'Orbitron';
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+	src: url(../fonts/orbitron-latin-600-normal.woff2) format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122;
+}
+
+.eter-sp-player {
+	position: relative;
+	overflow: hidden;
+	background: var(--eter-sp-color-bg, #12141c);
+	color: var(--eter-sp-color-text, #eaf6ff);
+	border-radius: 16px;
+	padding: 18px 22px;
+	font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+	box-shadow:
+		0 8px 24px rgba(0, 0, 0, 0.35),
+		inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+	max-width: 560px;
+}
+
+/* ====================
+   STAGE (speakers + player)
+   ==================== */
+.eter-sp-stage {
+	/* the colours of the settings page come after this rule, and your own CSS after that */
+	--eter-sp-color-bg: #12141c;
+	--eter-sp-color-primary: #00e5ff;
+	--eter-sp-color-accent: #ff2fb0;
+	--eter-sp-color-text: #eaf6ff;
+
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 18px;
+	max-width: 860px;
+}
+
+.eter-sp-stage .eter-sp-player {
+	max-width: 560px;
+	flex: 1 1 auto;
+}
+
+/* ====================
+   SPEAKERS
+   ==================== */
+.eter-sp-speaker {
+	flex: 0 0 auto;
+	/* Safe fallback before JS measures the player and sets the exact
+	   height below -- keeps this from ever exploding to a browser's
+	   default SVG intrinsic size while the page is still loading. */
+	height: 100px;
+	overflow: hidden;
+	filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
+}
+
+.eter-sp-speaker-svg {
+	display: block;
+	height: 100%;
+	width: auto;
+}
+
+.eter-sp-speaker--right .eter-sp-speaker-svg {
+	transform: scaleX(-1);
+}
+
+.eter-sp-driver {
+	transform-origin: 0 0;
+	transition: transform 0.05s linear;
+}
+
+/* Frequency-reactive rings: green for bass (woofer), yellow for mid
+   (midrange), red for treble (tweeter). JS sets opacity and a glow
+   filter each frame based on the live audio level for that band; the
+   short transition here smooths the frame-to-frame changes into a
+   readable pulse instead of a flicker. */
+.eter-sp-ring {
+	opacity: 0.18;
+	transition: opacity 0.08s linear, filter 0.08s linear;
+}
+
+.eter-sp-ring--bass {
+	stroke: #39ff6a;
+	color: #39ff6a;
+}
+
+.eter-sp-ring--mid {
+	stroke: #ffe135;
+	color: #ffe135;
+}
+
+.eter-sp-ring--treble {
+	stroke: #ff3b3b;
+	color: #ff3b3b;
+}
+
+.eter-sp-stage:not(.is-playing) .eter-sp-driver {
+	animation: eter-sp-idle-breathe 4s ease-in-out infinite;
+}
+
+.eter-sp-stage:not(.is-playing) .eter-sp-driver--mid {
+	animation-delay: -0.6s;
+}
+
+.eter-sp-stage:not(.is-playing) .eter-sp-driver--tweeter {
+	animation-delay: -1.2s;
+}
+
+@keyframes eter-sp-idle-breathe {
+	0%, 100% { transform: scale(1); }
+	50% { transform: scale(1.015); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.eter-sp-stage:not(.is-playing) .eter-sp-driver {
+		animation: none;
+	}
+}
+
+@media (max-width: 720px) {
+	.eter-sp-speaker {
+		display: none;
+	}
+}
+
+.eter-sp-unconfigured {
+	max-width: none;
+	padding: 14px 18px;
+	font-size: 14px;
+}
+
+.eter-sp-unconfigured a {
+	color: var(--eter-sp-color-primary, #00e5ff);
+}
+
+/* ====================
+   VISUALIZER
+   ==================== */
+.eter-sp-visualizer {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	opacity: 0.5;
+	pointer-events: none;
+	z-index: 0;
+	transition: opacity 0.4s ease;
+}
+
+.eter-sp-player:not(.is-playing) .eter-sp-visualizer {
+	opacity: 0.12;
+}
+
+/* ====================
+   POPOUT BUTTON
+   ==================== */
+.eter-sp-popout-btn {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: #ffffff;
+	opacity: 0.55;
+	cursor: pointer;
+	transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+.eter-sp-popout-btn:hover,
+.eter-sp-popout-btn:focus-visible {
+	opacity: 1;
+	background-color: rgba(255, 255, 255, 0.12);
+}
+
+.eter-sp-popout-btn:focus-visible {
+	outline: 2px solid var(--eter-sp-color-accent, #ff2fb0);
+	outline-offset: 2px;
+}
+
+.eter-sp-popout-btn svg {
+	width: 15px;
+	height: 15px;
+	fill: currentColor;
+}
+
+/* ====================
+   CONTROLS LAYOUT
+   ==================== */
+.eter-sp-controls {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 16px;
+}
+
+/* ====================
+   PLAY BUTTON
+   ==================== */
+.eter-sp-play-btn {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 52px;
+	height: 52px;
+	border-radius: 50%;
+	border: none;
+	cursor: pointer;
+	background: var(--eter-sp-color-primary, #00e5ff);
+	color: #05070a;
+	box-shadow: 0 0 0 rgba(0, 229, 255, 0);
+	transition: box-shadow 0.25s ease, transform 0.15s ease;
+}
+
+.eter-sp-play-btn:hover {
+	transform: scale(1.05);
+}
+
+.eter-sp-play-btn:active {
+	transform: scale(0.97);
+}
+
+.eter-sp-player.is-playing .eter-sp-play-btn {
+	box-shadow: 0 0 0 6px rgba(0, 229, 255, 0.2);
+	box-shadow: 0 0 0 6px color-mix(in srgb, var(--eter-sp-color-primary, #00e5ff) 20%, transparent);
+}
+
+.eter-sp-play-btn:focus-visible {
+	outline: 2px solid var(--eter-sp-color-accent, #ff2fb0);
+	outline-offset: 3px;
+}
+
+.eter-sp-play-btn svg {
+	width: 22px;
+	height: 22px;
+	fill: currentColor;
+}
+
+/* Belt-and-suspenders: some theme CSS resets strip the browser's default
+   [hidden] { display: none } rule, which would show both icons at once. */
+.eter-sp-play-btn svg[hidden] {
+	display: none !important;
+}
+
+/* ====================
+   TRACK INFO
+   ==================== */
+.eter-sp-track-info {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.eter-sp-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-family: 'Orbitron', sans-serif;
+	font-size: 11px;
+	letter-spacing: 1.5px;
+	text-transform: uppercase;
+	color: var(--eter-sp-color-primary, #00e5ff);
+	margin-bottom: 4px;
+}
+
+.eter-sp-status-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: #6b7280;
+	flex: 0 0 auto;
+}
+
+.eter-sp-status-dot[data-state="live"],
+.eter-sp-status-dot[data-state="online"] {
+	background: var(--eter-sp-color-accent, #ff2fb0);
+	box-shadow: 0 0 8px var(--eter-sp-color-accent, #ff2fb0);
+	animation: eter-sp-pulse 1.6s ease-in-out infinite;
+}
+
+.eter-sp-status-dot[data-state="connecting"] {
+	background: #f5a623;
+}
+
+.eter-sp-status-dot[data-state="offline"] {
+	background: #6b7280;
+}
+
+@keyframes eter-sp-pulse {
+	0%, 100% { opacity: 1; }
+	50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.eter-sp-status-dot[data-state="live"],
+	.eter-sp-status-dot[data-state="online"] {
+		animation: none;
+	}
+}
+
+.eter-sp-track-text {
+	display: flex;
+	gap: 6px;
+	font-size: 15px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.eter-sp-artist {
+	font-weight: 600;
+	flex: 0 0 auto;
+}
+
+.eter-sp-title {
+	color: var(--eter-sp-color-text, #eaf6ff);
+	opacity: 0.85;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ====================
+   VOLUME
+   ==================== */
+.eter-sp-volume {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--eter-sp-color-primary, #00e5ff);
+}
+
+.eter-sp-icon-volume {
+	width: 18px;
+	height: 18px;
+	fill: currentColor;
+	flex: 0 0 auto;
+}
+
+.eter-sp-volume-slider {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 90px;
+	height: 4px;
+	border-radius: 2px;
+	background: rgba(255, 255, 255, 0.15);
+	cursor: pointer;
+}
+
+.eter-sp-volume-slider::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	background: var(--eter-sp-color-primary, #00e5ff);
+	box-shadow: 0 0 6px var(--eter-sp-color-primary, #00e5ff);
+	cursor: pointer;
+}
+
+.eter-sp-volume-slider::-moz-range-thumb {
+	width: 14px;
+	height: 14px;
+	border: none;
+	border-radius: 50%;
+	background: var(--eter-sp-color-primary, #00e5ff);
+	box-shadow: 0 0 6px var(--eter-sp-color-primary, #00e5ff);
+	cursor: pointer;
+}
+
+.eter-sp-volume-slider:focus-visible {
+	outline: 2px solid var(--eter-sp-color-accent, #ff2fb0);
+	outline-offset: 3px;
+}
+
+/* ====================
+   RESPONSIVE
+   ==================== */
+@media (max-width: 480px) {
+	.eter-sp-player {
+		padding: 14px 16px;
+	}
+
+	.eter-sp-controls {
+		flex-wrap: wrap;
+	}
+
+	.eter-sp-volume {
+		flex: 1 1 100%;
+		order: 3;
+	}
+
+	.eter-sp-volume-slider {
+		width: 100%;
+	}
+}

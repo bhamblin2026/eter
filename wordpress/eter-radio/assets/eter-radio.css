@@ -101,6 +101,18 @@
     --eter-rank-high: currentColor;      /* ring colour, places 4-10 */
     --eter-rank-high-glow: none;
 
+    /* the chat */
+    --eter-chat-pad: var(--eter-pad);    /* space inside the chat, between its parts */
+    --eter-chat-gap: 10px;               /* space between a field and its button */
+    --eter-chat-control: 40px;           /* height of the message box and of Join / Send / Open the chat */
+    --eter-chat-control-small: 26px;     /* height of the Silence / Kick / Ban buttons */
+    --eter-chat-open: #3fb950;           /* the dot in the moderator bar while the chat is open */
+    --eter-chat-height: 320px;           /* the message area (a block can set its own) */
+    --eter-chat-sat: 65%;                /* every visitor has a colour (hue); these two set how strong it is */
+    --eter-chat-light: 50%;              /* lower for a light page, higher for a dark one */
+    --eter-chat-admin: #b57e00;          /* the colour of a moderator's name */
+    --eter-chat-online-width: 170px;     /* the list of people online */
+
     /* progress bar of Now playing */
     --eter-progress-height: 4px;
     --eter-progress-track: rgba(128, 128, 128, 0.25);
@@ -313,7 +325,7 @@
 :where(.eter-request) .eter-open {
     padding: var(--eter-pad);
 }
-:where(.eter-request) .eter-search {
+:where(.eter-request .eter-search) {
     display: block;
     width: 100%;
     margin: 0;
@@ -354,7 +366,7 @@
     flex: 1 1 8em;
     min-width: 0;
 }
-:where(.eter-request) .eter-button {
+:where(.eter-request .eter-button) {
     padding: 8px 16px;
     color: var(--eter-on-primary);
     font: inherit;
@@ -376,7 +388,7 @@
     cursor: default;
     opacity: 0.7;
 }
-:where(.eter-request) .eter-error {
+:where(.eter-request .eter-error) {
     flex-basis: 100%;
     color: var(--eter-danger);
     font-size: 0.9em;
@@ -406,6 +418,363 @@
 }
 
 /* =========================================================
+   CHAT - every visitor has a colour: the script sets --eter-user-hue, the colour itself is made here.
+   These rules start with .eter-block.eter-chat (the weight of three classes) on purpose: themes often style inputs,
+   buttons, lists and divs, and weaker rules would lose against them. Change the look with the variables above; to
+   override a rule, start your own selector the same way (.eter-block.eter-chat .eter-chat-msg { ... }).
+   ========================================================= */
+.eter-block.eter-chat .eter-chat-status,
+.eter-block.eter-chat .eter-chat-closed,
+.eter-block.eter-chat .eter-chat-join {
+    box-sizing: border-box;
+    margin: 0;
+    padding: var(--eter-chat-pad);
+}
+.eter-block.eter-chat .eter-chat-label {
+    display: block;
+    margin: 0 0 8px;
+    padding: 0;
+    font-weight: bold;
+}
+.eter-block.eter-chat .eter-chat-join .eter-error {
+    margin: 8px 0 0;
+    padding: 0;
+    color: var(--eter-danger);
+    font-size: 0.9em;
+}
+.eter-block.eter-chat .eter-chat-join .eter-error:empty {
+    display: none;
+}
+.eter-block.eter-chat .eter-chat-join-row,
+.eter-block.eter-chat .eter-chat-form {
+    display: flex;
+    gap: var(--eter-chat-gap);
+    align-items: center;
+    margin: 0;
+    padding: 0;
+}
+
+/* a scheduled chat that is closed: when it opens again, and the opening hours */
+.eter-block.eter-chat .eter-chat-closed-text {
+    margin: 0;
+    padding: 0;
+}
+.eter-block.eter-chat .eter-chat-schedule {
+    margin: 12px 0 0;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--eter-pill-border);
+}
+.eter-block.eter-chat .eter-chat-next {
+    margin: 0 0 10px;
+    padding: 0;
+    color: var(--eter-text, inherit);
+    font-weight: bold;
+}
+.eter-block.eter-chat .eter-chat-hours-title {
+    margin: 0 0 4px;
+    padding: 0;
+    font-size: 0.9em;
+}
+.eter-block.eter-chat .eter-chat-hours {
+    margin: 0;
+    padding: 0;
+    font-size: 0.9em;
+    list-style: none;
+}
+.eter-block.eter-chat .eter-chat-hours-row {
+    display: flex;
+    gap: 14px;
+    margin: 0;
+    padding: 2px 0;
+    list-style: none;
+}
+.eter-block.eter-chat .eter-chat-hours-day {
+    flex: 0 0 9em;
+}
+.eter-block.eter-chat .eter-chat-hours-time {
+    flex: 1 1 auto;
+    font-variant-numeric: tabular-nums;
+}
+.eter-block.eter-chat .eter-chat-today {
+    color: var(--eter-text, inherit);
+    font-weight: bold;
+}
+
+/* the message box and the buttons: one height, whatever the theme does to inputs and buttons */
+.eter-block.eter-chat .eter-chat-name-input,
+.eter-block.eter-chat .eter-chat-input {
+    box-sizing: border-box;
+    display: block;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    height: var(--eter-chat-control);
+    margin: 0;
+    padding: 0 14px;
+    color: var(--eter-input-text, inherit);
+    font: inherit;
+    line-height: normal;
+    letter-spacing: normal;
+    text-transform: none;
+    background: var(--eter-input-bg);
+    border: 1px solid var(--eter-input-border);
+    border-radius: var(--eter-radius-small);
+    box-shadow: var(--eter-input-shadow);
+}
+.eter-block.eter-chat .eter-chat-name-input:focus,
+.eter-block.eter-chat .eter-chat-input:focus {
+    border-color: var(--eter-primary);
+    outline: none;
+}
+.eter-block.eter-chat .eter-chat-input:disabled {
+    opacity: 0.6;
+}
+.eter-block.eter-chat .eter-button {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    height: var(--eter-chat-control);
+    margin: 0;
+    padding: 0 18px;
+    color: var(--eter-on-primary);
+    font: inherit;
+    font-weight: bold;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    text-shadow: none;
+    white-space: nowrap;
+    cursor: pointer;
+    background: var(--eter-primary);
+    border: 0;
+    border-radius: var(--eter-radius-small);
+    box-shadow: none;
+}
+.eter-block.eter-chat .eter-button:hover:not(:disabled) {
+    background: var(--eter-primary-hover);
+}
+.eter-block.eter-chat .eter-button:focus-visible {
+    outline: 2px solid var(--eter-accent);
+    outline-offset: 2px;
+}
+.eter-block.eter-chat .eter-button:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+.eter-block.eter-chat .eter-chat-mod {
+    height: var(--eter-chat-control-small);
+    padding: 0 10px;
+    font-size: 0.75em;
+}
+
+/* the moderator bar: the state on the left, the open / close button on the right */
+.eter-block.eter-chat .eter-chat-admin-bar {
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--eter-chat-gap);
+    align-items: center;
+    justify-content: space-between;
+    margin: 0;
+    padding: calc(var(--eter-chat-pad) * 0.75) var(--eter-chat-pad);
+    font-size: 0.9em;
+    border-bottom: 1px solid var(--eter-pill-border);
+}
+.eter-block.eter-chat .eter-chat-state {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+}
+.eter-block.eter-chat .eter-chat-state::before {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    content: '';
+    background: var(--eter-danger);
+    border-radius: 50%;
+}
+.eter-block.eter-chat .eter-chat-admin-bar.eter-chat-is-open .eter-chat-state::before {
+    background: var(--eter-chat-open);
+}
+
+/* messages on the left, who is online on the right */
+.eter-block.eter-chat .eter-chat-body {
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--eter-chat-pad);
+    align-items: flex-start;
+    margin: 0;
+    padding: var(--eter-chat-pad);
+}
+.eter-block.eter-chat .eter-chat-main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--eter-chat-gap);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+}
+.eter-block.eter-chat .eter-chat-log {
+    box-sizing: border-box;
+    height: var(--eter-chat-height);
+    margin: 0;
+    padding: 6px;
+    overflow-y: auto;
+    list-style: none;
+    background: var(--eter-row-alt);
+    border: 1px solid var(--eter-pill-border);
+    border-radius: var(--eter-radius-small);
+}
+.eter-block.eter-chat .eter-chat-msg {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    margin: 0;
+    padding: 3px 6px;
+    overflow-wrap: anywhere;
+    list-style: none;
+    border-radius: 4px;
+}
+.eter-block.eter-chat .eter-chat-msg.eter-chat-mine {
+    background: var(--eter-row-current);
+}
+.eter-block.eter-chat .eter-chat-time {
+    flex: 0 0 auto;
+    color: var(--eter-text-muted);
+    font-size: 0.85em;
+    font-variant-numeric: tabular-nums;
+}
+.eter-block.eter-chat .eter-chat-author {
+    flex: 0 0 auto;
+    font-weight: bold;
+    color: hsl(var(--eter-user-hue, 0) var(--eter-chat-sat) var(--eter-chat-light));
+}
+.eter-block.eter-chat .eter-chat-admin .eter-chat-author {
+    color: var(--eter-chat-admin);
+}
+.eter-block.eter-chat .eter-chat-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.eter-block.eter-chat .eter-chat-delete {
+    flex: 0 0 auto;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0 6px;
+    color: var(--eter-text-muted);
+    font: inherit;
+    line-height: 1.2;
+    letter-spacing: normal;
+    cursor: pointer;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    opacity: 0.5;
+}
+.eter-block.eter-chat .eter-chat-delete:hover {
+    color: var(--eter-danger);
+    opacity: 1;
+}
+.eter-block.eter-chat .eter-chat-notice {
+    margin: 0;
+    padding: 0;
+    color: var(--eter-danger);
+    font-size: 0.9em;
+}
+.eter-block.eter-chat .eter-chat-notice:empty {
+    display: none;
+}
+
+/* who is online: every person is a badge in their own colour */
+.eter-block.eter-chat .eter-chat-online {
+    box-sizing: border-box;
+    flex: 0 0 var(--eter-chat-online-width);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+}
+.eter-block.eter-chat .eter-chat-online-title {
+    margin: 0 0 8px;
+    padding: 0;
+    font-size: 0.9em;
+    font-weight: bold;
+}
+.eter-block.eter-chat .eter-chat-users {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+    max-height: var(--eter-chat-height);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+.eter-block.eter-chat .eter-chat-user {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: flex-start;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.eter-block.eter-chat .eter-chat-pill {
+    box-sizing: border-box;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    max-width: 100%;
+    margin: 0;
+    padding: 4px 10px;
+    font-size: 0.9em;
+    line-height: 1.25;
+    background: hsl(var(--eter-user-hue, 0) var(--eter-chat-sat) var(--eter-chat-light) / 0.16);
+    border: 1px solid hsl(var(--eter-user-hue, 0) var(--eter-chat-sat) var(--eter-chat-light) / 0.55);
+    border-radius: 999px;
+}
+.eter-block.eter-chat .eter-chat-pill .eter-chat-author {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.eter-block.eter-chat .eter-chat-user.eter-chat-admin .eter-chat-pill {
+    background: color-mix(in srgb, var(--eter-chat-admin) 18%, transparent);
+    border-color: color-mix(in srgb, var(--eter-chat-admin) 60%, transparent);
+}
+.eter-block.eter-chat .eter-chat-user.eter-chat-muted .eter-chat-pill {
+    opacity: 0.6;
+}
+.eter-block.eter-chat .eter-chat-user.eter-chat-muted .eter-chat-author {
+    text-decoration: line-through;
+}
+.eter-block.eter-chat .eter-chat-badge {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    font-size: 0.75em;
+    border: 1px solid var(--eter-badge-border);
+    border-radius: 8px;
+}
+.eter-block.eter-chat .eter-chat-self {
+    flex: 0 0 auto;
+    font-size: 0.8em;
+}
+.eter-block.eter-chat .eter-chat-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+}
+
+/* =========================================================
    SMALL SCREENS
    ========================================================= */
 @media (max-width: 600px) {
@@ -417,5 +786,17 @@
     :where(.eter-block) .eter-item {
         padding-left: 8px;
         padding-right: 8px;
+    }
+    .eter-block.eter-chat .eter-chat-body {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .eter-block.eter-chat .eter-chat-online {
+        flex-basis: auto;
+    }
+    .eter-block.eter-chat .eter-chat-users {
+        flex-direction: row;
+        flex-wrap: wrap;
+        max-height: none;
     }
 }

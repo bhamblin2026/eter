@@ -1,5 +1,5 @@
 <?php
-// The six blocks (Now playing, Up next, Recently played, Most played, Most requested, Song request) and the same as
+// The blocks (Now playing, Up next, Recently played, Most played, Most requested, Song request, Chat) and the same as
 // shortcodes for classic themes and page builders: [eter_now_playing], [eter_up_next count="5"], [eter_recently_played
 // count="5"], [eter_most_played period="week"], [eter_most_requested period="month"], [eter_request].
 // The server renders the current state, the script in the page keeps it up to date.
@@ -70,6 +70,15 @@ class Blocks
             'week' => __('Last 7 days', 'eter-radio'),
             'month' => __('Last 30 days', 'eter-radio'),
             'showPlays' => __('Show the number of plays', 'eter-radio'),
+            'streamInfo' => __('Stream info', 'eter-radio'),
+            'streamInfoDesc' => __('Live number of listeners of your stream, with statistics and links to open it in a media player.', 'eter-radio'),
+            'showBitrate' => __('Show the bitrate', 'eter-radio'),
+            'showPeak' => __('Show the peak', 'eter-radio'),
+            'showStats' => __('Show the listener statistics', 'eter-radio'),
+            'showPlayers' => __('Show the “listen in” links', 'eter-radio'),
+            'chat' => __('Chat', 'eter-radio'),
+            'chatDesc' => __('A live chat: visitors choose a name and talk, moderators can silence, kick and ban.', 'eter-radio'),
+            'height' => __('Height of the messages (pixels, 0 = default)', 'eter-radio'),
             'recent' => __('Recently played', 'eter-radio'),
             'recentDesc' => __('The tracks that were on air just before the current one, newest first.', 'eter-radio'),
             'requested' => __('Most requested', 'eter-radio'),
@@ -90,6 +99,19 @@ class Blocks
                 'showTimes' => ['type' => 'boolean', 'default' => true],
             ],
             'render_callback' => [__CLASS__, 'render_next'],
+        ]);
+        register_block_type('eter/stream-info', $common + [
+            'attributes' => $heading + [
+                'showBitrate' => ['type' => 'boolean', 'default' => false],
+                'showPeak' => ['type' => 'boolean', 'default' => false],
+                'showStats' => ['type' => 'boolean', 'default' => false],
+                'showPlayers' => ['type' => 'boolean', 'default' => false],
+            ],
+            'render_callback' => [__CLASS__, 'render_streaminfo'],
+        ]);
+        register_block_type('eter/chat', $common + [
+            'attributes' => $heading + ['height' => ['type' => 'number', 'default' => 0]],
+            'render_callback' => [__CLASS__, 'render_chat'],
         ]);
         register_block_type('eter/recently-played', $common + [
             'attributes' => $heading + [
@@ -129,6 +151,15 @@ class Blocks
             $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'count' => 5, 'times' => 'yes'], $a);
             return self::render_next(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no',
                                       'count' => (int) $a['count'], 'showTimes' => $a['times'] !== 'no']);
+        });
+        add_shortcode('eter_streaminfo', function ($a) {
+            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'bitrate' => 'no', 'peak' => 'no', 'stats' => 'no', 'players' => 'no'], $a);
+            return self::render_streaminfo(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no', 'showBitrate' => $a['bitrate'] === 'yes',
+                                            'showPeak' => $a['peak'] === 'yes', 'showStats' => $a['stats'] === 'yes', 'showPlayers' => $a['players'] === 'yes']);
+        });
+        add_shortcode('eter_chat', function ($a) {
+            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'height' => 0], $a);
+            return self::render_chat(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no', 'height' => (int) $a['height']]);
         });
         add_shortcode('eter_recently_played', function ($a) {
             $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'count' => 5, 'times' => 'yes'], $a);
@@ -225,6 +256,57 @@ class Blocks
     {
         self::enqueue();
         return Render::next(self::defaults($a));
+    }
+
+    // Public: the widget uses it too.
+    public static function render_streaminfo($a)
+    {
+        wp_enqueue_style(self::$style);
+        Stream_Info::enqueue();
+        return Render::streaminfo(self::defaults($a));
+    }
+
+    // The chat has its own script and texts, loaded only on a page that has the chat.
+    public static function render_chat($a)
+    {
+        wp_enqueue_style(self::$style);
+        static $done = false;
+        if (!$done) {
+            $done = true;
+            $admin = is_user_logged_in() && current_user_can(Chat::cap());
+            wp_enqueue_script('eter-radio-chat', plugins_url('assets/eter-chat.js', ETER_RADIO_FILE), [], ETER_RADIO_VERSION, true);
+            wp_localize_script('eter-radio-chat', 'eterChat', [
+                'rest' => esc_url_raw(rest_url('eter/v1/chat/')),
+                'interval' => Chat::settings()['poll'],
+                'admin' => $admin,
+                'nonce' => $admin ? wp_create_nonce('wp_rest') : '',
+                't' => [
+                    'online' => __('Online (%d)', 'eter-radio'),
+                    'adminBadge' => __('admin', 'eter-radio'),
+                    'you' => __('(you)', 'eter-radio'),
+                    'silence' => __('Silence', 'eter-radio'),
+                    'unsilence' => __('Unsilence', 'eter-radio'),
+                    'kick' => __('Kick', 'eter-radio'),
+                    'ban' => __('Ban', 'eter-radio'),
+                    'silenced' => __('silenced', 'eter-radio'),
+                    'deleteMessage' => __('Delete this message', 'eter-radio'),
+                    'confirmKick' => __('Remove %s from the chat? They can come back after a short wait.', 'eter-radio'),
+                    'confirmBan' => __('Ban %s? Their messages are deleted too.', 'eter-radio'),
+                    'closeChat' => __('Close the chat', 'eter-radio'),
+                    'openChat' => __('Open the chat', 'eter-radio'),
+                    'stateOpen' => __('The chat is open.', 'eter-radio'),
+                    'stateClosed' => __('The chat is closed for visitors. You can still talk.', 'eter-radio'),
+                    'kicked' => __('A moderator removed you from the chat. You can join again in a moment.', 'eter-radio'),
+                    'banned' => __('You are banned from the chat.', 'eter-radio'),
+                    'bannedUntil' => __('You are banned from the chat until %s.', 'eter-radio'),
+                    'silencedFor' => __('A moderator silenced you. You can write again in %d min.', 'eter-radio'),
+                    'silencedNow' => __('A moderator silenced you.', 'eter-radio'),
+                    'error' => __('Something went wrong, please try again.', 'eter-radio'),
+                    'offline' => __('No connection. Trying again…', 'eter-radio'),
+                ],
+            ]);
+        }
+        return Render::chat(self::defaults($a));
     }
 
     public static function render_recent($a)

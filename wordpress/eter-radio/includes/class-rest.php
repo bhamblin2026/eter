@@ -97,6 +97,9 @@ class Rest
             'callback' => [__CLASS__, 'request_status'],
             'permission_callback' => '__return_true',
         ]);
+        Chat_Api::register();
+        Stream::register_rest();
+        Stream_Info::register_rest();
     }
 
     // X-Eter-Time: unix seconds; X-Eter-Signature: hex HMAC-SHA256 of "<time>\n<body>" with the shared key. Éter sends

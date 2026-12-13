@@ -14,6 +14,8 @@ class Admin
 
     public static function init()
     {
+        Chat_Admin::init();
+        Stream_Admin::init();
         add_action('admin_menu', function () {
             $hook = add_options_page(__('Éter Radio', 'eter-radio'), __('Éter Radio', 'eter-radio'), 'manage_options',
                 self::SLUG, [__CLASS__, 'page']);
@@ -120,6 +122,9 @@ class Admin
             [__('A track', 'eter-radio'), '.eter-track  .eter-artist  .eter-sep  .eter-title  .eter-badge  .eter-time  .eter-plays'],
             [__('Lists and rows', 'eter-radio'), '.eter-list  .eter-item  .eter-is-request  .eter-empty  .eter-muted'],
             [__('Most requested', 'eter-radio'), '.eter-requested  .eter-request-count  (a Most played list too: also .eter-top, .eter-position, .eter-plays)'],
+            [__('Stream info', 'eter-radio'), '.eter-streaminfo  .eter-si-count  .eter-si-number  .eter-si-label  .eter-si-bitrate  .eter-si-peak  .eter-si-stats  .eter-si-stat  .eter-si-players  .eter-si-player'],
+            [__('Stream player', 'eter-radio'), '.eter-sp-stage  .eter-sp-player  .eter-sp-speaker  .eter-sp-visualizer  .eter-sp-controls  .eter-sp-play-btn  .eter-sp-track-info  .eter-sp-status  .eter-sp-artist  .eter-sp-title  .eter-sp-volume  .eter-sp-popout-btn  --eter-sp-color-bg  --eter-sp-color-primary  --eter-sp-color-accent  --eter-sp-color-text'],
+            [__('Chat', 'eter-radio'), '.eter-chat  .eter-chat-log  .eter-chat-msg  .eter-chat-time  .eter-chat-author  .eter-chat-text  .eter-chat-mine  .eter-chat-admin  .eter-chat-form  .eter-chat-input  .eter-chat-notice  .eter-chat-join  .eter-chat-online  .eter-chat-user  .eter-chat-badge  .eter-chat-pill  .eter-chat-admin-bar  .eter-chat-mod  .eter-chat-delete  --eter-chat-height  --eter-chat-pad  --eter-chat-gap  --eter-chat-control  --eter-chat-control-small  --eter-chat-sat  --eter-chat-light  --eter-chat-admin  --eter-chat-open  (the chat rules start with .eter-block.eter-chat)'],
             [__('Rank numbers', 'eter-radio'), '.eter-position  .eter-rank-top (1-3)  .eter-rank-high (4-10)  .eter-rank-1 … .eter-rank-20'],
             [__('Now playing', 'eter-radio'), '.eter-body  .eter-progress  .eter-progress-bar'],
             [__('Progress bar', 'eter-radio'), '.eter-progress  .eter-progress-bar  --eter-progress-height (4px)  --eter-progress-fill  --eter-progress-track'],
@@ -175,6 +180,12 @@ class Admin
                 [__('Up next: artist and title on one line', 'eter-radio'), ".eter-next .eter-track,\n.eter-recent .eter-track { display: block; }\n.eter-next .eter-sep,\n.eter-recent .eter-sep { display: inline; }\n.eter-next .eter-badge,\n.eter-recent .eter-badge { margin-left: 8px; }"],
                 [__('Most played in two columns', 'eter-radio'), ".eter-top .eter-list {\n    display: grid;\n    grid-template-columns: 1fr 1fr;\n}"],
                 [__('Style the request counter', 'eter-radio'), ".eter-request-count {\n    color: #fff;\n    font-weight: bold;\n    background: #e91e63;\n    border-color: #e91e63;\n}\n/* .eter-request-count { display: none; }   or hide it */"],
+                [__('Chat: stronger or softer name colours', 'eter-radio'), ".eter-block {\n    --eter-chat-sat: 85%;     /* 0% = grey, 100% = very colourful */\n    --eter-chat-light: 60%;   /* lower on a light page, higher on a dark one */\n    --eter-chat-admin: #e91e63;   /* the colour of the moderator's name */\n}"],
+                [__('Chat: messages as bubbles', 'eter-radio'), "/* chat rules are a little stronger than other rules, so start with .eter-block.eter-chat */\n.eter-block.eter-chat .eter-chat-msg {\n    display: block;\n    margin: 6px 0;\n    padding: 8px 12px;\n    background: rgba(128, 128, 128, .14);\n    border-radius: 14px;\n}\n.eter-block.eter-chat .eter-chat-msg.eter-chat-mine { background: rgba(46, 163, 163, .25); }\n.eter-block.eter-chat .eter-chat-time { margin-right: 8px; }"],
+                [__('Chat: taller messages, no list of people online', 'eter-radio'), ".eter-chat { --eter-chat-height: 480px; }\n.eter-block.eter-chat .eter-chat-online { display: none; }"],
+                [__('Stream info: a big number', 'eter-radio'), ".eter-si-number {\n    font-size: 2.2em;\n    color: var(--eter-primary);\n}\n.eter-si-body { text-align: left; }"],
+                [__('Stream player: other colours', 'eter-radio'), ".eter-sp-stage {\n    --eter-sp-color-bg: #1b1b1b;\n    --eter-sp-color-primary: #e91e63;   /* play button and spectrum */\n    --eter-sp-color-accent: #ffc107;    /* spectrum gradient and live dot */\n}"],
+                [__('Stream player: smaller, without speakers', 'eter-radio'), ".eter-sp-speaker { display: none; }\n.eter-sp-stage { max-width: 480px; }\n.eter-sp-play-btn { width: 44px; height: 44px; }"],
                 [__('Hide parts you do not need', 'eter-radio'), ".eter-header { display: none; }     /* the heading bar */\n.eter-plays { display: none; }      /* number of plays */\n.eter-time { display: none; }       /* start times in Up next */\n.eter-badge { display: none; }      /* request tag */"],
                 [__('Compact lists', 'eter-radio'), ".eter-block {\n    --eter-font-size: 12px;\n    --eter-header-pad: 8px 12px;\n    --eter-rank-size: 26px;\n    --eter-rank-font-size: 12px;\n}\n.eter-item { padding: 4px 8px; }"],
                 [__('Fixed width, centred', 'eter-radio'), ".eter-block {\n    max-width: 420px;\n    margin-left: auto;\n    margin-right: auto;\n}"],
@@ -223,6 +234,22 @@ class Admin
             ['[eter_request]', [
                 $heading, $header,
             ], '[eter_request heading="Request a song"]'],
+            ['[eter_streaminfo]', [
+                $heading, $header,
+                ['bitrate', __('yes or no (default no): the bitrate of the stream.', 'eter-radio')],
+                ['peak', __('yes or no (default no): the highest number of listeners since the stream started.', 'eter-radio')],
+                ['stats', __('yes or no (default no): the highest number of listeners today, last week, month and year.', 'eter-radio')],
+                ['players', __('yes or no (default no): links that open the stream in Winamp, VLC or Windows Media Player.', 'eter-radio')],
+            ], '[eter_streaminfo peak="yes" stats="yes"]'],
+            ['[eter_streamplayer]', [
+                ['speakers', __('yes (default) or no: the two speaker cabinets.', 'eter-radio')],
+                ['visualizer', __('yes (default) or no: the moving spectrum behind the player.', 'eter-radio')],
+                ['popout', __('yes (default) or no: the button that opens the player in a small window.', 'eter-radio')],
+            ], '[eter_streamplayer speakers="no"]'],
+            ['[eter_chat]', [
+                $heading, $header,
+                ['height', __('Height of the messages in pixels, 120 to 1200. Default 320.', 'eter-radio')],
+            ], '[eter_chat height="400"]'],
         ];
     }
 
@@ -365,6 +392,7 @@ class Admin
             <h2><?php esc_html_e('Blocks', 'eter-radio'); ?></h2>
             <p><?php esc_html_e('Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below.', 'eter-radio'); ?></p>
             <?php self::shortcodes_section(); ?>
+            <p><a href="<?php echo esc_url(Chat_Admin::url()); ?>"><?php esc_html_e('Chat settings: opening hours, bad words, moderation and bans', 'eter-radio'); ?></a></p>
 
             <h2><?php esc_html_e('Settings', 'eter-radio'); ?></h2>
             <?php self::form_start('settings'); ?>

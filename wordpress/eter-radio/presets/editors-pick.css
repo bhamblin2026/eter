@@ -1,5 +1,5 @@
 /**
- * Éter preset: Editor's Pick - the dark radio look (teal, lime and gold) of the RadioDJ plugin, with a textured
+ * Éter preset: Editor's Pick - the dark radio look (teal, lime and gold), with a textured
  * heading bar (images/header.png), a blinking "live" dot and Now playing as a bar fixed to the bottom of the screen.
  * Loaded after assets/eter-radio.css; it only changes variables and adds a few rules.
  */
@@ -60,6 +60,9 @@
     --eter-rank-high-glow: 0 0 7px rgba(141, 198, 63, 0.8), 0 0 15px rgba(141, 198, 63, 0.4);
 
     --eter-progress-track: rgba(255, 255, 255, 0.12);
+
+    --eter-chat-light: 68%;
+    --eter-chat-admin: #ffc107;
 }
 .eter-header { letter-spacing: 0.5px; }
 .eter-now .eter-body { font-size: 1.15em; }

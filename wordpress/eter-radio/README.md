@@ -1,10 +1,13 @@
-# Éter Radio (WordPress plugin) 2.5.0
+# Éter Radio (WordPress plugin) 2.6.0
 
-Now playing, Up next, Recently played, Most played, Most requested and Song request blocks for your site, fed live by the Éter playout.
+Your radio station on your website, live from the Éter playout: Now playing, Up next, Recently played, Most played, Most requested, Song request, Chat and Stream info blocks, plus a stream player with speakers and a live spectrum. Everything can be restyled with CSS or a ready-made preset.
 Requires PHP 7.3 or newer and WordPress 5.8 or newer.
 
-2.0 is a drop-in replacement for 1.x: same folder, same REST routes (`eter/v1`), same options and requests table.
+2.x is a drop-in replacement for 1.x: same folder, same REST routes (`eter/v1`), same options and requests table.
 Replace the plugin files and the key and the connection with Éter keep working. Éter needs no change.
+
+**Credits:** version 1.x by Éter. Version 2.x (CSS control and presets, more blocks, the chat, the stream player and stream info) by
+Danny Terweij, built together with Claude (Anthropic).
 
 ## Install
 
@@ -20,6 +23,9 @@ Replace the plugin files and the key and the connection with Éter keep working.
 | Most played | `[eter_most_played period="week" count="10" plays="yes"]` (`period`: day, week, month) |
 | Most requested | `[eter_most_requested period="month" count="10" counts="yes"]` (`period`: day, week, month, all) |
 | Song request | `[eter_request]` |
+| Chat | `[eter_chat height="400"]` |
+| Stream player | `[eter_streamplayer speakers="yes" visualizer="yes" popout="yes"]` |
+| Stream info | `[eter_streaminfo bitrate="yes" peak="yes" stats="yes" players="yes"]` (also a widget) |
 
 All shortcodes also take `heading="…"` (the heading text) and `header="no"` (no heading at all).
 
@@ -37,6 +43,84 @@ your theme's font and colours, with thin grey lines and no pictures. Ready-made 
   can copy or add to your CSS with one click.
 
 You can also put the CSS in your theme or in *Appearance → Customize → Additional CSS*.
+
+### Stream player
+
+A radio player with a play / stop button, volume, the artist and title that are on air, and a live audio spectrum between two
+speaker cabinets whose cones and rings move with the music. Settings: **Settings → Éter Stream Player** (with a live preview).
+
+- **Shortcode:** `[eter_streamplayer]`, with `speakers="no"`, `visualizer="no"` and `popout="no"` to leave parts out. Several
+  players on a page work independently.
+- **Artist and title:** from **Éter** itself (the default: the site already knows what is on air, so there is no request to the
+  stream server), or from an Icecast (`status-json.xsl`), Shoutcast v2 (`stats?json=1`) or Shoutcast v1 (`7.html`) status page,
+  with a mount point and a character-set repair for the latter. Status pages are read by your server and kept for a few seconds,
+  so many visitors do not all ask the stream server. The browser asks the site's REST address (`eter/v1/stream`), and not while
+  the tab is hidden.
+- **Styling:** every part has a class (`.eter-sp-*`) and the four colours of the settings page are CSS variables on
+  `.eter-sp-stage` (`--eter-sp-color-bg`, `-primary`, `-accent`, `-text`), written before *Your CSS*, so your own CSS has
+  the last word (that CSS box is loaded on pages with the player too).
+- **Font:** the status label uses Orbitron (SIL Open Font License), which is bundled in `fonts/`: nothing is loaded from Google.
+- **Pop-out:** a small window with only the player (`?eter_player_popout=1`).
+- **Stream address tip:** serve the stream from the same domain as the site (an SSL reverse proxy) so there are no
+  mixed-content warnings and the spectrum can analyse the real audio without CORS settings on the stream server.
+
+### Stream info
+
+The number of people listening to your stream right now, with optional extras. A block (*Stream info*), a shortcode and a widget
+(*Éter: Stream info*, for sidebars). Settings: **Settings → Éter Stream Player → Stream info**.
+
+- **Shortcode:** `[eter_streaminfo]` with `bitrate`, `peak`, `stats` and `players` (each `yes` or `no`, default `no`), and
+  `heading="…"` / `header="no"` like the other blocks.
+- **Where it reads:** the status page of your Icecast server (`status-json.xsl`), for one mount point or all of them added up.
+  The address comes only from the settings, never from the request, so a visitor cannot make the site fetch another address.
+  The answer is kept for 30 seconds (setting), so many visitors do not all ask the Icecast server; the number on the page
+  refreshes every 60 seconds (setting) and not while the tab is hidden.
+- **Statistics:** a log is written every 5 minutes (WordPress cron) and kept for about 13 months. *Statistics* shows the highest
+  number of listeners today, in the last week, month and year.
+- **Listen in:** links that open the stream in Winamp / foobar2000, VLC or Windows Media Player (a small playlist file). They use
+  the stream address of the player (or the Icecast server and mount point).
+- **Markup:** `.eter-block.eter-streaminfo` with `.eter-si-count` (`.eter-si-number`, `.eter-si-label`, `.eter-si-bitrate`,
+  `.eter-si-peak`), `.eter-si-stats` and `.eter-si-players`. It uses the same variables as the other blocks, so presets restyle it.
+
+### Chat
+
+A live chat block (`[eter_chat]`). Visitors choose a name and talk; every visitor gets a colour of their own. A logged-in
+administrator joins automatically (no name needed), shows in the list of people online, and gets moderation tools.
+Settings: **Settings → Éter Chat**.
+
+- **Names:** 2–20 characters, unique among the people in the chat; names like *admin* or the real names of your
+  administrators are reserved, and a name with a bad word in it is refused.
+- **Layout:** the people online are badges tinted in their own colour; the message box, Join, Send and Open / Close the chat
+  have one height (`--eter-chat-control`), the moderator buttons another (`--eter-chat-control-small`), and the space
+  inside the chat is `--eter-chat-pad` / `--eter-chat-gap`. The chat rules start with `.eter-block.eter-chat` (the weight
+  of three classes) so that a theme's own styling of inputs, buttons and lists cannot spoil them: to override one, start
+  your selector the same way, or use the variables.
+- **Colours:** the script gives every name a hue (`--eter-user-hue`); the colour itself is made in the stylesheet from
+  `--eter-chat-sat` and `--eter-chat-light` (higher lightness on a dark page, lower on a light one; the presets do that).
+  A moderator's name uses `--eter-chat-admin`.
+- **Moderation (administrators, in the chat block):** per person in the online list *Silence / Unsilence*, *Kick* and *Ban*;
+  a ✕ on every message deletes it; a button opens or closes the chat. *Silence* keeps someone in the chat but unable to
+  write (default 10 minutes). *Kick* removes them; they can come back after a short wait (default 60 s). *Ban* keeps them
+  out (default 24 hours, 0 = until lifted) and deletes their messages; it is tied to the browser and, optionally, to a
+  hashed internet address. Bans are listed on the settings page, where you can lift them.
+- **Bad words:** a list on the settings page (it starts with a short list of common swear words in English, Dutch and
+  Hungarian). Listed words are replaced by stars of the same length. Capitals and accents are ignored; only whole words
+  match unless you switch on *Also inside other words*. Administrators are not filtered. This is best effort: no filter
+  catches every way of writing a word.
+- **Open or closed:** *On*, *Off* or *Scheduled* with opening hours per weekday (in the time zone of the site; a closing
+  time before the opening time runs past midnight; equal times mean all day) and a message for when it is closed. Administrators
+  can always read and write. While a *Scheduled* chat is closed, visitors also see when it opens again ("The chat opens
+  again tomorrow at 10:00.") and the opening hours per day (today in bold; the markup is `.eter-chat-schedule`,
+  `.eter-chat-next`, `.eter-chat-hours`). A chat that is simply switched *Off* only shows the closed message.
+- **Other protections:** at most 5 messages per 15 seconds and a minimum time between messages, the same message twice in a
+  row is refused, links are refused (switchable), messages are plain text, at most 10 new visitors per hour per address.
+- **How it works:** there are no websockets. Each person in the chat asks the site every few seconds (default 4, in a background
+  tab 15) for new messages and for who is online; that call is also how the site knows someone is still there. On a busy
+  chat on a small hosting plan, raise the interval.
+- **Privacy:** the chat stores names, messages, a hashed token and optionally a hashed internet address (never the address),
+  and keeps a token in the visitor's browser (localStorage) so they stay in the chat. Messages are deleted after the
+  retention time (default 7 days). Mention this in your privacy statement. Behind a proxy or Cloudflare, choose the right
+  address source on the settings page, otherwise address bans are switched off (private addresses are never banned).
 
 ### Recently played
 
@@ -154,11 +238,14 @@ works too. Hide it with the block's "Show progress bar" switch, `progress="no"` 
 ### The markup
 
 ```
-.eter-block.eter-now | .eter-next | .eter-recent | .eter-top | .eter-request
+.eter-block.eter-now | .eter-next | .eter-recent | .eter-top | .eter-request | .eter-chat
   .eter-header > .eter-header-text
   now:      .eter-body > .eter-track | .eter-muted         .eter-progress > .eter-progress-bar
   next:     ol.eter-list > li.eter-item[.eter-is-request] > .eter-time + .eter-track
   recent:   like next (block class .eter-recent): the tracks played before the current one
+  chat:     .eter-chat > .eter-chat-join | .eter-chat-closed | .eter-chat-room > .eter-chat-admin-bar + .eter-chat-body
+            .eter-chat-log > li.eter-chat-msg[.eter-chat-admin][.eter-chat-mine] > .eter-chat-time + .eter-chat-author + .eter-chat-text
+            .eter-chat-form > .eter-chat-input + button;  .eter-chat-online > ul.eter-chat-users > li.eter-chat-user > .eter-chat-pill + .eter-chat-tools
   top:      ol.eter-list.eter-ranked > li.eter-item > .eter-position + .eter-track + .eter-plays
   requested: like top, with .eter-requested on the block; the counter is .eter-plays.eter-request-count
   request:  .eter-closed | .eter-open > .eter-search + ul.eter-results > li.eter-item > .eter-result + .eter-button + .eter-error
@@ -184,6 +271,15 @@ your CSS applies both to the first paint and to live updates.
 
 ## Changelog
 
+- **2.6.0**: new *Stream info* (block, `[eter_streaminfo]` and a widget): the live number of listeners of your Icecast stream, with
+  optional bitrate, peak, statistics (today, week, month, year, from a log written every 5 minutes) and “listen in” links
+  for Winamp, VLC and Windows Media Player. The server address comes only from the settings.
+  New *stream player* (`[eter_streamplayer]`): play / stop, volume, artist and title, a live spectrum between two speakers,
+  pop-out window, several players per page; artist and title can come from Éter itself; the font is bundled instead of loaded
+  from Google. Settings for both on the new page *Settings → Éter Stream Player*.
+  New block *Chat* (`[eter_chat]`): visitors choose a name and get a colour of their own, an administrator who is
+  logged in joins automatically, sees who is online and can silence, kick and ban visitors and delete messages. Bad-word
+  filter (stars), on / off / scheduled opening hours, rate limits, bans list. New settings page *Settings → Éter Chat*.
 - **2.5.0**: wait between song requests. A visitor (by IP address) can request one song, then has to wait before the
   next one (Settings → Éter Radio → *Wait between requests*, 60 seconds by default, 0 = no limit); the page shows how long.
   An IPv6 address counts by its /64 network. Behind a proxy or CDN tick *My site is behind a proxy or CDN*, otherwise all

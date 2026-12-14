@@ -11,7 +11,7 @@ if (!defined('ABSPATH')) {
 
 class Render
 {
-    // Top 3: eter-rank-top, 4th-10th: eter-rank-high (the same split as the RadioDJ plugin); every position also gets
+    // Top 3: eter-rank-top, 4th-10th: eter-rank-high; every position also gets
     // eter-rank-N, so single places can be styled (a medal image for number 1, for instance).
     public static function rank_classes($n)
     {
@@ -90,6 +90,20 @@ class Render
             . '<ol class="eter-list">' . $items . '</ol></div>';
     }
 
+    // Stream info: the number of listeners now, optionally the bitrate, the peak, statistics and links to open the stream in
+    // a media player. assets/eter-streaminfo.js keeps the number up to date.
+    public static function streaminfo($a)
+    {
+        $flags = ['bitrate' => !empty($a['showBitrate']), 'peak' => !empty($a['showPeak'])];
+        $v = Stream_Info::current_view();
+        return '<div class="eter-block eter-streaminfo" data-eter="streaminfo" data-bitrate="' . ($flags['bitrate'] ? '1' : '0') . '" data-peak="' . ($flags['peak'] ? '1' : '0') . '">'
+            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Listeners', 'eter-radio'), !empty($a['showHeading']))
+            . '<div class="eter-si-body"><div class="eter-si-count">' . Stream_Info::count_html($v, $flags) . '</div>'
+            . (!empty($a['showStats']) ? Stream_Info::stats_html() : '')
+            . (!empty($a['showPlayers']) ? Stream_Info::players_html() : '')
+            . '</div></div>';
+    }
+
     // Recently played: the tracks that were on air before the current one, newest first, with the time they started.
     public static function recent($a)
     {
@@ -135,6 +149,37 @@ class Render
             . '" data-plays="' . ($plays ? '1' : '0') . '">'
             . self::header(isset($a['heading']) ? $a['heading'] : '', __('Most played', 'eter-radio'), !empty($a['showHeading']))
             . '<ol class="eter-list eter-ranked">' . $items . '</ol></div>';
+    }
+
+    // The chat block. This is only the frame: assets/eter-chat.js decides what to show (closed message, name form or the
+    // room) and fills the message list and the list of people online. The height of the message area is a CSS variable.
+    public static function chat($a)
+    {
+        $height = isset($a['height']) ? (int) $a['height'] : 0;
+        $style = ($height >= 120 && $height <= 1200) ? ' style="--eter-chat-height:' . $height . 'px"' : '';
+        $head = self::header(isset($a['heading']) ? $a['heading'] : '', __('Chat', 'eter-radio'), !empty($a['showHeading']));
+        if (defined('REST_REQUEST') && REST_REQUEST) {        // the preview in the block editor
+            return '<div class="eter-block eter-chat"' . $style . '>' . $head . '<div class="eter-chat-status eter-muted">'
+                . esc_html__('The chat appears here. Visitors choose a name and talk; a logged-in administrator joins automatically and can moderate.', 'eter-radio')
+                . '</div></div>';
+        }
+        $name = esc_attr__('Your name', 'eter-radio');
+        $msg = esc_attr__('Type a message…', 'eter-radio');
+        return '<div class="eter-block eter-chat" data-eter="chat"' . $style . '>' . $head
+            . '<div class="eter-chat-status eter-muted">' . esc_html__('Loading the chat…', 'eter-radio') . '</div>'
+            . '<div class="eter-chat-closed eter-muted" hidden><div class="eter-chat-closed-text"></div>'
+            . '<div class="eter-chat-schedule" hidden><div class="eter-chat-next"></div>'
+            . '<div class="eter-chat-hours-title">' . esc_html__('Opening hours', 'eter-radio') . '</div><ul class="eter-chat-hours"></ul></div></div>'
+            . '<form class="eter-chat-join" hidden><label class="eter-chat-label">' . esc_html__('Choose a name to join the chat', 'eter-radio') . '</label>'
+            . '<div class="eter-chat-join-row"><input type="text" class="eter-search eter-chat-name-input" maxlength="20" autocomplete="nickname" placeholder="' . $name . '" aria-label="' . $name . '">'
+            . '<button type="submit" class="eter-button">' . esc_html__('Join', 'eter-radio') . '</button></div><div class="eter-error"></div></form>'
+            . '<div class="eter-chat-room" hidden>'
+            . '<div class="eter-chat-admin-bar" hidden><span class="eter-chat-state"></span><button type="button" class="eter-button eter-chat-toggle"></button></div>'
+            . '<div class="eter-chat-body"><div class="eter-chat-main"><ol class="eter-chat-log" aria-live="polite"></ol>'
+            . '<form class="eter-chat-form"><input type="text" class="eter-search eter-chat-input" autocomplete="off" placeholder="' . $msg . '" aria-label="' . $msg . '">'
+            . '<button type="submit" class="eter-button">' . esc_html__('Send', 'eter-radio') . '</button></form><div class="eter-chat-notice"></div></div>'
+            . '<div class="eter-chat-online" hidden><div class="eter-chat-online-title"></div><ul class="eter-chat-users"></ul></div></div>'
+            . '</div></div>';
     }
 
     // Most requested: the same list as Most played (so it looks the same), counted from the requests made on the site.

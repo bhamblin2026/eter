@@ -56,5 +56,8 @@
     --eter-progress-height: 6px;
     --eter-progress-track: rgba(255, 255, 255, 0.12);
     --eter-progress-fill: linear-gradient(90deg, #00e5ff, #ff2bd6);
+
+    --eter-chat-light: 68%;
+    --eter-chat-admin: #ffc107;
 }
 .eter-header { letter-spacing: 2px; text-shadow: 0 0 10px rgba(0, 229, 255, 0.8); }

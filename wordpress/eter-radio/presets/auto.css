@@ -38,6 +38,8 @@
     --eter-rank-top: #dba617;
     --eter-rank-high: #2271b1;
     --eter-progress-track: #dcdcde;
+    --eter-chat-light: 38%;
+    --eter-chat-admin: #a66f00;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -79,5 +81,7 @@
         --eter-rank-top: #fbbf24;
         --eter-rank-high: #60a5fa;
         --eter-progress-track: rgba(255, 255, 255, 0.14);
+        --eter-chat-light: 68%;
+        --eter-chat-admin: #ffc107;
     }
 }

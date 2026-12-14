@@ -49,5 +49,8 @@
 
     --eter-progress-height: 6px;
     --eter-progress-track: rgba(255, 255, 255, 0.15);
+
+    --eter-chat-light: 68%;
+    --eter-chat-admin: #ffc107;
 }
 .eter-header { text-shadow: 0 1px 4px rgba(0, 20, 40, 0.5); }

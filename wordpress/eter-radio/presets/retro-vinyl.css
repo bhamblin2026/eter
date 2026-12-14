@@ -50,5 +50,8 @@
 
     --eter-progress-height: 6px;
     --eter-progress-track: rgba(0, 0, 0, 0.35);
+
+    --eter-chat-light: 68%;
+    --eter-chat-admin: #ffc107;
 }
 .eter-header { letter-spacing: 3px; }

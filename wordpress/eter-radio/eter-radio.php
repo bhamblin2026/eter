@@ -1,11 +1,11 @@
 <?php
 /**
  * Plugin Name:       Éter Radio
- * Description:       Now playing, up next, most played and song requests on your site, fed live by the Éter radio playout. Every part of the output can be restyled with CSS.
- * Version:           2.5.0
+ * Description:       Your radio station on your website, live from the Éter playout: now playing, song requests, top lists, chat, a stream player and listener stats. Restyle everything with CSS.
+ * Version:           2.6.0
  * Requires at least: 5.8
  * Requires PHP:      7.3
- * Author:            Éter
+ * Author:            Éter, Danny Terweij
  * License:           GPL-3.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-3.0.html
  * Text Domain:       eter-radio
@@ -23,7 +23,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('ETER_RADIO_VERSION', '2.5.0');
+define('ETER_RADIO_VERSION', '2.6.0');
 define('ETER_RADIO_FILE', __FILE__);
 define('ETER_RADIO_DIR', plugin_dir_path(__FILE__));
 
@@ -49,4 +49,5 @@ spl_autoload_register(function ($class) {
 });
 
 register_activation_hook(__FILE__, ['Eter\\Radio\\Plugin', 'activate']);
+register_deactivation_hook(__FILE__, ['Eter\\Radio\\Plugin', 'deactivate']);
 Eter\Radio\Plugin::boot();

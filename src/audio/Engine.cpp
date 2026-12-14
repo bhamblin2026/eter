@@ -187,6 +187,7 @@ struct Engine::InputDev {
     ma_device dev;
     bool open = false;
     int refs = 0;
+    bool exclusive = false;             // vonalbemenet olvassa: más nem nyithatja meg
     static constexpr int64_t kFrames = kRate * 10;
     std::vector<float> ring = std::vector<float>(static_cast<size_t>(kFrames) * 2, 0.f);
     std::atomic<int64_t> wr{0}, rd{0};
@@ -227,6 +228,10 @@ bool Engine::openInput(const std::string &deviceName, std::string *err)
     }
     auto it = inputs_.find(deviceName);
     if (it != inputs_.end()) {
+        if (it->second->exclusive) {
+            if (err) *err = i18n::textStd("A bemenetet egy vonalbemenet-elem használja: ") + deviceName;
+            return false;
+        }
         ++it->second->refs;
         return true;
     }
@@ -280,6 +285,51 @@ void Engine::closeInput(const std::string &deviceName)
     inputs_.erase(it);
 }
 
+namespace {
+class LineFeed : public PcmFeed {
+public:
+    LineFeed(Engine *e, std::string name, Engine::InputDev *in) : e_(e), name_(std::move(name)), in_(in) {}
+    ~LineFeed() override { e_->closeInput(name_); }      // a felület szálán (Source::unload)
+    int read(float *dst, int maxFrames) override;
+    int available() const override;
+    std::string name() const override { return name_; }
+private:
+    Engine *e_;
+    std::string name_;
+    Engine::InputDev *in_;
+};
+} // namespace
+
+int LineFeed::available() const
+{
+    return int(in_->wr.load(std::memory_order_acquire) - in_->rd.load(std::memory_order_relaxed));
+}
+
+int LineFeed::read(float *dst, int maxFrames)
+{
+    const int64_t rd = in_->rd.load(std::memory_order_relaxed);
+    const int n = static_cast<int>(std::min<int64_t>(in_->wr.load(std::memory_order_acquire) - rd, maxFrames));
+    for (int i = 0; i < n; ++i) {
+        const int64_t at = ((rd + i) % Engine::InputDev::kFrames) * 2;
+        dst[i * 2] = in_->ring[at];
+        dst[i * 2 + 1] = in_->ring[at + 1];
+    }
+    in_->rd.store(rd + std::max(0, n), std::memory_order_release);
+    return std::max(0, n);
+}
+
+std::shared_ptr<PcmFeed> Engine::openLineFeed(const std::string &deviceName, std::string *err)
+{
+    if (inputs_.count(deviceName)) {
+        if (err) *err = i18n::textStd("A bemenetet már más használja (stream, beszédfelvétel vagy másik lejátszó): ") + deviceName;
+        return nullptr;
+    }
+    if (!openInput(deviceName, err)) return nullptr;
+    InputDev *in = inputs_[deviceName].get();
+    in->exclusive = true;
+    return std::make_shared<LineFeed>(this, deviceName, in);
+}
+
 int Engine::readInput(const std::string &deviceName, float *dst, int maxFrames)
 {
     auto it = inputs_.find(deviceName);
@@ -317,7 +367,11 @@ void Engine::pushMonitor(const float *stereo, int frames)
     impl_->monWr.store(wr + frames, std::memory_order_release);
 }
 
-Engine::Engine() : impl_(new Impl) {}
+Engine::Engine() : impl_(new Impl)
+{
+    for (Source &s : sources_)
+        s.setLineOpener([this](const std::string &dev, std::string *err) { return openLineFeed(dev, err); });
+}
 
 bool Engine::recording() const { return rec_ && rec_->open; }
 
@@ -407,6 +461,8 @@ bool Engine::init(const std::string &backend, std::string *err)
 void Engine::shutdown()
 {
     stopRecording();
+    for (Source &s : sources_)          // a vonalbemenet szála a bemenet pufferét olvassa: előbb az álljon le
+        if (s.isLine()) s.unload();
     for (auto &kv : inputs_)
         if (kv.second->open) ma_device_uninit(&kv.second->dev);
     inputs_.clear();

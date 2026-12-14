@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.92.0",
- "name": "Éter 0.92.0",
+ "tag_name": "v0.95.4",
+ "name": "Éter 0.95.4",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-13T16:41:00Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.92.0",
- "body": "### Added\n- **Stream Deck plugin** (Windows and macOS, Stream Deck software 7.1 or newer): Next, Auto, Stop and cartwall-button\n  keys. The cartwall keys show the cart's own label and colour; Auto lights up green while Auto is on; Stop needs two\n  presses; every press shows a check mark or an alert depending on Éter's answer. It uses the existing signed\n  remote-control protocol (pairing with a code and a check number, per-device rights, *Remote live*), so nothing new is\n  opened in Éter. Install `hu.eter.streamdeck-<version>.streamDeckPlugin` from the release page; guide:\n  `docs/stream-deck.md`; source in `streamdeck/`, built by `scripts/build_streamdeck.sh`.",
+ "published_at": "2026-12-14T12:42:05Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.95.4",
+ "body": "### Changed\n- Spot scheduler: the *At least between two airings* rule is removed (the field is gone from the campaign page and\n  the planner ignores it). Every requested airing of a campaign goes into a block at its set time; a campaign still\n  appears at most once per block.",
  "assets": []
 }

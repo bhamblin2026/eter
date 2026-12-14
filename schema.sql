@@ -378,6 +378,18 @@ CREATE TABLE clock_injects (
     position    INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
-PRAGMA user_version = 27;
+-- ---------------------------------------------------------------------
+-- Reklám: kampányok (érvényesség, heti rács: napi 24 óra × 7 nap adásszám, „grid” 168 számjegy, hétfővel kezdve),
+-- spotjaik (forgatva), a blokkhelyek (weekday 0 = minden nap, 1–7 = hétfő–vasárnap saját beállítása), a playlist
+-- reklámsorai és ami adásba ment (teljesülés, adásigazolás).
+-- ---------------------------------------------------------------------
+CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE TABLE ad_campaign_spots (campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, position INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (campaign_id, item_id)) STRICT;
+CREATE TABLE ad_places (weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 7), hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23), minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59), PRIMARY KEY (weekday, hour, minute)) STRICT;
+CREATE TABLE ad_entries (entry_id INTEGER PRIMARY KEY REFERENCES playlist_entries(id) ON DELETE CASCADE, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE) STRICT;
+CREATE TABLE ad_plays (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, aired_at INTEGER NOT NULL) STRICT;
+CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at);
+
+PRAGMA user_version = 28;
 
 COMMIT;

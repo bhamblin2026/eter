@@ -73,3 +73,6 @@ egy ideiglenes mappa legyen, hogy a felhasználó adatai ne keveredjenek.
 - A playlist-sorok időbecslése `plannedStart_`; a fix elemekhez igazítás (`autoAdjustFixes`) csak az *ütemező által* betett számokat veszi ki,
   kézzel betett elemet (kérés, voice track) soha.
 - Hosszú munkamenet után az összefoglalás részleteket veszíthet: a döntések és a funkciólista a repóban legyenek (`docs/ROADMAP.md`, `CHANGELOG.md`).
+
+## Kézbesítés
+- Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14).

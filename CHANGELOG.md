@@ -1,5 +1,85 @@
 # Changelog
 
+## 0.95.4
+
+### Changed
+- Spot scheduler: the *At least between two airings* rule is removed (the field is gone from the campaign page and
+  the planner ignores it). Every requested airing of a campaign goes into a block at its set time; a campaign still
+  appears at most once per block.
+
+## 0.95.3
+
+### Fixed
+- Spot scheduler: with several block slots in an hour and a campaign's minimum distance between two airings (default
+  20 min), only the last slot of each hour (e.g. :58) got spots from the second hour on, because the next hour's first
+  slot (:05) is closer than the minimum distance. The requested airings were silently dropped. Now the distance is
+  kept where possible, but if the requested number of airings does not fit with it, the number wins and the distance is
+  relaxed, so every block slot gets its spots. The distance is also checked against all airings of the campaign, not
+  just the latest one. Existing future hours need *Regenerate future hours...*.
+
+## 0.95.2
+
+### Fixed
+- Fixed-time adjustment: when songs are dropped before a fixed time (automatically or with *Skip until the fixed
+  time*), the jingles left around them (sweepers, drops, IDs, jingles laid over a transition) are dropped too, so
+  they no longer play back to back. A jingle stays only if a song still follows it (and no other jingle is right before
+  it); one laid over a transition stays only between two songs. Ads, news, voice tracks, *other* items, fixed-time and
+  timed items, and items inside a block (inserted playlist, ad block) are never dropped. The dropped jingles are listed
+  in the error log.
+
+## 0.95.1
+
+### Fixed
+- Playlist: the *Adjust…* button of the next-fixed-time bar no longer hangs out of the bar at the bottom.
+- Playlist: the view switch (normal, compact, card) is now as tall as the buttons beside it.
+
+## 0.95.0
+
+### Added
+- **Spot scheduler** (new *Ads* tab):
+  - **Campaigns:** name, client, colour, start and end date, minimum gap between two airings, position in the block
+    (anywhere, first, last), pause, and the spots (library items, normally of the Ad type) that take turns in order.
+  - **Weekly grid:** for each day of the week and each hour, how many times the campaign airs (click +1, right click
+    −1, drag to paint several cells), with a weekly and campaign total and a warning where the grid asks for airings in
+    an hour that has no block slot.
+  - **Block slots:** any minutes of each hour (for example 7:10, 7:35, 7:50), the same every day or with an own setting
+    for a weekday.
+  - **Blocks in the playlist:** when the playlist is generated, each hour's airings are spread over its block slots and
+    each block goes between the two items nearest to its minute (fixed-time items are never pushed). The music before
+    a fixed time is planned around the blocks, so the hour still ends on time. A block appears in the main playlist as
+    one collapsible *AD BLOCK hh:mm* row in amber, with optional intro and outro jingles; settings for the maximum block
+    length and number of spots, one spot per client per block, carrying what does not fit to the next block of the
+    hour, and starting the block at a hard fixed time.
+  - **Delivery:** per day the planned and aired airings of each campaign, totals against the order and any shortfall,
+    the day's blocks, and a proof-of-broadcast CSV of the spots that actually aired. The generation report says how
+    many blocks were made and how many requested airings did not fit.
+  - The campaign, spot and block-slot tables are mirrored to the SQL server and can be written by external tools.
+- Database schema 28.
+
+## 0.94.0
+
+### Added
+- **Line input items** (*Library → Import → Line input (sound card)…*): the live signal of a sound-card input, for
+  example a government programme taken from a satellite receiver, as a library item with a planned length. Put it at a
+  fixed time in a clock, or start it with a timed event: Éter switches to the input on time, the item fades out at the
+  end of the planned length and the next item follows (or move on by hand earlier). It is read on the player's own
+  thread, kept live (about 0.2 s behind the input), and small clock differences between the input and the output card
+  are evened out. While a line item is loaded, nothing else (stream input, talk recording) can open that input, and the
+  other way round. Several items may use the same input (different titles and lengths). Shown as *LINE INPUT* in the
+  playlist and the player.
+
+## 0.93.0
+
+### Added
+- **Watched folders** (*Settings → Watched folders*) for files that are replaced regularly, such as a daily government
+  programme (for example *A Voz do Brasil*). When a library file in such a folder changes (content, size, length), the
+  database follows by itself: the new length is used by the playlist, the fixed times and the timing, the item plays to
+  its end, end-relative marks (manual mix point, cue-out) move with the new end, and the waveform and analysis are made
+  again. When the file name changes (for example it contains the date) and the old file is gone, the item moves to the
+  newest file in the same folder whose name differs only in the numbers. A player that already has the item loaded
+  reloads it; what is on air plays on unchanged. Files still being written are left alone until they have not changed
+  for 10 seconds. Checked every minute and a few seconds after the folder changes; every change goes to the error log.
+
 ## 0.92.0
 
 ### Added

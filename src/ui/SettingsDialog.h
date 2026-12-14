@@ -17,6 +17,7 @@ public:
 private:
     void reload();
     void addExternalPage(class QVBoxLayout *root);
+    void addWatchPage(class QVBoxLayout *root);
     void addWebhooksPage(class QVBoxLayout *root);   // Webhookok (SettingsWebhooks.cpp)
     void addRemoteControlPage(class QVBoxLayout *root);   // Távoli vezérlés (SettingsRemoteControl.cpp)
     void addPresenterPage(class QVBoxLayout *root, class Database *db);   // Műsorvezetői nézet (SettingsPresenter.cpp)

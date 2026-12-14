@@ -25,6 +25,7 @@
 #include "PlaylistEditorPage.h"
 #include "CartwallPanel.h"
 #include "ItemEditor.h"
+#include "AdsPage.h"
 #include "TimedEventsPage.h"
 #include "MiniMix.h"
 #include <QFileInfo>
@@ -344,6 +345,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     fileRecheckTimer_->setInterval(60000);
     connect(fileRecheckTimer_, &QTimer::timeout, this, &MainWindow::requestFileCheck);
     fileRecheckTimer_->start();
+    reloadWatchedFolders();
     requestFileCheck();
 
     logger_ = std::make_unique<ProgramLogger>();
@@ -505,6 +507,8 @@ void MainWindow::buildUi()
     connect(tabStream_, &QToolButton::clicked, this, [this] { showPage(6); });
     tabEvents_ = addTab(TR("Időzítések"), true, TR("Elem vagy playlist időzített beküldése a playlistbe vagy adásba"));
     connect(tabEvents_, &QToolButton::clicked, this, [this] { showPage(4); });
+    tabAds_ = addTab(TR("Reklám"), true, TR("Reklámkampányok, heti rács, blokkhelyek és teljesülés"));
+    connect(tabAds_, &QToolButton::clicked, this, [this] { showPage(7); });
     auto *settingsTab = addTab(TR("Beállítások"), true, TR("Hangkimenetek beállítása"));
     settingsTab->setCheckable(false);
     connect(settingsTab, &QToolButton::clicked, this, &MainWindow::openSettings);
@@ -674,6 +678,11 @@ void MainWindow::buildUi()
     buildDeck();
 
     library_ = new LibraryPanel(db_);
+    library_->setInputDeviceProvider([this] {
+        QStringList out;
+        for (const eter::DeviceInfo &d : engine_.captureDevices()) out << QString::fromStdString(d.name);
+        return out;
+    });
     library_->setFooter(buildPflBar());
     connect(library_, &LibraryPanel::addToPlaylist, this, [this](const QVector<int> &ids) { appendItems(ids); });
     connect(library_, &LibraryPanel::message, this, [this](const QString &m) { say(m, 9000); });
@@ -759,6 +768,10 @@ void MainWindow::buildUi()
     streamPage_ = new StreamPage(streams_, &engine_);
     connect(streamPage_, &StreamPage::message, this, [this](const QString &m) { say(m, 8000); });
     stack_->addWidget(streamPage_);    // 6
+    adsPage_ = new AdsPage(db_);
+    connect(adsPage_, &AdsPage::message, this, [this](const QString &m) { say(m, 8000); });
+    connect(adsPage_, &AdsPage::regenerateRequested, this, [this] { if (schedPage_) schedPage_->generateDialog(); });
+    stack_->addWidget(adsPage_);       // 7
     connect(streams_, &StreamManager::statusChanged, this, &MainWindow::updateStreamBadge);
     connect(streams_, &StreamManager::listChanged, this, [this] {
         updateStreamBadge();
@@ -1015,7 +1028,7 @@ QVector<std::pair<QString, QString>> MainWindow::tabList()
 {
     return {{"live", TR("Adás")},          {"scheduler", TR("Ütemező")},  {"mix", TR("Mix editor")},
             {"playlists", TR("Playlist szerkesztő")}, {"mixdown", TR("Mixdown")}, {"stream", TR("Stream")},
-            {"events", TR("Időzítések")},
+            {"events", TR("Időzítések")}, {"ads", TR("Reklám")},
             {"settings", TR("Beállítások")}};
 }
 
@@ -1048,16 +1061,16 @@ void MainWindow::applyTabVisibility()
     const std::pair<const char *, QToolButton *> tabs[] = {{"live", tabLive_},   {"scheduler", tabSched_},
                                                            {"mix", tabMix_},     {"playlists", tabPl_},
                                                            {"mixdown", tabMixdown_}, {"stream", tabStream_},
-                                                           {"events", tabEvents_},
+                                                           {"events", tabEvents_}, {"ads", tabAds_},
                                                            {"settings", tabSettings_}};
     for (const auto &[key, button] : tabs)
         if (button) button->setVisible(!hidden.contains(QLatin1String(key)));
     if (tabSettings_ && cleanUi_) tabSettings_->hide();   // letisztult nézetben a ⚙ gomb
     if (hidden.contains(QLatin1String("scheduler")) && schedWindow_) schedWindow_->hide();
     if (hidden.contains(QLatin1String("mix")) && mixWindow_) mixWindow_->hide();
-    static const char *pageKeys[] = {"live", "scheduler", "mix", "playlists", "events", "mixdown", "stream"};
+    static const char *pageKeys[] = {"live", "scheduler", "mix", "playlists", "events", "mixdown", "stream", "ads"};
     const int cur = stack_ ? stack_->currentIndex() : 0;
-    if (cur > 0 && cur < 7 && hidden.contains(QLatin1String(pageKeys[cur]))) showPage(0);
+    if (cur > 0 && cur < 8 && hidden.contains(QLatin1String(pageKeys[cur]))) showPage(0);
 }
 
 void MainWindow::refreshPlayersArtistInfo()
@@ -1214,7 +1227,8 @@ QWidget *MainWindow::buildPlaylistPanel()
             b->setCheckable(true);
             b->setChecked(k == playlistView_);
             b->setFocusPolicy(Qt::NoFocus);
-            b->setFixedSize(30, 24);
+            b->setFixedWidth(30);
+            b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);   // a sor magasságát követi
             b->setIcon(viewIcon(k));
             b->setIconSize(QSize(16, 16));
             b->setToolTip(tips[k]);
@@ -1223,7 +1237,9 @@ QWidget *MainWindow::buildPlaylistPanel()
             viewBtn_[k] = b;
             gl->addWidget(b);
         }
-        h->addWidget(grp, 0, Qt::AlignVCenter);
+        // A jobb oldali gombokkal azonos magas: a sor teljes magasságát kitölti.
+        grp->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        h->addWidget(grp);
     }
     h->addStretch(1);
     h->addWidget(home);
@@ -1251,7 +1267,7 @@ QWidget *MainWindow::buildPlaylistPanel()
     fixBar_ = new QFrame;
     fixBar_->setObjectName("fixBar");
     auto *fb = new QHBoxLayout(fixBar_);
-    fb->setContentsMargins(12, 5, 8, 5);
+    fb->setContentsMargins(12, 3, 6, 3);
     fixText_ = new QLabel;
     fixText_->setTextFormat(Qt::RichText);
     fixText_->setWordWrap(false);
@@ -1260,8 +1276,9 @@ QWidget *MainWindow::buildPlaylistPanel()
     fixBtn_->setFocusPolicy(Qt::NoFocus);
     fixBtn_->setToolTip(TR("Kitöltés vagy rövidítés, hogy a fix idejű elem pontosan induljon"));
     fb->addWidget(fixText_, 1);
-    fb->addWidget(fixBtn_);
-    fixBar_->setFixedHeight(32);
+    fb->addWidget(fixBtn_, 0, Qt::AlignVCenter);
+    // A sáv olyan magas, hogy a szokásos méretű gomb (28 px + keret) elférjen benne, és ne lógjon ki alul.
+    fixBar_->setFixedHeight(std::max(36, fixBtn_->sizeHint().height() + 6));
     fixBar_->hide();
     connect(fixBtn_, &QPushButton::clicked, this, &MainWindow::openFixDialog);
     v->addWidget(fixBar_);
@@ -2531,7 +2548,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         qint64 frames = 0;
         int done = 0, playing = -1, cued = -1, firstLive = vr.first;
         QString nowTitle;
-        bool foundLive = false;
+        bool foundLive = false, adBlock = false;
         for (int i = vr.first; i < vr.first + vr.count; ++i) {
             const Row &m = rows_[i];
             frames += m.frames;
@@ -2539,8 +2556,10 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             else if (m.state == Row::Cued) { if (cued < 0) cued = m.player; }
             else if (m.state != Row::Pending) ++done;
             if (!foundLive && (m.state == Row::Playing || m.state == Row::Cued || m.state == Row::Pending)) { firstLive = i; foundLive = true; }
+            if (m.item.kind == QLatin1String("ad")) adBlock = true;
         }
         QColor bg = theme::c("#262b34"), stripe = theme::c("#8a93a0"), statusColor = theme::c("#c9ced6");
+        if (adBlock) { bg = mixColor(panel, theme::amber, 0.16); stripe = theme::amber; }   // reklámblokk
         QString status;
         if (playing >= 0) { status = TR("ADÁSBAN · %1/%2").arg(done + 1).arg(vr.count); bg = mixColor(panel, theme::amber, 0.42); stripe = theme::amber; statusColor = theme::c(QColor(Qt::white)); }
         else if (done == vr.count) { status = TR("lejátszva"); p->setOpacity(0.55); }
@@ -2655,7 +2674,9 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         if (row.timed) { chips << TR("IDŐZÍTÉS"); chipColors << theme::c("#5cb0ff"); }
         if (row.fixedAt.isValid()) { chips << QStringLiteral("FIX"); chipColors << theme::amber; }
         if (requestEntries_.contains(row.id)) { chips << TR("KÉRÉS"); chipColors << theme::c("#4cc38a"); }
-        if (eter::isStreamUrl(row.item.path.toStdString())) { chips << TR("ÉLŐ STREAM"); chipColors << theme::c("#3fd0b5"); }
+        if (eter::isLineUrl(row.item.path.toStdString())) { chips << TR("VONALBEMENET"); chipColors << theme::c("#3fd0b5"); }
+        else if (eter::isLineUrl(row.item.path.toStdString())) { chips << TR("VONALBEMENET"); chipColors << theme::c("#3fd0b5"); }
+        else if (eter::isStreamUrl(row.item.path.toStdString())) { chips << TR("ÉLŐ STREAM"); chipColors << theme::c("#3fd0b5"); }
         for (const FixInfo &f : fixes_)
             if (f.rowId == row.id && std::llabs(f.diffMs) >= 5000) {
                 chips << (f.diffMs > 0 ? QStringLiteral("−") : QStringLiteral("+")) + mmss(std::llabs(f.diffMs));
@@ -5768,7 +5789,7 @@ void MainWindow::refreshTable()
             const bool open = expanded_.contains(head.groupId);
             qint64 frames = 0;
             int done = 0, playing = -1, cued = -1;
-            bool hidesSelected = false;
+            bool hidesSelected = false, adBlock = false;
             QString nowTitle;
             for (int i = vr.first; i < vr.first + vr.count; ++i) {
                 const Row &m = rows_[i];
@@ -5777,9 +5798,10 @@ void MainWindow::refreshTable()
                 else if (m.state == Row::Cued) { if (cued < 0) cued = m.player; }
                 else if (m.state != Row::Pending) ++done;
                 if (m.id == selected && !open) hidesSelected = true;
+                if (m.item.kind == QLatin1String("ad")) adBlock = true;
             }
             QString status;
-            QColor fg = theme::text, bg("#262b34");
+            QColor fg = theme::text, bg(adBlock ? "#2a2112" : "#262b34");
             if (playing >= 0) {
                 status = TR("ADÁSBAN · %1/%2").arg(done + 1).arg(vr.count);
                 fg = theme::amberSoft;
@@ -5797,7 +5819,7 @@ void MainWindow::refreshTable()
             }
             QString title = QStringLiteral("%1  %2").arg(open ? QStringLiteral("▾") : QStringLiteral("▸"), head.groupName);
             if (!open && !nowTitle.isEmpty()) title += TR("  –  most: %1").arg(nowTitle);
-            const QString cells[6] = {QString(), title, TR("%1 elem").arg(vr.count), TR("Playlist blokk"),
+            const QString cells[6] = {QString(), title, TR("%1 elem").arg(vr.count), adBlock ? TR("Reklámblokk") : TR("Playlist blokk"),
                                       theme::formatTime(frames), status};
             for (int c = 0; c < 6; ++c) {
                 auto *item = table_->item(v, c);
@@ -6489,6 +6511,8 @@ void MainWindow::showPage(int page)
     tabEvents_->setChecked(page == 4);
     tabMixdown_->setChecked(page == 5);
     tabStream_->setChecked(page == 6);
+    if (tabAds_) tabAds_->setChecked(page == 7);
+    if (page == 7 && adsPage_) adsPage_->reload();
     if (page != 5 && mixdownPage_) mixdownPage_->stopPreview();
     // A főablakba ágyazott oldal füle csak akkor jelölt, ha az látszik; külön ablaknál az ablak nyitottsága számít.
     if (!schedWindow_->isVisible()) tabSched_->setChecked(page == 1);

@@ -149,6 +149,11 @@ public:
     void importList(const QVector<listimp::Record> &records, bool updateExisting);
     void openCategories();
     void editStream(int itemId);          // élő stream felvétele (0) vagy módosítása
+    void editLine(int itemId);            // vonalbemenet (hangkártya-bemenet) felvétele (0) vagy módosítása
+public:
+    // A hangkártya-bemenetek listája a vonalbemenet-elemhez (a főablak adja; nélküle csak az alapértelmezett).
+    void setInputDeviceProvider(std::function<QStringList()> f) { inputDevices_ = std::move(f); }
+    std::function<QStringList()> inputDevices_;
     void setView(int view);               // 0: hangtár, 1: lejátszott elemek
     // Távoli szerkesztő: a hangtár csak olvasható (nincs import, törlés, szerkesztés); a ráejtett fájlok feltöltésre mennek.
     void setRemoteMode(bool on);

@@ -1,0 +1,103 @@
+// Reklám: kampányok (érvényesség, spotok, heti rács nap × óra adásszámmal), a blokkhelyek (óránként szabadon
+// választott percek, naponként saját beállítással), a blokkok beállításai, és a teljesülés (mai terv, lement,
+// adásigazolás). A blokkokat a playlist generálása rakja össze (sched/AdPlanner).
+#pragma once
+#include "db/Database.h"
+
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QDateEdit;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QSpinBox;
+class QStackedWidget;
+class QTableWidget;
+class QToolButton;
+class QVBoxLayout;
+
+// A heti rács: 7 nap × 24 óra, cellánként az adásszám. Kattintás: +1 (3 után 0), jobb gomb: −1; húzással a többi
+// cella is az első cella új értékét kapja.
+class AdGrid : public QWidget {
+    Q_OBJECT
+public:
+    explicit AdGrid(QWidget *parent = nullptr);
+    void setGrid(const QByteArray &g);
+    QByteArray grid() const { return grid_; }
+    void setAccent(const QColor &c) { accent_ = c; update(); }
+    QSize sizeHint() const override { return {900, 260}; }
+    QSize minimumSizeHint() const override { return {640, 230}; }
+signals:
+    void changed();
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+private:
+    QRect cellRect(int d, int h) const;
+    bool cellAt(const QPoint &p, int *d, int *h) const;
+    QByteArray grid_ = QByteArray(168, '0');
+    QColor accent_{"#f5a524"};
+    int paintValue_ = -1;
+};
+
+class AdsPage : public QWidget {
+    Q_OBJECT
+public:
+    AdsPage(Database *db, QWidget *parent = nullptr);
+    void reload();
+    void selectCampaignForTest(int index);
+    void showViewForTest(int view);
+signals:
+    void message(const QString &text);
+    void regenerateRequested();           // a kampány vagy a blokkhelyek változtak: a jövőbeli órák újragenerálhatók
+private:
+    QWidget *buildCampaigns();
+    QWidget *buildPlaces();
+    void fillList();
+    void showCampaign(int id);
+    void saveCurrent();
+    void scheduleSave();
+    void addSpots();
+    void updateSummary();
+    void loadPlaces();
+    void savePlaces();
+    void rebuildPlaceRows();
+    void refreshReport();
+    void exportPlays();
+
+    Database *db_;
+    QVector<AdCampaign> camps_;
+    AdCampaign cur_;
+    bool loading_ = false;
+    class QTimer *saveTimer_ = nullptr;
+    QStackedWidget *views_ = nullptr;
+    QToolButton *viewBtn_[2] = {nullptr, nullptr};
+    // kampányok
+    QListWidget *list_ = nullptr;
+    QComboBox *filter_ = nullptr;
+    QLineEdit *search_ = nullptr, *name_ = nullptr, *client_ = nullptr;
+    QPushButton *color_ = nullptr, *pause_ = nullptr, *copy_ = nullptr, *del_ = nullptr;
+    QDateEdit *from_ = nullptr, *to_ = nullptr;
+    QComboBox *pos_ = nullptr;
+    QListWidget *spots_ = nullptr;
+    AdGrid *grid_ = nullptr;
+    QLabel *summary_ = nullptr, *state_ = nullptr;
+    QWidget *editor_ = nullptr, *empty_ = nullptr;
+    // blokkhelyek
+    QComboBox *weekday_ = nullptr;
+    QCheckBox *own_ = nullptr;
+    QWidget *placeRows_ = nullptr;
+    QVBoxLayout *placeLayout_ = nullptr;
+    QHash<int, QVector<int>> places_;
+    QSpinBox *maxLen_ = nullptr, *maxN_ = nullptr;
+    QComboBox *intro_ = nullptr, *outro_ = nullptr;
+    QCheckBox *onePerClient_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;
+    // teljesülés
+    QDateEdit *day_ = nullptr;
+    QTableWidget *report_ = nullptr, *blocks_ = nullptr;
+};

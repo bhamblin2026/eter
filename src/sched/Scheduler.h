@@ -19,6 +19,8 @@ struct GenerateResult {
     int refilled = 0;       // ennyi már generált, de azóta kiürített jövőbeli óra készült el újra
     int external = 0;       // ennyi óra készült külső playlistből (figyelt mappa)
     int fallback = 0;       // ennyi „Külső” óra készült a tartalék sémából (nem volt fájl)
+    int adBlocks = 0;       // ennyi reklámblokk készült
+    int adUnplaced = 0;     // ennyi kért reklámadás nem fért el (nincs blokkhely, távolság, blokkhossz)
     void noteRelaxed(int level)
     {
         ++relaxed;

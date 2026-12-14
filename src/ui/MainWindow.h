@@ -120,7 +120,7 @@ public:
     static bool playerStripVisible();
     // Dokkolható panelek (Ablakok menü): alaphelyzet, zárolás, mentett elrendezések.
     void resetLayout();
-    void showPage(int page);              // 0 Adás, 1 Ütemező, 2 Mix editor, 3 Playlist szerkesztő, 4 Időzítések, 5 Mixdown, 6 Stream
+    void showPage(int page);              // 0 Adás, 1 Ütemező, 2 Mix editor, 3 Playlist szerkesztő, 4 Időzítések, 5 Mixdown, 6 Stream, 7 Reklám
     void setLayoutLocked(bool on);
     // Önálló (dokkolható) panelek ki- és bekapcsolása; kikapcsolva minden panel fixen az eredeti elrendezésben.
     void setDockingEnabled(bool on);
@@ -574,6 +574,8 @@ private:
     QWidget *schedHost_ = nullptr, *mixHost_ = nullptr;       // a helyük a főablakban (nagy képernyőn)
     bool separatePageWindows() const;
     QWidget *makePageWindow(QWidget *page, const QString &title, const QString &key);
+    class AdsPage *adsPage_ = nullptr;
+    QToolButton *tabAds_ = nullptr;
     QToolButton *tabLive_ = nullptr, *tabSched_ = nullptr, *tabMix_ = nullptr, *tabEvents_ = nullptr, *tabMixdown_ = nullptr;
     TimedEventsPage *eventsPage_ = nullptr;
     QVector<TimedEvent> events_;
@@ -698,6 +700,19 @@ private:
     QPointer<QDialog> missingDialog_;
     QSet<int> warnedMissing_;                          // ezekre a sorokra már szólt
     void requestFileCheck();
+    // Figyelt mappák (Beállítások → Figyelt mappák): a bennük lévő elemek fájljának változása az adatbázisba kerül.
+    class FolderWatch *folderWatch_ = nullptr;
+    class QFileSystemWatcher *watchFs_ = nullptr;
+    QTimer *watchTimer_ = nullptr, *watchSoon_ = nullptr;
+    QStringList watchFolders_;
+    void scanWatchedFolders();
+    void onWatchChanges(const QVector<struct WatchChange> &changes);
+public:
+    void reloadWatchedFolders();         // a beállítás változott
+    static QStringList watchedFolders();
+    void scanWatchedFoldersNow() { scanWatchedFolders(); }
+    QString playerPathForTest(int p) const;
+private:
     void onFilesChecked(const QStringList &checked, const QSet<QString> &missing);
     void updateMissingUi();
     bool rowMissing(const Row &r) const;
@@ -734,6 +749,7 @@ private:
     void autoAdjustFixes();
 public:
     QString applyAdjustForTest();
+    void dropOrphanJingles(int fixRowId, const QSet<int> &removed);
     QString skipUntilFixForTest();
 private:
     const FixInfo *nextFix() const;

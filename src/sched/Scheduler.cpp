@@ -1,4 +1,5 @@
 #include "Scheduler.h"
+#include "AdPlanner.h"
 #include "i18n.h"
 #include "sched/ExternalPlaylist.h"
 #include "core/ArtistSplit.h"
@@ -449,6 +450,10 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     const qint64 nowSecs = now.toSecsSinceEpoch();
     QString pendingNote;                         // „Jegyzet” elem: a következő betett elem elé kerül felirat
     db_->beginBatch();
+    AdPlanner ads(db_);
+    const AdSettings &adSet = ads.settings();
+    const Item adIntro = adSet.introItem ? db_->item(adSet.introItem) : Item();
+    const Item adOutro = adSet.outroItem ? db_->item(adSet.outroItem) : Item();
     for (const QDateTime &hour : std::as_const(hours)) {
         int clockId = db_->clockAt(hour.date(), hour.time().hour());   // a napra érvényes heti rácsból
         // „Külső playlist” óra (vagy séma nélküli óra, ha a figyelt mappa be van kapcsolva): a fájlból készül.
@@ -516,6 +521,19 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         };
         const qint64 base = hour.toSecsSinceEpoch();
         picker.daypart = daypartOf(hour.time().hour(), starts);
+        // Reklámblokkok (Reklám: kampányok és blokkhelyek): a blokkhely percéhez legközelebbi két elem közé kerülnek.
+        const QVector<AdBlockPlan> adBlocks = ads.planHour(hour, unavailable_);
+        int nextAd = 0;
+        auto adBlockMs = [&](const AdBlockPlan &b) {
+            return b.lengthMs() + (adIntro.id ? adIntro.airMs() : 0) + (adOutro.id ? adOutro.airMs() : 0);
+        };
+        // A határ előtti, még be nem tett blokkok hossza: ennyivel kevesebb zene fér a határig.
+        auto adBefore = [&](qint64 untilMs) {
+            qint64 sum = 0;
+            for (int k = nextAd; k < adBlocks.size(); ++k)
+                if (qint64(adBlocks[k].minute) * 60000 < untilMs) sum += adBlockMs(adBlocks[k]);
+            return sum;
+        };
         qint64 t = 0;                            // ms az óra elejétől
         int fillCategory = 0;                    // a legutóbbi kategória: ebből pótol a fix pont előtt
         int fillMin = 0, fillMax = 0;            // és annak energiasávja
@@ -523,7 +541,39 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         double sweeperDuck = -6;
         const bool sweeperIntroOnly = db_->setting("sweeper_intro_only", "1") == "1";
         QVector<int> slotEntries;                // a folyó hely bekerült elemei (az átmenet beállításához)
+        auto addAdBlock = [&](const AdBlockPlan &b) {
+            const int gid = db_->nextGroupId();
+            const QString gname = TR("REKLÁMBLOKK %1:%2").arg(hour.time().hour()).arg(b.minute, 2, 10, QLatin1Char('0'));
+            bool first = true;
+            auto put = [&](const Item &it, int campaign) {
+                if (!it.id) return;
+                if (base + (t + it.airMs()) / 1000 <= nowSecs) {      // már elmúlt
+                    t += it.airMs();
+                    return;
+                }
+                const bool fix = first && adSet.hardFixed;
+                const Entry e = db_->addEntry(playlist, it.id, "scheduler", fix ? b.minute * 60 : -1, gid, gname);
+                if (e.id && campaign) db_->markAdEntry(e.id, campaign);
+                if (e.id && fix) {
+                    ClockTrans tr;
+                    tr.fixedMode = QStringLiteral("hard");
+                    db_->setEntryTrans(e.id, tr);
+                }
+                first = false;
+                t += it.airMs();
+                ++result.entries;
+            };
+            put(adIntro, 0);
+            for (const AdBlockPlan::Spot &sp : b.spots) put(db_->item(sp.itemId), sp.campaignId);
+            put(adOutro, 0);
+            picker.prev = nullptr;                // a zenei folyam a blokk után újrakezdődik
+            ++result.adBlocks;
+        };
         auto add = [&](const Item &it, int fixed) {
+            // Reklámblokk: ha az elem nagyobbik fele már a blokkhely után szólna, a blokk elé kerül (a fix
+            // időpontú elemet nem tolja el: a blokk utána jön).
+            while (fixed < 0 && nextAd < adBlocks.size() && t + it.airMs() / 2 >= qint64(adBlocks[nextAd].minute) * 60000)
+                addAdBlock(adBlocks[nextAd++]);
             // A már elmúlt időre (a folyó óra eleje) nem kerül be elem, csak az idő halad.
             if (base + (t + it.airMs()) / 1000 <= nowSecs) {
                 t += it.airMs();
@@ -572,7 +622,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             // így sem marad nagy csonkítás vagy üres idő a fix pont előtt.
             const qint64 avg = std::max<qint64>(60000, picker.averageMs(category));
             for (int guard = 0; guard < 5000 && t < untilMs; ++guard) {
-                const qint64 left = untilMs - t;
+                const qint64 left = untilMs - adBefore(untilMs) - t;
                 if (left <= tolMs) break;                       // elég közel: a fix pont pontosan jön
                 if (left <= 3 * avg + tolMs) {
                     const QVector<int> plan = picker.planFit(category, base + t / 1000, left, tolMs, eMin, eMax);
@@ -624,7 +674,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 for (int n = 0; n < std::max(1, slot.count); ++n) {
                     // „Legfeljebb ennyi, amennyi elfér”: a következő fix pont előtt megáll; az utolsó (legfeljebb 3,
                     // de a darabszámon belül maradó) elemet együtt választja, hogy a lehető legpontosabban érjen oda.
-                    const qint64 left = nextFixed - t;
+                    const qint64 left = nextFixed - adBefore(nextFixed) - t;
                     if (slot.upToFit && n > 0 && left <= tolMs) break;
                     const int remaining = std::max(1, slot.count) - n;
                     if (slot.upToFit && n > 0 && left <= std::min(remaining, 3) * slotAvg + tolMs) {
@@ -670,9 +720,12 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             slotEntries.clear();
         }
         pendingSweeper = 0;
+        while (nextAd < adBlocks.size()) addAdBlock(adBlocks[nextAd++]);   // az óra végén maradt blokkok
         db_->markGenerated(playlist, clockId);
         ++result.hours;
     }
+    ads.commitRotation();
+    result.adUnplaced = ads.unplaced();
     db_->endBatch();
     return result;
 }

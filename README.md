@@ -57,6 +57,8 @@ for Icecast and a backup playout in one desktop application.
   diagram of how two example items are mixed), and the Mix editor shows the plan for each transition. Jingles, ads,
   news and voice tracks follow each other back to back with the silence cut at both ends; a hidden track after a long silence is left out; a dead-air guard moves on when the item
   on air stays silent.
+- **Line input**: a sound-card input (for example a satellite receiver) as a playlist item with a planned length, at a
+  fixed time or by a timed event; it fades out at the end and the next item follows.
 - **Live streams**: an Icecast/Shoutcast stream (MP3, AAC, Ogg; http or https; .pls/.m3u resolved) can be a
   playlist item with a planned length; it reconnects when it drops and moves on if it stays down.
 - **Automatic mix / Mix editor** switch in the top bar: with *Automatic mix* the transitions between two songs are
@@ -109,6 +111,11 @@ for Icecast and a backup playout in one desktop application.
   (library header *Info* button, *Windows → Info*, Ctrl+I) shows everything known about the selected or the
   on-air item.
 - **Notes panel** (*Windows → Notes*): a notepad in the main window that saves itself as you type.
+- **Spot scheduler** (*Ads* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
+  slots at any minutes of each hour, ad blocks built into the generated playlist as collapsible rows, and delivery
+  figures with a proof-of-broadcast CSV.
+- **Watched folders** (*Settings → Watched folders*): files that are replaced regularly (a daily programme, news) are
+  followed by the library: new length, new content, or a new file name with a new date, with no manual re-import.
 - **External playlists** (*Settings → External playlists*): playlists written by another scheduler (for example
   StationPlaylist Creator, M3U or `#EXTM3U`) are read from a watched folder, by hour or by whole day. Items are matched
   to the library by path, missing ones are imported; every hour starts at a fixed time, and hours without a file fall

@@ -238,7 +238,8 @@ static const QStringList &pullTables()
                                QStringLiteral("week_grids"), QStringLiteral("week_grid_periods"), QStringLiteral("week_grid"),
                                QStringLiteral("grid_overrides"), QStringLiteral("transitions"),
                                QStringLiteral("saved_playlists"), QStringLiteral("saved_playlist_items"),
-                               QStringLiteral("cartwalls"), QStringLiteral("carts"), QStringLiteral("timed_events")};
+                               QStringLiteral("cartwalls"), QStringLiteral("carts"), QStringLiteral("timed_events"),
+                               QStringLiteral("ad_campaigns"), QStringLiteral("ad_campaign_spots"), QStringLiteral("ad_places")};
     return l;
 }
 static const QString kModCol = QStringLiteral("eter_modified");

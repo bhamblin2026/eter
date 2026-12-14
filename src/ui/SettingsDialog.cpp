@@ -2436,6 +2436,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     }
 
     addExternalPage(newPage(TR("Külső playlistek")));
+    addWatchPage(newPage(TR("Figyelt mappák")));
     addWebhooksPage(newPage(TR("Webhookok")));
     addMicPage(newPage(TR("Mikrofon")));
 

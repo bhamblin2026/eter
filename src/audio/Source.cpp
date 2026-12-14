@@ -22,7 +22,20 @@ void Source::stopThread()
 bool Source::load(const std::string &path, std::string *err)
 {
     unload();
-    if (isStreamUrl(path)) {
+    if (isLineUrl(path)) {
+        if (!lineOpener_) {
+            if (err) *err = "line";
+            return false;
+        }
+        std::string e;
+        feed_ = lineOpener_(lineDevice(path), &e);
+        if (!feed_) {
+            if (err) *err = e.empty() ? std::string("line") : e;
+            return false;
+        }
+        path_ = path;
+        duration_.store(0);
+    } else if (isStreamUrl(path)) {
         stream_ = openStreamInput(path);
         if (!stream_) {
             if (err) *err = "stream";
@@ -62,6 +75,7 @@ void Source::unload()
     loaded_.store(false);
     dec_.close();
     stream_.reset();
+    feed_.reset();                       // a bemeneti eszközt a hangmotor zárja be
     openPending_.store(false);
     streamStarted_ = false;
     path_.clear();
@@ -171,8 +185,66 @@ void Source::takePeaks(float &l, float &r)
     r = peakR_.exchange(0.f);
 }
 
+// Vonalbemenet: a bemenet jele kerül a körpufferbe. Adás előtt csak a legutóbbi kb. 0,2 mp marad meg (az indítás élő
+// legyen, ne a betöltés óta gyűlt hang). A bemenet és a kimenet órája kicsit eltérhet: ha a puffer 0,5 mp fölé nő,
+// a többlet kimarad (óránként legfeljebb egy-két apró ugrás); ha kiürül, csend szól, amíg jön adat. A tervezett hossz
+// végén (duration) a forrás véget ér; 0 = amíg meg nem állítják.
+void Source::lineLoop()
+{
+    constexpr int kChunk = 960;                 // 20 ms
+    constexpr int64_t kKeep = kRate / 5, kMax = kRate / 2;
+    std::vector<float> tmp(kChunk * kChannels);
+    {
+        std::vector<float> junk(kRate * kChannels);   // ami a betöltés előtt a bemeneten gyűlt, kimarad
+        while (feed_->read(junk.data(), kRate) > 0) {}
+    }
+    while (!quit_.load()) {
+        const int64_t s = seekReq_.load();
+        if (s >= 0) {
+            {
+                std::lock_guard<std::mutex> lk(ringMtx_);
+                rd_.store(wr_.load());
+                pos_.store(s);
+                decodedEof_.store(false);
+            }
+            int64_t expected = s;
+            if (seekReq_.compare_exchange_strong(expected, -1)) flushPending_.store(false);
+            continue;
+        }
+        if (decodedEof_.load()) {
+            feed_->read(tmp.data(), kChunk);     // a bemenet ürítése (ne gyűljön)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        const int n = feed_->read(tmp.data(), kChunk);
+        if (n <= 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            continue;
+        }
+        const int64_t w = wr_.load();
+        for (int i = 0; i < n; ++i) {
+            const size_t idx = static_cast<size_t>((w + i) % kRingFrames) * kChannels;
+            ring_[idx] = tmp[i * 2];
+            ring_[idx + 1] = tmp[i * 2 + 1];
+        }
+        wr_.store(w + n);
+        const bool on = playing_.load();
+        const int64_t fill = wr_.load() - rd_.load();
+        if ((!on && fill > kKeep) || (on && fill > kMax)) {
+            std::lock_guard<std::mutex> lk(ringMtx_);
+            rd_.store(wr_.load() - kKeep);       // a hangszál ilyenkor nem olvas (a zár nálunk)
+        }
+        const int64_t dur = duration_.load();
+        if (on && dur > 0 && pos_.load() + (wr_.load() - rd_.load()) >= dur) decodedEof_.store(true);
+    }
+}
+
 void Source::decodeLoop()
 {
+    if (feed_) {
+        lineLoop();
+        return;
+    }
     constexpr int kChunk = 2048;
     std::vector<float> tmp(kChunk * kChannels);
     if (openPending_.exchange(false)) {

@@ -390,6 +390,7 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
         skippedAny = true;
     }
     if (skippedAny) {
+        dropOrphanJingles(fixRowId, QSet<int>(plan.remove.begin(), plan.remove.end()));
         persistOrder();
         reconcile();
         refreshTable();
@@ -398,6 +399,68 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
     for (const Item &it : plan.add) ids << it.id;
     const int at = indexOfRow(fixRowId);
     if (!ids.isEmpty() && at >= 0) appendItems(ids, at, 0, {}, QStringLiteral("scheduler"));
+}
+
+// A kivett zenék körül maradt jinglik (sweeper, drop, ID, ráfektetés) se szóljanak egymás után: ami a kivett szám
+// előtt vagy után állt, és most nem zene elé kerülne (vagy jingle után jönne), az is kimarad. Ami szólnia kell, az
+// marad: reklám, hírek, voice track, egyéb, fix idejű vagy időzített elem, blokk (kézi playlist, reklámblokk) része.
+void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
+{
+    const int fixIdx = indexOfRow(fixRowId);
+    if (fixIdx < 0 || removed.isEmpty()) return;
+    auto isMusic = [](const Row &r) { return r.item.kind == QLatin1String("music"); };
+    auto droppable = [&](const Row &r) {
+        return r.item.kind == QLatin1String("jingle") && r.live() && r.groupId == 0 && !r.fixedAt.isValid() && r.timed == 0
+               && r.id != fixRowId;
+    };
+    // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
+    // kihagyottak átugorva).
+    QSet<int> cand;
+    for (int i = 0; i < fixIdx; ++i) {
+        if (!removed.contains(rows_[i].id)) continue;
+        for (int dir : {-1, 1})
+            for (int k = i + dir; k >= 0 && k < fixIdx; k += dir) {
+                const Row &r = rows_[k];
+                if (removed.contains(r.id) || r.state == Row::Skipped || r.parked) continue;
+                if (droppable(r)) { cand.insert(k); continue; }
+                break;              // zene, védett elem, vagy ami már szól / lement
+            }
+    }
+    if (cand.isEmpty()) return;
+    auto active = [&](const Row &r) { return (r.live() || r.state == Row::Playing) && !removed.contains(r.id); };
+    QSet<int> drop;
+    QStringList titles;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int i : std::as_const(cand)) {
+            if (drop.contains(i)) continue;
+            const Row *prev = nullptr, *next = nullptr;
+            for (int k = i - 1; k >= 0; --k)
+                if (!drop.contains(k) && active(rows_[k])) { prev = &rows_[k]; break; }
+            for (int k = i + 1; k <= fixIdx && k < rows_.size(); ++k)
+                if (!drop.contains(k) && (active(rows_[k]) || k == fixIdx)) { next = &rows_[k]; break; }
+            const Row &r = rows_[i];
+            bool out;
+            if (r.overlay) out = !(prev && isMusic(*prev)) || !(next && isMusic(*next));   // ráfektetés: két zene közé kell
+            else out = !(next && isMusic(*next)) || (prev && prev->item.kind == QLatin1String("jingle") && !prev->overlay);
+            if (out) {
+                drop.insert(i);
+                changed = true;
+            }
+        }
+    }
+    for (int i : std::as_const(drop)) {
+        Row &r = rows_[i];
+        const int pl = r.player;
+        const bool cued = r.state == Row::Cued && pl >= 0;
+        r.state = Row::Skipped;
+        r.player = -1;
+        db_->setEntryStatus(r.id, "skipped");
+        if (cued) players_[pl]->eject();
+        titles << r.item.title;
+    }
+    if (!titles.isEmpty())
+        elog::info(QStringLiteral("Pontos idő"), TR("A kivett számok körül maradt jinglik is kimaradnak: %1").arg(titles.join(QStringLiteral(", "))));
 }
 
 static QString diffText(qint64 d)

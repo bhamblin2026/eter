@@ -1,6 +1,7 @@
 #include "i18n.h"
 #include "core/ErrorLog.h"
 #include "Database.h"
+#include "core/FolderWatch.h"
 #include <QSet>
 
 #include <QDateTime>
@@ -481,6 +482,27 @@ bool Database::open(const QString &path, QString *err)
         }
         v = 27;
     }
+    if (v == 27) {
+        // 28. séma: reklám – kampányok, spotok, blokkhelyek, a playlist reklámsorai és az adásigazolás.
+        static const char *ddl[] = {
+            "CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0) STRICT",
+            "CREATE TABLE ad_campaign_spots (campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, position INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (campaign_id, item_id)) STRICT",
+            "CREATE TABLE ad_places (weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 7), hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23), minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59), PRIMARY KEY (weekday, hour, minute)) STRICT",
+            "CREATE TABLE ad_entries (entry_id INTEGER PRIMARY KEY REFERENCES playlist_entries(id) ON DELETE CASCADE, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE) STRICT",
+            "CREATE TABLE ad_plays (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, aired_at INTEGER NOT NULL) STRICT",
+            "CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at)",
+        };
+        for (const char *s : ddl)
+            if (!q.exec(QString::fromUtf8(s))) {
+                if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+                return false;
+            }
+        if (!q.exec("PRAGMA user_version = 28")) {
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+            return false;
+        }
+        v = 28;
+    }
     housekeeping();
     return true;
 }
@@ -916,6 +938,64 @@ void Database::updateItemDetails(int id, int categoryId, const QString &title, c
     q.addBindValue(year > 0 ? QVariant(year) : QVariant());
     q.addBindValue(id);
     run(q);
+}
+
+QVector<WatchedFile> Database::filesUnder(const QStringList &folders)
+{
+    QVector<WatchedFile> out;
+    QStringList where;
+    QVariantList binds;
+    for (QString f : folders) {
+        f = QDir::fromNativeSeparators(QDir::cleanPath(f));
+        if (f.isEmpty()) continue;
+        if (!f.endsWith(QLatin1Char('/'))) f += QLatin1Char('/');
+#ifdef Q_OS_WIN
+        where << QStringLiteral("lower(substr(file_path, 1, ?)) = ?");
+        binds << int(f.size()) << f.toLower();
+#else
+        where << QStringLiteral("substr(file_path, 1, ?) = ?");
+        binds << int(f.size()) << f;
+#endif
+    }
+    if (where.isEmpty()) return out;
+    QSqlQuery q;
+    q.prepare(QStringLiteral("SELECT id, file_path, COALESCE(file_size, 0), COALESCE(file_mtime, 0), duration_ms FROM items WHERE ")
+              + where.join(QStringLiteral(" OR ")));
+    for (const QVariant &v : binds) q.addBindValue(v);
+    if (!q.exec()) return out;
+    while (q.next())
+        out.push_back(WatchedFile{q.value(0).toInt(), q.value(1).toString(), q.value(2).toLongLong(), q.value(3).toLongLong(),
+                                  q.value(4).toLongLong()});
+    return out;
+}
+
+bool Database::refreshItemFile(int id, const QString &path, qint64 size, qint64 mtime, qint64 durationMs, qint64 oldDurationMs,
+                               QString *err)
+{
+    const qint64 delta = durationMs - oldDurationMs;
+    QSqlQuery q;
+    q.prepare("UPDATE items SET file_path = ?, file_size = ?, file_mtime = ?, duration_ms = ?, "
+              "cue_out_ms = CASE WHEN cue_out_ms IS NULL OR cue_out_ms <= 0 THEN cue_out_ms ELSE MAX(1, MIN(?, cue_out_ms + ?)) END, "
+              "mix_out_ms = CASE WHEN mix_out_ms IS NULL OR mix_out_ms <= 0 THEN mix_out_ms ELSE MAX(1, MIN(?, mix_out_ms + ?)) END, "
+              "auto_mix_out_ms = NULL, auto_intro_ms = NULL, analysis_ver = 0 WHERE id = ?");
+    q.addBindValue(path);
+    q.addBindValue(size);
+    q.addBindValue(mtime);
+    q.addBindValue(std::max<qint64>(0, durationMs));
+    q.addBindValue(durationMs);
+    q.addBindValue(delta);
+    q.addBindValue(durationMs);
+    q.addBindValue(delta);
+    q.addBindValue(id);
+    if (!q.exec()) {
+        if (err) *err = q.lastError().text();
+        return false;
+    }
+    QSqlQuery w;
+    w.prepare("DELETE FROM waveforms WHERE item_id = ?");
+    w.addBindValue(id);
+    w.exec();
+    return true;
 }
 
 bool Database::updateStream(int id, const QString &url, qint64 durationMs, QString *err)
@@ -1625,6 +1705,15 @@ int Database::logStart(const Item &item, int entryId, int player, const QString 
     q.addBindValue(mode);
     if (!run(q)) return 0;
     const int id = q.lastInsertId().toInt();
+    if (entryId > 0) {
+        // Reklámsor: az adásigazoláshoz és a kampány teljesüléséhez.
+        QSqlQuery a;
+        a.prepare("INSERT INTO ad_plays (campaign_id, item_id, aired_at) SELECT campaign_id, ?, ? FROM ad_entries WHERE entry_id = ?");
+        a.addBindValue(item.id);
+        a.addBindValue(now);
+        a.addBindValue(entryId);
+        run(a);
+    }
     q.prepare("UPDATE items SET last_played_at = ?, play_count = play_count + 1 WHERE id = ?");
     q.addBindValue(now);
     q.addBindValue(item.id);
@@ -1877,6 +1966,201 @@ void Database::setSlotWeights(int slotId, const QVector<QPair<int, int>> &weight
         i.addBindValue(pos++);
         run(i);
     }
+}
+
+QVector<AdCampaign> Database::adCampaigns()
+{
+    QVector<AdCampaign> out;
+    QSqlQuery q;
+    if (!q.exec("SELECT id, name, client, color, start_date, end_date, min_gap_min, position, enabled, grid, rot FROM ad_campaigns "
+                "ORDER BY enabled DESC, end_date DESC, name"))
+        return out;
+    while (q.next()) {
+        AdCampaign c;
+        c.id = q.value(0).toInt();
+        c.name = q.value(1).toString();
+        c.client = q.value(2).toString();
+        c.color = q.value(3).toString();
+        c.startDate = QDate::fromString(q.value(4).toString(), Qt::ISODate);
+        c.endDate = QDate::fromString(q.value(5).toString(), Qt::ISODate);
+        c.minGapMin = q.value(6).toInt();
+        c.position = q.value(7).toInt();
+        c.enabled = q.value(8).toInt() != 0;
+        c.grid = q.value(9).toString().toLatin1();
+        if (c.grid.size() != 168) c.grid = QByteArray(168, '0');
+        c.rot = q.value(10).toInt();
+        out.push_back(c);
+    }
+    QSqlQuery s;
+    for (AdCampaign &c : out) {
+        s.prepare("SELECT item_id FROM ad_campaign_spots WHERE campaign_id = ? ORDER BY position, item_id");
+        s.addBindValue(c.id);
+        if (run(s))
+            while (s.next()) c.spots << s.value(0).toInt();
+    }
+    return out;
+}
+
+int Database::saveAdCampaign(const AdCampaign &c)
+{
+    QSqlQuery q;
+    if (c.id)
+        q.prepare("UPDATE ad_campaigns SET name = ?, client = ?, color = ?, start_date = ?, end_date = ?, min_gap_min = ?, "
+                  "position = ?, enabled = ?, grid = ? WHERE id = ?");
+    else
+        q.prepare("INSERT INTO ad_campaigns (name, client, color, start_date, end_date, min_gap_min, position, enabled, grid) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    q.addBindValue(c.name.trimmed().isEmpty() ? TR("Új kampány") : c.name.trimmed());
+    q.addBindValue(c.client.trimmed().isEmpty() ? QStringLiteral("") : c.client.trimmed());
+    q.addBindValue(c.color.isEmpty() ? QStringLiteral("#f5a524") : c.color);
+    q.addBindValue(c.startDate.toString(Qt::ISODate));
+    q.addBindValue(c.endDate.toString(Qt::ISODate));
+    q.addBindValue(std::max(0, c.minGapMin));
+    q.addBindValue(std::clamp(c.position, 0, 2));
+    q.addBindValue(c.enabled ? 1 : 0);
+    q.addBindValue(QString::fromLatin1(c.grid.size() == 168 ? c.grid : QByteArray(168, '0')));
+    if (c.id) q.addBindValue(c.id);
+    if (!run(q)) return 0;
+    const int id = c.id ? c.id : q.lastInsertId().toInt();
+    QSqlQuery d;
+    d.prepare("DELETE FROM ad_campaign_spots WHERE campaign_id = ?");
+    d.addBindValue(id);
+    run(d);
+    int pos = 0;
+    for (int item : c.spots) {
+        QSqlQuery i;
+        i.prepare("INSERT OR IGNORE INTO ad_campaign_spots (campaign_id, item_id, position) VALUES (?, ?, ?)");
+        i.addBindValue(id);
+        i.addBindValue(item);
+        i.addBindValue(pos++);
+        run(i);
+    }
+    return id;
+}
+
+void Database::deleteAdCampaign(int id)
+{
+    QSqlQuery q;
+    q.prepare("DELETE FROM ad_campaigns WHERE id = ?");
+    q.addBindValue(id);
+    run(q);
+}
+
+void Database::setAdCampaignRot(int id, int rot)
+{
+    QSqlQuery q;
+    q.prepare("UPDATE ad_campaigns SET rot = ? WHERE id = ?");
+    q.addBindValue(rot);
+    q.addBindValue(id);
+    run(q);
+}
+
+QHash<int, QVector<int>> Database::adPlaces(int weekday)
+{
+    QHash<int, QVector<int>> out;
+    QSqlQuery q;
+    q.prepare("SELECT hour, minute FROM ad_places WHERE weekday = ? AND minute >= 0 ORDER BY hour, minute");
+    q.addBindValue(weekday);
+    if (run(q))
+        while (q.next()) out[q.value(0).toInt()] << q.value(1).toInt();
+    return out;
+}
+
+bool Database::adPlacesOwn(int weekday)
+{
+    if (weekday == 0) return true;
+    return setting(QStringLiteral("ad_places_own_%1").arg(weekday), "0") == QLatin1String("1");
+}
+
+void Database::setAdPlaces(int weekday, const QHash<int, QVector<int>> &places, bool own)
+{
+    beginBatch();
+    QSqlQuery d;
+    d.prepare("DELETE FROM ad_places WHERE weekday = ?");
+    d.addBindValue(weekday);
+    run(d);
+    for (auto it = places.begin(); it != places.end(); ++it)
+        for (int m : it.value()) {
+            QSqlQuery i;
+            i.prepare("INSERT OR IGNORE INTO ad_places (weekday, hour, minute) VALUES (?, ?, ?)");
+            i.addBindValue(weekday);
+            i.addBindValue(it.key());
+            i.addBindValue(m);
+            run(i);
+        }
+    if (weekday > 0) setSetting(QStringLiteral("ad_places_own_%1").arg(weekday), own ? "1" : "0");
+    endBatch();
+}
+
+QVector<int> Database::adPlacesAt(const QDate &day, int hour)
+{
+    const int wd = day.dayOfWeek();
+    QVector<int> out = adPlaces(adPlacesOwn(wd) ? wd : 0).value(hour);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void Database::markAdEntry(int entryId, int campaignId)
+{
+    QSqlQuery q;
+    q.prepare("INSERT OR REPLACE INTO ad_entries (entry_id, campaign_id) VALUES (?, ?)");
+    q.addBindValue(entryId);
+    q.addBindValue(campaignId);
+    run(q);
+}
+
+QHash<int, int> Database::adEntryCampaigns(const QVector<int> &entryIds)
+{
+    QHash<int, int> out;
+    if (entryIds.isEmpty()) return out;
+    QStringList ids;
+    for (int id : entryIds) ids << QString::number(id);
+    QSqlQuery q;
+    if (q.exec(QStringLiteral("SELECT entry_id, campaign_id FROM ad_entries WHERE entry_id IN (%1)").arg(ids.join(QLatin1Char(',')))))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toInt());
+    return out;
+}
+
+QHash<int, int> Database::adPlayedCounts(qint64 from, qint64 to)
+{
+    QHash<int, int> out;
+    QSqlQuery q;
+    q.prepare("SELECT campaign_id, COUNT(*) FROM ad_plays WHERE aired_at >= ? AND aired_at < ? GROUP BY campaign_id");
+    q.addBindValue(from);
+    q.addBindValue(to);
+    if (run(q))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toInt());
+    return out;
+}
+
+QVector<Database::AdPlay> Database::adPlays(qint64 from, qint64 to)
+{
+    QVector<AdPlay> out;
+    QSqlQuery q;
+    q.prepare("SELECT p.aired_at, p.campaign_id, c.name, c.client, COALESCE(i.title, ''), COALESCE(i.duration_ms, 0) FROM ad_plays p "
+              "JOIN ad_campaigns c ON c.id = p.campaign_id LEFT JOIN items i ON i.id = p.item_id "
+              "WHERE p.aired_at >= ? AND p.aired_at < ? ORDER BY p.aired_at");
+    q.addBindValue(from);
+    q.addBindValue(to);
+    if (run(q))
+        while (q.next())
+            out.push_back(AdPlay{q.value(0).toLongLong(), q.value(1).toInt(), q.value(2).toString(), q.value(3).toString(),
+                                 q.value(4).toString(), q.value(5).toLongLong()});
+    return out;
+}
+
+QVector<Database::AdBlockInfo> Database::adBlocksOn(const QDate &day)
+{
+    QVector<AdBlockInfo> out;
+    QSqlQuery q;
+    q.prepare("SELECT p.hour, COALESCE(pe.group_name, ''), COUNT(*), SUM(i.duration_ms) FROM playlist_entries pe "
+              "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id JOIN items i ON i.id = pe.item_id "
+              "WHERE p.air_date = ? GROUP BY p.hour, COALESCE(pe.group_id, -pe.id) ORDER BY p.hour, MIN(pe.position)");
+    q.addBindValue(day.toString(Qt::ISODate));
+    if (run(q))
+        while (q.next())
+            out.push_back(AdBlockInfo{q.value(0).toInt(), q.value(1).toString(), q.value(2).toInt(), q.value(3).toLongLong()});
+    return out;
 }
 
 QVector<ClockInject> Database::clockInjects(int clockId)

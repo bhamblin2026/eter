@@ -5,6 +5,7 @@
 #include "Decoder.h"
 #include "Stream.h"
 
+#include <functional>
 #include <memory>
 
 #include <atomic>
@@ -34,7 +35,11 @@ public:
     const std::string &artist() const { return artist_; }
     // Külső stream (http/https cím): a kapcsolódás és a formátum felismerése a dekódoló szálon történik, így a
     // load() nem blokkol. Ha a stream nem indul el (vagy végleg megszakad), az elem véget ér.
-    bool isStream() const { return stream_ != nullptr; }
+    bool isStream() const { return stream_ != nullptr || feed_ != nullptr; }
+    bool isLine() const { return feed_ != nullptr; }
+    // A vonalbemenet megnyitása (a hangmotor adja, hogy a bemeneti eszközt ő kezelje).
+    using LineOpener = std::function<std::shared_ptr<PcmFeed>(const std::string &device, std::string *err)>;
+    void setLineOpener(LineOpener f) { lineOpener_ = std::move(f); }
     std::string streamTitle() const { return stream_ ? stream_->streamTitle() : std::string(); }
     std::string streamState() const { return stream_ ? stream_->state() : std::string(); }
 
@@ -73,6 +78,9 @@ private:
 
     Decoder dec_;
     std::shared_ptr<StreamInput> stream_;   // csak a felületi szál állítja (load / unload)
+    std::shared_ptr<PcmFeed> feed_;         // vonalbemenet (load / unload a felületi szálon)
+    LineOpener lineOpener_;
+    void lineLoop();
     std::atomic<bool> openPending_{false};  // a dekódoló szál nyitja meg (stream)
     bool streamStarted_ = false;            // a felületi szál használja
     std::string path_, title_, artist_;

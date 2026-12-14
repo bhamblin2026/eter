@@ -77,6 +77,9 @@ public:
     bool openInput(const std::string &deviceName, std::string *err = nullptr);
     void closeInput(const std::string &deviceName);
     int readInput(const std::string &deviceName, float *dst, int maxFrames);   // a felület szálán
+    // Vonalbemenet egy lejátszóba (Source „line:” útvonal): a bemenetet kizárólag ez olvassa, a lejátszó saját szálán.
+    // Ha az eszközt már más használja (stream-bemenet, beszédfelvétel, másik vonalbemenet), nem nyitható meg.
+    std::shared_ptr<PcmFeed> openLineFeed(const std::string &deviceName, std::string *err = nullptr);
 
     // Belehallgatás: kívülről (egyetlen író szálról, pl. a stream enkóderéből) jövő sztereó 48 kHz-es jel az
     // előhallgatás kimenetén. A kimenet ~150 ms-ot pufferel; ha az író lemarad vagy siet, igazodik.

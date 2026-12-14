@@ -204,6 +204,38 @@ struct ClockInject {
     bool activeOn(const QDate &day) const;
 };
 
+// Reklámkampány: érvényesség, heti rács (nap × óra adásszám), a spotjai (forgatva) és a blokkon belüli helye.
+struct AdCampaign {
+    int id = 0;
+    QString name, client, color = QStringLiteral("#f5a524");
+    QDate startDate, endDate;
+    int minGapMin = 20;             // két adása között legalább ennyi perc
+    int position = 0;               // a blokkon belül: 0 bárhol, 1 első, 2 utolsó
+    bool enabled = true;
+    QByteArray grid;                // 7 × 24 adásszám (0–9), hétfő 0 órától
+    int rot = 0;                    // a spotok forgatásának állása
+    QVector<int> spots;             // hangtárelemek, sorrendben
+    int at(int weekday0, int hour) const       // weekday0: 0 hétfő … 6 vasárnap
+    {
+        const int i = weekday0 * 24 + hour;
+        return i >= 0 && i < grid.size() ? std::clamp(grid[i] - '0', 0, 9) : 0;
+    }
+    void set(int weekday0, int hour, int n)
+    {
+        if (grid.size() != 168) grid = QByteArray(168, '0');
+        grid[weekday0 * 24 + hour] = char('0' + std::clamp(n, 0, 9));
+    }
+    int weekTotal() const { int s = 0; for (int d = 0; d < 7; ++d) for (int h = 0; h < 24; ++h) s += at(d, h); return s; }
+    bool activeOn(const QDate &d) const { return enabled && d.isValid() && d >= startDate && d <= endDate; }
+    int totalOrdered() const        // a kampány teljes időszakára
+    {
+        int s = 0;
+        for (QDate d = startDate; d.isValid() && d <= endDate; d = d.addDays(1))
+            for (int h = 0; h < 24; ++h) s += at(d.dayOfWeek() - 1, h);
+        return s;
+    }
+};
+
 // Cartwall: színes, névvel ellátott gombfal; a gombjai (cartok) azonnal indítható hangok.
 struct Cartwall {
     int id = 0;
@@ -258,7 +290,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 27;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 28;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
 
@@ -295,6 +327,13 @@ public:
     // Az elem szerkesztőjéhez: album és év (ezek nincsenek az Item-ben), az adatok és a jelölőpontok mentése.
     void itemExtra(int id, QString *album, int *year);
     void updateItemDetails(int id, int categoryId, const QString &title, const QString &artist, const QString &album, int year);
+    // Figyelt mappák (core/FolderWatch): az elemek ezekben a mappákban (id, útvonal, méret, módosítási idő, hossz).
+    QVector<struct WatchedFile> filesUnder(const QStringList &folders);
+    // A fájl megváltozott (vagy újabbra cserélődött): új útvonal, méret, idő és hossz. A fájl végéhez kötött jelölők
+    // (kézi mix pont, végpont) a hossz változásával együtt mozdulnak, a programé (automatikus mix pont, hullámkép,
+    // elemzés) újra elkészül.
+    bool refreshItemFile(int id, const QString &path, qint64 size, qint64 mtime, qint64 durationMs, qint64 oldDurationMs,
+                         QString *err = nullptr);
     bool updateStream(int id, const QString &url, qint64 durationMs, QString *err = nullptr);   // élő stream elem
     // Energia, tempó és napszakok (az ütemező szabályaihoz); negatív érték: az a mező marad.
     void setItemFlow(const QVector<int> &ids, int energy, double bpm, int dayparts);
@@ -404,6 +443,23 @@ public:
     void deleteSlot(int slotId);
     QVector<QPair<int, int>> slotWeights(int slotId);
     void setSlotWeights(int slotId, const QVector<QPair<int, int>> &weights);
+    // Reklám (lásd AdCampaign, sched/AdPlanner): kampányok, blokkhelyek, a playlist reklámsorai és az adásigazolás.
+    QVector<AdCampaign> adCampaigns();
+    int saveAdCampaign(const AdCampaign &c);             // új (id 0) vagy módosítás; az azonosító (0: hiba)
+    void deleteAdCampaign(int id);
+    void setAdCampaignRot(int id, int rot);
+    // Blokkhelyek: weekday 0 = minden nap, 1–7 = hétfő–vasárnap saját beállítása; óránként a percek.
+    QHash<int, QVector<int>> adPlaces(int weekday);      // óra → percek (rendezve)
+    bool adPlacesOwn(int weekday);                       // van-e saját beállítása a napnak
+    void setAdPlaces(int weekday, const QHash<int, QVector<int>> &places, bool own = true);
+    QVector<int> adPlacesAt(const QDate &day, int hour); // az adott napra érvényes percek
+    void markAdEntry(int entryId, int campaignId);
+    QHash<int, int> adEntryCampaigns(const QVector<int> &entryIds);   // sor → kampány
+    QHash<int, int> adPlayedCounts(qint64 from, qint64 to);           // kampány → adásba ment spotok (az időszakban)
+    struct AdPlay { qint64 at = 0; int campaignId = 0; QString campaign, client, title; qint64 durationMs = 0; };
+    QVector<AdPlay> adPlays(qint64 from, qint64 to);
+    struct AdBlockInfo { int hour = 0; QString name; int spots = 0; qint64 ms = 0; };
+    QVector<AdBlockInfo> adBlocksOn(const QDate &day);   // a nap playlistjében lévő reklámblokkok
     QVector<ClockInject> clockInjects(int clockId);
     void setClockInjects(int clockId, const QVector<ClockInject> &rules);
     void reorderSlots(int clockId, const QVector<int> &slotIds);

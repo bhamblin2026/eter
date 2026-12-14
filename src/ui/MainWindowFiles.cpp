@@ -8,7 +8,14 @@
 #include "PlaylistTable.h"
 #include "Theme.h"
 
+#include "core/ErrorLog.h"
+#include "core/FolderWatch.h"
+
 #include <QDialog>
+#include <QDir>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QSettings>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -18,6 +25,13 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+
+static QString fmtTime(qint64 ms)
+{
+    const qint64 s = (ms + 500) / 1000;
+    return s >= 3600 ? QStringLiteral("%1:%2:%3").arg(s / 3600).arg(s / 60 % 60, 2, 10, QLatin1Char('0')).arg(s % 60, 2, 10, QLatin1Char('0'))
+                     : QStringLiteral("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0'));
+}
 
 bool MainWindow::rowMissing(const Row &r) const
 {
@@ -285,4 +299,104 @@ QStringList MainWindow::missingTitles() const
     for (const Row &r : rows_)
         if (rowMissing(r)) out << r.item.title;
     return out;
+}
+
+// ---- Figyelt mappák ---------------------------------------------------------------------------------------------------
+
+QStringList MainWindow::watchedFolders()
+{
+    QStringList out;
+    for (const QString &f : QSettings().value(QStringLiteral("watch/folders")).toStringList())
+        if (!f.trimmed().isEmpty()) out << QDir::fromNativeSeparators(QDir::cleanPath(f.trimmed()));
+    return out;
+}
+
+void MainWindow::reloadWatchedFolders()
+{
+    watchFolders_ = watchedFolders();
+    if (watchFolders_.isEmpty()) {
+        delete watchFs_;
+        watchFs_ = nullptr;
+        if (watchTimer_) watchTimer_->stop();
+        return;
+    }
+    if (!folderWatch_) {
+        folderWatch_ = new FolderWatch(this);
+        connect(folderWatch_, &FolderWatch::changed, this, &MainWindow::onWatchChanges);
+        connect(folderWatch_, &FolderWatch::failed, this, [](const QString &path, const QString &why) {
+            elog::warning(QStringLiteral("Figyelt mappák"), TR("A megváltozott fájl hossza nem mérhető, az adatbázis nem frissült: %1 (%2)")
+                                                                .arg(QDir::toNativeSeparators(path), why));
+        });
+        watchTimer_ = new QTimer(this);
+        watchTimer_->setInterval(60000);
+        connect(watchTimer_, &QTimer::timeout, this, &MainWindow::scanWatchedFolders);
+        // A mappa változása után: a fájl írása közben is jön jelzés, ezért kis késéssel (a még íródó fájlt a vizsgálat
+        // úgyis kihagyja, és a következő kör veszi fel).
+        watchSoon_ = new QTimer(this);
+        watchSoon_->setSingleShot(true);
+        watchSoon_->setInterval((FolderWatch::kSettleSecs + 2) * 1000);
+        connect(watchSoon_, &QTimer::timeout, this, &MainWindow::scanWatchedFolders);
+    }
+    delete watchFs_;
+    watchFs_ = new QFileSystemWatcher(this);
+    for (const QString &f : std::as_const(watchFolders_))
+        if (QFileInfo(f).isDir()) watchFs_->addPath(f);
+    connect(watchFs_, &QFileSystemWatcher::directoryChanged, this, [this] { watchSoon_->start(); });
+    watchTimer_->start();
+    QTimer::singleShot(3000, this, &MainWindow::scanWatchedFolders);
+}
+
+QString MainWindow::playerPathForTest(int p) const
+{
+    return p >= 0 && p < kPlayers && players_[p]->isLoaded() ? players_[p]->path() : QString();
+}
+
+void MainWindow::scanWatchedFolders()
+{
+    if (!folderWatch_ || watchFolders_.isEmpty()) return;
+    const QVector<WatchedFile> files = db_->filesUnder(watchFolders_);
+    QSet<QString> known;
+    for (const WatchedFile &f : files) known.insert(f.path);
+    if (!files.isEmpty()) folderWatch_->scan(files, known);
+}
+
+void MainWindow::onWatchChanges(const QVector<WatchChange> &changes)
+{
+    QSet<int> changed;
+    for (const WatchChange &c : changes) {
+        QString err;
+        if (!db_->refreshItemFile(c.id, c.newPath, c.size, c.mtime, c.durationMs, c.oldDurationMs, &err)) {
+            elog::warning(QStringLiteral("Figyelt mappák"), TR("Az elem nem frissíthető (%1): %2").arg(QDir::toNativeSeparators(c.newPath), err));
+            continue;
+        }
+        changed.insert(c.id);
+        const Item it = db_->item(c.id);
+        const QString len = QStringLiteral("%1 → %2").arg(fmtTime(c.oldDurationMs), fmtTime(c.durationMs));
+        if (c.newPath != c.oldPath)
+            elog::info(QStringLiteral("Figyelt mappák"), TR("„%1” új fájlra mutat: %2 (hossz: %3)")
+                                                              .arg(it.title, QDir::toNativeSeparators(c.newPath), len));
+        else
+            elog::info(QStringLiteral("Figyelt mappák"), TR("„%1” fájlja megváltozott, az adatbázis frissült (hossz: %2)").arg(it.title, len));
+        missing_.remove(c.newPath);
+        missingItems_.remove(c.id);
+    }
+    if (changed.isEmpty()) return;
+    scheduler_.setUnavailable(missingItems_);
+    refreshRowItems();
+    // A készenlétben álló lejátszóba a régi fájl van betöltve: újratöltés az új tartalommal. Ami szól, az nem változik.
+    for (Row &row : rows_) {
+        if (row.state != Row::Cued || !changed.contains(row.item.id) || row.player < 0) continue;
+        const int p = row.player;
+        if (players_[p]->rowId != row.id || players_[p]->isPlaying()) continue;
+        players_[p]->eject();
+        row.state = Row::Pending;
+        row.player = -1;
+        loadIntoPlayer(row, p);
+    }
+    ++mixVersion_;
+    db_->notifyItemsChanged();
+    reconcile();
+    refreshTable();
+    say(changes.size() == 1 ? TR("Figyelt mappa: „%1” frissült (új hossz: %2).").arg(db_->item(changes[0].id).title, fmtTime(changes[0].durationMs))
+                            : TR("Figyelt mappák: %1 elem frissült.").arg(changed.size()));
 }

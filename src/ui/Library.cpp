@@ -562,6 +562,7 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     menu->addAction(TR("Lista (CSV, TXT, M3U)…"), this, &LibraryPanel::chooseList);
     menu->addSeparator();
     menu->addAction(TR("Élő stream…"), this, [this] { editStream(0); });
+    menu->addAction(TR("Vonalbemenet (hangkártya)…"), this, [this] { editLine(0); });
     importBtn->setMenu(menu);
     auto *catBtn = catBtn_ = new QPushButton(TR("Kategóriák…"));
     catBtn->setFocusPolicy(Qt::NoFocus);
@@ -865,7 +866,9 @@ void LibraryPanel::contextMenu(const QPoint &pos)
         menu.exec(view_->viewport()->mapToGlobal(pos));
         return;
     }
-    if (eter::isStreamUrl(db_->item(ids.first()).path.toStdString()))
+    if (eter::isLineUrl(db_->item(ids.first()).path.toStdString()))
+        menu.addAction(TR("Vonalbemenet beállításai… (bemenet, tervezett hossz)"), this, [this, ids] { editLine(ids.first()); });
+    else if (eter::isStreamUrl(db_->item(ids.first()).path.toStdString()))
         menu.addAction(TR("Stream beállításai… (cím, tervezett hossz)"), this, [this, ids] { editStream(ids.first()); });
     menu.addAction(TR("Szerkesztés… (adatok, intro, outro)"), this, [this, ids] { emit editRequested(ids.first()); });
     menu.addAction(TR("Időzítés…"), this, [this, ids] { emit scheduleRequested(ids.first()); });
@@ -2185,6 +2188,98 @@ void LibraryPanel::editStream(int itemId)
     dlg.exec();
     if (dlg.result() == QDialog::Accepted)
         emit message(itemId ? TR("A stream beállításai elmentve.") : TR("Élő stream a hangtárban: %1").arg(title->text().trimmed()));
+}
+
+// Vonalbemenet a hangtárban: egy hangkártya-bemenet (például műholdvevő, másik stúdió) élő jele, tervezett hosszal. A
+// playlistben, fix időpontként és időzített eseményként is használható; a tervezett hossz végén kiúszik, és jön a
+// következő elem (vagy kézzel váltható tovább).
+void LibraryPanel::editLine(int itemId)
+{
+    const Item cur = itemId ? db_->item(itemId) : Item();
+    QDialog dlg(this);
+    dlg.setWindowTitle(itemId ? TR("Vonalbemenet beállításai") : TR("Vonalbemenet felvétele"));
+    auto *v = new QVBoxLayout(&dlg);
+    dlg.setMinimumWidth(560);
+    auto *note = new QLabel(TR("Egy hangkártya-bemenet élő jele (például műholdvevőről átvett állami műsor) a playlistben. "
+                               "Fix időpontra téve vagy időzített eseménnyel a megadott időben kapcsol a bemenetre, a "
+                               "tervezett hossz végén kiúszik, és jön a következő elem; kézzel előbb is továbbléphetsz. "
+                               "A bemenetet közben más (stream-bemenet, beszédfelvétel) nem használhatja."));
+    note->setObjectName("small");
+    note->setWordWrap(true);
+    v->addWidget(note);
+    auto *form = new QFormLayout;
+    auto *title = new QLineEdit(cur.title);
+    title->setPlaceholderText(TR("Például: A Voz do Brasil (műhold)"));
+    auto *artist = new QLineEdit(cur.artist);
+    artist->setPlaceholderText(TR("nem kötelező"));
+    auto *dev = new QComboBox;
+    dev->addItem(TR("Alapértelmezett bemenet"), QString());
+    const QString curDev = QString::fromStdString(eter::lineDevice(cur.path.toStdString()));
+    if (inputDevices_)
+        for (const QString &d : inputDevices_()) dev->addItem(d, d);
+    if (!curDev.isEmpty() && dev->findData(curDev) < 0) dev->addItem(TR("%1 (most nem elérhető)").arg(curDev), curDev);
+    dev->setCurrentIndex(std::max(0, dev->findData(curDev)));
+    auto *cat = new QComboBox;
+    for (const Category &c : db_->itemCategories()) cat->addItem(swatch(QColor(c.color)), c.name, c.id);
+    if (itemId) cat->setCurrentIndex(std::max(0, cat->findData(cur.categoryId)));
+    else if (selCat_ > 0) cat->setCurrentIndex(std::max(0, cat->findData(selCat_)));
+    auto *len = new QTimeEdit(QTime(0, 0).addMSecs(int(itemId ? cur.durationMs : 3600000)));
+    len->setDisplayFormat(QStringLiteral("HH:mm:ss"));
+    len->setMinimumTime(QTime(0, 0, 10));
+    form->addRow(TR("Cím"), title);
+    form->addRow(TR("Előadó"), artist);
+    form->addRow(TR("Bemenet"), dev);
+    form->addRow(TR("Kategória"), cat);
+    form->addRow(TR("Tervezett hossz"), len);
+    v->addLayout(form);
+    auto *result = new QLabel;
+    result->setObjectName("small");
+    result->setWordWrap(true);
+    v->addWidget(result);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(itemId ? TR("Mentés") : TR("Felvétel a hangtárba"));
+    bb->button(QDialogButtonBox::Cancel)->setText(TR("Mégse"));
+    v->addWidget(bb);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, [&] {
+        if (title->text().trimmed().isEmpty()) {
+            result->setText(TR("Adj címet az elemnek."));
+            return;
+        }
+        QString path = QString::fromStdString(eter::lineUrl(dev->currentData().toString().toStdString()));
+        // Ugyanarra a bemenetre több elem is lehet (más címmel, hosszal): „|2”, „|3”… különbözteti meg.
+        if (!itemId || QString::fromStdString(eter::lineDevice(cur.path.toStdString())) != dev->currentData().toString()) {
+            const QString base = path;
+            for (int n = 2; db_->itemIdByPath(path) > 0; ++n) path = base + QStringLiteral("|%1").arg(n);
+        } else {
+            path = cur.path;
+        }
+        const qint64 ms = QTime(0, 0).msecsTo(len->time());
+        QString err;
+        if (itemId) {
+            db_->updateItemDetails(itemId, cat->currentData().toInt(), title->text(), artist->text(), QString(), 0);
+            if (!db_->updateStream(itemId, path, ms, &err)) {
+                result->setText(TR("Nem menthető: %1").arg(err));
+                return;
+            }
+        } else {
+            Item it;
+            it.categoryId = cat->currentData().toInt();
+            it.title = title->text().trimmed();
+            it.artist = artist->text().trimmed();
+            it.path = path;
+            it.durationMs = ms;
+            if (!db_->addItem(it, &err)) {
+                result->setText(TR("Nem vehető fel: %1").arg(err));
+                return;
+            }
+        }
+        db_->notifyItemsChanged();
+        dlg.accept();
+    });
+    dlg.exec();
+    if (dlg.result() == QDialog::Accepted)
+        emit message(itemId ? TR("A vonalbemenet beállításai elmentve.") : TR("Vonalbemenet a hangtárban: %1").arg(title->text().trimmed()));
 }
 
 // ---- billentyűzetes navigáció

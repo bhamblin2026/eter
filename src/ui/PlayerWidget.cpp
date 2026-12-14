@@ -307,6 +307,12 @@ void PlayerWidget::applyPlayerSheet()
     setStyleSheet(sheet);
 }
 
+static QString lineName(const QString &path)
+{
+    const QString d = QString::fromStdString(eter::lineDevice(path.toStdString()));
+    return d.isEmpty() ? TR("alapértelmezett bemenet") : d;
+}
+
 bool PlayerWidget::loadFile(const QString &path, QString *err)
 {
     cancelScan();
@@ -332,7 +338,7 @@ bool PlayerWidget::loadFile(const QString &path, QString *err)
     if (src_->isStream()) {
         // Élő stream: nincs hullámforma; a hosszát a hangtárban megadott tervezett hossz adja (setStreamLength).
         wave_->clear();
-        wave_->setMessage(TR("● ÉLŐ STREAM · kapcsolódás…"));
+        wave_->setMessage(src_->isLine() ? TR("● VONALBEMENET · %1").arg(lineName(path)) : TR("● ÉLŐ STREAM · kapcsolódás…"));
         leadIn_ = 0;
     } else {
         startScan(path);
@@ -479,7 +485,9 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     }
 
     const qint64 dur = src_->duration();
-    if (src_->isStream()) {
+    if (src_->isLine()) {
+        wave_->setMessage(TR("● VONALBEMENET · %1").arg(lineName(QString::fromStdString(src_->path()))));
+    } else if (src_->isStream()) {
         const QString title = QString::fromStdString(src_->streamTitle());
         const QString state = QString::fromStdString(src_->streamState());
         wave_->setMessage(TR("● ÉLŐ STREAM") + (title.isEmpty() ? QString() : QStringLiteral(" · ") + title)

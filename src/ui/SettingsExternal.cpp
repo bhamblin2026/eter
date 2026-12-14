@@ -20,6 +20,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QListWidget>
+#include <QSettings>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
@@ -388,4 +390,63 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
     applyEnabled(enabled->isChecked());
     fallback->setEnabled(enabled->isChecked() && noFile->currentData().toString() == "1");
     refresh();
+}
+
+// Beállítások → Figyelt mappák: a naponta (vagy bármikor) frissülő fájlok (például egy kötelező állami műsor) mappái.
+void SettingsDialog::addWatchPage(QVBoxLayout *root)
+{
+    auto *cap = new QLabel(TR("FRISSÜLŐ FÁJLOK"));
+    cap->setObjectName("caption");
+    root->addWidget(cap);
+    auto *about = new QLabel(TR("Az itt megadott mappákban (és almappáikban) lévő hangtárelemeket az Éter figyeli. Ha egy fájl "
+                                "megváltozik (új tartalom, más méret, más hossz), az adatbázis magától frissül, így a playlist "
+                                "és a fix időpontok az új hosszal számolnak, és az elem a végéig szól. Ha a fájl neve változik "
+                                "(például benne van a dátum), és a régi eltűnik, az elem a mappa legújabb, ugyanilyen nevű "
+                                "(csak a számokban eltérő) fájljára mutat át. Az elemet egyszer kell a hangtárba venni."));
+    about->setObjectName("small");
+    about->setWordWrap(true);
+    root->addWidget(about);
+    auto *list = new QListWidget;
+    list->setObjectName("watchFolders");
+    list->setMinimumHeight(140);
+    for (const QString &f : MainWindow::watchedFolders()) list->addItem(QDir::toNativeSeparators(f));
+    root->addWidget(list);
+    auto *row = new QHBoxLayout;
+    auto *add = new QPushButton(TR("Mappa hozzáadása…"));
+    add->setObjectName("watchAdd");
+    auto *remove = new QPushButton(TR("Eltávolítás"));
+    remove->setObjectName("watchRemove");
+    auto *now = new QPushButton(TR("Ellenőrzés most"));
+    now->setObjectName("watchNow");
+    row->addWidget(add);
+    row->addWidget(remove);
+    row->addStretch(1);
+    row->addWidget(now);
+    root->addLayout(row);
+    auto *hint = new QLabel(TR("A vizsgálat percenként, és a mappa változása után néhány másodperccel fut. A még íródó fájlhoz "
+                               "nem nyúl: a módosítása után 10 másodpercet vár. Ami éppen szól, az a régi fájllal szól végig; "
+                               "a lejátszóba már betöltött elem az új fájllal töltődik újra. A változások a hibanaplóba is "
+                               "bekerülnek („Figyelt mappák”)."));
+    hint->setObjectName("small");
+    hint->setWordWrap(true);
+    root->addWidget(hint);
+    root->addStretch(1);
+    auto save = [this, list] {
+        QStringList v;
+        for (int i = 0; i < list->count(); ++i) v << QDir::fromNativeSeparators(list->item(i)->text());
+        QSettings().setValue(QStringLiteral("watch/folders"), v);
+        main_->reloadWatchedFolders();
+    };
+    connect(add, &QPushButton::clicked, this, [this, list, save] {
+        const QString d = QFileDialog::getExistingDirectory(this, TR("Figyelt mappa"));
+        if (d.isEmpty()) return;
+        const QString n = QDir::toNativeSeparators(QDir::cleanPath(d));
+        if (list->findItems(n, Qt::MatchExactly).isEmpty()) list->addItem(n);
+        save();
+    });
+    connect(remove, &QPushButton::clicked, this, [list, save] {
+        delete list->currentItem();
+        save();
+    });
+    connect(now, &QPushButton::clicked, this, [this] { main_->scanWatchedFoldersNow(); });
 }

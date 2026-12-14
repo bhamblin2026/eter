@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.92.0 LANGUAGES C CXX)
+project(eter VERSION 0.95.4 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -99,6 +99,9 @@ add_executable(eter
     src/net/StreamFetcher.cpp
     src/ui/RemoteEditor.cpp
     src/core/FileCheck.cpp
+    src/core/FolderWatch.cpp
+    src/sched/AdPlanner.cpp
+    src/ui/AdsPage.cpp
     src/core/NowPlaying.cpp
     src/core/LibraryAnalyzer.cpp
     src/ui/ChannelMixer.cpp

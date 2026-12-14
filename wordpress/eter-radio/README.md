@@ -310,4 +310,10 @@ your CSS applies both to the first paint and to live updates.
 <img width="917" height="515" alt="wpscrn2" src="https://github.com/user-attachments/assets/64a2fbda-a10c-4502-be84-44b4a9c3d40e" />
 <img width="915" height="223" alt="wpscrn3" src="https://github.com/user-attachments/assets/d7e60dc7-2c23-449c-ad51-a3980f9f5fac" />
 <img width="892" height="392" alt="wpscrn4" src="https://github.com/user-attachments/assets/e0c26796-e50b-4d79-87af-636a42bb8bab" />
-<img width="1725" height="911" alt="wpscrn5" src="https://github.com/user-attachments/assets/c841cd09-8a0c-4bd8-9c0c-4545a391d640" />
+
+## New blocks in 2.6.0 - Stream Player (shoutcast/icecast) - Stream info (listener stats) - Chat (visitors can chat)
+
+<img width="793" height="124" alt="image" src="https://github.com/user-attachments/assets/f331ebed-1e69-4a0a-890b-36a977e14c7e" />
+<img width="398" height="278" alt="image" src="https://github.com/user-attachments/assets/d6228ebc-05bd-4caf-ada0-80dd96ba6052" />
+<img width="890" height="615" alt="image" src="https://github.com/user-attachments/assets/bc3e5e19-8645-44b8-af70-fd3fad68b5ed" />
+

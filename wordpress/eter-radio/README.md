@@ -1,4 +1,4 @@
-# Éter Radio (WordPress plugin) 2.6.0
+# Éter Radio (WordPress plugin) 2.6.1
 
 Your radio station on your website, live from the Éter playout: Now playing, Up next, Recently played, Most played, Most requested, Song request, Chat and Stream info blocks, plus a stream player with speakers and a live spectrum. Everything can be restyled with CSS or a ready-made preset.
 Requires PHP 7.3 or newer and WordPress 5.8 or newer.
@@ -27,7 +27,17 @@ Danny Terweij, built together with Claude (Anthropic).
 | Stream player | `[eter_streamplayer speakers="yes" visualizer="yes" popout="yes"]` |
 | Stream info | `[eter_streaminfo bitrate="yes" peak="yes" stats="yes" players="yes"]` (also a widget) |
 
-All shortcodes also take `heading="…"` (the heading text) and `header="no"` (no heading at all).
+All block shortcodes also take `header="no"` (no heading bar). The heading text is the name of the block, in the language
+chosen in *Settings → Éter Radio*; it cannot be edited per block (see *Texts and language* below).
+
+## Texts and language
+
+All texts the plugin shows (the headings of the blocks, the messages, the stream player's station name and offline message,
+the labels of Stream info, the message of a closed chat, the texts of the chat) come from the translation files in
+`languages/` and follow the language chosen in **Settings → Éter Radio → Language** (English, Dutch, Hungarian or the site's
+language). None of them can be edited in the WordPress admin or in the block editor: to change a text, change it in the
+translation file (`.po`, `.mo` and `.l10n.php`). To make a text disappear, hide it with CSS (for example
+`.eter-header { display: none; }`) or use `header="no"`.
 
 ## Styling with CSS
 
@@ -70,7 +80,7 @@ The number of people listening to your stream right now, with optional extras. A
 (*Éter: Stream info*, for sidebars). Settings: **Settings → Éter Stream Player → Stream info**.
 
 - **Shortcode:** `[eter_streaminfo]` with `bitrate`, `peak`, `stats` and `players` (each `yes` or `no`, default `no`), and
-  `heading="…"` / `header="no"` like the other blocks.
+  `header="no"` like the other blocks.
 - **Where it reads:** the status page of your Icecast server (`status-json.xsl`), for one mount point or all of them added up.
   The address comes only from the settings, never from the request, so a visitor cannot make the site fetch another address.
   The answer is kept for 30 seconds (setting), so many visitors do not all ask the Icecast server; the number on the page
@@ -108,7 +118,8 @@ Settings: **Settings → Éter Chat**.
   match unless you switch on *Also inside other words*. Administrators are not filtered. This is best effort: no filter
   catches every way of writing a word.
 - **Open or closed:** *On*, *Off* or *Scheduled* with opening hours per weekday (in the time zone of the site; a closing
-  time before the opening time runs past midnight; equal times mean all day) and a message for when it is closed. Administrators
+  time before the opening time runs past midnight; equal times mean all day) and a message for when it is closed (a translated
+  text, like all texts). Administrators
   can always read and write. While a *Scheduled* chat is closed, visitors also see when it opens again ("The chat opens
   again tomorrow at 10:00.") and the opening hours per day (today in bold; the markup is `.eter-chat-schedule`,
   `.eter-chat-next`, `.eter-chat-hours`). A chat that is simply switched *Off* only shows the closed message.
@@ -271,6 +282,11 @@ your CSS applies both to the first paint and to live updates.
 
 ## Changelog
 
+- **2.6.1**: all editable texts moved out of the WordPress admin and into the translation files (`languages/`), so they follow
+  the language chosen in Settings → Éter Radio: the heading text of every block (block editor field, `heading="…"` in the
+  shortcodes and the title of the Stream info widget), the station name and offline message of the stream player, the labels
+  of Stream info and the message of a closed chat. Texts saved earlier in these fields are no longer used. `header="no"` and
+  the *Show the heading* switch still hide the heading. The `.po` files are now valid gettext files (no duplicate entries).
 - **2.6.0**: new *Stream info* (block, `[eter_streaminfo]` and a widget): the live number of listeners of your Icecast stream, with
   optional bitrate, peak, statistics (today, week, month, year, from a log written every 5 minutes) and “listen in” links
   for Winamp, VLC and Windows Media Player. The server address comes only from the settings.

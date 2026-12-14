@@ -94,6 +94,7 @@ class Stream_Admin
                     <tr><td><code>popout</code></td><td><?php esc_html_e('yes (default) or no: the button that opens the player in a small window.', 'eter-radio'); ?></td></tr>
                 </tbody>
             </table>
+            <p class="description"><?php esc_html_e('All texts (station name, offline message, the labels of Stream info) follow the language chosen in Settings → Éter Radio.', 'eter-radio'); ?></p>
             <p class="description"><?php esc_html_e('All parts of the player can be restyled with CSS (see Settings → Éter Radio → Your CSS: the classes start with eter-sp-).', 'eter-radio'); ?></p>
 
             <?php if ($s['stream_url'] !== '') : ?>
@@ -133,15 +134,6 @@ class Stream_Admin
                     self::text_row('poll_interval', __('Update Interval (seconds)', 'eter-radio'), $s['poll_interval'], '', [
                         __('How often the player checks for a new artist/title and live status.', 'eter-radio'),
                     ], 'number', 'small-text');
-                    ?>
-                </table>
-                <h2><?php esc_html_e('Texts', 'eter-radio'); ?></h2>
-                <table class="form-table" role="presentation">
-                    <?php
-                    self::text_row('station_name', __('Station Name', 'eter-radio'), $s['station_name'], __('Live Radio', 'eter-radio'), [
-                        __('Shown above the artist/title, and used on its own when no track is available.', 'eter-radio'),
-                    ]);
-                    self::text_row('offline_text', __('Offline Message', 'eter-radio'), $s['offline_text'], __('Stream is currently offline', 'eter-radio'));
                     ?>
                 </table>
                 <h2><?php esc_html_e('Colors', 'eter-radio'); ?></h2>
@@ -186,21 +178,6 @@ class Stream_Admin
                     self::text_row('refresh_secs', __('Refresh in the browser every (seconds)', 'eter-radio'), $si['refresh_secs'], '', [
                         __('How often the number on the page is updated. The “listen in” links use the stream URL of the player above.', 'eter-radio'),
                     ], 'number', 'small-text');
-                    ?>
-                </table>
-                <h3><?php esc_html_e('Texts for Stream info', 'eter-radio'); ?></h3>
-                <p class="description"><?php esc_html_e('Leave a text empty to use the default (in the language of the site).', 'eter-radio'); ?></p>
-                <table class="form-table" role="presentation">
-                    <?php
-                    $texts = [
-                        'label_now' => __('Before the number', 'eter-radio'), 'label_single' => __('One listener', 'eter-radio'), 'label_plural' => __('More listeners', 'eter-radio'),
-                        'label_peak' => __('Peak', 'eter-radio'), 'label_since' => __('Since', 'eter-radio'), 'label_today' => __('Today', 'eter-radio'),
-                        'label_week' => __('Last week', 'eter-radio'), 'label_month' => __('Last month', 'eter-radio'), 'label_year' => __('Last year', 'eter-radio'),
-                        'label_other' => __('Other player', 'eter-radio'),
-                    ];
-                    foreach ($texts as $k => $label) {
-                        self::text_row($k, $label, $si[$k], Stream_Info::default_label($k), [], 'text', 'regular-text');
-                    }
                     ?>
                 </table>
                 <?php submit_button(); ?>

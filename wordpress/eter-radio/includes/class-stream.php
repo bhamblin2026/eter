@@ -32,8 +32,6 @@ class Stream
             'metadata_url' => '',
             'mount_point' => '',
             'charset_fix' => 'none',              // none | double-utf8 | windows-1252
-            'station_name' => '',                 // empty: "Live Radio"
-            'offline_text' => '',                 // empty: "Stream is currently offline"
             'poll_interval' => 15,
             'color_bg' => '#12141c',
             'color_primary' => '#00e5ff',
@@ -57,8 +55,6 @@ class Stream
         $o['mount_point'] = sanitize_text_field((string) $get('mount_point'));
         $fix = (string) $get('charset_fix');
         $o['charset_fix'] = in_array($fix, self::FIXES, true) ? $fix : 'none';
-        $o['station_name'] = mb_substr(sanitize_text_field((string) $get('station_name')), 0, 100);
-        $o['offline_text'] = mb_substr(sanitize_text_field((string) $get('offline_text')), 0, 100);
         $o['poll_interval'] = max(5, min(300, (int) $get('poll_interval')));     // not faster than every 5 s
         foreach (['color_bg', 'color_primary', 'color_accent', 'color_text'] as $k) {
             $c = sanitize_hex_color((string) $get($k));
@@ -78,16 +74,16 @@ class Stream
         update_option(self::OPTION, self::normalize($in), false);
     }
 
+    // The texts of the player are not settings: they are translated (languages/), so they follow the language chosen in
+    // Settings → Éter Radio.
     public static function station_name()
     {
-        $n = self::settings()['station_name'];
-        return $n !== '' ? $n : __('Live Radio', 'eter-radio');
+        return __('Live Radio', 'eter-radio');
     }
 
     public static function offline_text()
     {
-        $t = self::settings()['offline_text'];
-        return $t !== '' ? $t : __('Stream is currently offline', 'eter-radio');
+        return __('Stream is currently offline', 'eter-radio');
     }
 
     // ---- Hooks --------------------------------------------------------------------------------------------------------

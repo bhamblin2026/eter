@@ -29,14 +29,14 @@ class Render
         return '<span class="eter-position ' . self::rank_classes($n) . '">' . (int) $n . '</span>';
     }
 
-    public static function header($text, $default, $show)
+    // The heading bar. Its text is not set per block: it is the translated name of the block, so it follows the language
+    // chosen in Settings → Éter Radio (the translations are in languages/).
+    public static function header($text, $show)
     {
         if (!$show) {
             return '';
         }
-        $text = trim((string) $text);
-        return '<div class="eter-header"><span class="eter-header-text">' . esc_html($text !== '' ? $text : $default)
-            . '</span></div>';
+        return '<div class="eter-header"><span class="eter-header-text">' . esc_html($text) . '</span></div>';
     }
 
     public static function track($t)
@@ -63,7 +63,7 @@ class Render
             ? self::track($s['now'])
             : '<span class="eter-muted">' . esc_html(self::offline_or($s['online'], __('Nothing is playing right now.', 'eter-radio'))) . '</span>';
         return '<div class="eter-block eter-now" data-eter="now" data-progress="' . ($progress ? '1' : '0') . '">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Now playing', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Now playing', 'eter-radio'), !empty($a['showHeading']))
             . '<div class="eter-body">' . $body . '</div>'
             . ($progress ? '<div class="eter-progress"><span class="eter-progress-bar"></span></div>' : '')
             . '</div>';
@@ -86,7 +86,7 @@ class Render
                 . esc_html(self::offline_or($s['online'], __('No upcoming tracks yet.', 'eter-radio'))) . '</li>';
         }
         return '<div class="eter-block eter-next" data-eter="next" data-count="' . $count . '" data-times="' . ($times ? '1' : '0') . '">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Up next', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Up next', 'eter-radio'), !empty($a['showHeading']))
             . '<ol class="eter-list">' . $items . '</ol></div>';
     }
 
@@ -97,7 +97,7 @@ class Render
         $flags = ['bitrate' => !empty($a['showBitrate']), 'peak' => !empty($a['showPeak'])];
         $v = Stream_Info::current_view();
         return '<div class="eter-block eter-streaminfo" data-eter="streaminfo" data-bitrate="' . ($flags['bitrate'] ? '1' : '0') . '" data-peak="' . ($flags['peak'] ? '1' : '0') . '">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Listeners', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Listeners', 'eter-radio'), !empty($a['showHeading']))
             . '<div class="eter-si-body"><div class="eter-si-count">' . Stream_Info::count_html($v, $flags) . '</div>'
             . (!empty($a['showStats']) ? Stream_Info::stats_html() : '')
             . (!empty($a['showPlayers']) ? Stream_Info::players_html() : '')
@@ -121,7 +121,7 @@ class Render
             $items = '<li class="eter-item eter-empty eter-muted">' . esc_html__('Nothing has been played yet.', 'eter-radio') . '</li>';
         }
         return '<div class="eter-block eter-recent" data-eter="recent" data-count="' . $count . '" data-times="' . ($times ? '1' : '0') . '">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Recently played', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Recently played', 'eter-radio'), !empty($a['showHeading']))
             . '<ol class="eter-list">' . $items . '</ol></div>';
     }
 
@@ -147,7 +147,7 @@ class Render
         }
         return '<div class="eter-block eter-top" data-eter="top" data-period="' . esc_attr($period) . '" data-count="' . $count
             . '" data-plays="' . ($plays ? '1' : '0') . '">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Most played', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Most played', 'eter-radio'), !empty($a['showHeading']))
             . '<ol class="eter-list eter-ranked">' . $items . '</ol></div>';
     }
 
@@ -157,7 +157,7 @@ class Render
     {
         $height = isset($a['height']) ? (int) $a['height'] : 0;
         $style = ($height >= 120 && $height <= 1200) ? ' style="--eter-chat-height:' . $height . 'px"' : '';
-        $head = self::header(isset($a['heading']) ? $a['heading'] : '', __('Chat', 'eter-radio'), !empty($a['showHeading']));
+        $head = self::header(__('Chat', 'eter-radio'), !empty($a['showHeading']));
         if (defined('REST_REQUEST') && REST_REQUEST) {        // the preview in the block editor
             return '<div class="eter-block eter-chat"' . $style . '>' . $head . '<div class="eter-chat-status eter-muted">'
                 . esc_html__('The chat appears here. Visitors choose a name and talk; a logged-in administrator joins automatically and can moderate.', 'eter-radio')
@@ -205,7 +205,7 @@ class Render
         }
         return '<div class="eter-block eter-top eter-requested" data-eter="requested" data-period="' . esc_attr($period) . '" data-count="' . $count
             . '" data-counts="' . ($counts ? '1' : '0') . '">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Most requested', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Most requested', 'eter-radio'), !empty($a['showHeading']))
             . '<ol class="eter-list eter-ranked">' . $items . '</ol></div>';
     }
 
@@ -215,7 +215,7 @@ class Render
         $open = !empty($s['requests']['open']);
         $ph = esc_attr__('Search for an artist or title…', 'eter-radio');
         return '<div class="eter-block eter-request" data-eter="request">'
-            . self::header(isset($a['heading']) ? $a['heading'] : '', __('Song request', 'eter-radio'), !empty($a['showHeading']))
+            . self::header(__('Song request', 'eter-radio'), !empty($a['showHeading']))
             . '<div class="eter-closed eter-muted"' . ($open ? ' hidden' : '') . '>'
             . esc_html(self::offline_or($s['online'], __('Requests are closed right now.', 'eter-radio'))) . '</div>'
             . '<div class="eter-open"' . ($open ? '' : ' hidden') . '>'

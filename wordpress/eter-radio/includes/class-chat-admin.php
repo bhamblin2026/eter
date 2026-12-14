@@ -41,7 +41,7 @@ class Chat_Admin
         self::check('eter_chat_save');
         $p = wp_unslash($_POST);
         $in = [];
-        foreach (['mode', 'closed_message', 'ip_source', 'badwords'] as $k) {
+        foreach (['mode', 'ip_source', 'badwords'] as $k) {
             $in[$k] = isset($p[$k]) ? $p[$k] : '';
         }
         foreach (['max_length', 'min_interval', 'poll', 'retention_days', 'silence_minutes', 'ban_hours', 'kick_seconds'] as $k) {
@@ -125,6 +125,7 @@ class Chat_Admin
                 <div class="notice notice-success"><p><?php echo esc_html($notices[$msg]); ?></p></div>
             <?php endif; ?>
             <p><?php esc_html_e('Visitors choose a name and talk; every visitor gets a colour of their own. An administrator who is logged in joins automatically (no name needed), sees who is online and gets buttons to silence, kick or ban a visitor, and a ✕ to delete a message. Add the chat with the Chat block or the shortcode [eter_chat].', 'eter-radio'); ?></p>
+            <p class="description"><?php esc_html_e('All texts in the chat (such as the message for when it is closed) follow the language chosen in Settings → Éter Radio.', 'eter-radio'); ?></p>
             <p><strong><?php echo Chat::is_open() ? esc_html__('The chat is open for visitors right now.', 'eter-radio') : esc_html__('The chat is closed for visitors right now.', 'eter-radio'); ?></strong></p>
 
             <?php self::form('eter_chat_save'); ?>
@@ -141,10 +142,6 @@ class Chat_Admin
                         ?>
                         <p class="description"><?php esc_html_e('Administrators can always read and write. In the chat block they also have a button to open or close it quickly (that switches this to On or Off).', 'eter-radio'); ?></p>
                     </td>
-                </tr>
-                <tr>
-                    <th scope="row"><label for="eter-chat-closed"><?php esc_html_e('Message when closed', 'eter-radio'); ?></label></th>
-                    <td><input type="text" class="large-text" id="eter-chat-closed" name="closed_message" maxlength="300" value="<?php echo esc_attr($s['closed_message']); ?>"></td>
                 </tr>
             </table>
 

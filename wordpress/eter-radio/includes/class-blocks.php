@@ -58,7 +58,6 @@ class Blocks
             'nextDesc' => __('The next tracks in the playlist.', 'eter-radio'),
             'request' => __('Song request', 'eter-radio'),
             'requestDesc' => __('Visitors search the library and request a track, while requests are open.', 'eter-radio'),
-            'heading' => __('Heading', 'eter-radio'),
             'showHeading' => __('Show the heading', 'eter-radio'),
             'count' => __('Number of tracks', 'eter-radio'),
             'showTimes' => __('Show start times', 'eter-radio'),
@@ -87,7 +86,8 @@ class Blocks
             'showCounts' => __('Show how many times it was requested', 'eter-radio'),
         ]);
 
-        $heading = ['heading' => ['type' => 'string', 'default' => ''], 'showHeading' => ['type' => 'boolean', 'default' => true]];
+        // The heading text is not an attribute: it is the translated name of the block (languages/), so it follows the language setting.
+        $heading = ['showHeading' => ['type' => 'boolean', 'default' => true]];
         $common = ['editor_script' => 'eter-radio-editor', 'style' => self::$style];
         register_block_type('eter/now-playing', $common + [
             'attributes' => $heading + ['showProgress' => ['type' => 'boolean', 'default' => true]],
@@ -141,44 +141,44 @@ class Blocks
             'render_callback' => [__CLASS__, 'render_request'],
         ]);
 
-        // Shortcodes: header="no" hides the heading; heading="…" sets its text.
+        // Shortcodes: header="no" hides the heading. Its text is the translated name of the block.
         add_shortcode('eter_now_playing', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'progress' => 'yes'], $a);
-            return self::render_now(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no',
+            $a = shortcode_atts(['header' => 'yes', 'progress' => 'yes'], $a);
+            return self::render_now(['showHeading' => $a['header'] !== 'no',
                                      'showProgress' => $a['progress'] !== 'no']);
         });
         add_shortcode('eter_up_next', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'count' => 5, 'times' => 'yes'], $a);
-            return self::render_next(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no',
+            $a = shortcode_atts(['header' => 'yes', 'count' => 5, 'times' => 'yes'], $a);
+            return self::render_next(['showHeading' => $a['header'] !== 'no',
                                       'count' => (int) $a['count'], 'showTimes' => $a['times'] !== 'no']);
         });
         add_shortcode('eter_streaminfo', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'bitrate' => 'no', 'peak' => 'no', 'stats' => 'no', 'players' => 'no'], $a);
-            return self::render_streaminfo(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no', 'showBitrate' => $a['bitrate'] === 'yes',
+            $a = shortcode_atts(['header' => 'yes', 'bitrate' => 'no', 'peak' => 'no', 'stats' => 'no', 'players' => 'no'], $a);
+            return self::render_streaminfo(['showHeading' => $a['header'] !== 'no', 'showBitrate' => $a['bitrate'] === 'yes',
                                             'showPeak' => $a['peak'] === 'yes', 'showStats' => $a['stats'] === 'yes', 'showPlayers' => $a['players'] === 'yes']);
         });
         add_shortcode('eter_chat', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'height' => 0], $a);
-            return self::render_chat(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no', 'height' => (int) $a['height']]);
+            $a = shortcode_atts(['header' => 'yes', 'height' => 0], $a);
+            return self::render_chat(['showHeading' => $a['header'] !== 'no', 'height' => (int) $a['height']]);
         });
         add_shortcode('eter_recently_played', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'count' => 5, 'times' => 'yes'], $a);
-            return self::render_recent(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no',
+            $a = shortcode_atts(['header' => 'yes', 'count' => 5, 'times' => 'yes'], $a);
+            return self::render_recent(['showHeading' => $a['header'] !== 'no',
                                         'count' => (int) $a['count'], 'showTimes' => $a['times'] !== 'no']);
         });
         add_shortcode('eter_most_played', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'period' => 'week', 'count' => 10, 'plays' => 'yes'], $a);
-            return self::render_top(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no',
+            $a = shortcode_atts(['header' => 'yes', 'period' => 'week', 'count' => 10, 'plays' => 'yes'], $a);
+            return self::render_top(['showHeading' => $a['header'] !== 'no',
                                      'period' => $a['period'], 'count' => (int) $a['count'], 'showPlays' => $a['plays'] !== 'no']);
         });
         add_shortcode('eter_most_requested', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes', 'period' => 'month', 'count' => 10, 'counts' => 'yes'], $a);
-            return self::render_requested(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no',
+            $a = shortcode_atts(['header' => 'yes', 'period' => 'month', 'count' => 10, 'counts' => 'yes'], $a);
+            return self::render_requested(['showHeading' => $a['header'] !== 'no',
                                            'period' => $a['period'], 'count' => (int) $a['count'], 'showCounts' => $a['counts'] !== 'no']);
         });
         add_shortcode('eter_request', function ($a) {
-            $a = shortcode_atts(['heading' => '', 'header' => 'yes'], $a);
-            return self::render_request(['heading' => $a['heading'], 'showHeading' => $a['header'] !== 'no']);
+            $a = shortcode_atts(['header' => 'yes'], $a);
+            return self::render_request(['showHeading' => $a['header'] !== 'no']);
         });
     }
 

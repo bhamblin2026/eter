@@ -202,40 +202,39 @@ class Admin
     // The shortcodes and their options: [shortcode, [[option, description], …], example]
     private static function shortcodes()
     {
-        $heading = ['heading', __('The heading text. Empty: the name of the block.', 'eter-radio')];
         $header = ['header', __('yes (default) or no: show the heading bar.', 'eter-radio')];
         return [
             ['[eter_now_playing]', [
-                $heading, $header,
+                $header,
                 ['progress', __('yes (default) or no: the moving bar under the track.', 'eter-radio')],
-            ], '[eter_now_playing heading="On air" progress="yes"]'],
+            ], '[eter_now_playing progress="yes"]'],
             ['[eter_up_next]', [
-                $heading, $header,
+                $header,
                 ['count', __('How many tracks, 1 to 20. Default 5.', 'eter-radio')],
                 ['times', __('yes (default) or no: the start time before each track.', 'eter-radio')],
             ], '[eter_up_next count="3" times="no"]'],
             ['[eter_recently_played]', [
-                $heading, $header,
+                $header,
                 ['count', __('How many tracks, 1 to 20. Default 5.', 'eter-radio')],
                 ['times', __('yes (default) or no: the start time before each track.', 'eter-radio')],
             ], '[eter_recently_played count="5"]'],
             ['[eter_most_played]', [
-                $heading, $header,
+                $header,
                 ['period', __('day (last 24 hours), week (7 days, default) or month (30 days).', 'eter-radio')],
                 ['count', __('How many tracks, 1 to 20. Default 10.', 'eter-radio')],
                 ['plays', __('yes (default) or no: the number of plays behind each track.', 'eter-radio')],
-            ], '[eter_most_played period="month" count="5" heading="Hits of the month"]'],
+            ], '[eter_most_played period="month" count="5"]'],
             ['[eter_most_requested]', [
-                $heading, $header,
+                $header,
                 ['period', __('day (last 24 hours), week (7 days), month (30 days, default) or all (all time).', 'eter-radio')],
                 ['count', __('How many tracks, 1 to 20. Default 10.', 'eter-radio')],
                 ['counts', __('yes (default) or no: how many times each track was requested.', 'eter-radio')],
             ], '[eter_most_requested period="all" count="5" counts="yes"]'],
             ['[eter_request]', [
-                $heading, $header,
-            ], '[eter_request heading="Request a song"]'],
+                $header,
+            ], '[eter_request header="no"]'],
             ['[eter_streaminfo]', [
-                $heading, $header,
+                $header,
                 ['bitrate', __('yes or no (default no): the bitrate of the stream.', 'eter-radio')],
                 ['peak', __('yes or no (default no): the highest number of listeners since the stream started.', 'eter-radio')],
                 ['stats', __('yes or no (default no): the highest number of listeners today, last week, month and year.', 'eter-radio')],
@@ -247,7 +246,7 @@ class Admin
                 ['popout', __('yes (default) or no: the button that opens the player in a small window.', 'eter-radio')],
             ], '[eter_streamplayer speakers="no"]'],
             ['[eter_chat]', [
-                $heading, $header,
+                $header,
                 ['height', __('Height of the messages in pixels, 120 to 1200. Default 320.', 'eter-radio')],
             ], '[eter_chat height="400"]'],
         ];

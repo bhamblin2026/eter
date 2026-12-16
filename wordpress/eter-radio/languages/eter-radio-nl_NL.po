@@ -1,8 +1,8 @@
 msgid ""
-msgstr "Content-Type: text/plain; charset=UTF-8
-Language: nl_NL
-Plural-Forms: nplurals=2; plural=(n != 1);
-"
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl_NL\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "%1$s – last update %2$s ago, Éter %3$s."
 msgstr "%1$s – laatste update %2$s geleden, Éter %3$s."
@@ -43,14 +43,14 @@ msgstr "Elk blok een andere kleur"
 msgid "A different font for the heading only"
 msgstr "Een ander lettertype alleen voor de titel"
 
-msgid "A logo or icon before the heading"
-msgstr "Een logo of icoon voor de titel"
-
 msgid "A kicked visitor can come back after"
 msgstr "Een gekickte bezoeker kan terugkomen na"
 
 msgid "A live chat: visitors choose a name and talk, moderators can silence, kick and ban."
 msgstr "Een live chat: bezoekers kiezen een naam en praten mee, moderators kunnen dempen, kicken en verbannen."
+
+msgid "A logo or icon before the heading"
+msgstr "Een logo of icoon voor de titel"
 
 msgid "A message with a web address is refused. Administrators may post links."
 msgstr "Een bericht met een webadres wordt geweigerd. Beheerders mogen wel links plaatsen."
@@ -91,17 +91,20 @@ msgstr "Een nummer"
 msgid "A visitor (by IP address) can request one song, then has to wait this long for the next one. This protects Éter from being flooded with requests."
 msgstr "Een bezoeker (per IP-adres) kan één nummer aanvragen en moet daarna zo lang wachten op het volgende. Zo wordt Éter niet overspoeld met verzoeken."
 
+msgid "Accent (spectrum gradient, live dot)"
+msgstr "Accent (spectrum verloop, live-stip)"
+
+msgid "Add one in Settings"
+msgstr "Voeg er een toe bij Instellingen"
+
 msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
 msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
 
 msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). In classic themes and page builders use the shortcodes [eter_now_playing], [eter_up_next count=\"5\"], [eter_most_played period=\"week\" count=\"10\"] and [eter_request]."
 msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik in klassieke thema's en paginabouwers de shortcodes [eter_now_playing], [eter_up_next count=\"5\"], [eter_most_played period=\"week\" count=\"10\"] en [eter_request]."
 
-msgid "Accent (spectrum gradient, live dot)"
-msgstr "Accent (spectrum verloop, live-stip)"
-
-msgid "Add one in Settings"
-msgstr "Voeg er een toe bij Instellingen"
+msgid "Add the Now playing, Up next, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
+msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
 
 msgid "Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
 msgstr "Voeg de blokken Nu op de radio, Straks, Zojuist gedraaid, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
@@ -124,6 +127,15 @@ msgstr "Alle onderdelen van de speler zijn met CSS op te maken (zie Instellingen
 msgid "All requests were deleted and the counters are reset."
 msgstr "Alle verzoeken zijn verwijderd en de tellers zijn op nul gezet."
 
+msgid "All texts (station name, offline message, the labels of Stream info) follow the language chosen in Settings → Éter Radio."
+msgstr "Alle teksten (zendernaam, offline-bericht, de labels van Stream-info) volgen de taal die je kiest bij Instellingen → Éter Radio."
+
+msgid "All texts follow the language chosen in Settings → Éter Radio."
+msgstr "Alle teksten volgen de taal die je kiest bij Instellingen → Éter Radio."
+
+msgid "All texts in the chat (such as the message for when it is closed) follow the language chosen in Settings → Éter Radio."
+msgstr "Alle teksten in de chat (zoals het bericht voor als hij gesloten is) volgen de taal die je kiest bij Instellingen → Éter Radio."
+
 msgid "All time"
 msgstr "Altijd"
 
@@ -138,28 +150,6 @@ msgstr "Ook binnen andere woorden"
 
 msgid "An administrator always sees the list."
 msgstr "Een beheerder ziet de lijst altijd."
-
-msgid "Another font"
-msgstr "Een ander lettertype"
-
-
-msgid "Add the Now playing, Up next, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Voeg de blokken Nu op de radio, Straks, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
-
-msgid "Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Voeg de blokken Nu op de radio, Straks, Zojuist gedraaid, Meest gedraaid, Meest aangevraagd en Verzoeknummer toe in de blokeditor (categorie Widgets). Gebruik je de blokeditor niet? Gebruik dan de shortcodes hieronder."
-
-msgid "Add to my CSS"
-msgstr "Aan mijn CSS toevoegen"
-
-msgid "Added ✓ – now press Save Changes"
-msgstr "Toegevoegd ✓ – druk nu op Wijzigingen opslaan"
-
-msgid "All requests were deleted and the counters are reset."
-msgstr "Alle verzoeken zijn verwijderd en de tellers zijn op nul gezet."
-
-msgid "All time"
-msgstr "Altijd"
 
 msgid "Another font"
 msgstr "Een ander lettertype"
@@ -191,9 +181,6 @@ msgstr "Verbannen op"
 msgid "Bans"
 msgstr "Verbanningen"
 
-msgid "Before the number"
-msgstr "Voor het aantal"
-
 msgid "Bigger numbers"
 msgstr "Grotere nummers"
 
@@ -206,11 +193,11 @@ msgstr "Zwart met cyaan en magenta gloed en een neonraster in de titelbalk."
 msgid "Blocks"
 msgstr "Blokken"
 
-msgid "Change the main colour"
-msgstr "De hoofdkleur veranderen"
-
 msgid "Cache time (seconds)"
 msgstr "Cachetijd (seconden)"
+
+msgid "Change the main colour"
+msgstr "De hoofdkleur veranderen"
 
 msgid "Chat"
 msgstr "Chat"
@@ -260,16 +247,6 @@ msgstr "Kleuren en uiterlijk"
 msgid "Compact lists"
 msgstr "Compacte lijsten"
 
-
-msgid "Clear rejected requests"
-msgstr "Afgewezen verzoeken wissen"
-
-msgid "Colours and look"
-msgstr "Kleuren en uiterlijk"
-
-msgid "Compact lists"
-msgstr "Compacte lijsten"
-
 msgid "Connecting Éter"
 msgstr "Éter koppelen"
 
@@ -297,11 +274,11 @@ msgstr "Donker"
 msgid "Dark grey blocks with light text and a blue accent."
 msgstr "Donkergrijze blokken met lichte tekst en een blauw accent."
 
-msgid "Deep blue blocks with waves in the heading bar and turquoise accents."
-msgstr "Diepblauwe blokken met golven in de titelbalk en turquoise accenten."
-
 msgid "Day"
 msgstr "Dag"
+
+msgid "Deep blue blocks with waves in the heading bar and turquoise accents."
+msgstr "Diepblauwe blokken met golven in de titelbalk en turquoise accenten."
 
 msgid "Delete all chat messages"
 msgstr "Alle chatberichten verwijderen"
@@ -315,14 +292,14 @@ msgstr "Alle verzoeken verwijderen en de tellers resetten"
 msgid "Delete all requests? This also resets the Most requested counters."
 msgstr "Alle verzoeken verwijderen? Hiermee worden ook de tellers van Meest aangevraagd gereset."
 
-msgid "Divider lines instead of striped rows"
-msgstr "Scheidingslijnen in plaats van gestreepte rijen"
-
 msgid "Delete this message"
 msgstr "Dit bericht verwijderen"
 
 msgid "Directly from the connection (default)"
 msgstr "Rechtstreeks van de verbinding (standaard)"
+
+msgid "Divider lines instead of striped rows"
+msgstr "Scheidingslijnen in plaats van gestreepte rijen"
 
 msgid "Do not allow links"
 msgstr "Geen links toestaan"
@@ -336,11 +313,11 @@ msgstr "Editor’s Pick"
 msgid "Editor’s Pick with pink buttons and rings, a dark textured heading bar, Arial and a thicker progress bar."
 msgstr "Editor’s Pick met roze knoppen en ringen, een donkere titelbalk met structuur, Arial en een dikkere voortgangsbalk."
 
-msgid "Every block"
-msgstr "Elk blok"
-
 msgid "Every 5 minutes"
 msgstr "Elke 5 minuten"
+
+msgid "Every block"
+msgstr "Elk blok"
 
 msgid "Every person in the chat asks the site this often. A busy chat on a small hosting plan is gentler with a higher number (the chat slows down to 15 seconds in a background tab)."
 msgstr "Iedereen in de chat vraagt de site zo vaak om nieuws. Een drukke chat op een klein hostingpakket is gebaat bij een hoger getal (de chat gaat naar 15 seconden in een tabblad op de achtergrond)."
@@ -380,22 +357,6 @@ msgstr "Matglas-look"
 
 msgid "Full URL to the metadata endpoint. Not needed when the source is Éter or None."
 msgstr "Volledige URL naar het metadata-eindpunt. Niet nodig als de bron Éter of Geen is."
-
-
-msgid "Fixed width, centred"
-msgstr "Vaste breedte, gecentreerd"
-
-msgid "Follow device"
-msgstr "Volg apparaat"
-
-msgid "Follow the visitor’s light or dark mode"
-msgstr "Lichte of donkere modus van de bezoeker volgen"
-
-msgid "Fonts"
-msgstr "Lettertypen"
-
-msgid "Frosted glass look"
-msgstr "Matglas-look"
 
 msgid "Heading"
 msgstr "Kop"
@@ -469,12 +430,6 @@ msgstr "Afgelopen 30 dagen"
 msgid "Last 7 days"
 msgstr "Afgelopen 7 dagen"
 
-msgid "Layout and extras"
-msgstr "Indeling en extra's"
-
-msgid "Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other."
-msgstr "Laat dit uit tenzij je er een gebruikt: achter een proxy zonder deze optie delen alle bezoekers één adres en wachten ze op elkaar."
-
 msgid "Last month"
 msgstr "Afgelopen maand"
 
@@ -484,12 +439,14 @@ msgstr "Afgelopen week"
 msgid "Last year"
 msgstr "Afgelopen jaar"
 
-msgid "Leave a text empty to use the default (in the language of the site)."
-msgstr "Laat een tekst leeg voor de standaardtekst (in de taal van de site)."
+msgid "Layout and extras"
+msgstr "Indeling en extra's"
+
+msgid "Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other."
+msgstr "Laat dit uit tenzij je er een gebruikt: achter een proxy zonder deze optie delen alle bezoekers één adres en wachten ze op elkaar."
 
 msgid "Lift the ban"
 msgstr "Verbanning opheffen"
-
 
 msgid "Light"
 msgstr "Licht"
@@ -533,9 +490,6 @@ msgstr "Het verzoek-label laten opvallen"
 msgid "Medals for the top 3"
 msgstr "Medailles voor de top 3"
 
-msgid "Message when closed"
-msgstr "Bericht als de chat gesloten is"
-
 msgid "Messages"
 msgstr "Berichten"
 
@@ -547,9 +501,6 @@ msgstr "Metadata-URL"
 
 msgid "Moderation"
 msgstr "Moderatie"
-
-msgid "More listeners"
-msgstr "Meer luisteraars"
 
 msgid "Most of the look is set with variables on .eter-block (they start with --eter-). Change those first; the list of variables is at the top of assets/eter-radio.css."
 msgstr "Het meeste uiterlijk stel je in met variabelen op .eter-block (ze beginnen met --eter-). Verander die eerst; de lijst met variabelen staat bovenaan assets/eter-radio.css."
@@ -563,18 +514,17 @@ msgstr "Meest gedraaid in twee kolommen"
 msgid "Most requested"
 msgstr "Meest aangevraagd"
 
-msgid "My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)"
-msgstr "Mijn site staat achter een proxy of CDN (het adres van de bezoeker wordt uit de header CF-Connecting-IP of X-Forwarded-For gelezen)"
-
 msgid "Mount Point"
 msgstr "Mount-point"
 
 msgid "Mount point (optional)"
 msgstr "Mount-point (optioneel)"
 
+msgid "My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)"
+msgstr "Mijn site staat achter een proxy of CDN (het adres van de bezoeker wordt uit de header CF-Connecting-IP of X-Forwarded-For gelezen)"
+
 msgid "Name"
 msgstr "Naam"
-
 
 msgid "Neon night"
 msgstr "Neonnacht"
@@ -603,21 +553,17 @@ msgstr "Helemaal geen opmaak: je thema en je eigen CSS doen alles."
 msgid "No upcoming tracks yet."
 msgstr "Nog geen komende nummers."
 
+msgid "Nobody is banned."
+msgstr "Niemand is verbannen."
+
 msgid "None"
 msgstr "Geen"
 
 msgid "None (plain, style it yourself)"
 msgstr "Geen (kaal, zelf opmaken)"
 
-msgid "Nobody is banned."
-msgstr "Niemand is verbannen."
-
 msgid "None (show station name only)"
 msgstr "Geen (toon alleen zendernaam)"
-
-msgid "Nothing has been played yet."
-msgstr "Er is nog niets gedraaid."
-
 
 msgid "Nothing has been played yet."
 msgstr "Er is nog niets gedraaid."
@@ -652,32 +598,17 @@ msgstr "Uit: gesloten"
 msgid "Offline"
 msgstr "Offline"
 
-msgid "Offline Message"
-msgstr "Offline-bericht"
-
 msgid "Older messages are deleted automatically."
 msgstr "Oudere berichten worden automatisch verwijderd."
 
 msgid "On: always open"
 msgstr "Aan: altijd open"
 
-msgid "One listener"
-msgstr "Eén luisteraar"
-
 msgid "One word per line. These words are replaced by stars in a message (*****). Capitals and accents are ignored. A name that contains one of them is refused. Administrators are not filtered. The list is a starter: add and remove words as you like. No filter catches every way of writing a word."
 msgstr "Eén woord per regel. Deze woorden worden in een bericht vervangen door sterretjes (*****). Hoofdletters en accenten tellen niet mee. Een naam die zo’n woord bevat wordt geweigerd. Beheerders worden niet gefilterd. De lijst is een beginpunt: voeg woorden toe en haal ze weg zoals je wilt. Geen enkel filter vangt elke schrijfwijze op."
 
 msgid "Online"
 msgstr "Online"
-
-msgid "Only on one page (use your theme’s body class)"
-msgstr "Alleen op één pagina (gebruik de body-class van je thema)"
-
-msgid "Options"
-msgstr "Opties"
-
-msgid "Other colours for the top 3 and for 4-10"
-msgstr "Andere kleuren voor de top 3 en voor 4-10"
 
 msgid "Online (%d)"
 msgstr "Online (%d)"
@@ -690,6 +621,9 @@ msgstr "Alleen moderators kunnen dit doen."
 
 msgid "Only needed for Icecast servers with more than one mount point, to pick out the right one (e.g. \"/mount\"). Leave empty if your server only has one."
 msgstr "Alleen nodig voor Icecast-servers met meer dan één mount-point, om de juiste te kiezen (bijv. \"/mount\"). Laat leeg als je server er maar één heeft."
+
+msgid "Only on one page (use your theme’s body class)"
+msgstr "Alleen op één pagina (gebruik de body-class van je thema)"
 
 msgid "Open"
 msgstr "Open"
@@ -706,14 +640,14 @@ msgstr "Chat openen"
 msgid "Opening hours"
 msgstr "Openingstijden"
 
+msgid "Options"
+msgstr "Opties"
+
 msgid "Other"
 msgstr "Overig"
 
-msgid "Other player"
-msgstr "Andere speler"
-
-msgid "Peak"
-msgstr "Piek"
+msgid "Other colours for the top 3 and for 4-10"
+msgstr "Andere kleuren voor de top 3 en voor 4-10"
 
 msgid "Peak:"
 msgstr "Piek:"
@@ -739,15 +673,14 @@ msgstr "Simpel en neutraal: het lettertype en de kleuren van je thema, dunne gri
 msgid "Plain numbers, no circles"
 msgstr "Gewone nummers, zonder cirkels"
 
-msgid "Please wait %d seconds before requesting another song."
-msgstr "Wacht nog %d seconden voordat je weer een nummer aanvraagt."
-
 msgid "Play"
 msgstr "Afspelen"
 
 msgid "Playback error, please try again"
 msgstr "Afspeelfout, probeer het opnieuw"
 
+msgid "Please wait %d seconds before requesting another song."
+msgstr "Wacht nog %d seconden voordat je weer een nummer aanvraagt."
 
 msgid "Preset"
 msgstr "Voorinstelling"
@@ -779,17 +712,17 @@ msgstr "Recente verzoeken"
 msgid "Recently played"
 msgstr "Zojuist gedraaid"
 
-msgid "Refresh the blocks every"
-msgstr "Blokken verversen elke"
-
-msgid "Rejected and unavailable requests were cleared."
-msgstr "Afgewezen en niet-beschikbare verzoeken zijn gewist."
-
 msgid "Refresh in the browser every (seconds)"
 msgstr "Vernieuwen in de browser elke (seconden)"
 
+msgid "Refresh the blocks every"
+msgstr "Blokken verversen elke"
+
 msgid "Refresh the chat every"
 msgstr "Chat verversen elke"
+
+msgid "Rejected and unavailable requests were cleared."
+msgstr "Afgewezen en niet-beschikbare verzoeken zijn gewist."
 
 msgid "Remove %s from the chat? They can come back after a short wait."
 msgstr "%s uit de chat zetten? Diegene kan na een korte wachttijd terugkomen."
@@ -881,20 +814,14 @@ msgstr "Toon de piek"
 msgid "Show the station as offline after"
 msgstr "Station als offline tonen na"
 
-msgid "Showing %1$d of %2$d tracks. Refine your search or show more."
-msgstr "%1$d van %2$d nummers getoond. Verfijn je zoekopdracht of toon meer."
-
-msgid "Solid heading bar instead of the gradient"
-msgstr "Effen titelbalk in plaats van het verloop"
-
 msgid "Show the “listen in” links"
 msgstr "Toon de “luister mee”-links"
 
 msgid "Show who is online to visitors"
 msgstr "Laat bezoekers zien wie er online is"
 
-msgid "Shown above the artist/title, and used on its own when no track is available."
-msgstr "Wordt getoond boven artiest/titel, en alleen gebruikt wanneer er geen nummer beschikbaar is."
+msgid "Showing %1$d of %2$d tracks. Refine your search or show more."
+msgstr "%1$d van %2$d nummers getoond. Verfijn je zoekopdracht of toon meer."
 
 msgid "Silence"
 msgstr "Dempen"
@@ -902,8 +829,8 @@ msgstr "Dempen"
 msgid "Silence lasts"
 msgstr "Dempen duurt"
 
-msgid "Since"
-msgstr "Sinds"
+msgid "Solid heading bar instead of the gradient"
+msgstr "Effen titelbalk in plaats van het verloop"
 
 msgid "Somebody in the chat already uses this name."
 msgstr "Iemand in de chat gebruikt deze naam al."
@@ -928,27 +855,6 @@ msgstr "Vierkante nummers zonder gloed"
 
 msgid "Status"
 msgstr "Status"
-
-msgid "Style the request button and search box"
-msgstr "Verzoekknop en zoekveld opmaken"
-
-msgid "Style the request counter"
-msgstr "De verzoekteller opmaken"
-
-msgid "Stylesheet"
-msgstr "Stijlblad"
-
-msgid "Sunset"
-msgstr "Zonsondergang"
-
-msgid "The dark radio look: charcoal blocks, a textured heading bar, lime accents, glowing gold, lime and teal rank numbers, a blinking live dot and Now playing as a bar fixed to the bottom of the screen."
-msgstr "De donkere radiolook: antraciet blokken, een titelbalk met structuur, limoenkleurige accenten, gloeiende goud-, limoen- en groenblauwe positienummers, een knipperend live-puntje en Nu op de radio als balk vast onderaan het scherm."
-
-msgid "The default stylesheet only sets CSS variables and classes, so everything can be overridden. With “None” the blocks have no styling of their own."
-msgstr "Het standaard stijlblad stelt alleen CSS-variabelen en klassen in, dus alles is te overschrijven. Bij “Geen” hebben de blokken geen eigen opmaak."
-
-msgid "Station Name"
-msgstr "Zendernaam"
 
 msgid "Stop"
 msgstr "Stoppen"
@@ -980,14 +886,20 @@ msgstr "Streamplayer: kleiner, zonder luidsprekers"
 msgid "Stream status unavailable"
 msgstr "Streamstatus niet beschikbaar"
 
+msgid "Style the request button and search box"
+msgstr "Verzoekknop en zoekveld opmaken"
+
+msgid "Style the request counter"
+msgstr "De verzoekteller opmaken"
+
+msgid "Stylesheet"
+msgstr "Stijlblad"
+
+msgid "Sunset"
+msgstr "Zonsondergang"
+
 msgid "Text"
 msgstr "Tekst"
-
-msgid "Texts"
-msgstr "Teksten"
-
-msgid "Texts for Stream info"
-msgstr "Teksten voor Stream-info"
 
 msgid "The address of your Icecast server including the port. The site reads the status from status-json.xsl on that server (your WordPress server asks, not the visitor’s browser). Leave empty to switch Stream info off."
 msgstr "Het adres van je Icecast-server inclusief poort. De site leest de status uit status-json.xsl op die server (je WordPress-server vraagt het op, niet de browser van de bezoeker). Laat leeg om Stream-info uit te zetten."
@@ -1004,6 +916,9 @@ msgstr "De chat is nu gesloten voor bezoekers."
 msgid "The chat is closed for visitors. You can still talk."
 msgstr "De chat is gesloten voor bezoekers. Jij kunt nog wel praten."
 
+msgid "The chat is closed right now."
+msgstr "De chat is op dit moment gesloten."
+
 msgid "The chat is open for visitors right now."
 msgstr "De chat is nu open voor bezoekers."
 
@@ -1013,15 +928,14 @@ msgstr "De chat is open."
 msgid "The chat opens again %1$s at %2$s."
 msgstr "De chat gaat weer open %1$s om %2$s."
 
+msgid "The dark radio look: charcoal blocks, a textured heading bar, lime accents, glowing gold, lime and teal rank numbers, a blinking live dot and Now playing as a bar fixed to the bottom of the screen."
+msgstr "De donkere radiolook: antraciet blokken, een titelbalk met structuur, limoenkleurige accenten, gloeiende goud-, limoen- en groenblauwe positienummers, een knipperend live-puntje en Nu op de radio als balk vast onderaan het scherm."
+
+msgid "The default stylesheet only sets CSS variables and classes, so everything can be overridden. With “None” the blocks have no styling of their own."
+msgstr "Het standaard stijlblad stelt alleen CSS-variabelen en klassen in, dus alles is te overschrijven. Bij “Geen” hebben de blokken geen eigen opmaak."
+
 msgid "The direct audio stream URL (the same one you would put in a media player)."
 msgstr "De directe audiostream-URL (dezelfde die je in een mediaspeler zou invoeren)."
-
-msgid "The heading text. Empty: the name of the block."
-msgstr "De titeltekst. Leeg: de naam van het blok."
-
-
-msgid "The heading text. Empty: the name of the block."
-msgstr "De titeltekst. Leeg: de naam van het blok."
 
 msgid "The language of the blocks on the site and of this page. With “The site’s language”, it follows Settings → General → Site Language (English if the plugin has no translation for it)."
 msgstr "De taal van de blokken op de site en van deze pagina. Met „Taal van de site” volgt hij Instellingen → Algemeen → Taal van de site (Engels als de plugin geen vertaling heeft voor die taal)."
@@ -1044,8 +958,8 @@ msgstr "Het aantal luisteraars van je stream, met statistieken en links om hem i
 msgid "The plugin cannot read your address right now."
 msgstr "De plugin kan je adres nu niet lezen."
 
-msgid "The server and the texts are set in Settings → Éter Stream Player."
-msgstr "De server en de teksten stel je in bij Instellingen → Éter Streamplayer."
+msgid "The server is set in Settings → Éter Stream Player."
+msgstr "De server stel je in bij Instellingen → Éter Streamplayer."
 
 msgid "The site’s language"
 msgstr "Taal van de site"
@@ -1085,9 +999,6 @@ msgstr "Tip: als je streamingserver alleen platte HTTP op een aparte poort lever
 
 msgid "Title"
 msgstr "Titel"
-
-msgid "Title:"
-msgstr "Titel:"
 
 msgid "Today"
 msgstr "Vandaag"
@@ -1137,12 +1048,11 @@ msgstr "Bezoekers kiezen een naam en praten mee; elke bezoeker krijgt een eigen 
 msgid "Visitors search the library and request a track, while requests are open."
 msgstr "Bezoekers zoeken in de muziekbibliotheek en vragen een nummer aan, zolang verzoeken open zijn."
 
-msgid "Wait between requests"
-msgstr "Wachttijd tussen verzoeken"
-
 msgid "Volume"
 msgstr "Volume"
 
+msgid "Wait between requests"
+msgstr "Wachttijd tussen verzoeken"
 
 msgid "Warm brown and amber with serif type and a record in the heading bar."
 msgstr "Warm bruin en amber met schreefletters en een langspeelplaat in de titelbalk."
@@ -1207,9 +1117,6 @@ msgstr "Dat heb je net al gezegd."
 msgid "Your CSS"
 msgstr "Je eigen CSS"
 
-msgid "Your own font file (@font-face, no Google)"
-msgstr "Je eigen lettertypebestand (@font-face, zonder Google)"
-
 msgid "Your address as the plugin sees it: %s. If that is not your address, choose another source."
 msgstr "Jouw adres zoals de plugin het ziet: %s. Als dat niet jouw adres is, kies dan een andere bron."
 
@@ -1218,6 +1125,9 @@ msgstr "Jouw adres zoals de plugin het ziet: %s. Dat is een privéadres, dus dez
 
 msgid "Your name"
 msgstr "Je naam"
+
+msgid "Your own font file (@font-face, no Google)"
+msgstr "Je eigen lettertypebestand (@font-face, zonder Google)"
 
 msgid "Your radio station on your website, live from the Éter playout: now playing, song requests, top lists, chat, a stream player and listener stats. Restyle everything with CSS."
 msgstr "Je radiozender op je website, live vanuit de Éter-playout: nu op de radio, verzoeknummers, toplijsten, chat, een streamplayer en luisterstatistieken. Alles is met CSS op te maken."
@@ -1336,11 +1246,11 @@ msgstr "yes (standaard) of no: hoe vaak elk nummer is aangevraagd."
 msgid "yes (default) or no: show the heading bar."
 msgstr "yes (standaard) of no: de titelbalk tonen."
 
-msgid "yes (default) or no: the moving bar under the track."
-msgstr "yes (standaard) of no: de bewegende balk onder het nummer."
-
 msgid "yes (default) or no: the button that opens the player in a small window."
 msgstr "yes (standaard) of no: de knop die de speler in een klein venster opent."
+
+msgid "yes (default) or no: the moving bar under the track."
+msgstr "yes (standaard) of no: de bewegende balk onder het nummer."
 
 msgid "yes (default) or no: the moving spectrum behind the player."
 msgstr "yes (standaard) of no: het bewegende spectrum achter de speler."
@@ -1350,18 +1260,6 @@ msgstr "yes (standaard) of no: het aantal keer gedraaid achter elk nummer."
 
 msgid "yes (default) or no: the start time before each track."
 msgstr "yes (standaard) of no: de starttijd voor elk nummer."
-
-msgid "Éter Radio"
-msgstr "Éter Radio"
-
-msgid "Éter default"
-msgstr "Éter standaard"
-
-msgid "Éter default (dark radio look)"
-msgstr "Éter standaard (donkere radiolook)"
-
-msgid "Éter has not connected yet."
-msgstr "Éter heeft nog geen verbinding gemaakt."
 
 msgid "yes (default) or no: the two speaker cabinets."
 msgstr "yes (standaard) of no: de twee luidsprekerkasten."
@@ -1384,8 +1282,20 @@ msgstr "Éter (wat de playout als huidig nummer doorgeeft)"
 msgid "Éter Chat"
 msgstr "Éter Chat"
 
+msgid "Éter Radio"
+msgstr "Éter Radio"
+
 msgid "Éter Stream Player"
 msgstr "Éter Streamplayer"
+
+msgid "Éter default"
+msgstr "Éter standaard"
+
+msgid "Éter default (dark radio look)"
+msgstr "Éter standaard (donkere radiolook)"
+
+msgid "Éter has not connected yet."
+msgstr "Éter heeft nog geen verbinding gemaakt."
 
 msgid "Éter stream player: no stream address set yet."
 msgstr "Éter-streamplayer: nog geen streamadres ingesteld."
@@ -1395,4 +1305,3 @@ msgstr "Éter: Stream-info"
 
 msgid "“Add to my CSS” puts the example at the end of the box above; press Save Changes to apply it. Change the values (colours, sizes, picture addresses) to what you want. A few tips:"
 msgstr "“Aan mijn CSS toevoegen” zet het voorbeeld onderaan in het vak hierboven; druk op Wijzigingen opslaan om het toe te passen. Pas de waarden (kleuren, maten, adressen van afbeeldingen) aan naar wat je wilt. Een paar tips:"
-

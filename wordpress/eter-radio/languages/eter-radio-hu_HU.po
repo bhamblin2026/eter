@@ -1,8 +1,8 @@
 msgid ""
-msgstr "Content-Type: text/plain; charset=UTF-8
-Language: hu_HU
-Plural-Forms: nplurals=2; plural=(n != 1);
-"
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: hu_HU\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "%1$s – last update %2$s ago, Éter %3$s."
 msgstr "%1$s – utolsó frissítés %2$s ezelőtt, Éter %3$s."
@@ -43,14 +43,14 @@ msgstr "Minden blokk más színű"
 msgid "A different font for the heading only"
 msgstr "Másik betűtípus csak a címhez"
 
-msgid "A logo or icon before the heading"
-msgstr "Logó vagy ikon a cím előtt"
-
 msgid "A kicked visitor can come back after"
 msgstr "A kidobott látogató visszatérhet ennyi idő után"
 
 msgid "A live chat: visitors choose a name and talk, moderators can silence, kick and ban."
 msgstr "Élő csevegés: a látogatók nevet választanak és beszélgetnek, a moderátorok némíthatnak, kidobhatnak és tilthatnak."
+
+msgid "A logo or icon before the heading"
+msgstr "Logó vagy ikon a cím előtt"
 
 msgid "A message with a web address is refused. Administrators may post links."
 msgstr "A webcímet tartalmazó üzenetet elutasítja. Az adminisztrátorok küldhetnek linkeket."
@@ -91,17 +91,20 @@ msgstr "Egy szám"
 msgid "A visitor (by IP address) can request one song, then has to wait this long for the next one. This protects Éter from being flooded with requests."
 msgstr "Egy látogató (IP-cím szerint) kérhet egy számot, majd ennyit kell várnia a következőig. Ez védi az Étert attól, hogy elárasszák kérésekkel."
 
+msgid "Accent (spectrum gradient, live dot)"
+msgstr "Kiemelő (spektrum átmenet, élő pont)"
+
+msgid "Add one in Settings"
+msgstr "Adj meg egyet a Beállításokban"
+
 msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
 msgstr "Add hozzá a Most szól, Következő számok, Legtöbbet játszott és Számkérés blokkokat a blokkszerkesztőben (Widgetek kategória). Nem használod a blokkszerkesztőt? Használd az alábbi shortcode-okat."
 
 msgid "Add the Now playing, Up next, Most played and Song request blocks in the block editor (Widgets category). In classic themes and page builders use the shortcodes [eter_now_playing], [eter_up_next count=\"5\"], [eter_most_played period=\"week\" count=\"10\"] and [eter_request]."
 msgstr "A Most szól, a Következő számok, a Legtöbbet játszott és a Számkérés blokkot a blokkszerkesztőben adhatod hozzá (Widgetek kategória). Klasszikus sablonokban és oldalépítőkben a rövidkódokat használd: [eter_now_playing], [eter_up_next count=\"5\"], [eter_most_played period=\"week\" count=\"10\"] és [eter_request]."
 
-msgid "Accent (spectrum gradient, live dot)"
-msgstr "Kiemelő (spektrum átmenet, élő pont)"
-
-msgid "Add one in Settings"
-msgstr "Adj meg egyet a Beállításokban"
+msgid "Add the Now playing, Up next, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
+msgstr "Add hozzá a Most szól, Következő számok, Legtöbbet játszott, Legtöbbet kért és Számkérés blokkokat a blokkszerkesztőben (Widgetek kategória). Nem használod a blokkszerkesztőt? Használd az alábbi shortcode-okat."
 
 msgid "Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
 msgstr "Add hozzá a Most szól, Következő számok, Az előbb játszott, Legtöbbet játszott, Legtöbbet kért és Számkérés blokkokat a blokkszerkesztőben (Widgetek kategória). Nem használod a blokkszerkesztőt? Használd az alábbi shortcode-okat."
@@ -124,6 +127,15 @@ msgstr "A lejátszó minden része formázható CSS-sel (lásd Beállítások �
 msgid "All requests were deleted and the counters are reset."
 msgstr "Minden kérés törölve lett, a számlálók nullázódtak."
 
+msgid "All texts (station name, offline message, the labels of Stream info) follow the language chosen in Settings → Éter Radio."
+msgstr "Minden szöveg (az állomás neve, az offline üzenet, a Streaminfó feliratai) a Beállítások → Éter Radio oldalon kiválasztott nyelvet követi."
+
+msgid "All texts follow the language chosen in Settings → Éter Radio."
+msgstr "Minden szöveg a Beállítások → Éter Radio oldalon kiválasztott nyelvet követi."
+
+msgid "All texts in the chat (such as the message for when it is closed) follow the language chosen in Settings → Éter Radio."
+msgstr "A csevegés minden szövege (például a zárt csevegés üzenete) a Beállítások → Éter Radio oldalon kiválasztott nyelvet követi."
+
 msgid "All time"
 msgstr "Mindenkori"
 
@@ -138,28 +150,6 @@ msgstr "Más szavakon belül is"
 
 msgid "An administrator always sees the list."
 msgstr "Az adminisztrátor mindig látja a listát."
-
-msgid "Another font"
-msgstr "Másik betűtípus"
-
-
-msgid "Add the Now playing, Up next, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Add hozzá a Most szól, Következő számok, Legtöbbet játszott, Legtöbbet kért és Számkérés blokkokat a blokkszerkesztőben (Widgetek kategória). Nem használod a blokkszerkesztőt? Használd az alábbi shortcode-okat."
-
-msgid "Add the Now playing, Up next, Recently played, Most played, Most requested and Song request blocks in the block editor (Widgets category). Do you not use the block editor? Use the shortcodes below."
-msgstr "Add hozzá a Most szól, Következő számok, Az előbb játszott, Legtöbbet játszott, Legtöbbet kért és Számkérés blokkokat a blokkszerkesztőben (Widgetek kategória). Nem használod a blokkszerkesztőt? Használd az alábbi shortcode-okat."
-
-msgid "Add to my CSS"
-msgstr "Hozzáadás a saját CSS-hez"
-
-msgid "Added ✓ – now press Save Changes"
-msgstr "Hozzáadva ✓ – most nyomd meg a Módosítások mentése gombot"
-
-msgid "All requests were deleted and the counters are reset."
-msgstr "Minden kérés törölve lett, a számlálók nullázódtak."
-
-msgid "All time"
-msgstr "Mindenkori"
 
 msgid "Another font"
 msgstr "Másik betűtípus"
@@ -191,9 +181,6 @@ msgstr "Tiltás ideje"
 msgid "Bans"
 msgstr "Tiltások"
 
-msgid "Before the number"
-msgstr "A szám előtt"
-
 msgid "Bigger numbers"
 msgstr "Nagyobb számok"
 
@@ -206,11 +193,11 @@ msgstr "Fekete, ciánkék és magenta fénnyel, a címsávban neonrácsos mintá
 msgid "Blocks"
 msgstr "Blokkok"
 
-msgid "Change the main colour"
-msgstr "A fő szín megváltoztatása"
-
 msgid "Cache time (seconds)"
 msgstr "Gyorsítótár ideje (másodperc)"
+
+msgid "Change the main colour"
+msgstr "A fő szín megváltoztatása"
 
 msgid "Chat"
 msgstr "Chat"
@@ -260,16 +247,6 @@ msgstr "Színek és megjelenés"
 msgid "Compact lists"
 msgstr "Kompakt listák"
 
-
-msgid "Clear rejected requests"
-msgstr "Elutasított kérések törlése"
-
-msgid "Colours and look"
-msgstr "Színek és megjelenés"
-
-msgid "Compact lists"
-msgstr "Kompakt listák"
-
 msgid "Connecting Éter"
 msgstr "Az Éter csatlakoztatása"
 
@@ -297,11 +274,11 @@ msgstr "Sötét"
 msgid "Dark grey blocks with light text and a blue accent."
 msgstr "Sötétszürke blokkok világos szöveggel és kék akcentussal."
 
-msgid "Deep blue blocks with waves in the heading bar and turquoise accents."
-msgstr "Mélykék blokkok hullámokkal a címsávban és türkiz akcentusokkal."
-
 msgid "Day"
 msgstr "Nap"
+
+msgid "Deep blue blocks with waves in the heading bar and turquoise accents."
+msgstr "Mélykék blokkok hullámokkal a címsávban és türkiz akcentusokkal."
 
 msgid "Delete all chat messages"
 msgstr "Minden csevegőüzenet törlése"
@@ -315,14 +292,14 @@ msgstr "Minden kérés törlése és a számlálók nullázása"
 msgid "Delete all requests? This also resets the Most requested counters."
 msgstr "Törlöd az összes kérést? Ezzel a Legtöbbet kért számlálói is nullázódnak."
 
-msgid "Divider lines instead of striped rows"
-msgstr "Elválasztó vonalak a csíkozott sorok helyett"
-
 msgid "Delete this message"
 msgstr "Üzenet törlése"
 
 msgid "Directly from the connection (default)"
 msgstr "Közvetlenül a kapcsolatból (alapértelmezett)"
+
+msgid "Divider lines instead of striped rows"
+msgstr "Elválasztó vonalak a csíkozott sorok helyett"
 
 msgid "Do not allow links"
 msgstr "Linkek tiltása"
@@ -336,11 +313,11 @@ msgstr "Editor’s Pick"
 msgid "Editor’s Pick with pink buttons and rings, a dark textured heading bar, Arial and a thicker progress bar."
 msgstr "Editor’s Pick rózsaszín gombokkal és gyűrűkkel, sötét, texturált címsávval, Arial betűtípussal és vastagabb folyamatjelző sávval."
 
-msgid "Every block"
-msgstr "Minden blokk"
-
 msgid "Every 5 minutes"
 msgstr "5 percenként"
+
+msgid "Every block"
+msgstr "Minden blokk"
 
 msgid "Every person in the chat asks the site this often. A busy chat on a small hosting plan is gentler with a higher number (the chat slows down to 15 seconds in a background tab)."
 msgstr "A csevegésben mindenki ilyen gyakran kérdezi le az oldalt. Egy forgalmas csevegés kis tárhelycsomagon jobban jár egy magasabb számmal (a háttérben lévő lapon a csevegés 15 másodpercre lassul)."
@@ -380,22 +357,6 @@ msgstr "Matt üveg hatás"
 
 msgid "Full URL to the metadata endpoint. Not needed when the source is Éter or None."
 msgstr "A metaadat-végpont teljes URL-je. Nem szükséges, ha a forrás Éter vagy Nincs."
-
-
-msgid "Fixed width, centred"
-msgstr "Fix szélesség, középre igazítva"
-
-msgid "Follow device"
-msgstr "Eszközt követő"
-
-msgid "Follow the visitor’s light or dark mode"
-msgstr "A látogató világos vagy sötét módjának követése"
-
-msgid "Fonts"
-msgstr "Betűtípusok"
-
-msgid "Frosted glass look"
-msgstr "Matt üveg hatás"
 
 msgid "Heading"
 msgstr "Cím"
@@ -469,12 +430,6 @@ msgstr "Az elmúlt 30 nap"
 msgid "Last 7 days"
 msgstr "Az elmúlt 7 nap"
 
-msgid "Layout and extras"
-msgstr "Elrendezés és extrák"
-
-msgid "Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other."
-msgstr "Csak akkor kapcsold be, ha ilyet használsz: proxy mögött, bekapcsolás nélkül minden látogató egy címnek számít, és egymásra várnak."
-
 msgid "Last month"
 msgstr "Múlt hónap"
 
@@ -484,12 +439,14 @@ msgstr "Múlt hét"
 msgid "Last year"
 msgstr "Elmúlt év"
 
-msgid "Leave a text empty to use the default (in the language of the site)."
-msgstr "Hagyd üresen a szöveget az alapértelmezetthez (az oldal nyelvén)."
+msgid "Layout and extras"
+msgstr "Elrendezés és extrák"
+
+msgid "Leave this off unless you use one: behind a proxy without it, all visitors share one address and wait for each other."
+msgstr "Csak akkor kapcsold be, ha ilyet használsz: proxy mögött, bekapcsolás nélkül minden látogató egy címnek számít, és egymásra várnak."
 
 msgid "Lift the ban"
 msgstr "Tiltás feloldása"
-
 
 msgid "Light"
 msgstr "Világos"
@@ -533,9 +490,6 @@ msgstr "A kérésjelző kiemelése"
 msgid "Medals for the top 3"
 msgstr "Érmek a top 3-nak"
 
-msgid "Message when closed"
-msgstr "Üzenet zárt csevegésnél"
-
 msgid "Messages"
 msgstr "Üzenetek"
 
@@ -547,9 +501,6 @@ msgstr "Metaadatok URL-je"
 
 msgid "Moderation"
 msgstr "Moderálás"
-
-msgid "More listeners"
-msgstr "Több hallgató"
 
 msgid "Most of the look is set with variables on .eter-block (they start with --eter-). Change those first; the list of variables is at the top of assets/eter-radio.css."
 msgstr "A megjelenés nagy része a .eter-block változóival állítható (ezek --eter- előtaggal kezdődnek). Először ezeket módosítsd; a változók listája az assets/eter-radio.css elején van."
@@ -563,18 +514,17 @@ msgstr "Legtöbbet játszott két oszlopban"
 msgid "Most requested"
 msgstr "Legtöbbet kért"
 
-msgid "My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)"
-msgstr "Az oldalam proxy vagy CDN mögött van (a látogató címét a CF-Connecting-IP vagy X-Forwarded-For fejlécből olvassa)"
-
 msgid "Mount Point"
 msgstr "Mount pont"
 
 msgid "Mount point (optional)"
 msgstr "Mount pont (opcionális)"
 
+msgid "My site is behind a proxy or CDN (read the visitor’s address from the CF-Connecting-IP or X-Forwarded-For header)"
+msgstr "Az oldalam proxy vagy CDN mögött van (a látogató címét a CF-Connecting-IP vagy X-Forwarded-For fejlécből olvassa)"
+
 msgid "Name"
 msgstr "Név"
-
 
 msgid "Neon night"
 msgstr "Neon éjszaka"
@@ -603,21 +553,17 @@ msgstr "Egyáltalán nincs formázás: a sablonod és a saját CSS-ed csinál mi
 msgid "No upcoming tracks yet."
 msgstr "Még nincsenek következő számok."
 
+msgid "Nobody is banned."
+msgstr "Senki sincs kitiltva."
+
 msgid "None"
 msgstr "Nincs"
 
 msgid "None (plain, style it yourself)"
 msgstr "Nincs (sima, magad stílusozod)"
 
-msgid "Nobody is banned."
-msgstr "Senki sincs kitiltva."
-
 msgid "None (show station name only)"
 msgstr "Nincs (csak az állomás neve látszik)"
-
-msgid "Nothing has been played yet."
-msgstr "Még nem játszottak le semmit."
-
 
 msgid "Nothing has been played yet."
 msgstr "Még nem játszottak le semmit."
@@ -652,32 +598,17 @@ msgstr "Ki: zárva"
 msgid "Offline"
 msgstr "Nem elérhető"
 
-msgid "Offline Message"
-msgstr "Offline üzenet"
-
 msgid "Older messages are deleted automatically."
 msgstr "A régebbi üzenetek automatikusan törlődnek."
 
 msgid "On: always open"
 msgstr "Be: mindig nyitva"
 
-msgid "One listener"
-msgstr "Egy hallgató"
-
 msgid "One word per line. These words are replaced by stars in a message (*****). Capitals and accents are ignored. A name that contains one of them is refused. Administrators are not filtered. The list is a starter: add and remove words as you like. No filter catches every way of writing a word."
 msgstr "Soronként egy szó. Ezeket a szavakat csillagok (*****) helyettesítik az üzenetben. A kis- és nagybetűk, valamint az ékezetek nem számítanak. Az ilyen szót tartalmazó nevet elutasítja. Az adminisztrátorokat nem szűri. A lista kiindulópont: adj hozzá és törölj szavakat, ahogy akarsz. Egyetlen szűrő sem fog meg minden írásmódot."
 
 msgid "Online"
 msgstr "Elérhető"
-
-msgid "Only on one page (use your theme’s body class)"
-msgstr "Csak egy oldalon (használd a sablonod body osztályát)"
-
-msgid "Options"
-msgstr "Beállítások"
-
-msgid "Other colours for the top 3 and for 4-10"
-msgstr "Más színek a top 3-nak és a 4–10. helynek"
 
 msgid "Online (%d)"
 msgstr "Online (%d)"
@@ -690,6 +621,9 @@ msgstr "Ezt csak moderátorok tehetik meg."
 
 msgid "Only needed for Icecast servers with more than one mount point, to pick out the right one (e.g. \"/mount\"). Leave empty if your server only has one."
 msgstr "Csak olyan Icecast szervereknél kell, amelyeknek több mount pontjuk van, hogy kiválaszthasd a megfelelőt (pl. \"/mount\"). Hagyd üresen, ha a szervernek csak egy van."
+
+msgid "Only on one page (use your theme’s body class)"
+msgstr "Csak egy oldalon (használd a sablonod body osztályát)"
 
 msgid "Open"
 msgstr "Nyitva"
@@ -706,14 +640,14 @@ msgstr "Csevegés megnyitása"
 msgid "Opening hours"
 msgstr "Nyitvatartás"
 
+msgid "Options"
+msgstr "Beállítások"
+
 msgid "Other"
 msgstr "Egyéb"
 
-msgid "Other player"
-msgstr "Másik lejátszó"
-
-msgid "Peak"
-msgstr "Csúcs"
+msgid "Other colours for the top 3 and for 4-10"
+msgstr "Más színek a top 3-nak és a 4–10. helynek"
 
 msgid "Peak:"
 msgstr "Csúcs:"
@@ -739,15 +673,14 @@ msgstr "Egyszerű és semleges: a sablonod betűtípusa és színei, vékony sz�
 msgid "Plain numbers, no circles"
 msgstr "Sima számok, kör nélkül"
 
-msgid "Please wait %d seconds before requesting another song."
-msgstr "Kérlek, várj még %d másodpercet, mielőtt újabb számot kérsz."
-
 msgid "Play"
 msgstr "Lejátszás"
 
 msgid "Playback error, please try again"
 msgstr "Lejátszási hiba, kérlek próbáld újra"
 
+msgid "Please wait %d seconds before requesting another song."
+msgstr "Kérlek, várj még %d másodpercet, mielőtt újabb számot kérsz."
 
 msgid "Preset"
 msgstr "Előbeállítás"
@@ -779,17 +712,17 @@ msgstr "Legutóbbi kérések"
 msgid "Recently played"
 msgstr "Az előbb játszott"
 
-msgid "Refresh the blocks every"
-msgstr "A blokkok frissítése"
-
-msgid "Rejected and unavailable requests were cleared."
-msgstr "Az elutasított és nem elérhető kérések törölve lettek."
-
 msgid "Refresh in the browser every (seconds)"
 msgstr "Frissítés a böngészőben ennyi másodpercenként"
 
+msgid "Refresh the blocks every"
+msgstr "A blokkok frissítése"
+
 msgid "Refresh the chat every"
 msgstr "A csevegés frissítése minden"
+
+msgid "Rejected and unavailable requests were cleared."
+msgstr "Az elutasított és nem elérhető kérések törölve lettek."
 
 msgid "Remove %s from the chat? They can come back after a short wait."
 msgstr "Kidobod %s felhasználót a csevegésből? Rövid várakozás után visszatérhet."
@@ -881,20 +814,14 @@ msgstr "A csúcs mutatása"
 msgid "Show the station as offline after"
 msgstr "A rádió nem elérhetőnek látszik"
 
-msgid "Showing %1$d of %2$d tracks. Refine your search or show more."
-msgstr "%1$d / %2$d szám látható. Pontosítsd a keresést, vagy mutass többet."
-
-msgid "Solid heading bar instead of the gradient"
-msgstr "Egyszínű címsáv az átmenet helyett"
-
 msgid "Show the “listen in” links"
 msgstr "A „hallgasd” hivatkozások mutatása"
 
 msgid "Show who is online to visitors"
 msgstr "Az online lista mutatása a látogatóknak"
 
-msgid "Shown above the artist/title, and used on its own when no track is available."
-msgstr "Az előadó/cím felett jelenik meg, és önmagában is ez látszik, ha nincs elérhető szám."
+msgid "Showing %1$d of %2$d tracks. Refine your search or show more."
+msgstr "%1$d / %2$d szám látható. Pontosítsd a keresést, vagy mutass többet."
 
 msgid "Silence"
 msgstr "Némítás"
@@ -902,8 +829,8 @@ msgstr "Némítás"
 msgid "Silence lasts"
 msgstr "A némítás ideje"
 
-msgid "Since"
-msgstr "Óta"
+msgid "Solid heading bar instead of the gradient"
+msgstr "Egyszínű címsáv az átmenet helyett"
 
 msgid "Somebody in the chat already uses this name."
 msgstr "A csevegésben már valaki ezt a nevet használja."
@@ -928,27 +855,6 @@ msgstr "Szögletes számok fénylés nélkül"
 
 msgid "Status"
 msgstr "Állapot"
-
-msgid "Style the request button and search box"
-msgstr "A kérés gomb és a keresőmező formázása"
-
-msgid "Style the request counter"
-msgstr "A kérésszámláló formázása"
-
-msgid "Stylesheet"
-msgstr "Stíluslap"
-
-msgid "Sunset"
-msgstr "Naplemente"
-
-msgid "The dark radio look: charcoal blocks, a textured heading bar, lime accents, glowing gold, lime and teal rank numbers, a blinking live dot and Now playing as a bar fixed to the bottom of the screen."
-msgstr "A sötét rádiós kinézet: szénszürke blokkok, texturált címsáv, lime akcentusok, fénylő arany, lime és kékeszöld helyezésszámok, villogó élő pont, és a Most szól blokk a képernyő aljára rögzített sávként."
-
-msgid "The default stylesheet only sets CSS variables and classes, so everything can be overridden. With “None” the blocks have no styling of their own."
-msgstr "Az alapértelmezett stíluslap csak CSS-változókat és osztályokat állít be, így minden felülírható. A „Nincs” beállításnál a blokkoknak nincs saját stílusuk."
-
-msgid "Station Name"
-msgstr "Állomás neve"
 
 msgid "Stop"
 msgstr "Leállítás"
@@ -980,14 +886,20 @@ msgstr "Streamlejátszó: kisebb, hangszórók nélkül"
 msgid "Stream status unavailable"
 msgstr "A stream állapota nem érhető el"
 
+msgid "Style the request button and search box"
+msgstr "A kérés gomb és a keresőmező formázása"
+
+msgid "Style the request counter"
+msgstr "A kérésszámláló formázása"
+
+msgid "Stylesheet"
+msgstr "Stíluslap"
+
+msgid "Sunset"
+msgstr "Naplemente"
+
 msgid "Text"
 msgstr "Szöveg"
-
-msgid "Texts"
-msgstr "Szövegek"
-
-msgid "Texts for Stream info"
-msgstr "Szövegek a Streaminfóhoz"
 
 msgid "The address of your Icecast server including the port. The site reads the status from status-json.xsl on that server (your WordPress server asks, not the visitor’s browser). Leave empty to switch Stream info off."
 msgstr "Az Icecast szervered címe a porttal együtt. Az oldal a szerver status-json.xsl oldalából olvassa az állapotot (a WordPress szervered kérdezi le, nem a látogató böngészője). Hagyd üresen a Streaminfó kikapcsolásához."
@@ -1004,6 +916,9 @@ msgstr "A csevegés most zárva van a látogatók számára."
 msgid "The chat is closed for visitors. You can still talk."
 msgstr "A csevegés a látogatók számára zárva van. Te továbbra is beszélhetsz."
 
+msgid "The chat is closed right now."
+msgstr "A csevegés jelenleg zárva van."
+
 msgid "The chat is open for visitors right now."
 msgstr "A csevegés most nyitva van a látogatók számára."
 
@@ -1013,15 +928,14 @@ msgstr "A csevegés nyitva van."
 msgid "The chat opens again %1$s at %2$s."
 msgstr "A csevegés újra nyit: %1$s, %2$s."
 
+msgid "The dark radio look: charcoal blocks, a textured heading bar, lime accents, glowing gold, lime and teal rank numbers, a blinking live dot and Now playing as a bar fixed to the bottom of the screen."
+msgstr "A sötét rádiós kinézet: szénszürke blokkok, texturált címsáv, lime akcentusok, fénylő arany, lime és kékeszöld helyezésszámok, villogó élő pont, és a Most szól blokk a képernyő aljára rögzített sávként."
+
+msgid "The default stylesheet only sets CSS variables and classes, so everything can be overridden. With “None” the blocks have no styling of their own."
+msgstr "Az alapértelmezett stíluslap csak CSS-változókat és osztályokat állít be, így minden felülírható. A „Nincs” beállításnál a blokkoknak nincs saját stílusuk."
+
 msgid "The direct audio stream URL (the same one you would put in a media player)."
 msgstr "A közvetlen hangstream URL-je (ugyanaz, amit egy médialejátszóba beírnál)."
-
-msgid "The heading text. Empty: the name of the block."
-msgstr "A cím szövege. Üres: a blokk neve."
-
-
-msgid "The heading text. Empty: the name of the block."
-msgstr "A cím szövege. Üres: a blokk neve."
 
 msgid "The language of the blocks on the site and of this page. With “The site’s language”, it follows Settings → General → Site Language (English if the plugin has no translation for it)."
 msgstr "A blokkok nyelve az oldalon, és ennek a lapnak a nyelve. „Az oldal nyelve” esetén a Beállítások → Általános → A honlap nyelve szerint alakul (angol, ha a bővítménynek nincs fordítása arra a nyelvre)."
@@ -1044,8 +958,8 @@ msgstr "A streamed hallgatóinak száma statisztikákkal és hivatkozásokkal, a
 msgid "The plugin cannot read your address right now."
 msgstr "A bővítmény most nem tudja kiolvasni a címedet."
 
-msgid "The server and the texts are set in Settings → Éter Stream Player."
-msgstr "A szervert és a szövegeket a Beállítások → Éter Streamlejátszó oldalon adhatod meg."
+msgid "The server is set in Settings → Éter Stream Player."
+msgstr "A szervert a Beállítások → Éter Streamlejátszó oldalon adhatod meg."
 
 msgid "The site’s language"
 msgstr "Az oldal nyelve"
@@ -1085,9 +999,6 @@ msgstr "Tipp: ha a streamszerver csak sima HTTP-n szolgál ki egy külön porton
 
 msgid "Title"
 msgstr "Cím"
-
-msgid "Title:"
-msgstr "Cím:"
 
 msgid "Today"
 msgstr "Ma"
@@ -1137,12 +1048,11 @@ msgstr "A látogatók nevet választanak és beszélgetnek; minden látogató sa
 msgid "Visitors search the library and request a track, while requests are open."
 msgstr "A látogatók kereshetnek a hangtárban és számot kérhetnek, amíg lehet kérni."
 
-msgid "Wait between requests"
-msgstr "Várakozás a kérések között"
-
 msgid "Volume"
 msgstr "Hangerő"
 
+msgid "Wait between requests"
+msgstr "Várakozás a kérések között"
 
 msgid "Warm brown and amber with serif type and a record in the heading bar."
 msgstr "Meleg barna és borostyán, talpas betűtípussal és bakelitlemezzel a címsávban."
@@ -1207,9 +1117,6 @@ msgstr "Ezt az előbb már elmondtad."
 msgid "Your CSS"
 msgstr "Saját CSS"
 
-msgid "Your own font file (@font-face, no Google)"
-msgstr "Saját betűtípusfájl (@font-face, Google nélkül)"
-
 msgid "Your address as the plugin sees it: %s. If that is not your address, choose another source."
 msgstr "A te címed, ahogy a bővítmény látja: %s. Ha ez nem a te címed, válassz másik forrást."
 
@@ -1218,6 +1125,9 @@ msgstr "A te címed, ahogy a bővítmény látja: %s. Ez magáncím, tehát az o
 
 msgid "Your name"
 msgstr "A neved"
+
+msgid "Your own font file (@font-face, no Google)"
+msgstr "Saját betűtípusfájl (@font-face, Google nélkül)"
 
 msgid "Your radio station on your website, live from the Éter playout: now playing, song requests, top lists, chat, a stream player and listener stats. Restyle everything with CSS."
 msgstr "A rádiód a weboldaladon, élőben az Éter lejátszórendszerből: éppen szóló szám, számkérések, toplisták, csevegés, streamlejátszó és hallgatói statisztikák. Mindent CSS-sel formázhatsz."
@@ -1336,11 +1246,11 @@ msgstr "yes (alapértelmezett) vagy no: hányszor kérték az egyes számokat."
 msgid "yes (default) or no: show the heading bar."
 msgstr "yes (alapértelmezett) vagy no: a címsáv megjelenítése."
 
-msgid "yes (default) or no: the moving bar under the track."
-msgstr "yes (alapértelmezett) vagy no: a szám alatti mozgó sáv."
-
 msgid "yes (default) or no: the button that opens the player in a small window."
 msgstr "yes (alapértelmezett) vagy no: a gomb, amely kis ablakban nyitja meg a lejátszót."
+
+msgid "yes (default) or no: the moving bar under the track."
+msgstr "yes (alapértelmezett) vagy no: a szám alatti mozgó sáv."
 
 msgid "yes (default) or no: the moving spectrum behind the player."
 msgstr "yes (alapértelmezett) vagy no: a lejátszó mögött mozgó spektrum."
@@ -1350,18 +1260,6 @@ msgstr "yes (alapértelmezett) vagy no: a lejátszások száma minden szám mell
 
 msgid "yes (default) or no: the start time before each track."
 msgstr "yes (alapértelmezett) vagy no: az indulási idő minden szám előtt."
-
-msgid "Éter Radio"
-msgstr "Éter Rádió"
-
-msgid "Éter default"
-msgstr "Éter alapértelmezett"
-
-msgid "Éter default (dark radio look)"
-msgstr "Éter alapértelmezett (sötét rádiós kinézet)"
-
-msgid "Éter has not connected yet."
-msgstr "Az Éter még nem csatlakozott."
 
 msgid "yes (default) or no: the two speaker cabinets."
 msgstr "yes (alapértelmezett) vagy no: a két hangszórószekrény."
@@ -1384,8 +1282,20 @@ msgstr "Éter (amit a lejátszórendszer éppen szólóként jelez)"
 msgid "Éter Chat"
 msgstr "Éter Chat"
 
+msgid "Éter Radio"
+msgstr "Éter Rádió"
+
 msgid "Éter Stream Player"
 msgstr "Éter Streamlejátszó"
+
+msgid "Éter default"
+msgstr "Éter alapértelmezett"
+
+msgid "Éter default (dark radio look)"
+msgstr "Éter alapértelmezett (sötét rádiós kinézet)"
+
+msgid "Éter has not connected yet."
+msgstr "Az Éter még nem csatlakozott."
 
 msgid "Éter stream player: no stream address set yet."
 msgstr "Éter streamlejátszó: még nincs megadva stream cím."
@@ -1395,4 +1305,3 @@ msgstr "Éter: Streaminfó"
 
 msgid "“Add to my CSS” puts the example at the end of the box above; press Save Changes to apply it. Change the values (colours, sizes, picture addresses) to what you want. A few tips:"
 msgstr "A „Hozzáadás a saját CSS-hez” a példát a fenti mező végére teszi; az alkalmazáshoz nyomd meg a Módosítások mentése gombot. Írd át az értékeket (színek, méretek, képcímek) a kívánt módon. Néhány tipp:"
-

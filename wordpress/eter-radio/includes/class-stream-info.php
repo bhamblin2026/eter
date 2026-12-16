@@ -21,7 +21,6 @@ class Stream_Info
     const DB_VERSION = 1;
     const CRON_LOG = 'eter_streaminfo_log';
     const CRON_PRUNE = 'eter_streaminfo_prune';
-    const LABELS = ['label_single', 'label_plural', 'label_now', 'label_peak', 'label_since', 'label_today', 'label_week', 'label_month', 'label_year', 'label_other'];
 
     private static $enqueued = false;
 
@@ -29,11 +28,7 @@ class Stream_Info
 
     public static function defaults()
     {
-        $d = ['server_url' => '', 'mount' => '', 'cache_secs' => 30, 'refresh_secs' => 60];
-        foreach (self::LABELS as $k) {
-            $d[$k] = '';                 // empty: the translated default
-        }
-        return $d;
+        return ['server_url' => '', 'mount' => '', 'cache_secs' => 30, 'refresh_secs' => 60];
     }
 
     public static function normalize(array $in)
@@ -47,9 +42,6 @@ class Stream_Info
         $o['mount'] = sanitize_text_field((string) $get('mount'));
         $o['cache_secs'] = max(5, min(3600, (int) $get('cache_secs')));
         $o['refresh_secs'] = max(5, min(3600, (int) $get('refresh_secs')));
-        foreach (self::LABELS as $k) {
-            $o[$k] = mb_substr(sanitize_text_field((string) $get($k)), 0, 40);
-        }
         return $o;
     }
 
@@ -64,11 +56,10 @@ class Stream_Info
         update_option(self::OPTION, self::normalize($in), false);
     }
 
-    // A label from the settings, or its translated default.
+    // A label: translated (languages/), so it follows the language chosen in Settings → Éter Radio.
     public static function label($key)
     {
-        $v = self::settings()[$key];
-        return $v !== '' ? $v : self::default_label($key);
+        return self::default_label($key);
     }
 
     public static function default_label($key)

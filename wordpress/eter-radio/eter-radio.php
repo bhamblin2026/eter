@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Éter Radio
  * Description:       Your radio station on your website, live from the Éter playout: now playing, song requests, top lists, chat, a stream player and listener stats. Restyle everything with CSS.
- * Version:           2.6.0
+ * Version:           2.6.1
  * Requires at least: 5.8
  * Requires PHP:      7.3
  * Author:            Éter, Danny Terweij
@@ -23,7 +23,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('ETER_RADIO_VERSION', '2.6.0');
+define('ETER_RADIO_VERSION', '2.6.1');
 define('ETER_RADIO_FILE', __FILE__);
 define('ETER_RADIO_DIR', plugin_dir_path(__FILE__));
 

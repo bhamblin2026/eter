@@ -41,7 +41,6 @@ class Chat
         return [
             'mode' => 'on',                       // on | off | schedule
             'schedule' => $schedule,              // 1 = Monday … 7 = Sunday, in the site's time zone
-            'closed_message' => 'The chat is closed right now.',
             'max_length' => 200,                  // characters per message
             'min_interval' => 2,                  // seconds between two messages of one person
             'poll' => 4,                          // seconds between two refreshes in the browser
@@ -56,6 +55,13 @@ class Chat
             'badwords' => self::STARTER_WORDS,
             'badwords_inside' => 0,
         ];
+    }
+
+    // The message for a closed chat is not a setting: it is translated (languages/), so it follows the language chosen in
+    // Settings → Éter Radio.
+    public static function closed_message()
+    {
+        return __('The chat is closed right now.', 'eter-radio');
     }
 
     public static function settings()
@@ -96,8 +102,6 @@ class Chat
                 'to' => self::clock(isset($row['to']) ? $row['to'] : '', '22:00'),
             ];
         }
-        $msg = $has('closed_message') ? sanitize_text_field((string) $in['closed_message']) : $d['closed_message'];
-        $o['closed_message'] = $msg !== '' ? mb_substr($msg, 0, 300) : $d['closed_message'];
         $o['max_length'] = $num('max_length', 20, 500);
         $o['min_interval'] = $num('min_interval', 1, 30);
         $o['poll'] = $num('poll', 2, 30);
@@ -571,7 +575,7 @@ class Chat
         global $wpdb;
         $s = self::settings();
         if (!self::is_open()) {
-            return new \WP_Error('closed', $s['closed_message'], ['status' => 403]);
+            return new \WP_Error('closed', self::closed_message(), ['status' => 403]);
         }
         $ip = self::ip_hash();
         $old = preg_match('/^[a-f0-9]{48}$/', (string) $old_token) ? self::token_hash($old_token) : '';
@@ -635,7 +639,7 @@ class Chat
             return new \WP_Error('removed', __('You are not in the chat any more.', 'eter-radio'), ['status' => 403]);
         }
         if (!$is_admin && !self::is_open()) {
-            return new \WP_Error('closed', $s['closed_message'], ['status' => 403]);
+            return new \WP_Error('closed', self::closed_message(), ['status' => 403]);
         }
         $now = self::now();
         if (!$is_admin && $row['muted_until'] && strtotime($row['muted_until'] . ' UTC') > $now) {
@@ -706,7 +710,7 @@ class Chat
         $now = self::now();
         $admin = $row && (int) $row['user_id'] > 0;
         $out = [
-            'open' => self::is_open(), 'closed_message' => $s['closed_message'], 'mode' => $s['mode'],
+            'open' => self::is_open(), 'closed_message' => self::closed_message(), 'mode' => $s['mode'],
             'joined' => false, 'me' => null, 'messages' => [], 'removed' => [], 'online' => null, 'online_count' => 0,
             'max_length' => (int) $s['max_length'], 'kicked' => false, 'banned' => false, 'banned_until' => 0,
             'can_moderate' => $admin, 'server_time' => $now * 1000,

@@ -1,6 +1,6 @@
 <?php
-// The Stream info as a classic widget (for sidebars). The server and the texts are set once in Settings → Éter Stream
-// Player; the widget only has a title and what to show.
+// The Stream info as a classic widget (for sidebars). The server is set once in Settings → Éter Stream Player and
+// the texts (also the title) follow the language chosen in Settings → Éter Radio; the widget only has what to show.
 
 namespace Eter\Radio;
 
@@ -19,7 +19,7 @@ class Stream_Info_Widget extends \WP_Widget
 
     public function widget($args, $instance)
     {
-        $title = isset($instance['title']) ? apply_filters('widget_title', $instance['title'], $instance, $this->id_base) : '';
+        $title = apply_filters('widget_title', __('Listeners', 'eter-radio'), $instance, $this->id_base);
         echo $args['before_widget'];
         if ($title !== '') {
             echo $args['before_title'] . esc_html($title) . $args['after_title'];
@@ -34,29 +34,24 @@ class Stream_Info_Widget extends \WP_Widget
 
     public function form($instance)
     {
-        $title = isset($instance['title']) ? $instance['title'] : __('Listeners', 'eter-radio');
         $labels = [
             'show_bitrate' => __('Show the bitrate', 'eter-radio'), 'show_peak' => __('Show the peak', 'eter-radio'),
             'show_stats' => __('Show the listener statistics', 'eter-radio'), 'show_players' => __('Show the “listen in” links', 'eter-radio'),
         ];
         ?>
-        <p>
-            <label for="<?php echo esc_attr($this->get_field_id('title')); ?>"><?php esc_html_e('Title:', 'eter-radio'); ?></label>
-            <input class="widefat" id="<?php echo esc_attr($this->get_field_id('title')); ?>" name="<?php echo esc_attr($this->get_field_name('title')); ?>" type="text" value="<?php echo esc_attr($title); ?>">
-        </p>
         <?php foreach ($labels as $key => $label) : ?>
             <p>
                 <input type="checkbox" id="<?php echo esc_attr($this->get_field_id($key)); ?>" name="<?php echo esc_attr($this->get_field_name($key)); ?>" value="1"<?php checked(!empty($instance[$key])); ?>>
                 <label for="<?php echo esc_attr($this->get_field_id($key)); ?>"><?php echo esc_html($label); ?></label>
             </p>
         <?php endforeach; ?>
-        <p class="description"><?php esc_html_e('The server and the texts are set in Settings → Éter Stream Player.', 'eter-radio'); ?></p>
+        <p class="description"><?php esc_html_e('The server is set in Settings → Éter Stream Player.', 'eter-radio'); ?> <?php esc_html_e('All texts follow the language chosen in Settings → Éter Radio.', 'eter-radio'); ?></p>
         <?php
     }
 
     public function update($new, $old)
     {
-        $out = ['title' => sanitize_text_field(isset($new['title']) ? $new['title'] : '')];
+        $out = [];
         foreach (['show_bitrate', 'show_peak', 'show_stats', 'show_players'] as $k) {
             $out[$k] = empty($new[$k]) ? 0 : 1;
         }

@@ -3290,7 +3290,13 @@ void MainWindow::updateClock()
     clock_->setText(now.toString("HH:mm:ss"));
     if (studio_) studio_->setTime(now.time());
     updateMicView();
-    date_->setText(i18n::locale().toString(now.date(), TR("yyyy. MMM d., dddd")));
+    const QString dateFormat = QSettings().value("clock/dateFormat", "application").toString();
+    if (dateFormat == QLatin1String("us"))
+        date_->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), QStringLiteral("dddd, MMMM d, yyyy")));
+    else if (dateFormat == QLatin1String("system"))
+        date_->setText(QLocale::system().toString(now.date(), QLocale::LongFormat));
+    else
+        date_->setText(i18n::locale().toString(now.date(), TR("yyyy. MMM d., dddd")));
     const int left = 3600 - (now.time().minute() * 60 + now.time().second());
     toHour_->setText(QStringLiteral("%1:%2").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
 }

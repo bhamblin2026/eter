@@ -1045,10 +1045,14 @@ const I18nPair kEnglish[] = {
      "d MMM yyyy"},
     {"yyyy.MM.dd. HH:mm:ss",
      "yyyy-MM-dd HH:mm:ss"},
-    {"Dátumformátum", "Date format"},
-    {"Alkalmazás alapértelmezése", "Application default"},
-    {"Amerikai (USA)", "United States"},
-    {"Rendszer területi beállítása", "System locale"},
+    {"Dátumformátum",
+     "Date format"},
+    {"Alkalmazás alapértelmezése",
+     "Application default"},
+    {"Amerikai (USA)",
+     "United States"},
+    {"Rendszer területi beállítása",
+     "System locale"},
     {"yyyy. MMM d., dddd",
      "dddd, d MMM yyyy"},
     {"Hétfő",
@@ -7314,4 +7318,4 @@ const I18nPair kEnglish[] = {
     {"blokk · vissza · %1",
      "block · back · %1"},
 };
-const int kEnglishCount = 3653;
+const int kEnglishCount = 3657;

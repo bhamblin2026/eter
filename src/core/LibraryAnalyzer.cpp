@@ -2,6 +2,8 @@
 #include "LibraryAnalyzer.h"
 
 #include "audio/Analysis.h"
+#include "audio/Decoder.h"
+#include "core/CueOut.h"
 #include "core/MusicKey.h"
 #include "db/Database.h"
 
@@ -12,6 +14,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <cmath>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -165,8 +168,10 @@ void LibraryAnalyzer::tick()
             if (fetched) break;
             fetched = true;
             const QVector<AnalysisJob> jobs = db_->analysisJobs(kVersion, 64 + skip_.size(), cfg_.intro);
+            const CueOutSettings co = CueOutSettings::load(db_);
             for (const AnalysisJob &j : jobs)
-                batch_.push_back({j.id, j.path.toStdString(), j.needBpm, j.needKey, j.needIntro, j.bpm});
+                batch_.push_back({j.id, j.path.toStdString(), j.needBpm, j.needKey, j.needIntro, j.bpm,
+                                  co.onImport ? std::min(-1.0, co.musicDb) : 0.0, co.tailMs});
             if (batch_.empty()) break;
         }
         const Job j = batch_.front();
@@ -213,14 +218,27 @@ void LibraryAnalyzer::worker()
         if (job.key && !cancel_.load()) key = eter::estimateKey(job.path, cancel_);
         qint64 intro = 0;
         if (job.intro && !cancel_.load()) intro = eter::estimateIntroMs(job.path, bpm > 0 ? bpm : job.knownBpm, cancel_);
+        // Cue out: az utolsó, a küszöb fölötti pont (a lecsengést és a „van-e már cue out” döntést a főszál végzi).
+        qint64 lastAbove = -1, durMs = 0;
+        if (job.cueOutDb < 0 && !cancel_.load()) {
+            std::vector<float> peaks;
+            int64_t total = 0;
+            if (eter::scanPeaks(job.path, 4000, peaks, total, cancel_) && !peaks.empty() && total > 0) {
+                durMs = total * 1000 / eter::kRate;
+                const float lim = float(std::pow(10.0, job.cueOutDb / 20.0));
+                const int n = int(peaks.size());
+                for (int k = n - 1; k >= 0; --k)
+                    if (peaks[k] >= lim) { lastAbove = std::min<qint64>(durMs, qint64(k + 1) * durMs / n); break; }
+            }
+        }
         const qint64 ms = clock.elapsed();
-        QMetaObject::invokeMethod(this, [this, id = job.id, bpm, key, ms, didIntro = job.intro, intro] {
-            finished(id, bpm, key, ms, didIntro, intro);
+        QMetaObject::invokeMethod(this, [this, id = job.id, bpm, key, ms, didIntro = job.intro, intro, lastAbove, durMs, tail = job.cueOutTailMs] {
+            finished(id, bpm, key, ms, didIntro, intro, lastAbove, durMs, tail);
         }, Qt::QueuedConnection);
     }
 }
 
-void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs)
+void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs, qint64 lastAboveMs, qint64 durMs, qint64 tailMs)
 {
     busy_ = false;
     if (cancel_.exchange(false)) {
@@ -231,6 +249,12 @@ void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didI
     }
     db_->setItemAnalysis(id, kVersion, bpm, key);
     if (didIntro) db_->setItemAutoIntro(id, introMs, cfg_.introApply);
+    if (lastAboveMs > 0) {
+        // A kézzel megadott cue outot nem írja felül; a kezdőpont, az intro és az outro után kell legyen.
+        const Item it = db_->item(id);
+        const qint64 out = cueOutAfterLast(lastAboveMs, durMs, tailMs);
+        if (it.id && it.cueOutMs <= 0 && out > std::max({it.cueInMs, it.introMs, it.userMixOutMs})) db_->setItemEnds(id, out, it.mixInMs);
+    }
     ++doneSession_;
     spentMs_ += ms;
     // A darabszám lekérdezése a teljes hangtáron fut: nem minden elem után, csak időnként (közben csökkentjük).

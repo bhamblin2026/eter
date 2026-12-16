@@ -178,12 +178,13 @@ struct ClockSlot {
     int id = 0;
     int clockId = 0;
     int position = 0;
-    QString type = "category";      // "category", "item", "fill"
+    QString type = "category";      // "category", "item", "fill", "note", "ads" (reklámblokk: a count a blokkhely sorszáma az órában)
     int categoryId = 0;
     int itemId = 0;
     int count = 1;
     int fixedOffsetS = -1;          // −1 = folytatólagos
     int energyMin = 0, energyMax = 0;   // a választható elemek energiája; 0 = nincs korlát
+    bool backtime = false;          // „ads”: a blokk a következő fix pontnál (vagy az óra végén) ér véget (visszaidőzítés)
     bool upToFit = false;           // „category”: legfeljebb count darab, de csak amennyi a következő fix pontig elfér
     QString note;                   // "note": a playlistben megjelenő felirat (nem szól, nem foglal időt)
     int sweeperCategoryId = 0;      // sweeper az ide vezető átmenetre ebből a kategóriából; 0 = nincs
@@ -208,6 +209,7 @@ struct ClockInject {
 struct AdCampaign {
     int id = 0;
     QString name, client, color = QStringLiteral("#f5a524");
+    QString sector;                 // ágazat (pénzügy, bank…): ugyanaz az ágazat nem kerül egy blokkba
     QDate startDate, endDate;
     int minGapMin = 20;             // két adása között legalább ennyi perc
     int position = 0;               // a blokkon belül: 0 bárhol, 1 első, 2 utolsó
@@ -290,7 +292,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 28;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 31;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
 
@@ -458,6 +460,9 @@ public:
     QHash<int, int> adPlayedCounts(qint64 from, qint64 to);           // kampány → adásba ment spotok (az időszakban)
     struct AdPlay { qint64 at = 0; int campaignId = 0; QString campaign, client, title; qint64 durationMs = 0; };
     QVector<AdPlay> adPlays(qint64 from, qint64 to);
+    // Ütemezett riport: a playlist reklámsorai (élő) és a korábbi napoké (a tisztításkor az ad_schedule_hist-be mentve).
+    struct AdScheduled { QDate date; int hour = 0; int campaignId = 0; QString block, campaign, client, title, status; };
+    QVector<AdScheduled> adScheduled(const QDate &from, const QDate &to);
     struct AdBlockInfo { int hour = 0; QString name; int spots = 0; qint64 ms = 0; };
     QVector<AdBlockInfo> adBlocksOn(const QDate &day);   // a nap playlistjében lévő reklámblokkok
     QVector<ClockInject> clockInjects(int clockId);

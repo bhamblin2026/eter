@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.95.4",
- "name": "Éter 0.95.4",
+ "tag_name": "v0.99.2",
+ "name": "Éter 0.99.2",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-14T12:42:05Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.95.4",
- "body": "### Changed\n- Spot scheduler: the *At least between two airings* rule is removed (the field is gone from the campaign page and\n  the planner ignores it). Every requested airing of a campaign goes into a block at its set time; a campaign still\n  appears at most once per block.",
+ "published_at": "2026-12-16T08:43:52Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.99.2",
+ "body": "### Fixed\n- **A long artist name widened the player panel** and pushed the rest of the interface aside. When online artist\n  data was found for the track, the artist label could no longer shrink below the width of its full text; it now\n  shrinks with the panel and the full name is in its tooltip.",
  "assets": []
 }

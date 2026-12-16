@@ -90,6 +90,9 @@ private:
     QTimeEdit *slotTime_;
     QComboBox *slotFixMode_;
     QLabel *slotHint_;
+    QLabel *slotAdLabel_ = nullptr;                 // „Reklámblokk” elem: a blokkhely sorszáma és a visszaidőzítés
+    QSpinBox *slotAdBlock_ = nullptr;
+    QCheckBox *slotBack_ = nullptr;
     class QLineEdit *slotNote_ = nullptr;           // „Jegyzet”: a felirat
     QComboBox *slotSweeper_ = nullptr;              // sweeper az ide vezető átmenetre
     class QDoubleSpinBox *slotSweeperDuck_ = nullptr;

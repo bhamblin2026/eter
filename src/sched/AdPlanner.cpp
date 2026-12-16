@@ -11,6 +11,7 @@ AdSettings AdSettings::load(Database *db)
     s.introItem = db->setting("ad_block_intro", "0").toInt();
     s.outroItem = db->setting("ad_block_outro", "0").toInt();
     s.onePerClient = db->setting("ad_one_per_client", "1") == QLatin1String("1");
+    s.onePerSector = db->setting("ad_one_per_sector", "1") == QLatin1String("1");
     s.carry = db->setting("ad_carry", "1") == QLatin1String("1");
     s.hardFixed = db->setting("ad_block_hard", "0") == QLatin1String("1");
     return s;
@@ -23,6 +24,7 @@ void AdSettings::save(Database *db) const
     db->setSetting("ad_block_intro", QString::number(introItem));
     db->setSetting("ad_block_outro", QString::number(outroItem));
     db->setSetting("ad_one_per_client", onePerClient ? "1" : "0");
+    db->setSetting("ad_one_per_sector", onePerSector ? "1" : "0");
     db->setSetting("ad_carry", carry ? "1" : "0");
     db->setSetting("ad_block_hard", hardFixed ? "1" : "0");
 }
@@ -43,7 +45,7 @@ void AdPlanner::commitRotation()
         if (rot_.value(c.id) != c.rot) db_->setAdCampaignRot(c.id, rot_.value(c.id));
 }
 
-QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> &unavailable)
+QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> &unavailable, bool keepEmpty)
 {
     QVector<AdBlockPlan> blocks;
     const QDate day = hour.date();
@@ -85,7 +87,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
         auto rank = [](int p) { return p == 1 ? 0 : p == 2 ? 2 : 1; };
         return rank(a.c->position) < rank(b.c->position);
     });
-    QVector<QSet<QString>> clients(blocks.size());
+    QVector<QSet<QString>> clients(blocks.size()), sectors(blocks.size());
     QVector<QSet<int>> campsIn(blocks.size());
     for (const Want &w : std::as_const(wants)) {
         const AdCampaign &c = *w.c;
@@ -102,16 +104,34 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
         }
         const qint64 ms = items_.value(spot).airMs();
         const QString client = c.client.trimmed().toLower();
+        const QString sector = c.sector.trimmed().toLower();
         bool done = false;
-        for (int k = w.block; k < blocks.size() && !done; ++k) {
-            if (k > w.block && !set_.carry) break;
+        // A blokk kiválasztása: a legkevesebb spotot tartalmazó blokk (így minden blokkhely megtelik, nem csak a
+        // „középső”), egyenlő terhelésnél az a blokkhely, amely a nap során eddig kevesebb adást kapott (így az
+        // óránként kevés adás felváltva használja a helyeket), végül a kampány kívánt helyéhez legközelebbi. Ha a
+        // „ami nem fér el, a következő blokkba kerül” ki van kapcsolva, csak ez az első jelölt jöhet szóba.
+        QVector<int> order;
+        for (int k = 0; k < blocks.size(); ++k) order.push_back(k);
+        std::stable_sort(order.begin(), order.end(), [&](int x, int y) {
+            if (blocks[x].spots.size() != blocks[y].spots.size()) return blocks[x].spots.size() < blocks[y].spots.size();
+            const int ux = slotUse_.value(blocks[x].minute), uy = slotUse_.value(blocks[y].minute);
+            if (ux != uy) return ux < uy;
+            const int dx = std::abs(x - w.block), dy = std::abs(y - w.block);
+            return dx != dy ? dx < dy : x < y;
+        });
+        for (int idx = 0; idx < order.size() && !done; ++idx) {
+            const int k = order[idx];
+            if (idx > 0 && !set_.carry) break;
             AdBlockPlan &b = blocks[k];
             if (campsIn[k].contains(c.id)) continue;
             if (set_.onePerClient && !client.isEmpty() && clients[k].contains(client)) continue;
+            if (set_.onePerSector && !sector.isEmpty() && sectors[k].contains(sector)) continue;
             if (b.spots.size() >= set_.maxSpots || (b.lengthMs() + ms > qint64(set_.maxBlockS) * 1000 && !b.spots.isEmpty())) continue;
             b.spots.push_back(AdBlockPlan::Spot{spot, c.id, ms});
             campsIn[k].insert(c.id);
             if (!client.isEmpty()) clients[k].insert(client);
+            if (!sector.isEmpty()) sectors[k].insert(sector);
+            ++slotUse_[b.minute];
             done = true;
         }
         if (!done) ++unplaced_;
@@ -124,6 +144,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             auto rank = [](int p) { return p == 1 ? 0 : p == 2 ? 2 : 1; };
             return rank(pos.value(x.campaignId)) < rank(pos.value(y.campaignId));
         });
-    blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [](const AdBlockPlan &b) { return b.spots.isEmpty(); }), blocks.end());
+    if (!keepEmpty)
+        blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [](const AdBlockPlan &b) { return b.spots.isEmpty(); }), blocks.end());
     return blocks;
 }

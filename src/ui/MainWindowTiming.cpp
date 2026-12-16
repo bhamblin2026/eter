@@ -14,6 +14,8 @@
 #include "core/ErrorLog.h"
 #include <QComboBox>
 #include <QDialog>
+#include <QElapsedTimer>
+#include <QSqlQuery>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -376,6 +378,7 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
 {
     // A kivett elemek nem törlődnek: „kihagyva” állapotú sorként a listában maradnak (szürkítve, nem számítanak az időbe).
     bool skippedAny = false;
+    db_->beginBatch();                  // egy tranzakció: egy lemezírás a sok kis módosítás helyett
     for (int id : plan.remove) {
         Row *r = nullptr;
         for (Row &x : rows_)
@@ -392,6 +395,9 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
     if (skippedAny) {
         dropOrphanJingles(fixRowId, QSet<int>(plan.remove.begin(), plan.remove.end()));
         persistOrder();
+    }
+    db_->endBatch();
+    if (skippedAny) {
         reconcile();
         refreshTable();
     }
@@ -491,10 +497,16 @@ QString MainWindow::applyAdjustForTest()
     if (!f) return QStringLiteral("nincs fix pont");
     const int rowId = f->rowId;
     const AdjustPlan p = planAdjust(rowId, f->diffMs, defaultFillCategory(rowId), true);
+    auto changes = [] { QSqlQuery q(QStringLiteral("SELECT total_changes()")); return q.next() ? q.value(0).toLongLong() : -1LL; };
+    const qint64 before = changes();
+    QElapsedTimer et;
+    et.start();
     applyAdjust(rowId, p);
+    const qint64 applyMs = et.elapsed();
+    const qint64 written = changes() - before;
     QStringList out;
     for (const Row &r : rows_) out << QStringLiteral("%1[%2]").arg(r.item.title).arg(int(r.state));
-    return QStringLiteral("kimarad terv: %1 db; sorok: %2").arg(p.remove.size()).arg(out.join(", "));
+    return QStringLiteral("alkalmazás %1 ms, %2 sor írva; kimarad terv: %3 db; sorok: %4").arg(applyMs).arg(written).arg(p.remove.size()).arg(out.join(", "));
 }
 
 void MainWindow::autoAdjustFixes()

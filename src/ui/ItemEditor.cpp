@@ -1,5 +1,7 @@
 #include "i18n.h"
 #include "ItemEditor.h"
+
+#include "core/CueOut.h"
 #include "TransOutEdit.h"
 #include "core/MusicKey.h"
 #include "core/Vocal.h"
@@ -1163,6 +1165,22 @@ void ItemEditorDialog::trimSilence()
     if (!music && last > first && last < durMs_) {
         spin_[MarkerWave::Outro]->setValue(last / 1000.0);
         msg += TR(" · outro: %1 (a hallható vég)").arg(TimeSpin::format(last / 1000.0));
+    }
+    // Cue out: ahol a hang a fájl végén végleg a (zenére és nem zenére külön) küszöb alá esik, plusz lecsengés.
+    const CueOutSettings co = CueOutSettings::load(db_);
+    if (co.onTrim) {
+        const qint64 lastOut = wave_->lastAbove(co.thresholdFor(item_));
+        qint64 out = cueOutAfterLast(lastOut, durMs_, co.tailMs);
+        // A cue out az intro vége, az outro és a kezdőpont után kell legyen.
+        const qint64 floor = std::max<qint64>({qint64(spin_[MarkerWave::CueIn]->value() * 1000), qint64(spin_[MarkerWave::Intro]->value() * 1000),
+                                               qint64(spin_[MarkerWave::Outro]->value() * 1000)});
+        if (out > 0 && out <= floor) out = floor < durMs_ - 250 ? floor + 1 : 0;
+        if (out > 0) {
+            spin_[MarkerWave::CueOut]->setValue(out / 1000.0);
+            msg += TR(" · cue out: %1 (küszöb %2 dB, lecsengés %3 ms)").arg(TimeSpin::format(out / 1000.0)).arg(co.thresholdFor(item_)).arg(co.tailMs);
+        } else {
+            msg += TR(" · a cue out nem változott (a hang a fájl végéig tart a küszöb fölött)");
+        }
     }
     status_->setText(msg);
 }

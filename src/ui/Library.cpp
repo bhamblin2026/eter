@@ -3,6 +3,8 @@
 #include "ui/TransOutEdit.h"
 #include "Widgets.h"
 #include "Library.h"
+
+#include "core/CueOut.h"
 #include "LibraryTree.h"
 #include <QSplitter>
 #include "ListImportDialog.h"
@@ -1893,12 +1895,13 @@ void LibraryPanel::trimSilence(const QVector<int> &ids)
                                  "hallható végére. Az elemek meglévő kezdőpontja és outro-ja felülíródik.").arg(ids.size()),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    struct Work { int id; QString path; qint64 durMs; };
+    const CueOutSettings co = CueOutSettings::load(db_);
+    struct Work { int id; QString path; qint64 durMs; double outThr; };
     QVector<Work> work;
     for (int id : ids) {
         const Item it = db_->item(id);
         if (!it.id || eter::isStreamUrl(it.path.toStdString())) continue;
-        work.push_back({id, it.path, it.durationMs});
+        work.push_back({id, it.path, it.durationMs, co.thresholdFor(it)});
     }
     if (work.isEmpty()) return;
     const double thr = db_->setting("auto_cue_threshold_db", "-45").toDouble();
@@ -1906,9 +1909,9 @@ void LibraryPanel::trimSilence(const QVector<int> &ids)
     const auto cancel = trimCancel_;
     QPointer<LibraryPanel> self(this);
     emit message(TR("Csend levágása: %1 elem…").arg(work.size()));
-    struct Tally { int changed = 0, failed = 0; };
+    struct Tally { int changed = 0, failed = 0, cueOuts = 0; };
     auto tally = std::make_shared<Tally>();   // csak a főszálon változik (a sorba tett hívásokban)
-    std::thread([self, work, cancel, thr, tally] {
+    std::thread([self, work, cancel, thr, tally, co] {
         for (int i = 0; i < work.size(); ++i) {
             if (cancel->load()) return;
             const int bins = int(std::clamp<qint64>(work[i].durMs / 25, 2000, 40000));
@@ -1916,18 +1919,20 @@ void LibraryPanel::trimSilence(const QVector<int> &ids)
             int64_t total = 0;
             const bool ok = eter::scanPeaks(work[i].path.toStdString(), bins, peaks, total, *cancel);
             if (cancel->load()) return;
-            qint64 first = -1, last = -1;
+            qint64 first = -1, last = -1, lastOut = -1;
             const qint64 dur = total * 1000 / eter::kRate;
             if (ok && !peaks.empty() && dur > 0) {
-                const float lim = float(std::pow(10.0, thr / 20.0));
+                const float lim = float(std::pow(10.0, thr / 20.0)), limOut = float(std::pow(10.0, work[i].outThr / 20.0));
                 const int n = int(peaks.size());
                 for (int k = 0; k < n; ++k)
                     if (peaks[k] >= lim) { first = qint64(k) * dur / n; break; }
                 for (int k = n - 1; k >= 0; --k)
                     if (peaks[k] >= lim) { last = std::min<qint64>(dur, qint64(k + 1) * dur / n); break; }
+                for (int k = n - 1; k >= 0; --k)
+                    if (peaks[k] >= limOut) { lastOut = std::min<qint64>(dur, qint64(k + 1) * dur / n); break; }
             }
             const int id = work[i].id, idx = i + 1, count = int(work.size());
-            QMetaObject::invokeMethod(qApp, [self, tally, id, first, last, dur, idx, count] {
+            QMetaObject::invokeMethod(qApp, [self, tally, id, first, last, lastOut, dur, idx, count, co] {
                 if (!self) return;
                 if (first < 0) {
                     ++tally->failed;   // nem olvasható, vagy végig csend
@@ -1938,14 +1943,25 @@ void LibraryPanel::trimSilence(const QVector<int> &ids)
                     // Az elemszerkesztő szabályai: az intro vége a kezdőpont után, az outro mindkettő után kell legyen.
                     if (!(it.introMs > 0 && it.introMs <= first)) cue = first;
                     if (!music && last > std::max(cue, it.introMs) && last < dur) outro = last;
+                    bool changed = false;
                     if (cue != it.cueInMs || outro != it.userMixOutMs) {
                         self->db_->setItemMarkers(id, cue, it.introMs, outro);
-                        ++tally->changed;
+                        changed = true;
                     }
+                    // Cue out: csak ahol még nincs (a kézzel megadottat nem írja felül); az intro, az outro és a kezdőpont után.
+                    if (co.onTrim && it.cueOutMs <= 0) {
+                        const qint64 out = cueOutAfterLast(lastOut, dur, co.tailMs);
+                        if (out > std::max({cue, it.introMs, outro})) {
+                            self->db_->setItemEnds(id, out, it.mixInMs);
+                            ++tally->cueOuts;
+                            changed = true;
+                        }
+                    }
+                    if (changed) ++tally->changed;
                 }
                 if (idx == count || idx % 20 == 0) {
                     self->db_->notifyItemsChanged();
-                    emit self->message(idx == count ? TR("Csend levágása kész: %1 elem módosult, %2 elemnél nem sikerült (nem olvasható vagy csendes).").arg(tally->changed).arg(tally->failed)
+                    emit self->message(idx == count ? TR("Csend levágása kész: %1 elem módosult (ebből %2 kapott cue outot), %3 elemnél nem sikerült (nem olvasható vagy csendes).").arg(tally->changed).arg(tally->cueOuts).arg(tally->failed)
                                                     : TR("Csend levágása: %1 / %2…").arg(idx).arg(count));
                 }
             }, Qt::QueuedConnection);

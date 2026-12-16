@@ -79,6 +79,7 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     artist_->setObjectName("muted");
     artist_->setTextFormat(Qt::PlainText);
     artist_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    artist_->setMinimumWidth(40);     // a hosszú előadónév se szélesítse ki a panelt (Preferred mellett is összehúzható)
     wave_ = new WaveformWidget;
     wave_->setPlayedColor(theme::playerColor(index_));
 
@@ -547,6 +548,7 @@ void PlayerWidget::updateArtistInfo()
     }
     // A szöveg a rendelkezésre álló helyhez igazodik; a teljes szöveg a buborékban.
     artist_->setSizePolicy(d.found ? QSizePolicy::Preferred : QSizePolicy::Ignored, QSizePolicy::Preferred);
+    artist_->setToolTip(artist);
     artistFacts_->setText(d.found ? QStringLiteral("·  ") + d.facts() : QString());
     artistFacts_->setToolTip(d.facts());
     artistFacts_->setVisible(d.found && !d.facts().isEmpty());

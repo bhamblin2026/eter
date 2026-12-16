@@ -519,10 +519,19 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             }
             return slot.categoryId;
         };
+        pendingNote.clear();
         const qint64 base = hour.toSecsSinceEpoch();
         picker.daypart = daypartOf(hour.time().hour(), starts);
         // Reklámblokkok (Reklám: kampányok és blokkhelyek): a blokkhely percéhez legközelebbi két elem közé kerülnek.
-        const QVector<AdBlockPlan> adBlocks = ads.planHour(hour, unavailable_);
+        // Az óraséma „Reklámblokk” elemei a blokkhelyek sorszáma szerint (1., 2. …) foglalják le a blokkjaikat; ami nincs
+        // lefoglalva (és nem üres), az a régi módon, a legközelebbi két elem közé kerül.
+        const QVector<AdBlockPlan> allBlocks = ads.planHour(hour, unavailable_, true);
+        QSet<int> claimedAds;
+        for (const ClockSlot &cs : slots_)
+            if (cs.type == "ads") claimedAds.insert(cs.count - 1);
+        QVector<AdBlockPlan> adBlocks;
+        for (int k = 0; k < allBlocks.size(); ++k)
+            if (!claimedAds.contains(k) && !allBlocks[k].spots.isEmpty()) adBlocks.push_back(allBlocks[k]);
         int nextAd = 0;
         auto adBlockMs = [&](const AdBlockPlan &b) {
             return b.lengthMs() + (adIntro.id ? adIntro.airMs() : 0) + (adOutro.id ? adOutro.airMs() : 0);
@@ -541,7 +550,9 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         double sweeperDuck = -6;
         const bool sweeperIntroOnly = db_->setting("sweeper_intro_only", "1") == "1";
         QVector<int> slotEntries;                // a folyó hely bekerült elemei (az átmenet beállításához)
-        auto addAdBlock = [&](const AdBlockPlan &b) {
+        // mode: 0 = a Reklám oldal beállítása szerint (HARD, ha be van kapcsolva), 1 = hard, 2 = soft;
+        // startSec: a blokk kezdete az órán belül (−1: a blokkhely perce).
+        auto addAdBlock = [&](const AdBlockPlan &b, int mode = 0, int startSec = -1) {
             const int gid = db_->nextGroupId();
             const QString gname = TR("REKLÁMBLOKK %1:%2").arg(hour.time().hour()).arg(b.minute, 2, 10, QLatin1Char('0'));
             bool first = true;
@@ -551,12 +562,14 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     t += it.airMs();
                     return;
                 }
-                const bool fix = first && adSet.hardFixed;
-                const Entry e = db_->addEntry(playlist, it.id, "scheduler", fix ? b.minute * 60 : -1, gid, gname);
+                const bool hard = mode == 1 || (mode == 0 && adSet.hardFixed);
+                const bool fix = first && (hard || mode == 2);
+                const int at = std::clamp(startSec >= 0 ? startSec : b.minute * 60, 0, 3599);
+                const Entry e = db_->addEntry(playlist, it.id, "scheduler", fix ? at : -1, gid, gname);
                 if (e.id && campaign) db_->markAdEntry(e.id, campaign);
                 if (e.id && fix) {
                     ClockTrans tr;
-                    tr.fixedMode = QStringLiteral("hard");
+                    tr.fixedMode = hard ? QStringLiteral("hard") : QStringLiteral("soft");
                     db_->setEntryTrans(e.id, tr);
                 }
                 first = false;
@@ -637,11 +650,56 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             }
         };
 
+        // A fix pontok (ms az óra elejétől): a fix időpontú elemek és a nem üres reklámblokk elemek kezdete. A
+        // visszaidőzített blokk a következő fix pontnál (vagy az óra végén) ér véget, ezért hátulról számoljuk.
+        QVector<qint64> fixedMs(slots_.size(), -1);
+        for (int s = slots_.size() - 1; s >= 0; --s) {
+            const ClockSlot &cs = slots_[s];
+            if (cs.type != "ads") {
+                if (cs.fixedOffsetS >= 0 && cs.type != "note") fixedMs[s] = qint64(cs.fixedOffsetS) * 1000;
+                continue;
+            }
+            const int idx = cs.count - 1;
+            if (idx < 0 || idx >= allBlocks.size()) continue;
+            const AdBlockPlan &b = allBlocks[idx];
+            if (b.spots.isEmpty()) { fixedMs[s] = std::min<qint64>(qint64(b.minute) * 60000, 3599000); continue; }   // helyőrző: csak a felirat helye
+            qint64 start = qint64(b.minute) * 60000;
+            if (cs.backtime) {
+                qint64 end = 3600000;
+                for (int n = s + 1; n < slots_.size(); ++n)
+                    if (fixedMs[n] >= 0) { end = fixedMs[n]; break; }
+                start = std::max<qint64>(0, end - adBlockMs(b));
+            }
+            fixedMs[s] = std::min<qint64>(start, 3599000);
+        }
         for (int s = 0; s < slots_.size(); ++s) {
             const ClockSlot &slot = slots_[s];
             qint64 nextFixed = 3600000;          // a következő fix pont (vagy az óra vége)
             for (int n = s + 1; n < slots_.size(); ++n)
-                if (slots_[n].fixedOffsetS >= 0) { nextFixed = qint64(slots_[n].fixedOffsetS) * 1000; break; }
+                if (fixedMs[n] >= 0) { nextFixed = fixedMs[n]; break; }
+
+            if (slot.type == "ads") {
+                const int idx = slot.count - 1;
+                if (idx < 0 || idx >= allBlocks.size()) { ++result.empty; continue; }    // ennyi blokkhely nincs ebben az órában
+                const AdBlockPlan &b = allBlocks[idx];
+                if (b.spots.isEmpty()) {
+                    // Üres blokk: helyőrző felirat (nem szól, nem foglal időt). Kampánnyal újragenerálva megtelik.
+                    const QString text = TR("REKLÁMBLOKK %1:%2 – üres (nincs kampány)").arg(hour.time().hour()).arg(b.minute, 2, 10, QLatin1Char('0'));
+                    // A helyőrző helyén az előtte lévő zene véget ér, a felirat a következő elem elé kerül.
+                    if (fillCategory) fillUntil(fillCategory, fixedMs[s], fillMin, fillMax);
+                    pendingNote = pendingNote.isEmpty() ? text : pendingNote + QStringLiteral("\n") + text;
+                    // Az üres blokk helyén a zene folytatódik a következő fix pontig (a felirat az első elemre kerül).
+                    if (fillCategory) fillUntil(fillCategory, nextFixed, fillMin, fillMax);
+                    continue;
+                }
+                const qint64 startMs = fixedMs[s];
+                if (fillCategory) fillUntil(fillCategory, startMs, fillMin, fillMax);
+                t = std::max(t, startMs);
+                pendingSweeper = 0;
+                const int mode = slot.trans.fixedMode == QLatin1String("hard") ? 1 : slot.trans.fixedMode == QLatin1String("soft") ? 2 : 0;
+                addAdBlock(b, mode, int(startMs / 1000));
+                continue;
+            }
 
             if (slot.type == "note") {
                 // Csak felirat: a következő elem elé kerül, nem szól és nem foglal időt.

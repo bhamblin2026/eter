@@ -2234,6 +2234,32 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         trimLead->setChecked(db->setting("auto_trim_lead", "1") == QLatin1String("1"));
         connect(trimLead, &QCheckBox::toggled, this, [db](bool on) { db->setSetting("auto_trim_lead", on ? "1" : "0"); });
         form3->addRow(QString(), trimLead);
+        // Cue out küszöb: a „Csend levágása” a végpontot is kiszámolja (zenére és nem zenére külön küszöb); azonnal mentődik.
+        auto *outMusic = dbSpin(db->setting("cue_out_music_db", "-50").toDouble(), -90, -20, TR(" dB"));
+        outMusic->setObjectName("cueOutMusic");
+        outMusic->setToolTip(TR("A zene végén ennél halkabb szakasz kerül a cue out mögé. A fájl végén végleg a küszöb alá esik a hang."));
+        auto *outJingle = dbSpin(db->setting("cue_out_jingle_db", "-40").toDouble(), -90, -20, TR(" dB"));
+        outJingle->setObjectName("cueOutJingle");
+        outJingle->setToolTip(TR("Ugyanez a jingle-re, hangsávra és más nem zenei elemre."));
+        auto *outTail = dbSpin(db->setting("cue_out_tail_ms", "300").toDouble() / 1000.0, 0, 5, TR(" mp"), 1);
+        outTail->setObjectName("cueOutTail");
+        outTail->setToolTip(TR("A küszöb alá esés után ennyi halk lecsengés még megmarad a cue out előtt (0: éles vágás)."));
+        auto *outTrim = new QCheckBox(TR("A Csend levágása a cue outot is beállítja (ahol még nincs megadva)"));
+        outTrim->setObjectName("cueOutTrim");
+        outTrim->setChecked(db->setting("cue_out_trim", "1") == QLatin1String("1"));
+        auto *outImport = new QCheckBox(TR("A háttérelemzés is beállítja a cue outot a zenéknél (ahol még nincs megadva)"));
+        outImport->setObjectName("cueOutImport");
+        outImport->setChecked(db->setting("cue_out_import", "0") == QLatin1String("1"));
+        connect(outMusic, &QDoubleSpinBox::valueChanged, this, [db](double v) { db->setSetting("cue_out_music_db", QString::number(v)); });
+        connect(outJingle, &QDoubleSpinBox::valueChanged, this, [db](double v) { db->setSetting("cue_out_jingle_db", QString::number(v)); });
+        connect(outTail, &QDoubleSpinBox::valueChanged, this, [db](double v) { db->setSetting("cue_out_tail_ms", QString::number(qRound(v * 1000))); });
+        connect(outTrim, &QCheckBox::toggled, this, [db](bool on) { db->setSetting("cue_out_trim", on ? "1" : "0"); });
+        connect(outImport, &QCheckBox::toggled, this, [db](bool on) { db->setSetting("cue_out_import", on ? "1" : "0"); });
+        form3->addRow(TR("Cue out küszöb – zene"), outMusic);
+        form3->addRow(TR("Cue out küszöb – jingle és más nem zenei elem"), outJingle);
+        form3->addRow(TR("Lecsengés a küszöb után"), outTail);
+        form3->addRow(QString(), outTrim);
+        form3->addRow(QString(), outImport);
         form3->addRow(TR("Alapértelmezett kiúsztatás"), defFade);
         root->addLayout(form3);
 
@@ -2259,6 +2285,11 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             clash->setValue(d.clashOverlapMs / 1000.0);
             thr->setValue(-24);
             cueThr->setValue(-45);
+            outMusic->setValue(-50);
+            outJingle->setValue(-40);
+            outTail->setValue(0.3);
+            outTrim->setChecked(true);
+            outImport->setChecked(false);
             defFade->setValue(2.5);
             allItems->setChecked(d.allItems);
             savedWins->setChecked(d.savedWins);

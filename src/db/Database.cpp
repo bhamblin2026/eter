@@ -2,6 +2,7 @@
 #include "core/ErrorLog.h"
 #include "Database.h"
 #include "core/FolderWatch.h"
+#include <array>
 #include <QSet>
 
 #include <QDateTime>
@@ -503,6 +504,71 @@ bool Database::open(const QString &path, QString *err)
         }
         v = 28;
     }
+    if (v == 28) {
+        // 29. séma: az ütemezett reklámsorok archívuma (a lejátszott és az elmúlt sorokat a tisztítás törli a playlistből).
+        static const char *ddl[] = {
+            "CREATE TABLE ad_schedule_hist (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, air_date TEXT NOT NULL, hour INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', status TEXT NOT NULL) STRICT",
+            "CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id)",
+            "PRAGMA user_version = 29",
+        };
+        for (const char *s : ddl)
+            if (!q.exec(QString::fromUtf8(s))) {
+                if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+                return false;
+            }
+        v = 29;
+    }
+    if (v == 29) {
+        // 30. séma: a kampány ágazata (az ágazat szerinti elkülönítéshez).
+        static const char *ddl[] = {
+            "ALTER TABLE ad_campaigns ADD COLUMN sector TEXT NOT NULL DEFAULT ''",
+            "PRAGMA user_version = 30",
+        };
+        for (const char *s : ddl)
+            if (!q.exec(QString::fromUtf8(s))) {
+                if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+                return false;
+            }
+        v = 30;
+    }
+    if (v == 30) {
+        // 31. séma: „Reklámblokk” elem az órasémában (slot_type 'ads': az item_count a blokkhely sorszáma az órában,
+        // a backtime a visszaidőzítés). A tábla ellenőrzése csak az újraépítéssel bővíthető.
+        q.exec("PRAGMA foreign_keys = OFF");
+        bool ok = q.exec("BEGIN");
+        ok = ok && q.exec("CREATE TABLE clock_slots_new ("
+                          "id INTEGER PRIMARY KEY, clock_id INTEGER NOT NULL REFERENCES clocks(id) ON DELETE CASCADE, "
+                          "position INTEGER NOT NULL, "
+                          "slot_type TEXT NOT NULL CHECK (slot_type IN ('category','item','fill','note','ads')), "
+                          "category_id INTEGER REFERENCES categories(id) ON DELETE RESTRICT, "
+                          "item_id INTEGER REFERENCES items(id) ON DELETE CASCADE, "
+                          "item_count INTEGER NOT NULL DEFAULT 1 CHECK (item_count >= 1), "
+                          "fixed_offset_s INTEGER CHECK (fixed_offset_s BETWEEN 0 AND 3599), "
+                          "optional INTEGER NOT NULL DEFAULT 0 CHECK (optional IN (0,1)), "
+                          "energy_min INTEGER NOT NULL DEFAULT 0, energy_max INTEGER NOT NULL DEFAULT 0, "
+                          "up_to_fit INTEGER NOT NULL DEFAULT 0, note_text TEXT NOT NULL DEFAULT '', "
+                          "sweeper_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL, "
+                          "sweeper_duck_db REAL NOT NULL DEFAULT -6, "
+                          "trans TEXT NOT NULL DEFAULT '', "
+                          "backtime INTEGER NOT NULL DEFAULT 0 CHECK (backtime IN (0,1)), "
+                          "UNIQUE (clock_id, position), "
+                          "CHECK ((slot_type = 'item' AND item_id IS NOT NULL) "
+                          "OR (slot_type IN ('category','fill') AND category_id IS NOT NULL) OR slot_type IN ('note','ads'))) STRICT");
+        ok = ok && q.exec("INSERT INTO clock_slots_new (id, clock_id, position, slot_type, category_id, item_id, item_count, fixed_offset_s, optional, energy_min, energy_max, up_to_fit, note_text, sweeper_category_id, sweeper_duck_db, trans) SELECT id, clock_id, position, slot_type, category_id, item_id, item_count, fixed_offset_s, optional, energy_min, energy_max, up_to_fit, note_text, sweeper_category_id, sweeper_duck_db, trans FROM clock_slots");
+        ok = ok && q.exec("DROP TABLE clock_slots");
+        ok = ok && q.exec("ALTER TABLE clock_slots_new RENAME TO clock_slots");
+        ok = ok && q.exec("PRAGMA user_version = 31");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            q.exec("PRAGMA foreign_keys = ON");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        q.exec("PRAGMA foreign_keys = ON");
+        v = 31;
+    }
     housekeeping();
     return true;
 }
@@ -537,6 +603,9 @@ void Database::housekeeping()
 {
     // Előző futásból megmaradt, már nem várakozó sorok törlése; ami szólt, azt a napló őrzi.
     QSqlQuery q;
+    q.exec("INSERT INTO ad_schedule_hist (campaign_id, item_id, air_date, hour, block, status) "
+           "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), pe.status FROM playlist_entries pe "
+           "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id WHERE pe.status <> 'pending'");
     q.exec("DELETE FROM playlist_entries WHERE status <> 'pending'");
     q.exec("DELETE FROM playlists WHERE id NOT IN (SELECT DISTINCT playlist_id FROM playlist_entries) "
            "AND generated_at IS NULL");
@@ -1589,6 +1658,13 @@ void Database::deleteSchedulerEntriesAt(int key)
 void Database::purgeSchedulerEntriesBefore(int beforeKey)
 {
     QSqlQuery q;
+    // Az elmúlt, adásba nem ment reklámsorok az ütemezett riporthoz megmaradnak („missed”).
+    q.prepare(QStringLiteral("INSERT INTO ad_schedule_hist (campaign_id, item_id, air_date, hour, block, status) "
+                             "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), 'missed' FROM playlist_entries pe "
+                             "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id "
+                             "WHERE pe.source = 'scheduler' AND pe.status = 'pending' AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) < ?"));
+    q.addBindValue(beforeKey);
+    run(q);
     q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
                              "AND playlist_id IN (SELECT id FROM playlists WHERE %1 < ?)").arg(kKeyExpr));
     q.addBindValue(beforeKey);
@@ -1639,20 +1715,38 @@ void Database::deleteDoneEntriesForItem(int itemId)
 
 void Database::saveOrder(const QVector<QPair<int, int>> &rows)
 {
+    // Csak a ténylegesen elmozdult sorok íródnak (egy nagy listában korábban minden változásnál minden sor, kétszer:
+    // lassú lemezen, és bekapcsolt SQL-szinkronnál a szinkronnaplóba is, ez pillanatnyi megakadást okozott).
     // Két menetben, hogy az (óra, pozíció) egyediség közben se sérüljön.
+    QHash<int, QPair<int, int>> cur;           // azonosító → (óra, pozíció) az adatbázisban
+    {
+        QSet<int> pls;
+        for (const auto &r : rows) pls.insert(r.second);
+        QStringList in;
+        for (int p : std::as_const(pls)) in << QString::number(p);
+        QSqlQuery s;
+        if (!in.isEmpty()
+            && s.exec(QStringLiteral("SELECT id, playlist_id, position FROM playlist_entries WHERE playlist_id IN (%1)").arg(in.join(QLatin1Char(',')))))
+            while (s.next()) cur.insert(s.value(0).toInt(), {s.value(1).toInt(), s.value(2).toInt()});
+    }
+    QVector<std::array<int, 3>> moved;         // azonosító, óra, új pozíció
+    QHash<int, int> counter;
+    for (const auto &r : rows) {
+        const int pos = ++counter[r.second];
+        const auto it = cur.constFind(r.first);
+        if (it == cur.constEnd() || it->first != r.second || it->second != pos) moved.push_back({r.first, r.second, pos});
+    }
+    if (moved.isEmpty()) return;
     beginBatch();
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET playlist_id = ?, position = ? WHERE id = ?");
-    for (int pass = 0; pass < 2; ++pass) {
-        QHash<int, int> counter;
-        for (const auto &r : rows) {
-            const int pos = ++counter[r.second];
-            q.bindValue(0, r.second);
-            q.bindValue(1, pass == 0 ? -r.first : pos);   // átmenetileg −azonosító: biztosan egyedi
-            q.bindValue(2, r.first);
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto &m : std::as_const(moved)) {
+            q.bindValue(0, m[1]);
+            q.bindValue(1, pass == 0 ? -m[0] : m[2]);     // átmenetileg −azonosító: biztosan egyedi
+            q.bindValue(2, m[0]);
             run(q);
         }
-    }
     endBatch();
 }
 
@@ -1868,7 +1962,7 @@ QVector<ClockSlot> Database::clockSlots(int clockId)
     QSqlQuery q;
     q.prepare("SELECT s.id, s.position, s.slot_type, COALESCE(s.category_id, 0), COALESCE(s.item_id, 0), s.item_count, "
               "COALESCE(s.fixed_offset_s, -1), c.name, c.kind, c.color, i.title, i.artist, ic.kind, ic.color, s.energy_min, s.energy_max, s.up_to_fit, "
-              "s.note_text, COALESCE(s.sweeper_category_id, 0), s.sweeper_duck_db, s.trans "
+              "s.note_text, COALESCE(s.sweeper_category_id, 0), s.sweeper_duck_db, s.trans, s.backtime "
               "FROM clock_slots s LEFT JOIN categories c ON c.id = s.category_id "
               "LEFT JOIN items i ON i.id = s.item_id LEFT JOIN categories ic ON ic.id = i.category_id "
               "WHERE s.clock_id = ? ORDER BY s.position");
@@ -1891,10 +1985,15 @@ QVector<ClockSlot> Database::clockSlots(int clockId)
         s.sweeperCategoryId = q.value(18).toInt();
         s.sweeperDuckDb = q.value(19).toDouble();
         s.trans = ClockTrans::fromString(q.value(20).toString());
+        s.backtime = q.value(21).toInt() != 0;
         s.weights = slotWeights(s.id);
         if (s.type == "note") {
             s.label = s.note;
             s.kind = QStringLiteral("note");
+        } else if (s.type == "ads") {
+            s.label = TR("Reklámblokk");
+            s.kind = QStringLiteral("ad");
+            s.color = QStringLiteral("#f5a524");
         } else if (s.type == "item") {
             const QString artist = q.value(11).toString();
             s.label = q.value(10).toString() + (artist.isEmpty() ? QString() : QStringLiteral(" – ") + artist);
@@ -1914,8 +2013,8 @@ int Database::addSlot(const ClockSlot &slot)
 {
     QSqlQuery q;
     q.prepare("INSERT INTO clock_slots (clock_id, position, slot_type, category_id, item_id, item_count, fixed_offset_s, energy_min, energy_max, up_to_fit, "
-              "note_text, sweeper_category_id, sweeper_duck_db, trans) "
-              "VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM clock_slots WHERE clock_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+              "note_text, sweeper_category_id, sweeper_duck_db, trans, backtime) "
+              "VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM clock_slots WHERE clock_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     q.addBindValue(slot.clockId);
     q.addBindValue(slot.clockId);
     q.addBindValue(slot.type);
@@ -1930,6 +2029,7 @@ int Database::addSlot(const ClockSlot &slot)
     q.addBindValue(slot.sweeperCategoryId > 0 ? QVariant(slot.sweeperCategoryId) : QVariant());
     q.addBindValue(std::clamp(slot.sweeperDuckDb, -30.0, 0.0));
     q.addBindValue(slot.type == "note" ? QString("") : slot.trans.toString());
+    q.addBindValue(slot.type == "ads" && slot.backtime ? 1 : 0);
     if (!run(q)) return 0;
     const int id = q.lastInsertId().toInt();
     if (id && !slot.weights.isEmpty()) setSlotWeights(id, slot.weights);
@@ -1972,7 +2072,7 @@ QVector<AdCampaign> Database::adCampaigns()
 {
     QVector<AdCampaign> out;
     QSqlQuery q;
-    if (!q.exec("SELECT id, name, client, color, start_date, end_date, min_gap_min, position, enabled, grid, rot FROM ad_campaigns "
+    if (!q.exec("SELECT id, name, client, color, start_date, end_date, min_gap_min, position, enabled, grid, rot, sector FROM ad_campaigns "
                 "ORDER BY enabled DESC, end_date DESC, name"))
         return out;
     while (q.next()) {
@@ -1989,6 +2089,7 @@ QVector<AdCampaign> Database::adCampaigns()
         c.grid = q.value(9).toString().toLatin1();
         if (c.grid.size() != 168) c.grid = QByteArray(168, '0');
         c.rot = q.value(10).toInt();
+        c.sector = q.value(11).toString();
         out.push_back(c);
     }
     QSqlQuery s;
@@ -2006,10 +2107,10 @@ int Database::saveAdCampaign(const AdCampaign &c)
     QSqlQuery q;
     if (c.id)
         q.prepare("UPDATE ad_campaigns SET name = ?, client = ?, color = ?, start_date = ?, end_date = ?, min_gap_min = ?, "
-                  "position = ?, enabled = ?, grid = ? WHERE id = ?");
+                  "position = ?, enabled = ?, grid = ?, sector = ? WHERE id = ?");
     else
-        q.prepare("INSERT INTO ad_campaigns (name, client, color, start_date, end_date, min_gap_min, position, enabled, grid) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        q.prepare("INSERT INTO ad_campaigns (name, client, color, start_date, end_date, min_gap_min, position, enabled, grid, sector) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     q.addBindValue(c.name.trimmed().isEmpty() ? TR("Új kampány") : c.name.trimmed());
     q.addBindValue(c.client.trimmed().isEmpty() ? QStringLiteral("") : c.client.trimmed());
     q.addBindValue(c.color.isEmpty() ? QStringLiteral("#f5a524") : c.color);
@@ -2019,6 +2120,7 @@ int Database::saveAdCampaign(const AdCampaign &c)
     q.addBindValue(std::clamp(c.position, 0, 2));
     q.addBindValue(c.enabled ? 1 : 0);
     q.addBindValue(QString::fromLatin1(c.grid.size() == 168 ? c.grid : QByteArray(168, '0')));
+    q.addBindValue(c.sector.trimmed().isEmpty() ? QStringLiteral("") : c.sector.trimmed());
     if (c.id) q.addBindValue(c.id);
     if (!run(q)) return 0;
     const int id = c.id ? c.id : q.lastInsertId().toInt();
@@ -2149,6 +2251,27 @@ QVector<Database::AdPlay> Database::adPlays(qint64 from, qint64 to)
     return out;
 }
 
+QVector<Database::AdScheduled> Database::adScheduled(const QDate &from, const QDate &to)
+{
+    QVector<AdScheduled> out;
+    QSqlQuery q;
+    q.prepare("SELECT d, h, blk, cid, c.name, c.client, COALESCE(i.title, ''), st FROM ("
+              " SELECT p.air_date AS d, p.hour AS h, COALESCE(pe.group_name, '') AS blk, a.campaign_id AS cid, pe.item_id AS iid, pe.status AS st, pe.position AS pos "
+              "  FROM playlist_entries pe JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id "
+              " UNION ALL "
+              " SELECT air_date, hour, block, campaign_id, item_id, status, 0 FROM ad_schedule_hist) "
+              "JOIN ad_campaigns c ON c.id = cid LEFT JOIN items i ON i.id = iid "
+              "WHERE d >= ? AND d <= ? ORDER BY d, h, blk, pos");
+    q.addBindValue(from.toString(Qt::ISODate));
+    q.addBindValue(to.toString(Qt::ISODate));
+    if (run(q))
+        while (q.next())
+            out.push_back(AdScheduled{QDate::fromString(q.value(0).toString(), Qt::ISODate), q.value(1).toInt(), q.value(3).toInt(),
+                                      q.value(2).toString(), q.value(4).toString(), q.value(5).toString(), q.value(6).toString(),
+                                      q.value(7).toString()});
+    return out;
+}
+
 QVector<Database::AdBlockInfo> Database::adBlocksOn(const QDate &day)
 {
     QVector<AdBlockInfo> out;
@@ -2225,7 +2348,7 @@ void Database::updateSlot(const ClockSlot &slot)
 {
     QSqlQuery q;
     q.prepare("UPDATE clock_slots SET slot_type = ?, category_id = ?, item_id = ?, item_count = ?, fixed_offset_s = ?, "
-              "energy_min = ?, energy_max = ?, up_to_fit = ?, note_text = ?, sweeper_category_id = ?, sweeper_duck_db = ?, trans = ? WHERE id = ?");
+              "energy_min = ?, energy_max = ?, up_to_fit = ?, note_text = ?, sweeper_category_id = ?, sweeper_duck_db = ?, trans = ?, backtime = ? WHERE id = ?");
     q.addBindValue(slot.type);
     q.addBindValue(slot.type != "item" && slot.categoryId ? QVariant(slot.categoryId) : QVariant());
     q.addBindValue(slot.type == "item" && slot.itemId ? QVariant(slot.itemId) : QVariant());
@@ -2238,6 +2361,7 @@ void Database::updateSlot(const ClockSlot &slot)
     q.addBindValue(slot.sweeperCategoryId > 0 ? QVariant(slot.sweeperCategoryId) : QVariant());
     q.addBindValue(std::clamp(slot.sweeperDuckDb, -30.0, 0.0));
     q.addBindValue(slot.type == "note" ? QString("") : slot.trans.toString());
+    q.addBindValue(slot.type == "ads" && slot.backtime ? 1 : 0);
     q.addBindValue(slot.id);
     run(q);
     setSlotWeights(slot.id, slot.type == "category" ? slot.weights : QVector<QPair<int, int>>());

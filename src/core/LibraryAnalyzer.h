@@ -54,7 +54,7 @@ signals:
 private:
     void tick();
     void worker();
-    void finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs);
+    void finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs, qint64 lastAboveMs, qint64 durMs, qint64 tailMs);
     void refreshCounts();
 
     Database *db_;
@@ -71,6 +71,8 @@ private:
         std::string path;
         bool bpm, key, intro;
         double knownBpm;
+        double cueOutDb = 0;          // < 0: a fájl végi csend küszöbe (a cue out kiszámításához); 0: nem kell
+        qint64 cueOutTailMs = 0;
     };
     std::deque<Job> batch_;       // egyszerre lekért teendők: nem kell minden elemnél újra végigfutni a nagy hangtáron
     int sinceCount_ = 0;          // az utolsó teljes darabszám-lekérdezés óta elemzett elemek

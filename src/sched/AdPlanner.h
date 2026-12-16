@@ -18,7 +18,7 @@ struct AdBlockPlan {
 struct AdSettings {
     int maxBlockS = 180, maxSpots = 6;
     int introItem = 0, outroItem = 0;
-    bool onePerClient = true, carry = true, hardFixed = false;
+    bool onePerClient = true, onePerSector = true, carry = true, hardFixed = false;
     static AdSettings load(Database *db);
     void save(Database *db) const;
 };
@@ -28,7 +28,9 @@ public:
     explicit AdPlanner(Database *db);
     // Az óra blokkjai (üres: nincs reklám). unavailable: ezek a spotok nem kerülnek be (például hiányzó fájl).
     // A kampányok minimális távolsága óráról órára öröklődik (egy generálás alatt).
-    QVector<AdBlockPlan> planHour(const QDateTime &hour, const QSet<int> &unavailable);
+    // keepEmpty: az üres blokkhelyek is szerepelnek (a sorrendjük a blokkhelyek sorrendje: ezekre hivatkoznak az
+    // órasémák reklámblokk elemei).
+    QVector<AdBlockPlan> planHour(const QDateTime &hour, const QSet<int> &unavailable, bool keepEmpty = false);
     int unplaced() const { return unplaced_; }   // ennyi kért adás nem fért el (nincs blokkhely, távolság, hossz)
     void commitRotation();                       // a spotok forgatásának állása az adatbázisba
     const AdSettings &settings() const { return set_; }
@@ -39,5 +41,6 @@ private:
     QVector<AdCampaign> camps_;
     QHash<int, int> rot_;
     QHash<int, Item> items_;
+    QHash<int, int> slotUse_;            // blokkhely (perc) → eddig kapott adások (a helyek váltakozó használatához)
     int unplaced_ = 0;
 };

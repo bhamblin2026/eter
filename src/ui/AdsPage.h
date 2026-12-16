@@ -68,7 +68,7 @@ private:
     void savePlaces();
     void rebuildPlaceRows();
     void refreshReport();
-    void exportPlays();
+    void openReports();
 
     Database *db_;
     QVector<AdCampaign> camps_;
@@ -81,6 +81,10 @@ private:
     QListWidget *list_ = nullptr;
     QComboBox *filter_ = nullptr;
     QLineEdit *search_ = nullptr, *name_ = nullptr, *client_ = nullptr;
+    QComboBox *sector_ = nullptr;
+    QStringList sectorList() const;       // a beállított ágazatok + a kampányokon használtak
+    void editSectors();
+    void refreshSectors();
     QPushButton *color_ = nullptr, *pause_ = nullptr, *copy_ = nullptr, *del_ = nullptr;
     QDateEdit *from_ = nullptr, *to_ = nullptr;
     QComboBox *pos_ = nullptr;
@@ -96,7 +100,7 @@ private:
     QHash<int, QVector<int>> places_;
     QSpinBox *maxLen_ = nullptr, *maxN_ = nullptr;
     QComboBox *intro_ = nullptr, *outro_ = nullptr;
-    QCheckBox *onePerClient_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;
+    QCheckBox *onePerClient_ = nullptr, *onePerSector_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;
     // teljesülés
     QDateEdit *day_ = nullptr;
     QTableWidget *report_ = nullptr, *blocks_ = nullptr;

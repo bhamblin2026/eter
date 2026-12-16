@@ -113,7 +113,13 @@ for Icecast and a backup playout in one desktop application.
 - **Notes panel** (*Windows → Notes*): a notepad in the main window that saves itself as you type.
 - **Spot scheduler** (*Ads* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
   slots at any minutes of each hour, ad blocks built into the generated playlist as collapsible rows, and delivery
-  figures with a proof-of-broadcast CSV.
+  figures, and two reports (*Reports…*): a scheduled report (which hours each campaign is booked for, flags campaigns
+  that never got a slot) and a proof of broadcast for any period or the whole campaign, both exportable as CSV.
+  A clock can contain an *Ad block* element (the N-th block slot of the hour, HARD or SOFT, optionally back-timed so it
+  ends exactly at the next fixed point or the top of the hour; an empty block leaves a placeholder caption), and the clock editor shows
+  each element's estimated start time.
+  A campaign can have a sector (an editable list: bank, telecom, alcohol…); the planner keeps the same client and the
+  same sector out of one block.
 - **Watched folders** (*Settings → Watched folders*): files that are replaced regularly (a daily programme, news) are
   followed by the library: new length, new content, or a new file name with a new date, with no manual re-import.
 - **External playlists** (*Settings → External playlists*): playlists written by another scheduler (for example
@@ -192,6 +198,8 @@ for Icecast and a backup playout in one desktop application.
 - **Library** in SQLite with user-defined categories (an item can also be in additional categories, e.g. a song in Music and in Christmas), import of files, whole folders and lists (CSV, TXT, M3U; e.g. from StationPlaylist), and an item editor
   for title, artist, album, year, category, cue-in, mix-in, intro, outro and cue-out markers (the mix-in point is lined up with the previous item's outro start, so a song with a quiet or fading-in opening segues deeper; an early outro start on a short item lets its dry tail sweep over the next intro; markers can be nudged from the keyboard:
   1–5 to pick, ← → with Shift/Alt for 1 s / 10 ms steps, times typed as 1:23.45).
+- **Trim silence** (item editor and bulk, in the library) sets the start point, the outro of jingles and the end point (cue out) where the sound
+  falls below a threshold for good; separate thresholds for music and jingles and the tail length are in *Settings → Mix*. A cue out set by hand is kept in bulk.
 - **Customisable keyboard shortcuts** for every action (Settings > Keyboard shortcuts): conflict check, per-key reset,
   export/import; Next and Mic can be a right-hand modifier on its own; the cartwall's first nine buttons on 1–9.
 - **Clean main window** (the default on new installations; Layout menu or Settings → Appearance): one header row with a ☰ menu, the on-air switches in the On-air control

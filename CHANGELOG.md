@@ -1,5 +1,98 @@
 # Changelog
 
+## 0.99.2
+
+### Fixed
+- **A long artist name widened the player panel** and pushed the rest of the interface aside. When online artist
+  data was found for the track, the artist label could no longer shrink below the width of its full text; it now
+  shrinks with the panel and the full name is in its tooltip.
+- WordPress plugin 2.6.1 (contributed by Danny Terweij, PR #58): the texts the plugin shows (block headings, the
+  stream player's station name and offline message, the Stream info labels, the closed-chat message) are no longer
+  edited in the WordPress admin; they come from the translation files and follow the language chosen in the plugin
+  settings.
+
+## 0.99.1
+
+### Fixed
+- **Short freeze when adjusting to a fixed time** (and with other playlist changes in a long list). Every change of
+  the playlist order rewrote the position of every row in the database, twice; with a few hundred waiting rows
+  *Adjust* did this twice, thousands of writes, and with the SQL server sync on each one was also queued for upload.
+  Now only the rows that really moved are written (an adjustment in a 600-row list: about 10 writes instead of
+  about 2,400), and the changes of one adjustment are saved in one transaction.
+
+## 0.99.0
+
+### Added
+- **Ad block as a clock element.** A clock (*Scheduler → clock*) can now contain an **Ad block** element. It is
+  the N-th block slot of the hour from the *Ads* page (the minute comes from the Ads page and may differ per hour),
+  so a clock can place a weather report, a chat and so on before and after the block, and the blocks are filled from
+  the Ads page when the hours are generated.
+  - Timing per element: *as in the Ads settings*, **HARD** or **SOFT**.
+  - **Back-timing**: the block starts earlier, depending on its length, so that it ends exactly at the next fixed
+    point (or at the end of the hour); the music before it adapts. A :58 block can end exactly at the top of the hour.
+  - A block with no campaign leaves a placeholder caption ("AD BLOCK 8:05 – empty (no campaign)") above the next
+    item and does not air. Regenerating the hour after adding a campaign fills it.
+  - Clocks without an Ad block element work as before: the block slots are placed automatically between the two
+    nearest items. If a clock does use Ad block elements, only the block slots it does not name are placed
+    automatically.
+- **Estimated start time** in the clock editor (new column *Start ≈*): when each element is expected to start in the
+  hour, from the fixed points and the estimated lengths.
+- Database schema 31 (the clock element type and a back-timing flag; existing installations are migrated).
+
+## 0.98.0
+
+### Added
+- **Ad separation by sector.** A campaign now has a *Sector* (bank, telecom, alcohol, soft drinks…), chosen from an
+  editable list (*Ads → Settings → Edit sectors…*) or typed freely. With *One sector only once per block* (on by
+  default) the planner never puts two campaigns of the same sector into the same ad block, in addition to the
+  existing one-client-per-block rule. A spot that does not fit any block is reported as not placed, as before.
+- Database schema 30 (new `sector` column on campaigns; existing installations are migrated automatically).
+
+## 0.97.0
+
+### Added
+- **Cue out threshold.** *Trim silence* (item editor and the bulk action in the library) now also finds the end point
+  (cue out): the last moment where the sound is above a threshold, plus a short tail. Separate thresholds for music
+  (default -50 dBFS) and jingles (-40 dBFS) and the tail length (300 ms) are in *Settings → Mix*.
+  - The editor overwrites the cue out when you click the button; the bulk action sets it only where there is none, so
+    a cue out set by hand is never changed.
+  - Optional: the background analysis of imported music can set the cue out too (off by default).
+
+## 0.96.0
+
+### Added
+- **Ad reports** (*Ads* tab → *Reports…*), for a chosen period or for the whole period of each campaign, for all
+  campaigns or one:
+  - **Scheduled report**: every airing that is booked in the playlist (date, hour, block, campaign, client, spot,
+    status), with a summary per campaign: the number the weekly grid asks for, the number scheduled, the number aired,
+    and a status (*NOT scheduled* shows a campaign that never got a slot, *Incomplete* how many are missing, for
+    example hours that are not generated yet or airings that did not fit).
+  - **Proof of broadcast** for a period or the campaign period (before: one day): the spots that really aired, with
+    time, campaign, client, spot and length.
+  - Both can be saved as CSV (details and summary).
+- Database schema 29: the ad rows of the playlist are archived before the start-up clean-up removes played and past
+  rows, so the scheduled report also covers days that are over (from this version on).
+
+## 0.95.5
+
+### Fixed
+- Spot scheduler: the first block slot of an hour could stay empty. With one airing per hour per campaign every
+  campaign picked the middle slot, so e.g. 12 campaigns with 3 slots of 4 spots filled only two blocks and dropped the
+  rest. Airings are now spread over the blocks by load: every slot is filled evenly (4 + 4 + 4), and with few airings the
+  slots are used in turn from hour to hour. The *What does not fit goes into the next block* option still decides
+  whether an airing that does not fit its block is dropped or moved to another block.
+- The playlist showed the full file length of an item, now it shows the real run time (from cue in to cue out), in all
+  three views, in block and selection totals and in the remaining time of the playlist.
+- A short item's own *Outro start* marker (up to 30 s: jingle, voice track, sweeper) is now also kept in Automatic mix
+  when the item sits in a music category. Before, the waveform-based auto mix replaced it and the next item started
+  at a different point than the transition editor showed. (The option *A transition saved in the Mix editor and the
+  item's own mix point stay valid* in Settings → Mix still applies.)
+
+### Added
+- **Refresh** button on the playlist bar: it re-reads the waiting rows from the database (ad blocks, edits made
+  elsewhere, items changed in the library) without a restart. Waiting rows are now rebuilt completely from the database
+  after every generation.
+
 ## 0.95.4
 
 ### Changed

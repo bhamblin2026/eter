@@ -2,6 +2,7 @@
 
 #include "i18n.h"
 #include "sched/AdPlanner.h"
+#include "ui/AdReportDialog.h"
 #include "ui/Theme.h"
 
 #include <QCheckBox>
@@ -26,6 +27,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -249,7 +251,7 @@ void AdsPage::showViewForTest(int view)
         // A beállítások kívülről (például SQL-átvétel) is változhattak.
         const AdSettings s = AdSettings::load(db_);
         loading_ = true;
-        const QSignalBlocker b1(maxLen_), b2(maxN_), b3(intro_), b4(outro_), b5(onePerClient_), b6(carry_), b7(hard_);
+        const QSignalBlocker b1(maxLen_), b2(maxN_), b3(intro_), b4(outro_), b5(onePerClient_), b6(carry_), b7(hard_), b8(onePerSector_);
         maxLen_->setValue(s.maxBlockS);
         maxN_->setValue(s.maxSpots);
         for (QComboBox *c : {intro_, outro_}) {
@@ -261,6 +263,7 @@ void AdsPage::showViewForTest(int view)
             c->setCurrentIndex(std::max(0, c->findData(keep)));
         }
         onePerClient_->setChecked(s.onePerClient);
+        onePerSector_->setChecked(s.onePerSector);
         carry_->setChecked(s.carry);
         hard_->setChecked(s.hardFixed);
         loading_ = false;
@@ -379,9 +382,14 @@ QWidget *AdsPage::buildCampaigns()
     }
     pos_ = new QComboBox;
     pos_->addItems({TR("Bárhol"), TR("Első"), TR("Utolsó")});
-    const QString labels[4] = {TR("Megrendelő"), TR("Kampány kezdete"), TR("Kampány vége"), TR("Helye a blokkban")};
-    QWidget *fields[4] = {client_, from_, to_, pos_};
-    for (int i = 0; i < 4; ++i) {
+    sector_ = new QComboBox;
+    sector_->setEditable(true);
+    sector_->setInsertPolicy(QComboBox::NoInsert);
+    sector_->lineEdit()->setPlaceholderText(TR("Ágazat (pl. bank)"));
+    sector_->setToolTip(TR("Az azonos ágazatú kampányok nem kerülnek ugyanabba a blokkba. A lista a Beállításokban szerkeszthető."));
+    const QString labels[5] = {TR("Megrendelő"), TR("Ágazat"), TR("Kampány kezdete"), TR("Kampány vége"), TR("Helye a blokkban")};
+    QWidget *fields[5] = {client_, sector_, from_, to_, pos_};
+    for (int i = 0; i < 5; ++i) {
         auto *l = new QLabel(labels[i]);
         l->setObjectName("small");
         l->setBuddy(fields[i]);
@@ -435,6 +443,8 @@ QWidget *AdsPage::buildCampaigns()
     };
     connect(name_, &QLineEdit::textEdited, this, changed);
     connect(client_, &QLineEdit::textEdited, this, changed);
+    connect(sector_, &QComboBox::editTextChanged, this, changed);
+    connect(sector_, &QComboBox::activated, this, changed);
     connect(from_, &QDateEdit::dateChanged, this, changed);
     connect(to_, &QDateEdit::dateChanged, this, changed);
     connect(pos_, &QComboBox::currentIndexChanged, this, changed);
@@ -557,6 +567,8 @@ void AdsPage::showCampaign(int id)
     loading_ = true;
     name_->setText(cur_.name);
     client_->setText(cur_.client);
+    refreshSectors();
+    sector_->setEditText(cur_.sector);
     from_->setDate(cur_.startDate);
     to_->setDate(cur_.endDate);
     pos_->setCurrentIndex(cur_.position);
@@ -578,6 +590,45 @@ void AdsPage::showCampaign(int id)
     updateSummary();
 }
 
+QStringList AdsPage::sectorList() const
+{
+    const QStringList defaults = {TR("Pénzügy"), TR("Bank"), TR("Biztosítás"), TR("Távközlés"), TR("Oktatás"), TR("Alkohol"),
+                                         TR("Üdítő"), TR("Élelmiszer"), TR("Autó"), TR("Kereskedelem"), TR("Ingatlan"), TR("Egészségügy")};
+    const QString raw = db_->setting("ad_sectors", "");
+    QStringList out = raw.isEmpty() ? defaults : raw.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (QString &s : out) s = s.trimmed();
+    for (const AdCampaign &c : camps_) {
+        const QString s = c.sector.trimmed();
+        if (!s.isEmpty() && out.indexOf(QRegularExpression(QStringLiteral("^%1$").arg(QRegularExpression::escape(s)),
+                                                           QRegularExpression::CaseInsensitiveOption)) < 0)
+            out << s;
+    }
+    out.removeAll(QString());
+    return out;
+}
+
+void AdsPage::refreshSectors()
+{
+    const QString keep = sector_->currentText();
+    const QSignalBlocker b(sector_);
+    sector_->clear();
+    sector_->addItems(sectorList());
+    sector_->setEditText(keep);
+}
+
+void AdsPage::editSectors()
+{
+    bool ok = false;
+    const QString txt = QInputDialog::getMultiLineText(this, TR("Ágazatok"), TR("Egy ágazat soronként. Az azonos ágazatú kampányok nem kerülnek ugyanabba a blokkba."),
+                                                       sectorList().join(QLatin1Char('\n')), &ok);
+    if (!ok) return;
+    QStringList l;
+    for (const QString &s : txt.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+        if (!s.trimmed().isEmpty()) l << s.trimmed();
+    db_->setSetting("ad_sectors", l.isEmpty() ? QStringLiteral("\n") : l.join(QLatin1Char('\n')));
+    refreshSectors();
+}
+
 void AdsPage::scheduleSave() { saveTimer_->start(); }
 
 void AdsPage::saveCurrent()
@@ -585,6 +636,7 @@ void AdsPage::saveCurrent()
     if (!cur_.id) return;
     cur_.name = name_->text().trimmed();
     cur_.client = client_->text().trimmed();
+    cur_.sector = sector_->currentText().trimmed();
     cur_.startDate = from_->date();
     cur_.endDate = std::max(from_->date(), to_->date());
     cur_.position = pos_->currentIndex();
@@ -780,11 +832,17 @@ QWidget *AdsPage::buildPlaces()
     rv->addLayout(form);
     onePerClient_ = new QCheckBox(TR("Egy megrendelő egy blokkban csak egyszer"));
     onePerClient_->setChecked(s.onePerClient);
+    onePerSector_ = new QCheckBox(TR("Egy ágazat egy blokkban csak egyszer"));
+    onePerSector_->setChecked(s.onePerSector);
+    auto *sectorBtn = new QPushButton(TR("Ágazatok szerkesztése…"));
+    connect(sectorBtn, &QPushButton::clicked, this, &AdsPage::editSectors);
     carry_ = new QCheckBox(TR("Ami nem fér el, a következő blokkba kerül (az órán belül)"));
     carry_->setChecked(s.carry);
     hard_ = new QCheckBox(TR("A blokk fix időpont (HARD): pontosan a percére indul"));
     hard_->setChecked(s.hardFixed);
-    for (QCheckBox *c : {onePerClient_, carry_, hard_}) rv->addWidget(c);
+    for (QCheckBox *c : {onePerClient_, onePerSector_}) rv->addWidget(c);
+    rv->addWidget(sectorBtn, 0, Qt::AlignLeft);
+    for (QCheckBox *c : {carry_, hard_}) rv->addWidget(c);
     auto saveSettings = [this] {
         AdSettings n;
         n.maxBlockS = maxLen_->value();
@@ -792,6 +850,7 @@ QWidget *AdsPage::buildPlaces()
         n.introItem = intro_->currentData().toInt();
         n.outroItem = outro_->currentData().toInt();
         n.onePerClient = onePerClient_->isChecked();
+        n.onePerSector = onePerSector_->isChecked();
         n.carry = carry_->isChecked();
         n.hardFixed = hard_->isChecked();
         n.save(db_);
@@ -800,7 +859,7 @@ QWidget *AdsPage::buildPlaces()
     connect(maxN_, &QSpinBox::valueChanged, this, saveSettings);
     connect(intro_, &QComboBox::currentIndexChanged, this, saveSettings);
     connect(outro_, &QComboBox::currentIndexChanged, this, saveSettings);
-    for (QCheckBox *c : {onePerClient_, carry_, hard_}) connect(c, &QCheckBox::toggled, this, saveSettings);
+    for (QCheckBox *c : {onePerClient_, onePerSector_, carry_, hard_}) connect(c, &QCheckBox::toggled, this, saveSettings);
 
     auto *dh = new QHBoxLayout;
     dh->addWidget(caption(TR("TELJESÜLÉS")), 1);
@@ -845,10 +904,10 @@ QWidget *AdsPage::buildPlaces()
     blocks_->setShowGrid(false);
     blocks_->setMinimumHeight(150);
     rv->addWidget(blocks_, 2);
-    auto *exp = new QPushButton(TR("Adásigazolás (CSV)…"));
-    exp->setObjectName("adsExport");
-    exp->setToolTip(TR("A kiválasztott nap ténylegesen adásba ment spotjai: időpont, kampány, megrendelő, spot, hossz."));
-    connect(exp, &QPushButton::clicked, this, &AdsPage::exportPlays);
+    auto *exp = new QPushButton(TR("Riportok…"));
+    exp->setObjectName("adsReports");
+    exp->setToolTip(TR("Ütemezett riport (mely órákra van betervezve egy kampány) és adásigazolás (az adásba ment spotok) egy választott időszakra vagy a kampány idejére, CSV-be menthetően."));
+    connect(exp, &QPushButton::clicked, this, &AdsPage::openReports);
     rv->addWidget(exp, 0, Qt::AlignLeft);
     split->addWidget(right);
     split->setStretchFactor(1, 1);
@@ -1021,29 +1080,9 @@ void AdsPage::refreshReport()
     }
 }
 
-void AdsPage::exportPlays()
+void AdsPage::openReports()
 {
-    const QDate day = day_->date();
-    const QString path = QFileDialog::getSaveFileName(this, TR("Adásigazolás mentése"),
-                                                      QStringLiteral("adasigazolas-%1.csv").arg(day.toString(Qt::ISODate)),
-                                                      TR("CSV (*.csv)"));
-    if (path.isEmpty()) return;
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        emit message(TR("Nem menthető: %1").arg(f.errorString()));
-        return;
-    }
-    QTextStream out(&f);
-    out.setEncoding(QStringConverter::Utf8);
-    out << "\xEF\xBB\xBF";
-    auto q = [](QString s) { return QStringLiteral("\"") + s.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QStringLiteral("\""); };
-    out << TR("Időpont") << ';' << TR("Kampány") << ';' << TR("Megrendelő") << ';' << TR("Spot") << ';' << TR("Hossz") << '\n';
-    const QDateTime d0(day, QTime(0, 0));
-    int n = 0;
-    for (const Database::AdPlay &p : db_->adPlays(d0.toSecsSinceEpoch(), d0.addDays(1).toSecsSinceEpoch())) {
-        out << QDateTime::fromSecsSinceEpoch(p.at).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) << ';' << q(p.campaign) << ';'
-            << q(p.client) << ';' << q(p.title) << ';' << mmss(p.durationMs) << '\n';
-        ++n;
-    }
-    emit message(TR("Adásigazolás mentve: %1 spot (%2).").arg(n).arg(path));
+    AdReportDialog dlg(db_, day_->date(), this);
+    connect(&dlg, &AdReportDialog::message, this, &AdsPage::message);
+    dlg.exec();
 }

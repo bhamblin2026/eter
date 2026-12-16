@@ -272,6 +272,7 @@ private:
     qint64 lastToggleMs_ = 0;
     Row makeRow(const Entry &e) const;
     void syncRowsFromDb();
+    void refreshPlaylistFromDb();         // a Frissítés gomb: a playlist újraolvasása az adatbázisból
     void applySchedule();
     void autoGenerate();
     void trimHistory();

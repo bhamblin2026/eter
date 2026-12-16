@@ -2581,6 +2581,19 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         styleRow->addWidget(sw);
         styleRow->addStretch(1);
         root->addLayout(styleRow);
+        auto *dateFormatRow = new QHBoxLayout;
+        dateFormatRow->addWidget(new QLabel(TR("Dátumformátum")));
+        auto *dateFormat = new QComboBox;
+        dateFormat->addItem(TR("Alkalmazás alapértelmezése"), QStringLiteral("application"));
+        dateFormat->addItem(TR("Amerikai (USA)"), QStringLiteral("us"));
+        dateFormat->addItem(TR("Rendszer területi beállítása"), QStringLiteral("system"));
+        dateFormat->setCurrentIndex(std::max(0, dateFormat->findData(cs.value("clock/dateFormat", "application").toString())));
+        dateFormatRow->addWidget(dateFormat);
+        dateFormatRow->addStretch(1);
+        root->addLayout(dateFormatRow);
+        connect(dateFormat, &QComboBox::activated, this, [dateFormat] {
+            QSettings().setValue("clock/dateFormat", dateFormat->currentData().toString());
+        });
         connect(bDig, &QPushButton::clicked, this, [this] { QSettings().setValue("clock/style", "digital"); main_->applyClockStyle(); });
         connect(bStu, &QPushButton::clicked, this, [this] { QSettings().setValue("clock/style", "studio"); main_->applyClockStyle(); });
 

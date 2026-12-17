@@ -36,6 +36,7 @@ void WaveformWidget::clear()
 {
     peaks_.clear();
     progress_ = 0.0;
+    endWarning_ = endWarningBright_ = false;
     loading_ = false;
     message_.clear();
     update();
@@ -65,8 +66,9 @@ void WaveformWidget::paintEvent(QPaintEvent *)
     p.drawRoundedRect(rect(), 4, 4);
 
     const int w = width(), h = height();
+    const QColor progressColor = endWarning_ ? QColor(endWarningBright_ ? "#ff2020" : "#8b0000") : played_;
     if (peaks_.isEmpty() && !message_.isEmpty()) {
-        QColor fill = played_;
+        QColor fill = progressColor;
         fill.setAlphaF(0.35);
         p.setBrush(fill);
         p.drawRoundedRect(QRectF(0, 0, progress_ * w, h), 4, 4);
@@ -97,7 +99,7 @@ void WaveformWidget::paintEvent(QPaintEvent *)
         const double amp = std::sqrt(std::min(1.f, v)) * (mid - 3);
         const double half = std::max(1.0, amp);
         const int x = c * step;
-        p.fillRect(QRectF(x, mid - half, 2, half * 2), x < playedX ? played_ : theme::waveIdle);
+        p.fillRect(QRectF(x, mid - half, 2, half * 2), x < playedX ? progressColor : theme::waveIdle);
     }
     if (marker_ > 0.0 && marker_ < 1.0) {
         // Intro vége: kék vonal kis zászlóval

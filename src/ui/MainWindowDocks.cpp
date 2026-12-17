@@ -737,10 +737,18 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             status->setAlignment(Qt::AlignCenter);
             status->setStyleSheet(QStringLiteral("QLabel { background: #000000; color: #ffffff; padding: 5px; font-weight: bold; }"));
             buttons->insertWidget(0, status);
-            auto updateTransport = [this, transport, fade, end, fadeGo, status] {
+            auto *eventInfo = new QLabel(transport);
+            eventInfo->setWordWrap(true);
+            eventInfo->setMinimumHeight(48);
+            eventInfo->setStyleSheet(QStringLiteral("QLabel { background: #ffffff; color: #101010; border: 1px inset #888888; padding: 4px; }"));
+            buttons->insertWidget(1, eventInfo);
+            auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo] {
                 const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();
                 if (!active) return;
-                const bool onAir = onAirPlayer() >= 0;
+                const int current = onAirPlayer();
+                const bool onAir = current >= 0;
+                const Row *event = onAir ? rowById(players_[current]->rowId) : nullptr;
+                eventInfo->setText(event ? event->item.title : QStringLiteral("No event on air"));
                 fade->setEnabled(onAir);
                 end->setEnabled(onAir);
                 fadeGo->setEnabled(standbyPlayer() >= 0);

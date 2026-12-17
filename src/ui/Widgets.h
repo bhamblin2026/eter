@@ -24,6 +24,10 @@ public:
     explicit WaveformWidget(QWidget *parent = nullptr);
     void setPeaks(const QVector<float> &peaks);
     void clear();
+    void setEndWarning(bool active, bool bright) {
+        if (endWarning_ == active && endWarningBright_ == bright) return;
+        endWarning_ = active; endWarningBright_ = bright; update();
+    }
     void setProgress(double fraction);          // 0..1
     void setPlayedColor(const QColor &c) { played_ = c; update(); }
     void setLoading(bool on) { loading_ = on; update(); }
@@ -45,6 +49,8 @@ protected:
 private:
     QVector<float> peaks_;
     double progress_ = 0.0;
+    bool endWarning_ = false;
+    bool endWarningBright_ = false;
     bool loading_ = false;
     QString message_;
     double marker_ = -1.0;

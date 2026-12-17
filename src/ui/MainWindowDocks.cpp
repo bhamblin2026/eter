@@ -706,6 +706,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         // WMRN studio reference IMG_0084: compact header, broad log, right-hand transport.
         // Cartwall, mixer and player strip remain accessible as separate panels.
         setProperty("wmrnPreviousControlRoomStyle", styleSheet());
+        setProperty("wmrnClassicControlRoom", true);
         setStyleSheet(QStringLiteral(
             "QMainWindow, QDockWidget, QMenuBar, QToolBar { background: #d4d0c8; color: #202020; }"
             "QDockWidget::title { background: #b7b7b7; color: #202020; padding: 2px; }"
@@ -730,6 +731,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         if (maxDock_) toggleMaximize(maxDock_);
         if (restoreDocks(state, kDockVersion)) {
             applyVisibleDocks(property("wmrnPreviousControlRoomVisible").toStringList());
+            setProperty("wmrnClassicControlRoom", false);
             setStyleSheet(property("wmrnPreviousControlRoomStyle").toString());
         }
     });

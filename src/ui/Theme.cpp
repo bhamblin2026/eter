@@ -259,6 +259,8 @@ const BuiltIn kBuiltIns[] = {
      {"#161616", "#1f1f1f", "#2a2a2a", "#3a3a3a", "#ececec", "#a3a3a3", "#7aa7ff", "#7aa7ff", "#4cc38a", "#ff7b72", "#f5a524", "#7aa7ff", "#3fd0b5", "#47d1ac", "#7aa7ff", "#ff493f"}},
     {"midnight", QT_TR_NOOP("Éjkék"),
      {"#0b1322", "#111d33", "#182943", "#253a5c", "#e6edf7", "#8fa3c0", "#ffb020", "#64b5ff", "#45d483", "#ff8f85", "#ffb020", "#64b5ff", "#3fd0b5", "#37d1c4", "#ffb020", "#fe5a50"}},
+    {"wmrn-vibrant-studio-blue", QT_TR_NOOP("WMRN - Vibrant Studio Blue"),
+     {"#0b1322", "#111d33", "#182943", "#253a5c", "#f5f7fa", "#b8c5d4", "#7295b7", "#19ccff", "#16dc45", "#ff0000", "#ff0000", "#009bff", "#16dc45", "#16dc45", "#ffd200", "#ff0000"}},
     {"contrast", QT_TR_NOOP("Nagy kontraszt"),
      {"#000000", "#0b0b0b", "#1c1c1c", "#7a7a7a", "#ffffff", "#d0d0d0", "#ffd400", "#4fc3ff", "#3ce37a", "#ff6b6b", "#ffd400", "#4fc3ff", "#3ce3c0", "#6cf6d2", "#ffd400", "#fc3835"}},
     {"light", QT_TR_NOOP("Világos"),

@@ -5723,7 +5723,7 @@ int MainWindow::playlistRowHeight(ViewRow::Kind kind) const
 void MainWindow::applyRowHeights()
 {
     for (int v = 0; v < view_.size() && v < table_->rowCount(); ++v) {
-        const int h = playlistRowHeight(view_[v].kind);
+        const int h = property("wmrnClassicControlRoom").toBool() ? 24 : playlistRowHeight(view_[v].kind);
         if (table_->rowHeight(v) != h) table_->setRowHeight(v, h);
     }
 }
@@ -5827,6 +5827,15 @@ void MainWindow::refreshTable()
                     table_->setItem(v, c, item);
                 }
                 item->setText(QString());
+                if (classicGrid) {
+                    item->setBackground(QColor("#d4d0c8"));
+                    item->setForeground(QColor("#101010"));
+                    if (c == 1) {
+                        if (vr.kind == ViewRow::Hour) item->setText(QStringLiteral("Hour boundary"));
+                        else if (vr.kind == ViewRow::Wave) item->setText(QStringLiteral("Segue"));
+                        else item->setText(QStringLiteral("Note"));
+                    }
+                }
                 // Az óra és az átmenet sora nem jelölhető ki; a jegyzetsor igen (mozgatás, törlés, kivágás, másolás).
                 if (vr.kind == ViewRow::Note && vr.first >= 0 && vr.first < rows_.size()) {
                     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
@@ -5962,6 +5971,17 @@ void MainWindow::refreshTable()
             }
         }
         const bool classic = property("wmrnClassicControlRoom").toBool();
+        if (classic) {
+            switch (row.state) {
+            case Row::Played: status = QStringLiteral("Done"); break;
+            case Row::Playing: status = QStringLiteral("Playing"); break;
+            case Row::Cued: status = QStringLiteral("Cued"); break;
+            case Row::Pending: status = row.parked ? QStringLiteral("Skipped") :
+                row.fixedAt.isValid() ? QStringLiteral("Fixed") : QString(); break;
+            case Row::Skipped: status = QStringLiteral("Skipped"); break;
+            case Row::Failed: status = QStringLiteral("Error"); break;
+            }
+        }
         const QString description = classic && !row.item.artist.isEmpty()
             ? row.item.title + QStringLiteral(" — ") + row.item.artist : row.item.title;
         const QString cells[6] = {QString(), description, classic ? QString::number(row.id) : row.item.artist, row.item.categoryName,
@@ -6149,7 +6169,7 @@ void MainWindow::updateStartTimes()
             for (int i = view_[v].first; i < view_[v].first + view_[v].count; ++i)
                 if (rows_[i].state == Row::Playing || rows_[i].live()) { r = i; break; }
         }
-        if (r >= rows_.size()) continue;
+        if (r < 0 || r >= rows_.size()) continue;
         if (auto *item = table_->item(v, 0))
             if (item->text() != startText_[r]) item->setText(startText_[r]);
     }

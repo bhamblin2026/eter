@@ -553,6 +553,49 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         }
         say(QStringLiteral("Local operator created. Sign in to use it."), 5000);
     });
+    QAction *changePassword = operators->addAction(QStringLiteral("Change my password"));
+    changePassword->setEnabled(!currentOperator.isEmpty());
+    connect(changePassword, &QAction::triggered, this, [this] {
+        const QString name = property("wmrnOperator").toString();
+        if (name.isEmpty() || presenterMode()) return;
+        const QString key = QStringLiteral("wmrn/operators/") + operatorId(name);
+        QSettings settings;
+        const QByteArray oldHash = settings.value(key).toByteArray();
+        bool ok = false;
+        const QByteArray oldPassword = QInputDialog::getText(this, QStringLiteral("Change password"),
+            QStringLiteral("Current password:"), QLineEdit::Password, QString(), &ok).toUtf8();
+        if (!ok) return;
+        if (sodium_init() < 0 || oldHash.isEmpty() ||
+            crypto_pwhash_str_verify(oldHash.constData(), oldPassword.constData(), oldPassword.size()) != 0) {
+            QMessageBox::warning(this, QStringLiteral("Change password"), QStringLiteral("Incorrect current password."));
+            return;
+        }
+        const QString password = QInputDialog::getText(this, QStringLiteral("Change password"),
+            QStringLiteral("New password (at least 8 characters):"), QLineEdit::Password, QString(), &ok);
+        if (!ok) return;
+        if (password.size() < 8) {
+            QMessageBox::warning(this, QStringLiteral("Change password"), QStringLiteral("Password must contain at least 8 characters."));
+            return;
+        }
+        const QString confirmation = QInputDialog::getText(this, QStringLiteral("Change password"),
+            QStringLiteral("Confirm new password:"), QLineEdit::Password, QString(), &ok);
+        if (!ok || confirmation != password) return;
+        const QByteArray bytes = password.toUtf8();
+        char hash[crypto_pwhash_STRBYTES];
+        if (crypto_pwhash_str(hash, bytes.constData(), bytes.size(),
+            crypto_pwhash_OPSLIMIT_INTERACTIVE, crypto_pwhash_MEMLIMIT_INTERACTIVE) != 0) {
+            QMessageBox::warning(this, QStringLiteral("Change password"), QStringLiteral("Password hashing failed."));
+            return;
+        }
+        settings.setValue(key, QByteArray(hash));
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            QMessageBox::warning(this, QStringLiteral("Change password"), QStringLiteral("Could not save password."));
+            return;
+        }
+        operatorAudit(name, QStringLiteral("Password changed"));
+        say(QStringLiteral("Operator password changed."), 5000);
+    });
     QAction *auditView = operators->addAction(QStringLiteral("Operator activity history"));
     auditView->setEnabled(operatorAdmin(currentOperator));
     connect(auditView, &QAction::triggered, this, [this] {

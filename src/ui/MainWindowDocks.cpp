@@ -698,19 +698,25 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         auto *mixer = docks_.value(QStringLiteral("mixer"));
         auto *strip = docks_.value(QStringLiteral("strip"));
         addDockWidget(Qt::TopDockWidgetArea, player);
-        splitDockWidget(player, control, Qt::Horizontal);
-        splitDockWidget(control, clock, Qt::Horizontal);
-        splitDockWidget(player, strip, Qt::Vertical);
+        splitDockWidget(player, clock, Qt::Horizontal);
         addDockWidget(Qt::BottomDockWidgetArea, log);
-        splitDockWidget(log, cart, Qt::Horizontal);
-        splitDockWidget(cart, mixer, Qt::Vertical);
+        splitDockWidget(log, control, Qt::Horizontal);
         liveHidden_.clear();
-        for (auto *dock : {player, control, clock, log, cart, mixer, strip}) dock->show();
+        for (auto *dock : {player, clock, log, control}) dock->show();
+        // WMRN studio reference IMG_0084: compact header, broad log, right-hand transport.
+        // Cartwall, mixer and player strip remain accessible as separate panels.
+        setProperty("wmrnPreviousControlRoomStyle", styleSheet());
+        setStyleSheet(QStringLiteral(
+            "QMainWindow, QDockWidget, QMenuBar, QToolBar { background: #d4d0c8; color: #202020; }"
+            "QDockWidget::title { background: #b7b7b7; color: #202020; padding: 2px; }"
+            "QPushButton, QToolButton { background: #d4d0c8; color: #202020; border: 2px outset #eeeeee; padding: 4px; font-weight: bold; }"
+            "QPushButton:pressed, QToolButton:pressed { border: 2px inset #aaaaaa; }"
+            "QHeaderView::section { background: #d4d0c8; color: #202020; font-weight: bold; padding: 3px; }"
+            "QTableView { background: #ffffff; alternate-background-color: #f2f2f2; color: #202020; gridline-color: #c0c0c0; selection-background-color: #00dce5; selection-color: #101010; }"));
         auto resize = [this, player, control, clock, log, cart, mixer, strip] {
-            resizeDocks({player, control, clock}, {900, 260, 320}, Qt::Horizontal);
-            resizeDocks({log, cart}, {1050, 430}, Qt::Horizontal);
-            resizeDocks({cart, mixer}, {550, 220}, Qt::Vertical);
-            resizeDocks({player, strip, log}, {220, 65, 740}, Qt::Vertical);
+            resizeDocks({player, clock}, {1050, 430}, Qt::Horizontal);
+            resizeDocks({log, control}, {1050, 430}, Qt::Horizontal);
+            resizeDocks({player, log}, {125, 875}, Qt::Vertical);
         };
         resize();
         QTimer::singleShot(0, this, resize);
@@ -722,8 +728,10 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         if (state.isEmpty()) return;
         showPage(0);
         if (maxDock_) toggleMaximize(maxDock_);
-        if (restoreDocks(state, kDockVersion))
+        if (restoreDocks(state, kDockVersion)) {
             applyVisibleDocks(property("wmrnPreviousControlRoomVisible").toStringList());
+            setStyleSheet(property("wmrnPreviousControlRoomStyle").toString());
+        }
     });
     workflow->addAction(QStringLiteral("Station Log - upcoming programming"), this, [this] {
         if (presenterMode()) return;

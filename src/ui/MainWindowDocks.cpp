@@ -25,6 +25,8 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QDateTime>
+#include <QDialog>
+#include <QPlainTextEdit>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -550,6 +552,21 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             return;
         }
         say(QStringLiteral("Local operator created. Sign in to use it."), 5000);
+    });
+    QAction *auditView = operators->addAction(QStringLiteral("Operator activity history"));
+    auditView->setEnabled(operatorAdmin(currentOperator));
+    connect(auditView, &QAction::triggered, this, [this] {
+        if (!operatorAdmin(property("wmrnOperator").toString()) || presenterMode()) return;
+        auto *dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(QStringLiteral("Operator activity history (UTC)"));
+        auto *layout = new QVBoxLayout(dialog);
+        auto *history = new QPlainTextEdit(dialog);
+        history->setReadOnly(true);
+        history->setPlainText(QSettings().value(QStringLiteral("wmrn/audit")).toStringList().join(QLatin1Char('\n')));
+        layout->addWidget(history);
+        dialog->resize(760, 420);
+        dialog->show();
     });
     QAction *savePrefs = operators->addAction(QStringLiteral("Save my workspace preferences"));
     savePrefs->setEnabled(!currentOperator.isEmpty());

@@ -782,13 +782,15 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             info->addWidget(blockInfo, 1, 1);
             info->setColumnStretch(1, 1);
             headerLayout->addLayout(info, 1);
-            auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo] {
+            auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo, blockInfo] {
                 const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();
                 if (!active) return;
                 const int current = onAirPlayer();
                 const bool onAir = current >= 0;
                 const Row *event = onAir ? rowById(players_[current]->rowId) : nullptr;
                 eventInfo->setText(event ? event->item.title : QStringLiteral("No event on air"));
+                blockInfo->setText(event && !event->groupName.isEmpty()
+                    ? event->groupName : QStringLiteral("—"));
                 fade->setEnabled(onAir);
                 end->setEnabled(onAir);
                 fadeGo->setEnabled(standbyPlayer() >= 0);

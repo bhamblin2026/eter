@@ -5913,6 +5913,18 @@ void MainWindow::refreshTable()
             else if (statusBg == Qt::transparent || statusBg.alpha() == 0) statusBg = base;
             if (done) { statusFg = fg; statusBg = bg; }
         }
+        // WMRN NexGen-style log: cyan is completed playback, never selection.
+        if (property("wmrnClassicControlRoom").toBool()) {
+            if (row.state == Row::Played) {
+                fg = statusFg = QColor("#101010");
+                bg = statusBg = QColor("#00dce5");
+            } else if (row.state == Row::Pending && !row.parked && !cat.isValid()) {
+                fg = QColor("#101010");
+                bg = QColor("#ffffff");
+                statusFg = row.fixedAt.isValid() ? QColor("#805000") : fg;
+                statusBg = bg;
+            }
+        }
         const QString cells[6] = {QString(), row.item.title, row.item.artist, row.item.categoryName,
                                   row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?"), status};
         for (int c = 0; c < 6; ++c) {

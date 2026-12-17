@@ -482,6 +482,7 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     }
     refreshState();
     if (!src_->loaded()) {
+        wave_->setEndWarning(false, false);
         if (!remain_->styleSheet().isEmpty()) remain_->setStyleSheet(QString());
         introLabel_->clear();
         wave_->setMarker(-1);
@@ -526,6 +527,7 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     const bool warning = src_->playing() && dur > 0 && left > 0
                          && left <= qint64(warningSeconds) * eter::kRate;
     const bool bright = warning && ((left / (eter::kRate / 2)) % 2 == 0);
+    wave_->setEndWarning(warning, bright);
     const QString warningStyle = bright
         ? QStringLiteral("QLabel { color: #ffffff; background-color: #c00000; border-radius: 3px; }")
         : warning ? QStringLiteral("QLabel { color: #ff5555; }") : QString();

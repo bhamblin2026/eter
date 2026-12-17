@@ -5755,8 +5755,10 @@ void MainWindow::refreshTable()
         auto *previous = table_->itemDelegate();
         if (classicGrid) {
             table_->setItemDelegate(new QStyledItemDelegate(table_));
+            table_->setColumnCount(7);
             table_->setHorizontalHeaderLabels({QStringLiteral("Air Time"), QStringLiteral("Description"),
-                QStringLiteral("Event #"), QStringLiteral("Pot #"), QStringLiteral("Length"), QStringLiteral("Status")});
+                QStringLiteral("Event #"), QStringLiteral("Pot #"), QStringLiteral("Length"), QStringLiteral("Status"), QStringLiteral("Text")});
+            table_->setColumnWidth(6, 180);
             for (int c = 0; c < 6; ++c) {
                 table_->setColumnHidden(c, false);
                 table_->horizontalHeader()->setSectionResizeMode(c, c == 1 ? QHeaderView::Stretch : QHeaderView::Interactive);
@@ -5775,6 +5777,7 @@ void MainWindow::refreshTable()
             table_->setShowGrid(true);
         } else {
             table_->setItemDelegate(new RowDelegate(this, table_));
+            table_->setColumnCount(6);
             table_->setHorizontalHeaderLabels({TR("Kezdés"), TR("Cím"), TR("Előadó"),
                 TR("Kategória"), TR("Hossz"), TR("Állapot")});
             for (int c = 0; c < 6; ++c)
@@ -5826,6 +5829,15 @@ void MainWindow::refreshTable()
     }
     for (int v = 0; v < view_.size(); ++v) {
         const ViewRow &vr = view_[v];
+        if (classicGrid) {
+            auto *note = table_->item(v, 6);
+            if (!note) { note = new QTableWidgetItem; table_->setItem(v, 6, note); }
+            note->setText(vr.kind == ViewRow::Item && vr.row >= 0 && vr.row < rows_.size() ? rows_[vr.row].note : QString());
+            note->setForeground(QColor("#101010"));
+            note->setBackground(QColor(vr.kind == ViewRow::Item && vr.row >= 0 && vr.row < rows_.size() && rows_[vr.row].state == Row::Played ? "#00dce5" : "#ffffff"));
+            note->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            note->setToolTip(note->text());
+        }
         if (vr.kind == ViewRow::Hour || vr.kind == ViewRow::Wave || vr.kind == ViewRow::Note) {
             for (int c = 0; c < 6; ++c) {
                 auto *item = table_->item(v, c);
@@ -5840,7 +5852,7 @@ void MainWindow::refreshTable()
                     if (c == 1) {
                         if (vr.kind == ViewRow::Hour) item->setText(QStringLiteral("Hour boundary"));
                         else if (vr.kind == ViewRow::Wave) item->setText(QStringLiteral("Segue"));
-                        else item->setText(QStringLiteral("Note"));
+                        else item->setText(vr.first >= 0 && vr.first < rows_.size() ? rows_[vr.first].note : QStringLiteral("Note"));
                     }
                 }
                 // Az óra és az átmenet sora nem jelölhető ki; a jegyzetsor igen (mozgatás, törlés, kivágás, másolás).
@@ -5889,6 +5901,10 @@ void MainWindow::refreshTable()
                 bg = theme::c("#14283d");
             } else if (done > 0) {
                 status = TR("%1/%2 lejátszva").arg(done).arg(vr.count);
+            }
+            if (classicGrid) {
+                fg = QColor("#101010");
+                bg = QColor("#d4d0c8");
             }
             QString title = QStringLiteral("%1  %2").arg(open ? QStringLiteral("▾") : QStringLiteral("▸"), head.groupName);
             if (!open && !nowTitle.isEmpty()) title += TR("  –  most: %1").arg(nowTitle);

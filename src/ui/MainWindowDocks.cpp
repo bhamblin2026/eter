@@ -24,6 +24,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
+#include <QDateTime>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -40,6 +41,25 @@
 #include "Theme.h"
 
 static constexpr int kDockVersion = 1;
+
+static QString operatorId(const QString &name)
+{
+    return QString::fromLatin1(name.toCaseFolded().toUtf8().toHex());
+}
+
+static bool operatorAdmin(const QString &name)
+{
+    return !name.isEmpty() && QSettings().value(QStringLiteral("wmrn/roles/") + operatorId(name)).toString() == QStringLiteral("admin");
+}
+
+static void operatorAudit(const QString &name, const QString &event)
+{
+    QSettings s;
+    QStringList entries = s.value(QStringLiteral("wmrn/audit")).toStringList();
+    entries.append(QDateTime::currentDateTimeUtc().toString(Qt::ISODate) + QStringLiteral(" | ") + name + QStringLiteral(" | ") + event);
+    while (entries.size() > 1000) entries.removeFirst();
+    s.setValue(QStringLiteral("wmrn/audit"), entries);
+}
 
 // Az Elrendezés gomb ikonja: négy panel (zárolva: lakat, borostyánszínnel).
 static QIcon layoutIcon(bool locked)
@@ -481,18 +501,20 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             return;
         }
         setProperty("wmrnOperator", name);
+        operatorAudit(name, QStringLiteral("Signed in"));
         say(QStringLiteral("Operator signed in: %1").arg(name), 5000);
     });
     QSettings operatorSettings;
     operatorSettings.beginGroup(QStringLiteral("wmrn/operators"));
     const bool firstOperator = operatorSettings.childKeys().isEmpty();
     QAction *createOperator = operators->addAction(QStringLiteral("Create local operator"));
-    createOperator->setEnabled(firstOperator || !currentOperator.isEmpty());
+    createOperator->setEnabled(firstOperator || operatorAdmin(currentOperator));
     connect(createOperator, &QAction::triggered, this, [this] {
         if (presenterMode()) return;
         QSettings settings;
         settings.beginGroup(QStringLiteral("wmrn/operators"));
-        if (!settings.childKeys().isEmpty() && property("wmrnOperator").toString().isEmpty()) return;
+        const bool first = settings.childKeys().isEmpty();
+        if (!first && !operatorAdmin(property("wmrnOperator").toString())) return;
         bool ok = false;
         const QString name = QInputDialog::getText(this, QStringLiteral("Create operator"),
             QStringLiteral("Username (spaces allowed):"), QLineEdit::Normal, QString(), &ok).trimmed();
@@ -520,6 +542,8 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             return;
         }
         settings.setValue(key, QByteArray(hash));
+        QSettings().setValue(QStringLiteral("wmrn/roles/") + key, first ? QStringLiteral("admin") : QStringLiteral("operator"));
+        operatorAudit(name, first ? QStringLiteral("Initial administrator created") : QStringLiteral("Operator account created"));
         settings.sync();
         if (settings.status() != QSettings::NoError) {
             QMessageBox::warning(this, QStringLiteral("Create operator"), QStringLiteral("Could not save operator."));
@@ -570,6 +594,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
     QAction *signOut = operators->addAction(QStringLiteral("Sign out"));
     signOut->setEnabled(!currentOperator.isEmpty());
     connect(signOut, &QAction::triggered, this, [this] {
+        operatorAudit(property("wmrnOperator").toString(), QStringLiteral("Signed out"));
         setProperty("wmrnOperator", QString());
         say(QStringLiteral("Operator signed out; playout continues."), 5000);
     });

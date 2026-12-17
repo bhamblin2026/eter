@@ -782,6 +782,18 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             info->addWidget(blockInfo, 1, 1);
             info->setColumnStretch(1, 1);
             headerLayout->addLayout(info, 1);
+            auto *classicClock = new QLabel(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")), header);
+            classicClock->setObjectName(QStringLiteral("wmrnClassic24HourClock"));
+            classicClock->setAlignment(Qt::AlignCenter);
+            classicClock->setMinimumWidth(210);
+            classicClock->setStyleSheet(QStringLiteral("QLabel { background: #101418; color: #ffffff; font-family: Consolas; font-size: 36px; font-weight: bold; padding: 4px; }"));
+            headerLayout->addWidget(classicClock);
+            auto *clockTimer = new QTimer(classicClock);
+            clockTimer->setTimerType(Qt::PreciseTimer);
+            connect(clockTimer, &QTimer::timeout, classicClock, [classicClock] {
+                classicClock->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+            });
+            clockTimer->start(100);
             auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo, blockInfo] {
                 const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();
                 if (!active) return;

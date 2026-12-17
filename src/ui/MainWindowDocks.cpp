@@ -15,6 +15,8 @@
 #include <QTimer>
 #include <QDockWidget>
 #include <QInputDialog>
+#include <QLineEdit>
+#include <sodium.h>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -457,6 +459,80 @@ void MainWindow::fillPanelsMenu(QMenu *m)
     m->addAction(dockingAction_);
     QMenu *workflow = m->addMenu(QStringLiteral("Broadcast workflow"));
     workflow->setEnabled(!presenterMode());
+    // Local operator identity; this does not gate emergency playout controls.
+    QMenu *operators = workflow->addMenu(QStringLiteral("Operators"));
+    const QString currentOperator = property("wmrnOperator").toString();
+    operators->addAction(currentOperator.isEmpty() ? QStringLiteral("Not signed in")
+        : QStringLiteral("Signed in: %1").arg(currentOperator))->setEnabled(false);
+    operators->addAction(QStringLiteral("Sign in / switch operator"), this, [this] {
+        if (presenterMode()) return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("Operator sign in"),
+            QStringLiteral("Username:"), QLineEdit::Normal, QString(), &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        const QString key = QStringLiteral("wmrn/operators/") + QString::fromLatin1(name.toCaseFolded().toUtf8().toHex());
+        const QByteArray hash = QSettings().value(key).toByteArray();
+        const QByteArray password = QInputDialog::getText(this, QStringLiteral("Operator sign in"),
+            QStringLiteral("Password:"), QLineEdit::Password, QString(), &ok).toUtf8();
+        if (!ok) return;
+        if (sodium_init() < 0 || hash.isEmpty() ||
+            crypto_pwhash_str_verify(hash.constData(), password.constData(), password.size()) != 0) {
+            QMessageBox::warning(this, QStringLiteral("Operator sign in"), QStringLiteral("Invalid username or password."));
+            return;
+        }
+        setProperty("wmrnOperator", name);
+        say(QStringLiteral("Operator signed in: %1").arg(name), 5000);
+    });
+    QSettings operatorSettings;
+    operatorSettings.beginGroup(QStringLiteral("wmrn/operators"));
+    const bool firstOperator = operatorSettings.childKeys().isEmpty();
+    QAction *createOperator = operators->addAction(QStringLiteral("Create local operator"));
+    createOperator->setEnabled(firstOperator || !currentOperator.isEmpty());
+    connect(createOperator, &QAction::triggered, this, [this] {
+        if (presenterMode()) return;
+        QSettings settings;
+        settings.beginGroup(QStringLiteral("wmrn/operators"));
+        if (!settings.childKeys().isEmpty() && property("wmrnOperator").toString().isEmpty()) return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("Create operator"),
+            QStringLiteral("Username (spaces allowed):"), QLineEdit::Normal, QString(), &ok).trimmed();
+        if (!ok || name.isEmpty() || name.size() > 128) return;
+        const QString key = QString::fromLatin1(name.toCaseFolded().toUtf8().toHex());
+        if (settings.contains(key)) {
+            QMessageBox::warning(this, QStringLiteral("Create operator"), QStringLiteral("Username already exists."));
+            return;
+        }
+        const QString password = QInputDialog::getText(this, QStringLiteral("Create operator"),
+            QStringLiteral("Password (at least 8 characters):"), QLineEdit::Password, QString(), &ok);
+        if (!ok) return;
+        if (password.size() < 8) {
+            QMessageBox::warning(this, QStringLiteral("Create operator"), QStringLiteral("Password must contain at least 8 characters."));
+            return;
+        }
+        const QString confirm = QInputDialog::getText(this, QStringLiteral("Create operator"),
+            QStringLiteral("Confirm password:"), QLineEdit::Password, QString(), &ok);
+        if (!ok || confirm != password) return;
+        const QByteArray bytes = password.toUtf8();
+        char hash[crypto_pwhash_STRBYTES];
+        if (sodium_init() < 0 || crypto_pwhash_str(hash, bytes.constData(), bytes.size(),
+                crypto_pwhash_OPSLIMIT_INTERACTIVE, crypto_pwhash_MEMLIMIT_INTERACTIVE) != 0) {
+            QMessageBox::warning(this, QStringLiteral("Create operator"), QStringLiteral("Password hashing failed."));
+            return;
+        }
+        settings.setValue(key, QByteArray(hash));
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            QMessageBox::warning(this, QStringLiteral("Create operator"), QStringLiteral("Could not save operator."));
+            return;
+        }
+        say(QStringLiteral("Local operator created. Sign in to use it."), 5000);
+    });
+    QAction *signOut = operators->addAction(QStringLiteral("Sign out"));
+    signOut->setEnabled(!currentOperator.isEmpty());
+    connect(signOut, &QAction::triggered, this, [this] {
+        setProperty("wmrnOperator", QString());
+        say(QStringLiteral("Operator signed out; playout continues."), 5000);
+    });
     workflow->addAction(QStringLiteral("Control Room"), this, [this] { if (!presenterMode()) showPage(0); });
     workflow->addAction(QStringLiteral("Station Log - upcoming programming"), this, [this] {
         if (presenterMode()) return;

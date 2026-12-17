@@ -757,6 +757,24 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             auto *transportTimer = new QTimer(transport);
             connect(transportTimer, &QTimer::timeout, transport, updateTransport);
             transportTimer->start(250);
+            auto *functions = new QHBoxLayout;
+            functions->setSpacing(2);
+            auto addFunction = [this, transport, functions](const QString &name, auto action) {
+                auto *button = new QPushButton(name, transport);
+                connect(button, &QPushButton::clicked, this, action);
+                functions->addWidget(button);
+            };
+            addFunction(QStringLiteral("Log"), [this] { if (!presenterMode()) openLog(); });
+            addFunction(QStringLiteral("Prod"), [this] {
+                if (presenterMode()) return;
+                if (auto *dock = docks_.value(QStringLiteral("library"))) {
+                    liveHidden_.removeAll(dock);
+                    dock->show();
+                    dock->raise();
+                }
+            });
+            addFunction(QStringLiteral("Clocks"), [this] { if (!presenterMode()) showPage(1); });
+            buttons->addLayout(functions);
             ctlLayout_->addWidget(transport);
             updateTransport();
         }

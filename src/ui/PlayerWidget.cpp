@@ -6,6 +6,8 @@
 #include "Widgets.h"
 
 #include <QComboBox>
+#include <QSettings>
+#include <algorithm>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTextBrowser>
@@ -480,6 +482,7 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     }
     refreshState();
     if (!src_->loaded()) {
+        if (!remain_->styleSheet().isEmpty()) remain_->setStyleSheet(QString());
         introLabel_->clear();
         wave_->setMarker(-1);
         return;
@@ -517,6 +520,16 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     const qint64 rawPos = src_->position();
     const qint64 pos = dur > 0 ? std::min(rawPos, dur) : rawPos;
     const bool running = src_->playing() || pos != cue_;
+    // Visual end warning only; no changes to transport or transition timing.
+    const qint64 left = dur - pos;
+    const int warningSeconds = std::clamp(QSettings().value(QStringLiteral("ui/countdownSec"), 10).toInt(), 0, 60);
+    const bool warning = src_->playing() && dur > 0 && left > 0
+                         && left <= qint64(warningSeconds) * eter::kRate;
+    const bool bright = warning && ((left / (eter::kRate / 2)) % 2 == 0);
+    const QString warningStyle = bright
+        ? QStringLiteral("QLabel { color: #ffffff; background-color: #c00000; border-radius: 3px; }")
+        : warning ? QStringLiteral("QLabel { color: #ff5555; }") : QString();
+    if (remain_->styleSheet() != warningStyle) remain_->setStyleSheet(warningStyle);
     if (dur > 0) {
         remain_->setText(running ? QStringLiteral("−") + theme::formatTime(dur - pos + 47999)
                                  : theme::formatTime(dur));

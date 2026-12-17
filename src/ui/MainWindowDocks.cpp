@@ -41,6 +41,7 @@
 #include <QToolBar>
 #include <QLabel>
 #include <QBoxLayout>
+#include <QGridLayout>
 #include "Theme.h"
 
 static constexpr int kDockVersion = 1;
@@ -696,12 +697,12 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         auto *control = docks_.value(QStringLiteral("control"));
         auto *clock = docks_.value(QStringLiteral("clock"));
         auto *log = docks_.value(QStringLiteral("playlist"));
-        addDockWidget(Qt::TopDockWidgetArea, player);
-        splitDockWidget(player, clock, Qt::Horizontal);
+        addDockWidget(Qt::TopDockWidgetArea, clock);
         addDockWidget(Qt::BottomDockWidgetArea, log);
         splitDockWidget(log, control, Qt::Horizontal);
         liveHidden_.clear();
-        for (auto *dock : {player, clock, log, control}) dock->show();
+        for (auto *dock : {clock, log, control}) dock->show();
+        liveHidden_.append(player);
         // WMRN studio reference IMG_0084: compact header, broad log, right-hand transport.
         // Cartwall, mixer and player strip remain accessible as separate panels.
         setProperty("wmrnPreviousControlRoomStyle", styleSheet());
@@ -766,8 +767,21 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             eventInfo->setWordWrap(true);
             eventInfo->setMinimumHeight(48);
             eventInfo->setStyleSheet(QStringLiteral("QLabel { background: #ffffff; color: #101010; border: 1px inset #888888; padding: 4px; }"));
-            headerLayout->addWidget(new QLabel(QStringLiteral("Event"), header));
-            headerLayout->addWidget(eventInfo, 1);
+            status->setMinimumWidth(190);
+            status->setStyleSheet(QStringLiteral("QLabel { background: #101418; color: white; font-size: 26px; font-weight: bold; padding: 4px; }"));
+            auto *info = new QGridLayout;
+            info->setSpacing(1);
+            eventInfo->setMinimumHeight(28);
+            eventInfo->setAlignment(Qt::AlignCenter);
+            auto *blockInfo = new QLabel(QStringLiteral("—"), header);
+            blockInfo->setAlignment(Qt::AlignCenter);
+            blockInfo->setStyleSheet(QStringLiteral("QLabel { background: #d4d0c8; color: #202020; border: 1px inset #aaaaaa; font-size: 18px; font-weight: bold; }"));
+            info->addWidget(new QLabel(QStringLiteral("Event"), header), 0, 0);
+            info->addWidget(eventInfo, 0, 1);
+            info->addWidget(new QLabel(QStringLiteral("Block"), header), 1, 0);
+            info->addWidget(blockInfo, 1, 1);
+            info->setColumnStretch(1, 1);
+            headerLayout->addLayout(info, 1);
             auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo] {
                 const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();
                 if (!active) return;
@@ -810,12 +824,32 @@ void MainWindow::fillPanelsMenu(QMenu *m)
                     showFullScreen();
                 }
             });
-            buttons->addLayout(functions);
+            auto *bottom = new QToolBar(QStringLiteral("Control Room Functions"), this);
+            bottom->setObjectName(QStringLiteral("wmrnClassicFunctions"));
+            bottom->setMovable(false);
+            bottom->setFloatable(false);
+            auto *functionWidget = new QWidget(bottom);
+            functionWidget->setLayout(functions);
+            bottom->addWidget(functionWidget);
+            addToolBar(Qt::BottomToolBarArea, bottom);
+            auto openPanel = [this](const QString &key) {
+                if (presenterMode()) return;
+                if (auto *dock = docks_.value(key)) {
+                    liveHidden_.removeAll(dock);
+                    dock->show();
+                    dock->raise();
+                }
+            };
+            addFunction(QStringLiteral("Cart Deck"), [openPanel] { openPanel(QStringLiteral("cart")); });
+            addFunction(QStringLiteral("Wall"), [openPanel] { openPanel(QStringLiteral("cart")); });
+            addFunction(QStringLiteral("Segue Editor"), [this] { if (!presenterMode()) showPage(2); });
+            addFunction(QStringLiteral("Options Menu"), [this] { if (!presenterMode()) menuBar()->setVisible(!menuBar()->isVisible()); });
             ctlLayout_->addWidget(transport);
             updateTransport();
         }
         if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->show();
         if (auto *header = clockPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicHeader"))) header->show();
+        if (auto *bar = findChild<QToolBar *>(QStringLiteral("wmrnClassicFunctions"))) bar->show();
         setStyleSheet(QStringLiteral(
             "QMainWindow, QDockWidget, QMenuBar, QToolBar { background: #d4d0c8; color: #202020; }"
             "QDockWidget::title { background: #b7b7b7; color: #202020; padding: 2px; }"
@@ -827,9 +861,8 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             "QTableView { background: #ffffff; alternate-background-color: #f2f2f2; color: #202020; gridline-color: #c0c0c0; selection-background-color: #315b91; selection-color: #ffffff; }"));
         auto resize = [this, player, control, clock, log] {
             if (!property("wmrnClassicControlRoom").toBool()) return;
-            resizeDocks({player, clock}, {1050, 430}, Qt::Horizontal);
-            resizeDocks({log, control}, {1050, 430}, Qt::Horizontal);
-            resizeDocks({player, log}, {125, 875}, Qt::Vertical);
+            resizeDocks({log, control}, {1150, 330}, Qt::Horizontal);
+            resizeDocks({clock, log}, {90, 910}, Qt::Vertical);
         };
         resize();
         QTimer::singleShot(0, this, resize);
@@ -847,6 +880,8 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             setProperty("wmrnClassicControlRoom", false);
             if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->hide();
             if (auto *header = clockPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicHeader"))) header->hide();
+            if (auto *bar = findChild<QToolBar *>(QStringLiteral("wmrnClassicFunctions"))) bar->hide();
+            menuBar()->show();
             setStyleSheet(property("wmrnPreviousControlRoomStyle").toString());
             refreshTable();
         }

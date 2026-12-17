@@ -5749,6 +5749,36 @@ void MainWindow::setPlaylistView(int view)
 
 void MainWindow::refreshTable()
 {
+    const bool classicGrid = property("wmrnClassicControlRoom").toBool();
+    if (table_->property("wmrnClassicGrid").toBool() != classicGrid) {
+        table_->setProperty("wmrnClassicGrid", classicGrid);
+        auto *previous = table_->itemDelegate();
+        if (classicGrid) {
+            table_->setItemDelegate(new QStyledItemDelegate(table_));
+            table_->setHorizontalHeaderLabels({QStringLiteral("Air Time"), QStringLiteral("Description"),
+                QStringLiteral("Event #"), QStringLiteral("Category"), QStringLiteral("Length"), QStringLiteral("Status")});
+            for (int c = 0; c < 6; ++c) {
+                table_->setColumnHidden(c, false);
+                table_->horizontalHeader()->setSectionResizeMode(c, c == 1 ? QHeaderView::Stretch : QHeaderView::Interactive);
+            }
+            table_->setColumnWidth(0, 90);
+            table_->setColumnWidth(2, 75);
+            table_->setColumnWidth(3, 100);
+            table_->setColumnWidth(4, 65);
+            table_->setColumnWidth(5, 100);
+            table_->horizontalHeader()->show();
+            table_->setShowGrid(true);
+        } else {
+            table_->setItemDelegate(new RowDelegate(this, table_));
+            table_->setHorizontalHeaderLabels({TR("Kezdés"), TR("Cím"), TR("Előadó"),
+                TR("Kategória"), TR("Hossz"), TR("Állapot")});
+            for (int c = 1; c < 6; ++c) table_->setColumnHidden(c, true);
+            table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+            table_->horizontalHeader()->hide();
+            table_->setShowGrid(false);
+        }
+        if (previous && previous->parent() == table_) previous->deleteLater();
+    }
     sweepParked();
     if (remoteCtl_) remoteCtl_->stateChanged();
     // Az újraépítés közbeni görgetés nem kézi görgetés.

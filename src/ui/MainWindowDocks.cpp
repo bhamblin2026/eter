@@ -26,6 +26,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QDateTime>
+#include <QLocale>
 #include <QDialog>
 #include <QPlainTextEdit>
 #include <QStackedWidget>
@@ -787,12 +788,28 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             classicClock->setAlignment(Qt::AlignCenter);
             classicClock->setMinimumWidth(210);
             classicClock->setStyleSheet(QStringLiteral("QLabel { background: #101418; color: #ffffff; font-family: Consolas; font-size: 36px; font-weight: bold; padding: 4px; }"));
-            headerLayout->addWidget(classicClock);
+            // IMG_0084: date above clock, far left of station identification.
+            auto *clockBox = new QWidget(header);
+            clockBox->setStyleSheet(QStringLiteral("background: #101418; color: white;"));
+            auto *clockStack = new QVBoxLayout(clockBox);
+            clockStack->setContentsMargins(4, 1, 4, 1);
+            clockStack->setSpacing(0);
+            auto *classicDate = new QLabel(clockBox);
+            classicDate->setStyleSheet(QStringLiteral("font-family: Arial; font-size: 14px; font-weight: bold;"));
+            classicClock->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            classicClock->setStyleSheet(QStringLiteral("QLabel { background: #101418; color: white; font-family: Arial; font-size: 30px; font-weight: bold; padding: 0px; }"));
+            clockStack->addWidget(classicDate);
+            clockStack->addWidget(classicClock);
+            headerLayout->insertWidget(0, clockBox);
+            auto updateClassicClock = [classicClock, classicDate] {
+                const auto now = QDateTime::currentDateTime();
+                classicClock->setText(now.toString(QStringLiteral("HH:mm:ss")));
+                classicDate->setText(QLocale(QLocale::English, QLocale::UnitedStates).toString(now.date(), QStringLiteral("dddd, MMMM d, yyyy")));
+            };
             auto *clockTimer = new QTimer(classicClock);
             clockTimer->setTimerType(Qt::PreciseTimer);
-            connect(clockTimer, &QTimer::timeout, classicClock, [classicClock] {
-                classicClock->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
-            });
+            connect(clockTimer, &QTimer::timeout, classicClock, updateClassicClock);
+            updateClassicClock();
             clockTimer->start(100);
             auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo, blockInfo] {
                 const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();

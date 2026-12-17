@@ -705,6 +705,20 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         // Cartwall, mixer and player strip remain accessible as separate panels.
         setProperty("wmrnPreviousControlRoomStyle", styleSheet());
         setProperty("wmrnClassicControlRoom", true);
+        if (ctlLayout_ && !ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) {
+            auto *transport = new QWidget(ctlPanel_);
+            transport->setObjectName(QStringLiteral("wmrnClassicTransport"));
+            auto *buttons = new QVBoxLayout(transport);
+            buttons->setContentsMargins(2, 2, 2, 2);
+            auto *fadeGo = new QPushButton(QStringLiteral("Fade-N-Go"), transport);
+            fadeGo->setToolTip(QStringLiteral("Transition to the next cued event using the configured mix."));
+            connect(fadeGo, &QPushButton::clicked, this, [this] {
+                if (!presenterMode() && property("wmrnClassicControlRoom").toBool()) next();
+            });
+            buttons->addWidget(fadeGo);
+            ctlLayout_->addWidget(transport);
+        }
+        if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->show();
         setStyleSheet(QStringLiteral(
             "QMainWindow, QDockWidget, QMenuBar, QToolBar { background: #d4d0c8; color: #202020; }"
             "QDockWidget::title { background: #b7b7b7; color: #202020; padding: 2px; }"
@@ -732,6 +746,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         if (restoreDocks(state, kDockVersion)) {
             applyVisibleDocks(property("wmrnPreviousControlRoomVisible").toStringList());
             setProperty("wmrnClassicControlRoom", false);
+            if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->hide();
             setStyleSheet(property("wmrnPreviousControlRoomStyle").toString());
             refreshTable();
         }

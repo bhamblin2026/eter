@@ -5,6 +5,7 @@
 #include "DockPanels.h"
 #include "Library.h"
 #include "PlayerStrip.h"
+#include "PlayerWidget.h"
 #include "InfoWindow.h"
 #include "NotesPanel.h"
 #include "i18n.h"
@@ -715,6 +716,22 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             connect(fadeGo, &QPushButton::clicked, this, [this] {
                 if (!presenterMode() && property("wmrnClassicControlRoom").toBool()) next();
             });
+            auto *fade = new QPushButton(QStringLiteral("Fade"), transport);
+            auto *end = new QPushButton(QStringLiteral("End"), transport);
+            fade->setToolTip(QStringLiteral("Fade the current on-air player. Automation mode governs subsequent playback."));
+            end->setToolTip(QStringLiteral("End the current on-air player immediately. Automation mode governs subsequent playback."));
+            connect(fade, &QPushButton::clicked, this, [this] {
+                if (presenterMode() || !property("wmrnClassicControlRoom").toBool()) return;
+                const int p = onAirPlayer();
+                if (p >= 0) players_[p]->fadeOut(fadeMs_);
+            });
+            connect(end, &QPushButton::clicked, this, [this] {
+                if (presenterMode() || !property("wmrnClassicControlRoom").toBool()) return;
+                const int p = onAirPlayer();
+                if (p >= 0) players_[p]->stop();
+            });
+            buttons->addWidget(fade);
+            buttons->addWidget(end);
             buttons->addWidget(fadeGo);
             ctlLayout_->addWidget(transport);
         }

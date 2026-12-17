@@ -672,7 +672,59 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         QSettings().setValue(QStringLiteral("wmrn/station/displayName"), name);
         say(QStringLiteral("Station display name saved: %1").arg(name), 5000);
     });
-    workflow->addAction(QStringLiteral("Control Room"), this, [this] { if (!presenterMode()) showPage(0); });
+    workflow->addAction(QStringLiteral("Control Room"), this, [this] {
+        if (presenterMode()) return;
+        showPage(0);
+        if (maxDock_) toggleMaximize(maxDock_);
+        if (!docking_) setDockingEnabled(true);
+        if (layoutLocked_) {
+            QMessageBox::information(this, QStringLiteral("Control Room"),
+                QStringLiteral("Unlock the workspace layout before applying the Control Room preset."));
+            return;
+        }
+        // Preserve the operator's existing workspace before rearranging the live panels.
+        setProperty("wmrnPreviousControlRoomState", liveLayoutState());
+        setProperty("wmrnPreviousControlRoomVisible", liveVisibleDocks());
+        for (QDockWidget *dock : std::as_const(docks_)) {
+            dock->setFloating(false);
+            removeDockWidget(dock);
+            dock->hide();
+        }
+        auto *player = docks_.value(QStringLiteral("player"));
+        auto *control = docks_.value(QStringLiteral("control"));
+        auto *clock = docks_.value(QStringLiteral("clock"));
+        auto *log = docks_.value(QStringLiteral("playlist"));
+        auto *cart = docks_.value(QStringLiteral("cart"));
+        auto *mixer = docks_.value(QStringLiteral("mixer"));
+        auto *strip = docks_.value(QStringLiteral("strip"));
+        addDockWidget(Qt::TopDockWidgetArea, player);
+        splitDockWidget(player, control, Qt::Horizontal);
+        splitDockWidget(control, clock, Qt::Horizontal);
+        splitDockWidget(player, strip, Qt::Vertical);
+        addDockWidget(Qt::BottomDockWidgetArea, log);
+        splitDockWidget(log, cart, Qt::Horizontal);
+        splitDockWidget(cart, mixer, Qt::Vertical);
+        liveHidden_.clear();
+        for (auto *dock : {player, control, clock, log, cart, mixer, strip}) dock->show();
+        auto resize = [this, player, control, clock, log, cart, mixer, strip] {
+            resizeDocks({player, control, clock}, {900, 260, 320}, Qt::Horizontal);
+            resizeDocks({log, cart}, {1050, 430}, Qt::Horizontal);
+            resizeDocks({cart, mixer}, {550, 220}, Qt::Vertical);
+            resizeDocks({player, strip, log}, {220, 65, 740}, Qt::Vertical);
+        };
+        resize();
+        QTimer::singleShot(0, this, resize);
+        say(QStringLiteral("Broadcast Control Room workspace applied."), 5000);
+    });
+    workflow->addAction(QStringLiteral("Restore previous workspace"), this, [this] {
+        if (presenterMode() || layoutLocked_) return;
+        const QByteArray state = property("wmrnPreviousControlRoomState").toByteArray();
+        if (state.isEmpty()) return;
+        showPage(0);
+        if (maxDock_) toggleMaximize(maxDock_);
+        if (restoreDocks(state, kDockVersion))
+            applyVisibleDocks(property("wmrnPreviousControlRoomVisible").toStringList());
+    });
     workflow->addAction(QStringLiteral("Station Log - upcoming programming"), this, [this] {
         if (presenterMode()) return;
         showPage(0);

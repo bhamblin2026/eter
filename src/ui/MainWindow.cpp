@@ -5918,14 +5918,23 @@ void MainWindow::refreshTable()
             if (row.state == Row::Played) {
                 fg = statusFg = QColor("#101010");
                 bg = statusBg = QColor("#00dce5");
-            } else if (row.state == Row::Pending && !row.parked && !cat.isValid()) {
+            } else if (row.state == Row::Playing) {
+                fg = statusFg = QColor("#101010");
+                bg = statusBg = QColor("#a5e89b");
+            } else if (row.state == Row::Cued) {
+                fg = statusFg = QColor("#101010");
+                bg = statusBg = QColor("#fff4a0");
+            } else if (row.state == Row::Pending && !row.parked && (row.item.kind == QLatin1String("music") || !cat.isValid())) {
                 fg = QColor("#101010");
                 bg = QColor("#ffffff");
                 statusFg = row.fixedAt.isValid() ? QColor("#805000") : fg;
                 statusBg = bg;
             }
         }
-        const QString cells[6] = {QString(), row.item.title, row.item.artist, row.item.categoryName,
+        const bool classic = property("wmrnClassicControlRoom").toBool();
+        const QString description = classic && !row.item.artist.isEmpty()
+            ? row.item.title + QStringLiteral(" — ") + row.item.artist : row.item.title;
+        const QString cells[6] = {QString(), description, classic ? QString::number(row.id) : row.item.artist, row.item.categoryName,
                                   row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?"), status};
         for (int c = 0; c < 6; ++c) {
             auto *item = table_->item(v, c);

@@ -527,6 +527,46 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         }
         say(QStringLiteral("Local operator created. Sign in to use it."), 5000);
     });
+    QAction *savePrefs = operators->addAction(QStringLiteral("Save my workspace preferences"));
+    savePrefs->setEnabled(!currentOperator.isEmpty());
+    connect(savePrefs, &QAction::triggered, this, [this] {
+        const QString name = property("wmrnOperator").toString();
+        if (name.isEmpty() || presenterMode()) return;
+        const QString id = QString::fromLatin1(name.toCaseFolded().toUtf8().toHex());
+        QSettings settings;
+        settings.beginGroup(QStringLiteral("wmrn/preferences/") + id);
+        settings.setValue(QStringLiteral("countdown"), countdownSetting());
+        settings.setValue(QStringLiteral("playlistView"), playlistView());
+        settings.setValue(QStringLiteral("layout"), liveLayoutState());
+        settings.setValue(QStringLiteral("visible"), liveVisibleDocks());
+        settings.sync();
+        if (settings.status() == QSettings::NoError)
+            say(QStringLiteral("Operator preferences saved."), 5000);
+        else QMessageBox::warning(this, QStringLiteral("Preferences"), QStringLiteral("Could not save preferences."));
+    });
+    QAction *loadPrefs = operators->addAction(QStringLiteral("Restore my workspace preferences"));
+    loadPrefs->setEnabled(!currentOperator.isEmpty());
+    connect(loadPrefs, &QAction::triggered, this, [this] {
+        const QString name = property("wmrnOperator").toString();
+        if (name.isEmpty() || presenterMode()) return;
+        const QString id = QString::fromLatin1(name.toCaseFolded().toUtf8().toHex());
+        QSettings settings;
+        settings.beginGroup(QStringLiteral("wmrn/preferences/") + id);
+        if (!settings.contains(QStringLiteral("countdown"))) {
+            say(QStringLiteral("No saved operator preferences."), 5000);
+            return;
+        }
+        setCountdownSecs(settings.value(QStringLiteral("countdown"), 10).toInt());
+        setPlaylistView(qBound(0, settings.value(QStringLiteral("playlistView"), 0).toInt(), 2));
+        const QByteArray state = settings.value(QStringLiteral("layout")).toByteArray();
+        if (docking_ && !layoutLocked_ && !state.isEmpty()) {
+            showPage(0);
+            if (maxDock_) toggleMaximize(maxDock_);
+            if (restoreDocks(state, kDockVersion))
+                applyVisibleDocks(settings.value(QStringLiteral("visible")).toStringList());
+        }
+        say(QStringLiteral("Operator preferences restored."), 5000);
+    });
     QAction *signOut = operators->addAction(QStringLiteral("Sign out"));
     signOut->setEnabled(!currentOperator.isEmpty());
     connect(signOut, &QAction::triggered, this, [this] {

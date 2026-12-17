@@ -733,7 +733,24 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             buttons->addWidget(fade);
             buttons->addWidget(end);
             buttons->addWidget(fadeGo);
+            auto *status = new QLabel(transport);
+            status->setAlignment(Qt::AlignCenter);
+            status->setStyleSheet(QStringLiteral("QLabel { background: #000000; color: #ffffff; padding: 5px; font-weight: bold; }"));
+            buttons->insertWidget(0, status);
+            auto updateTransport = [this, transport, fade, end, fadeGo, status] {
+                const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();
+                if (!active) return;
+                const bool onAir = onAirPlayer() >= 0;
+                fade->setEnabled(onAir);
+                end->setEnabled(onAir);
+                fadeGo->setEnabled(standbyPlayer() >= 0);
+                status->setText(QSettings().value(QStringLiteral("wmrn/station/displayName"), QStringLiteral("Éter")).toString());
+            };
+            auto *transportTimer = new QTimer(transport);
+            connect(transportTimer, &QTimer::timeout, transport, updateTransport);
+            transportTimer->start(250);
             ctlLayout_->addWidget(transport);
+            updateTransport();
         }
         if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->show();
         setStyleSheet(QStringLiteral(

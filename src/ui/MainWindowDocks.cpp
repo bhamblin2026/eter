@@ -573,6 +573,20 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         setProperty("wmrnOperator", QString());
         say(QStringLiteral("Operator signed out; playout continues."), 5000);
     });
+    QMenu *station = workflow->addMenu(QStringLiteral("Station"));
+    const QString stationName = QSettings().value(QStringLiteral("wmrn/station/displayName"),
+        QStringLiteral("Éter")).toString();
+    station->addAction(stationName)->setEnabled(false);
+    station->addAction(QStringLiteral("Configure station display name"), this, [this] {
+        if (presenterMode()) return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("Station identity"),
+            QStringLiteral("Station display name (does not change stream routing):"), QLineEdit::Normal,
+            QSettings().value(QStringLiteral("wmrn/station/displayName"), QStringLiteral("Éter")).toString(), &ok).trimmed();
+        if (!ok || name.isEmpty() || name.size() > 128) return;
+        QSettings().setValue(QStringLiteral("wmrn/station/displayName"), name);
+        say(QStringLiteral("Station display name saved: %1").arg(name), 5000);
+    });
     workflow->addAction(QStringLiteral("Control Room"), this, [this] { if (!presenterMode()) showPage(0); });
     workflow->addAction(QStringLiteral("Station Log - upcoming programming"), this, [this] {
         if (presenterMode()) return;

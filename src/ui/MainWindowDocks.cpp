@@ -455,6 +455,39 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         m->addSeparator();
     }
     m->addAction(dockingAction_);
+    // WMRN broadcast workflow: reuse the existing live widgets, never create a second playout engine.
+    QAction *fullScreen = m->addAction(QStringLiteral("Full-screen workspace"));
+    fullScreen->setCheckable(true);
+    fullScreen->setChecked(isFullScreen());
+    fullScreen->setEnabled(!presenterMode());
+    connect(fullScreen, &QAction::triggered, this, [this](bool on) {
+        if (presenterMode()) return;
+        if (on) {
+            setProperty("wmrnWasMaximized", isMaximized());
+            showFullScreen();
+        } else if (property("wmrnWasMaximized").toBool()) {
+            showMaximized();
+        } else {
+            showNormal();
+        }
+    });
+    QMenu *separate = m->addMenu(QStringLiteral("Separate workspace windows"));
+    separate->setEnabled(docking_ && !layoutLocked_ && !presenterMode());
+    for (const QString &key : std::as_const(dockOrder_)) {
+        QDockWidget *dock = docks_.value(key);
+        if (!dock) continue;
+        QAction *action = separate->addAction(dock->windowTitle());
+        action->setCheckable(true);
+        action->setChecked(dock->isFloating());
+        connect(action, &QAction::triggered, this, [this, dock](bool floating) {
+            if (!docking_ || layoutLocked_ || presenterMode()) return;
+            if (!floating && stack_ && stack_->currentIndex() != 0) showPage(0);
+            dock->setFloating(floating);
+            liveHidden_.removeAll(dock);
+            dock->show();
+            dock->raise();
+        });
+    }
     {
         QAction *clean = m->addAction(TR("Letisztult főablak"));
         clean->setCheckable(true);

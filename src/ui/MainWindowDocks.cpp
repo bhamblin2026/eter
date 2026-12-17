@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
+#include <QCursor>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
@@ -874,6 +875,22 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             addFunction(QStringLiteral("Cart Deck"), [openPanel] { openPanel(QStringLiteral("cart")); });
             addFunction(QStringLiteral("Wall"), [openPanel] { openPanel(QStringLiteral("cart")); });
             addFunction(QStringLiteral("Segue Editor"), [this] { if (!presenterMode()) showPage(2); });
+            addFunction(QStringLiteral("Voice TRAC"), [this] {
+                if (!presenterMode()) showPage(2);
+            });
+            addFunction(QStringLiteral("Event Mode"), [this] {
+                if (presenterMode()) return;
+                QMenu menu(this);
+                auto *assist = menu.addAction(QStringLiteral("Assist"));
+                auto *automatic = menu.addAction(QStringLiteral("Auto"));
+                assist->setCheckable(true);
+                automatic->setCheckable(true);
+                assist->setChecked(mode_ == Assist);
+                automatic->setChecked(mode_ == Auto);
+                connect(assist, &QAction::triggered, this, [this] { setMode(Assist); });
+                connect(automatic, &QAction::triggered, this, [this] { setMode(Auto); });
+                menu.exec(QCursor::pos());
+            });
             addFunction(QStringLiteral("Options Menu"), [this] { if (!presenterMode()) menuBar()->setVisible(!menuBar()->isVisible()); });
             ctlLayout_->addWidget(transport);
             updateTransport();

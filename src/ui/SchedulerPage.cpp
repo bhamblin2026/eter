@@ -891,7 +891,7 @@ QWidget *SchedulerPage::buildClockPanel()
     slotCategoryLabel_->setBuddy(slotCategory_);
     slotCountLabel_ = new QLabel(TR("Darab"));
     slotCount_ = new QSpinBox;
-    slotCount_->setRange(1, 20);
+    slotCount_->setRange(1, 500);
     slotCountLabel_->setBuddy(slotCount_);
     slotItemLabel_ = new QLabel;
     slotItemLabel_->setTextFormat(Qt::PlainText);

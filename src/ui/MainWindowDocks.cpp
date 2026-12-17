@@ -774,6 +774,16 @@ void MainWindow::fillPanelsMenu(QMenu *m)
                 }
             });
             addFunction(QStringLiteral("Clocks"), [this] { if (!presenterMode()) showPage(1); });
+            addFunction(QStringLiteral("Back Page"), [this] {
+                if (presenterMode()) return;
+                if (isFullScreen()) {
+                    if (property("wmrnWasMaximized").toBool()) showMaximized();
+                    else showNormal();
+                } else {
+                    setProperty("wmrnWasMaximized", isMaximized());
+                    showFullScreen();
+                }
+            });
             buttons->addLayout(functions);
             ctlLayout_->addWidget(transport);
             updateTransport();
@@ -784,7 +794,9 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             "QDockWidget::title { background: #b7b7b7; color: #202020; padding: 2px; }"
             "QPushButton, QToolButton { background: #d4d0c8; color: #202020; border: 2px outset #eeeeee; padding: 4px; font-weight: bold; }"
             "QPushButton:pressed, QToolButton:pressed { border: 2px inset #aaaaaa; }"
-            "QHeaderView::section { background: #d4d0c8; color: #202020; font-weight: bold; padding: 3px; }"
+            "QHeaderView::section { background: #d4d0c8; color: #202020; font-weight: bold; padding: 2px; border: 1px outset #eeeeee; }"
+            "QScrollBar:vertical { background: #d4d0c8; width: 16px; }"
+            "QScrollBar::handle:vertical { background: #c0c0c0; border: 1px outset #eeeeee; min-height: 20px; }"
             "QTableView { background: #ffffff; alternate-background-color: #f2f2f2; color: #202020; gridline-color: #c0c0c0; selection-background-color: #315b91; selection-color: #ffffff; }"));
         auto resize = [this, player, control, clock, log] {
             if (!property("wmrnClassicControlRoom").toBool()) return;

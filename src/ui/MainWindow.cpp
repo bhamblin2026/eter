@@ -5755,9 +5755,11 @@ void MainWindow::refreshTable()
         auto *previous = table_->itemDelegate();
         if (classicGrid) {
             table_->setItemDelegate(new QStyledItemDelegate(table_));
-            table_->setColumnCount(7);
+            table_->setColumnCount(9);
             table_->setHorizontalHeaderLabels({QStringLiteral("Air Time"), QStringLiteral("Description"),
-                QStringLiteral("Event #"), QStringLiteral("Pot #"), QStringLiteral("Length"), QStringLiteral("Status"), QStringLiteral("Text")});
+                QStringLiteral("Event #"), QStringLiteral("Pot #"), QStringLiteral("Length"), QStringLiteral("Status"), QStringLiteral("Text"), QString(), QString()});
+            table_->setColumnWidth(7, 32);
+            table_->setColumnWidth(8, 32);
             table_->setColumnWidth(6, 180);
             for (int c = 0; c < 6; ++c) {
                 table_->setColumnHidden(c, false);
@@ -5767,8 +5769,8 @@ void MainWindow::refreshTable()
             table_->setColumnWidth(2, 75);
             table_->setColumnWidth(3, 55);
             // Keep logical column zero for native row identity and timing.
-            for (int visual = 0; visual < 6; ++visual) {
-                const int order[] = {3, 5, 0, 1, 2, 4};
+            for (int visual = 0; visual < 9; ++visual) {
+                const int order[] = {7, 8, 3, 5, 0, 1, 2, 4, 6};
                 table_->horizontalHeader()->moveSection(table_->horizontalHeader()->visualIndex(order[visual]), visual);
             }
             table_->setColumnWidth(4, 65);
@@ -5830,6 +5832,37 @@ void MainWindow::refreshTable()
     for (int v = 0; v < view_.size(); ++v) {
         const ViewRow &vr = view_[v];
         if (classicGrid) {
+            // Bind controls to stable event IDs, never to a mutable visual row index.
+            const Row *event = vr.kind == ViewRow::Item && vr.row >= 0 && vr.row < rows_.size() ? &rows_[vr.row] : nullptr;
+            const int eventId = event ? event->id : -1;
+            for (int c = 7; c <= 8; ++c) {
+                auto *button = qobject_cast<QPushButton *>(table_->cellWidget(v, c));
+                if (!button) {
+                    button = new QPushButton(c == 7 ? QStringLiteral("▶") : QStringLiteral("⏏"), table_);
+                    button->setFocusPolicy(Qt::NoFocus);
+                    table_->setCellWidget(v, c, button);
+                    connect(button, &QPushButton::clicked, this, [this, button, c] {
+                        if (presenterMode() || !property("wmrnClassicControlRoom").toBool()) return;
+                        const int id = button->property("eventId").toInt();
+                        Row *target = rowById(id);
+                        if (!target || target->state != Row::Cued || target->player < 0 || target->player >= kPlayers) return;
+                        const int p = target->player;
+                        if (players_[p]->rowId != id || !players_[p]->isLoaded() || players_[p]->isPlaying()) return;
+                        if (c == 7) {
+                            if (p == standbyPlayer()) next();
+                        } else {
+                            markEjected(p);
+                            players_[p]->eject();
+                            onPlayerEjected(p);
+                        }
+                    });
+                }
+                button->setProperty("eventId", eventId);
+                button->setVisible(event != nullptr);
+                button->setEnabled(event && event->state == Row::Cued && event->player >= 0 &&
+                    (c == 8 || event->player == standbyPlayer()) && !presenterMode());
+                button->setToolTip(c == 7 ? QStringLiteral("Start cued event") : QStringLiteral("Eject cued event"));
+            }
             auto *note = table_->item(v, 6);
             if (!note) { note = new QTableWidgetItem; table_->setItem(v, 6, note); }
             note->setText(vr.kind == ViewRow::Item && vr.row >= 0 && vr.row < rows_.size() ? rows_[vr.row].note : QString());

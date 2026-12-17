@@ -712,7 +712,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             "QPushButton, QToolButton { background: #d4d0c8; color: #202020; border: 2px outset #eeeeee; padding: 4px; font-weight: bold; }"
             "QPushButton:pressed, QToolButton:pressed { border: 2px inset #aaaaaa; }"
             "QHeaderView::section { background: #d4d0c8; color: #202020; font-weight: bold; padding: 3px; }"
-            "QTableView { background: #ffffff; alternate-background-color: #f2f2f2; color: #202020; gridline-color: #c0c0c0; selection-background-color: #00dce5; selection-color: #101010; }"));
+            "QTableView { background: #ffffff; alternate-background-color: #f2f2f2; color: #202020; gridline-color: #c0c0c0; selection-background-color: #315b91; selection-color: #ffffff; }"));
         auto resize = [this, player, control, clock, log, cart, mixer, strip] {
             resizeDocks({player, clock}, {1050, 430}, Qt::Horizontal);
             resizeDocks({log, control}, {1050, 430}, Qt::Horizontal);

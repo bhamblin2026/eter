@@ -455,6 +455,42 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         m->addSeparator();
     }
     m->addAction(dockingAction_);
+    QMenu *workflow = m->addMenu(QStringLiteral("Broadcast workflow"));
+    workflow->setEnabled(!presenterMode());
+    workflow->addAction(QStringLiteral("Control Room"), this, [this] { if (!presenterMode()) showPage(0); });
+    workflow->addAction(QStringLiteral("Station Log - upcoming programming"), this, [this] {
+        if (presenterMode()) return;
+        showPage(0);
+        if (auto *dock = docks_.value(QStringLiteral("playlist"))) {
+            liveHidden_.removeAll(dock);
+            dock->show();
+            dock->raise();
+        }
+    });
+    workflow->addAction(QStringLiteral("As-played Log"), this, [this] { if (!presenterMode()) openLog(); });
+    workflow->addAction(QStringLiteral("Back Page - full screen"), this, [this] {
+        if (presenterMode()) return;
+        showPage(0);
+        if (!isFullScreen()) {
+            setProperty("wmrnWasMaximized", isMaximized());
+            showFullScreen();
+        }
+    });
+    QMenu *prod = workflow->addMenu(QStringLiteral("Prod"));
+    prod->addAction(QStringLiteral("Audio Library"), this, [this] {
+        if (presenterMode()) return;
+        showPage(0);
+        if (auto *dock = docks_.value(QStringLiteral("library"))) {
+            liveHidden_.removeAll(dock);
+            dock->show();
+            dock->raise();
+        }
+    });
+    prod->addAction(QStringLiteral("Spots / Advertising"), this, [this] { if (!presenterMode()) showPage(7); });
+    prod->addAction(QStringLiteral("Mix Editor"), this, [this] { if (!presenterMode()) showPage(2); });
+    prod->addAction(QStringLiteral("Playlist Editor"), this, [this] { if (!presenterMode()) showPage(3); });
+    prod->addAction(QStringLiteral("Mixdown"), this, [this] { if (!presenterMode()) showPage(5); });
+    workflow->addAction(QStringLiteral("Programming Clocks"), this, [this] { if (!presenterMode()) showPage(1); });
     // WMRN broadcast workflow: reuse the existing live widgets, never create a second playout engine.
     QAction *fullScreen = m->addAction(QStringLiteral("Full-screen workspace"));
     fullScreen->setCheckable(true);

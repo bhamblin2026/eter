@@ -7,6 +7,7 @@
     <file>fonts/IBMPlexMono-Medium.ttf</file>
     <file>fonts/IBMPlexMono-SemiBold.ttf</file>
     <file alias="schema.sql">../schema.sql</file>
+    <file alias="schema_mysql.sql">../schema_mysql.sql</file>
     <file>remote/app.js</file>
     <file>remote/app.css</file>
     <file>remote/eter-crypto.js</file>

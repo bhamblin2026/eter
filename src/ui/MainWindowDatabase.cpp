@@ -4,6 +4,8 @@
 // adatbázis az induláskor lép a régi helyére (applyPendingImport), a program a sémát magától frissíti.
 #include "MainWindow.h"
 #include "i18n.h"
+#include "db/DbMigrate.h"
+#include "db/DbMode.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -140,6 +142,12 @@ QString backupFolder(const QString &dbPath) { return QFileInfo(dbPath).absoluteP
 
 QString MainWindow::databaseSummary() const
 {
+    if (db_->isServer()) {
+        QSqlQuery sq;
+        qint64 n = 0;
+        if (sq.exec(QStringLiteral("SELECT COUNT(*) FROM items")) && sq.next()) n = sq.value(0).toLongLong();
+        return TR("Külső szerver: %1\n%2 · séma: %3").arg(dbmode::serverLabel(dbmode::serverConfig()), TR("%1 elem").arg(n)).arg(Database::kSchemaVersion);
+    }
     const QString path = db_->path();
     QSqlQuery q;
     int version = 0;
@@ -159,7 +167,7 @@ bool MainWindow::exportDatabase(QWidget *parent)
                                                   TR("Éter adatbázis (*.sqlite *.db);;Minden fájl (*)"));
     if (target.isEmpty()) return false;
     if (QFileInfo(target).suffix().isEmpty()) target += QStringLiteral(".sqlite");
-    if (QFileInfo(target).absoluteFilePath() == QFileInfo(db_->path()).absoluteFilePath()) {
+    if (!db_->isServer() && QFileInfo(target).absoluteFilePath() == QFileInfo(db_->path()).absoluteFilePath()) {
         QMessageBox::warning(parent, TR("Adatbázis exportálása"), TR("Az export nem írhatja felül a használatban lévő adatbázist."));
         return false;
     }
@@ -183,6 +191,12 @@ bool MainWindow::exportDatabase(QWidget *parent)
 
 void MainWindow::importDatabase(QWidget *parent)
 {
+    if (db_->isServer()) {
+        QMessageBox::information(parent, TR("Adatbázis importálása"),
+                                 TR("Külső szerver módban nem lehet fájlból importálni. Váltsd át helyi módra, vagy költöztesd az adatokat "
+                                    "a Beállítások › SQL szerver oldalon."));
+        return;
+    }
     if (anythingPlaying()) {
         QMessageBox::warning(parent, TR("Adatbázis importálása"),
                              TR("Most szól valami. Az importálás után a program újraindul, ezért előbb állítsd le az adást."));
@@ -223,11 +237,17 @@ void MainWindow::importDatabase(QWidget *parent)
 
 bool MainWindow::exportDatabaseTo(const QString &target, QString *err)
 {
+    if (db_->isServer()) return dbmig::fromServer(dbmode::serverConfig(), target, nullptr, err);
     return vacuumInto(target, err);
 }
 
 bool MainWindow::stageDatabaseImport(const QString &source, QString *err, QString *backupPath)
 {
+    if (db_->isServer()) {
+        if (err) *err = TR("Külső szerver módban nem lehet fájlból importálni: a szerver adatbázisa közvetlenül használatban van. "
+                           "Váltsd át helyi módra, vagy költöztesd az adatokat a Beállítások › SQL szerver oldalon.");
+        return false;
+    }
     const Inspect r = inspect(source);
     if (!r.ok) {
         if (err) *err = TR("Ez a fájl nem importálható:\n%1").arg(r.error);

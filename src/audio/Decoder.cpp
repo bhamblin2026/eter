@@ -7,6 +7,7 @@
 #include "Stream.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 extern "C" {
@@ -173,6 +174,16 @@ bool Decoder::finishOpen(std::string *err)
     title_ = tag(fmt_->metadata, st->metadata, "title");
     artist_ = tag(fmt_->metadata, st->metadata, "artist");
     genre_ = tag(fmt_->metadata, st->metadata, "genre");
+    album_ = tag(fmt_->metadata, st->metadata, "album");
+    {
+        std::string date = tag(fmt_->metadata, st->metadata, "date");
+        if (date.empty()) date = tag(fmt_->metadata, st->metadata, "year");
+        if (date.empty()) date = tag(fmt_->metadata, st->metadata, "TDRC");
+        year_ = date.size() >= 4 && isdigit(static_cast<unsigned char>(date[0])) && isdigit(static_cast<unsigned char>(date[1])) &&
+                        isdigit(static_cast<unsigned char>(date[2])) && isdigit(static_cast<unsigned char>(date[3]))
+                    ? std::atoi(date.substr(0, 4).c_str())
+                    : 0;
+    }
     key_ = tag(fmt_->metadata, st->metadata, "TKEY");
     if (key_.empty()) key_ = tag(fmt_->metadata, st->metadata, "INITIALKEY");
     if (key_.empty()) key_ = tag(fmt_->metadata, st->metadata, "KEY");

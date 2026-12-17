@@ -151,11 +151,11 @@ Table parse(const QByteArray &data, const QString &fileName)
     if (m3u || (suffix != QLatin1String("csv") && pathLines && seen > 0)) {
         const ext::Parsed p = ext::parse(data, QStringLiteral("auto"));
         t.format = m3u ? QStringLiteral("m3u") : QStringLiteral("txt");
-        t.header = {fieldName(Path), fieldName(Artist), fieldName(Title), fieldName(Duration)};
+        t.header = {fieldName(Path), fieldName(Artist), fieldName(Title), fieldName(Duration), fieldName(Category)};
         for (const ext::Line &l : p.lines) {
             QString secs;
             if (l.durationMs > 0) secs = QString::number(l.durationMs / 1000.0, 'f', 1);
-            t.rows.push_back({l.path, l.artist, l.title, secs});
+            t.rows.push_back({l.path, l.artist, l.title, secs, l.category});
         }
         return t;
     }
@@ -183,7 +183,7 @@ QVector<int> autoMap(const Table &t)
 {
     QVector<int> map(t.header.size(), None);
     if (t.format != QLatin1String("csv")) {
-        for (int i = 0; i < map.size(); ++i) map[i] = i == 0 ? Path : i == 1 ? Artist : i == 2 ? Title : Duration;
+        for (int i = 0; i < map.size(); ++i) map[i] = i == 0 ? Path : i == 1 ? Artist : i == 2 ? Title : i == 3 ? Duration : Category;
         return map;
     }
     QSet<int> used;

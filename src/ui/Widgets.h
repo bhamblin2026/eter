@@ -1,5 +1,8 @@
 // Saját rajzolású kis elemek: hullámforma és szintmérő.
 #pragma once
+#include <QLabel>
+#include <QLayout>
+#include <QToolButton>
 #include <QVector>
 #include <QWidget>
 
@@ -96,3 +99,44 @@ class QTableView;
 // ui/columns/<key>). The columns that were set to stretch keep filling the free space: when the window or another
 // column changes size, they share the difference. Call it after the table's own column setup.
 void makeColumnsResizable(QTableView *view, const QString &key);
+
+// Eszközgomb, amely keskeny helyen „…”-ra rövidíti a feliratát (nem vágja le a két szélén). A méretjavaslat a teljes
+// felirat szerinti marad.
+class ElideToolButton : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+};
+
+// Sortörő elrendezés: ami nem fér el egy sorban, a következő sorba kerül (például a playlist eszközsora keskeny panelen).
+class FlowLayout : public QLayout {
+public:
+    explicit FlowLayout(QWidget *parent = nullptr);
+    ~FlowLayout() override;
+    void addItem(QLayoutItem *item) override;
+    int count() const override { return int(items_.size()); }
+    QLayoutItem *itemAt(int i) const override { return items_.value(i); }
+    QLayoutItem *takeAt(int i) override { return i >= 0 && i < items_.size() ? items_.takeAt(i) : nullptr; }
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int w) const override { return doLayout(QRect(0, 0, w, 0), true); }
+    QSize sizeHint() const override;   // egy sorban (mint egy vízszintes sor); keskenyebben tördel
+    QSize minimumSize() const override;
+    void setGeometry(const QRect &r) override;
+
+private:
+    int doLayout(const QRect &r, bool testOnly) const;
+    QList<QLayoutItem *> items_;
+};
+
+// Felirat, amely keskeny helyen „…”-ra rövidül (a teljes szöveg a buborékban).
+class ElideLabel : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override { return QSize(20, QLabel::minimumSizeHint().height()); }
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+};

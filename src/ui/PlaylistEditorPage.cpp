@@ -15,6 +15,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSplitter>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 static QFrame *panel()
@@ -33,12 +34,36 @@ static QFrame *bar(const char *name)
 
 PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(parent), db_(db)
 {
-    auto *root = new QHBoxLayout(this);
+    auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(6);
+    // Felül: mentett playlistek vagy a generált napok (az adás-playlist napjai).
+    auto *segRow = new QHBoxLayout;
+    segRow->setContentsMargins(0, 0, 0, 0);
+    auto *seg = new QFrame;
+    seg->setObjectName("segment");
+    auto *segL = new QHBoxLayout(seg);
+    segL->setContentsMargins(2, 2, 2, 2);
+    segL->setSpacing(2);
+    segSaved_ = new QToolButton;
+    segSaved_->setText(TR("Mentett playlistek"));
+    segDays_ = new QToolButton;
+    segDays_->setText(TR("Generált napok"));
+    segDays_->setToolTip(TR("Az ütemező által generált napok (például a holnapi) szerkesztése: minden változás azonnal az adás-playlistbe kerül"));
+    for (QToolButton *b : {segSaved_, segDays_}) {
+        b->setCheckable(true);
+        b->setAutoExclusive(true);
+        segL->addWidget(b);
+    }
+    segSaved_->setChecked(true);
+    segRow->addWidget(seg);
+    segRow->addStretch(1);
+    root->addLayout(segRow);
     auto *split = new QSplitter(Qt::Horizontal);
+    split_ = split;
     split->setHandleWidth(8);
     split->setChildrenCollapsible(false);
-    root->addWidget(split);
+    root->addWidget(split, 1);
 
     // ---- bal oldal: a mentett playlistek
     auto *left = panel();
@@ -76,6 +101,7 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     lf->addStretch(1);
     lv->addWidget(lfoot);
     split->addWidget(left);
+    left_ = left;
 
     // ---- közép: a szerkesztett playlist
     auto *mid = panel();
@@ -152,14 +178,20 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     mf->addWidget(save_);
     mv->addWidget(mfoot);
     split->addWidget(mid);
+    mid_ = mid;
 
     // ---- jobb oldal: a hangtár
     library_ = new LibraryPanel(db_);
     split->addWidget(library_);
+    buildDayView();                      // a generált napok panelei (rejtve, amíg a „Generált napok” nincs kiválasztva)
     split->setStretchFactor(0, 0);
-    split->setStretchFactor(1, 10);
+    split->setStretchFactor(1, 0);
     split->setStretchFactor(2, 10);
-    split->setSizes({250, 600, 570});
+    split->setStretchFactor(3, 10);
+    split->setStretchFactor(4, 10);
+    split->setSizes({250, 250, 600, 600, 570});
+    connect(segSaved_, &QToolButton::clicked, this, [this] { setDayMode(false); });
+    connect(segDays_, &QToolButton::clicked, this, [this] { setDayMode(true); });
 
     connect(newBtn, &QPushButton::clicked, this, [this] {
         if (!confirmDiscard()) return;
@@ -193,7 +225,10 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
         library_->importPaths(paths, [this, at](const QVector<int> &ids) { addItems(ids, at); });
     });
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { updateState(); });
-    connect(library_, &LibraryPanel::addToPlaylist, this, [this](const QVector<int> &ids) { addItems(ids); });
+    connect(library_, &LibraryPanel::addToPlaylist, this, [this](const QVector<int> &ids) {
+        if (dayMode_) dayInsertAfterSelection(ids);
+        else addItems(ids);
+    });
     connect(library_, &LibraryPanel::message, this, &PlaylistEditorPage::message);
     connect(library_, &LibraryPanel::editRequested, this, &PlaylistEditorPage::editRequested);
     connect(db_, &Database::categoriesChanged, this, [this] { reloadCategories(); reloadSaved(); });
@@ -220,13 +255,13 @@ void PlaylistEditorPage::reloadCategories()
     const int keepFilter = filter_->currentData().toInt();
     filter_->clear();
     filter_->addItem(TR("Minden playlist kategória"), 0);
-    for (const Category &c : cats) filter_->addItem(swatchIcon(QColor(c.color)), c.name, c.id);
+    for (const Category &c : cats) filter_->addItem(swatchIcon(QColor(c.color)), c.label(), c.id);
     filter_->setCurrentIndex(std::max(0, filter_->findData(keepFilter)));
 
     const int keep = category_->currentData().toInt();
     category_->clear();
     if (cats.isEmpty()) category_->addItem(TR("Nincs playlist kategória"), 0);
-    for (const Category &c : cats) category_->addItem(swatchIcon(QColor(c.color)), c.name, c.id);
+    for (const Category &c : cats) category_->addItem(swatchIcon(QColor(c.color)), c.label(), c.id);
     int index = category_->findData(keep);
     if (index < 0) index = category_->findData(db_->setting("playlist_editor_category", "0").toInt());
     category_->setCurrentIndex(std::max(0, index));

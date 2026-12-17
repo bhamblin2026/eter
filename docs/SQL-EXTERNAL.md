@@ -37,3 +37,29 @@ Read-only for external tools (Éter's live state; anything written there is over
   skipped; the reason is in the error log.
 * Éter stores text as UTF-8: use `utf8mb4` for the connection.
 * Switch the pull off in *Settings → SQL server* ("take over changes made by external tools") if only Éter writes.
+
+# Server mode (0.105.0+): the server is the only database
+
+With *Settings → SQL server → Operating mode → External server*, Éter uses the MariaDB / MySQL database directly; there
+is no local SQLite file and no mirror. Everything above about `eter_*` tables applies only to the mirror (local) mode.
+
+- **Table names have no prefix**: `items`, `categories`, `item_categories`, `clocks`, … – the same names and columns as
+  in `schema.sql` (the MySQL form is `schema_mysql.sql`). Your scripts write them directly, in normal transactions.
+- **Change detection**: triggers on the library and scheduling tables (the same list as the writable tables above,
+  without the prefix) add a row to `change_log (id, tbl, row_id, origin, at)` for every change (`row_id` is the item id
+  for `items` and `item_categories`, so Éter re-reads only those items). Éter tags its own connection
+  (`SET @eter_client = '<id>'`), so rows with an empty `origin` – your scripts – are taken over within about 2 seconds.
+  Changes are collected: while your script keeps writing, Éter waits for 2.5 s of quiet (at most 20 s) and applies them
+  at once; more than 20 000 changed items are handled by reloading the library in the background.
+  Rows of a transaction that commits later (with lower ids) are still picked up. The log is pruned after a day.
+- **Without the TRIGGER privilege** (or when binary logging forbids triggers without `log_bin_trust_function_creators`),
+  Éter adds a server-maintained `eter_mod TIMESTAMP(6) … ON UPDATE CURRENT_TIMESTAMP(6)` column to `items` and
+  `item_categories` and checks it every 10 seconds (changes committed more than 5 minutes after they were made are
+  missed in this mode); the small tables are compared with `CHECKSUM TABLE`. Granting TRIGGER is still recommended.
+- **Text comparison is binary** (`utf8mb4_bin`), exactly like SQLite: `'Pop' <> 'pop'`.
+- **Do not write** `playlists`, `playlist_entries`, `play_log`, `ad_plays`, `web_requests`, `settings`: they are the live
+  state of the running playout and are kept in memory as well.
+- **One writer**: `writer_lock` (one row, `client_id`, `client_name`, `heartbeat`) names the Éter installation that writes.
+  Other Éter machines run read-only. Do not change this row from scripts.
+- **Outage**: if the server drops out, the playout continues from the loaded playlist; play-log rows are queued on the
+  playout machine and written in order when the server is back.

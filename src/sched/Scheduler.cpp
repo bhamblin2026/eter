@@ -420,13 +420,25 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     picker.genreMax = std::clamp(db_->setting("rule_genre_max", "0").toInt(), 0, 20);
     const qint64 tolMs = std::clamp(db_->setting("fill_tolerance_s", "15").toLongLong(), 0LL, 120LL) * 1000;
     const QVector<int> starts = daypartStarts(db_);
+    const QHash<int, int> catParents = db_->categoryParents();
     for (int i = 0; i < picker.all.size(); ++i) {
         const Item &it = picker.all[i];
         // Kikapcsolt elem, vagy aminek nincs lejátszható hossza (sérült fájl): nem kerül be. (Élő stream: a tervezett hossza.)
         const bool playable = it.enabled && (it.durationMs > 0 || it.path.contains(QLatin1String("://")));
         if (playable && !unavailable_.contains(it.id)) {
-            picker.byCategory[it.categoryId] << i;
-            for (int c : it.extraCategories) picker.byCategory[c] << i;   // további kategóriák (egy elem több kategóriában)
+            // Alkategóriák: az elem a kategóriája minden ősének készletébe is bekerül (a szülő kategória az egész ágból
+            // válogat); a −azonosító kulcs a kategória saját elemei („csak a saját elemei” az óraséma elemén).
+            QSet<int> keys;
+            auto addWithAncestors = [&](int c) {
+                keys.insert(-c);
+                for (int guard = 0; c > 0 && guard < 64 && !keys.contains(c); ++guard) {
+                    keys.insert(c);
+                    c = catParents.value(c);
+                }
+            };
+            addWithAncestors(it.categoryId);
+            for (int c : it.extraCategories) addWithAncestors(c);   // további kategóriák (egy elem több kategóriában)
+            for (int k : std::as_const(keys)) picker.byCategory[k] << i;
         }
         if (it.lastPlayedAt > 0) picker.note(it, it.lastPlayedAt);
     }
@@ -490,7 +502,9 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             }
             ++result.fallback;
         }
-        const QVector<ClockSlot> slots_ = db_->clockSlots(clockId);
+        QVector<ClockSlot> slots_ = db_->clockSlots(clockId);
+        for (ClockSlot &cs : slots_)          // „csak a saját elemei”: a kategória saját készlete (−azonosító)
+            if (cs.ownOnly && cs.categoryId > 0 && (cs.type == "category" || cs.type == "fill")) cs.categoryId = -cs.categoryId;
         if (slots_.isEmpty()) continue;
 
         // Beszórás (az óraséma szabályai, az aktuális napra érvényesek) és súlyozott kategóriaválasztás.

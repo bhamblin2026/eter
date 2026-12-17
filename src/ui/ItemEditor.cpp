@@ -1,5 +1,12 @@
 #include "i18n.h"
 #include "ItemEditor.h"
+#include "audio/FileTags.h"
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QTableWidget>
+#include <QPixmap>
+#include <memory>
+
 
 #include "core/CueOut.h"
 #include "TransOutEdit.h"
@@ -539,8 +546,8 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     category_->setIconSize(QSize(12, 12));
     for (const Category &c : db_->itemCategories())
         category_->addItem(swatchIcon(QColor(c.color)),
-                           c.name.compare(kindLabel(c.kind), Qt::CaseInsensitive) == 0 ? c.name   // „Zene · Zene” helyett csak „Zene”
-                                                                                      : QStringLiteral("%1 · %2").arg(c.name, kindLabel(c.kind)),
+                           c.name.compare(kindLabel(c.kind), Qt::CaseInsensitive) == 0 ? c.label()   // „Zene · Zene” helyett csak „Zene”
+                                                                                      : QStringLiteral("%1 · %2").arg(c.label(), kindLabel(c.kind)),
                            c.id);
     category_->setCurrentIndex(std::max(0, category_->findData(item_.categoryId)));
     auto *yearRow = new QHBoxLayout;
@@ -556,7 +563,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         extraCats_->setToolTip(TR("További kategóriák: az elem ezekben is szerepel (ütemező, hangtár-szűrő, webes kérések)"));
         auto *menu = new QMenu(extraCats_);
         for (const Category &c : db_->itemCategories()) {
-            QAction *a = menu->addAction(swatchIcon(QColor(c.color)), c.name);
+            QAction *a = menu->addAction(swatchIcon(QColor(c.color)), c.label());
             a->setCheckable(true);
             a->setData(c.id);
             a->setChecked(item_.extraCategories.contains(c.id));
@@ -584,6 +591,127 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     top->addLayout(form1, 1);
     top->addLayout(form2, 1);
     pageData->addLayout(top);
+    {
+        // A fájl címkéi (ID3 stb.): csak olvasható nézet a borítóval; az átvett értékek az űrlapba kerülnek, a Mentés írja
+        // őket az adatbázisba. A hangfájlhoz az Éter nem nyúl. Kinyitáskor olvassa be (hálózati meghajtón lassú lehet).
+        auto *box = new QGroupBox(TR("A fájl címkéi (csak olvasható)"));
+        box->setCheckable(true);
+        box->setChecked(false);
+        auto *boxLay = new QVBoxLayout(box);
+        auto *body = new QWidget;
+        auto *bodyLay = new QVBoxLayout(body);
+        bodyLay->setContentsMargins(0, 0, 0, 0);
+        auto *head = new QHBoxLayout;
+        auto *tagInfo = new QLabel;
+        tagInfo->setObjectName("small");
+        auto *takeBtn = new QPushButton(TR("Kijelöltek átvétele"));
+        takeBtn->setToolTip(TR("A kipipált címkék értéke bekerül a fenti mezőkbe (a Mentés gomb írja az adatbázisba)."));
+        auto *rereadBtn = new QPushButton(TR("Újraolvasás"));
+        head->addWidget(tagInfo, 1);
+        head->addWidget(takeBtn);
+        head->addWidget(rereadBtn);
+        bodyLay->addLayout(head);
+        auto *mid = new QHBoxLayout;
+        auto *cover = new QLabel;
+        cover->setFixedSize(120, 120);
+        cover->setAlignment(Qt::AlignCenter);
+        cover->setWordWrap(true);
+        cover->setFrameShape(QFrame::StyledPanel);
+        cover->setObjectName("small");
+        auto *table = new QTableWidget(0, 4);
+        table->setHorizontalHeaderLabels({QString(), TR("Címke"), TR("A fájlban"), TR("Az űrlapon")});
+        table->verticalHeader()->setVisible(false);
+        table->horizontalHeader()->setStretchLastSection(true);
+        table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+        table->setColumnWidth(0, 28);
+        table->setColumnWidth(1, 130);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionMode(QAbstractItemView::NoSelection);
+        table->setFixedHeight(250);
+        mid->addWidget(cover, 0, Qt::AlignTop);
+        mid->addWidget(table, 1);
+        bodyLay->addLayout(mid);
+        body->setVisible(false);
+        boxLay->addWidget(body);
+        pageData->addWidget(box);
+        auto tags = std::make_shared<eter::FileTags>();
+        auto load = [this, tags, tagInfo, cover, table] {
+            table->setRowCount(0);
+            cover->clear();
+            cover->setText(TR("nincs borító"));
+            if (item_.path.contains(QStringLiteral("://")) || !eter::readFileTags(item_.path.toStdString(), *tags, true)) {
+                tagInfo->setText(TR("A fájl címkéi nem olvashatók."));
+                return;
+            }
+            QPixmap pm;
+            if (!tags->cover.empty() && pm.loadFromData(tags->cover.data(), static_cast<uint>(tags->cover.size()))) {
+                cover->setText(QString());
+                cover->setPixmap(pm.scaled(cover->size() - QSize(4, 4), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                cover->setToolTip(QStringLiteral("%1 × %2 · %3").arg(pm.width()).arg(pm.height()).arg(QString::fromStdString(tags->coverFormat)));
+            }
+            tagInfo->setText(TR("Formátum: %1 · %2 címke").arg(QString::fromStdString(tags->format)).arg(tags->all.size()));
+            // 1 cím, 2 előadó, 3 album, 4 év, 5 műfaj, 6 BPM, 7 hangnem
+            QSet<int> used;
+            for (const auto &kv : tags->all) {
+                const QString key = QString::fromStdString(kv.first).toLower();
+                const QString val = QString::fromStdString(kv.second);
+                int field = 0;
+                QString form;
+                if (key == QLatin1String("title")) { field = 1; form = title_->text(); }
+                else if (key == QLatin1String("artist")) { field = 2; form = artist_->text(); }
+                else if (key == QLatin1String("album")) { field = 3; form = album_->text(); }
+                else if (key == QLatin1String("date") || key == QLatin1String("year") || key == QLatin1String("tdrc")) { field = 4; form = year_->value() ? QString::number(year_->value()) : QString(); }
+                else if (key == QLatin1String("genre")) { field = 5; form = genre_->text(); }
+                else if (key == QLatin1String("tbpm") || key == QLatin1String("bpm")) { field = 6; form = bpm_->value() > 0 ? QString::number(bpm_->value(), 'f', 1) : QString(); }
+                else if (key == QLatin1String("tkey") || key == QLatin1String("initialkey") || key == QLatin1String("key")) { field = 7; form = key_->currentData().toInt() ? mkey::display(key_->currentData().toInt()) : QString(); }
+                if (field && used.contains(field)) field = 0;
+                if (field) used.insert(field);
+                const int row = table->rowCount();
+                table->insertRow(row);
+                auto *chk = new QTableWidgetItem;
+                if (field) {
+                    bool differs = form.trimmed() != val.trimmed();
+                    if (field == 4) differs = tags->year > 0 && tags->year != year_->value();
+                    if (field == 6) differs = mkey::parseBpm(val) > 0 && qAbs(mkey::parseBpm(val) - bpm_->value()) > 0.05;
+                    if (field == 7) differs = mkey::parse(val) > 0 && mkey::parse(val) != key_->currentData().toInt();
+                    chk->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
+                    chk->setCheckState(differs ? Qt::Checked : Qt::Unchecked);
+                    chk->setData(Qt::UserRole, field);
+                } else {
+                    chk->setFlags(Qt::ItemIsEnabled);
+                }
+                table->setItem(row, 0, chk);
+                table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(kv.first)));
+                auto *v = new QTableWidgetItem(val.simplified().left(300));
+                v->setToolTip(val.left(2000));
+                table->setItem(row, 2, v);
+                table->setItem(row, 3, new QTableWidgetItem(field ? (form.isEmpty() ? QStringLiteral("–") : form) : QString()));
+            }
+        };
+        connect(box, &QGroupBox::toggled, this, [body, tags, load](bool on) {
+            body->setVisible(on);
+            if (on && !tags->ok) load();
+        });
+        connect(rereadBtn, &QPushButton::clicked, this, [load] { load(); });
+        connect(takeBtn, &QPushButton::clicked, this, [this, tags, table] {
+            bool any = false;
+            for (int r = 0; r < table->rowCount(); ++r) {
+                const QTableWidgetItem *c = table->item(r, 0);
+                if (!c || c->checkState() != Qt::Checked || !c->data(Qt::UserRole).isValid()) continue;
+                switch (c->data(Qt::UserRole).toInt()) {
+                case 1: title_->setText(QString::fromStdString(tags->title)); break;
+                case 2: artist_->setText(QString::fromStdString(tags->artist)); break;
+                case 3: album_->setText(QString::fromStdString(tags->album)); break;
+                case 4: year_->setValue(tags->year); break;
+                case 5: genre_->setText(QString::fromStdString(tags->genre).simplified().left(80)); break;
+                case 6: bpm_->setValue(mkey::parseBpm(QString::fromStdString(tags->bpm))); break;
+                case 7: key_->setCurrentIndex(std::max(0, key_->findData(mkey::parse(QString::fromStdString(tags->key))))); break;
+                }
+                any = true;
+            }
+            if (any) markDirty();
+        });
+    }
     pageData->addStretch(1);
 
     // Az ütemező szabályaihoz: energia, tempó, napszakok.

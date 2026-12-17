@@ -47,6 +47,7 @@
 #include "MixdownPage.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "UiCustom.h"
 #include "audio/ProgramLogger.h"
 #include "stream/StreamManager.h"
 #include "core/BadFiles.h"
@@ -375,6 +376,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     periodic->setInterval(10 * 60000);
     connect(periodic, &QTimer::timeout, this, &MainWindow::sendSnapshot);
     periodic->start();
+    setupUiCustom();
 }
 
 MainWindow::~MainWindow()
@@ -570,7 +572,7 @@ void MainWindow::buildUi()
         xl->setContentsMargins(2, 2, 2, 2);
         xl->setSpacing(2);
         auto mk = [&](const QString &text, const QString &tip) {
-            auto *b = new QToolButton;
+            auto *b = new ElideToolButton;   // keskeny helyen „Automatikus…”, nem levágva
             b->setText(text);
             b->setCheckable(true);
             b->setFocusPolicy(Qt::NoFocus);
@@ -604,7 +606,7 @@ void MainWindow::buildUi()
     ml->setContentsMargins(2, 2, 2, 2);
     ml->setSpacing(2);
     auto modeButton = [&](const QString &text, const QString &tip) {
-        auto *b = new QToolButton;
+        auto *b = new ElideToolButton;
         b->setText(text);
         b->setCheckable(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -762,6 +764,64 @@ void MainWindow::buildUi()
     connect(plPage_, &PlaylistEditorPage::message, this, [this](const QString &m) { say(m, 8000); });
     connect(plPage_, &PlaylistEditorPage::editRequested, this, [this](int id) { openItemEditor(id); });
     connect(plPage_, &PlaylistEditorPage::insertRequested, this, [this](int id) { insertSavedPlaylist(id); });
+    {
+        // Generált napok: a szerkesztő a főablak soraival dolgozik, így az adás-playlist és a szerkesztő mindig egyezik.
+        DayBackend b;
+        b.rows = [this](const QDate &date) {
+            QVector<DayRow> out;
+            const int from = date.toString("yyyyMMdd").toInt() * 100, to = from + 23;
+            for (const Row &r : std::as_const(rows_)) {
+                if (r.playlistKey < from || r.playlistKey > to || r.parked) continue;
+                if (r.state != Row::Pending && r.state != Row::Cued && r.state != Row::Playing) continue;
+                DayRow d;
+                d.entryId = r.id;
+                d.playlistId = r.playlistId;
+                d.hour = r.playlistKey % 100;
+                d.item = r.item;
+                d.lenMs = r.frames > 0 ? runFrames(r.item, r.frames) * 1000 / eter::kRate : r.item.durationMs;
+                d.start = r.state == Row::Playing && r.startedAt.isValid() ? r.startedAt : plannedStart_.value(r.id);
+                d.lock = r.state == Row::Playing ? 1 : r.state == Row::Cued ? 2 : 0;
+                if (r.player >= 0) d.player = QChar('A' + r.player);
+                d.manual = !r.scheduled;
+                d.fixedAt = r.fixedAt;
+                out.push_back(d);
+            }
+            return out;
+        };
+        // Az óra (playlistId) helye a sorok között: a megadott sor elé, vagy az óra végére.
+        auto indexFor = [this](int before, int key) {
+            if (before)
+                for (int i = 0; i < rows_.size(); ++i)
+                    if (rows_[i].id == before) return i;
+            int i = int(rows_.size());
+            while (i > 0 && rows_[i - 1].playlistKey > key) --i;
+            return i;
+        };
+        b.move = [this, indexFor](const QVector<int> &ids, int before, int playlistId) {
+            forcePlaylistId_ = playlistId;
+            forcePlaylistKey_ = db_->playlistKeyOf(playlistId);
+            moveRows(ids, indexFor(before, forcePlaylistKey_));
+            forcePlaylistId_ = forcePlaylistKey_ = 0;
+        };
+        b.insert = [this, indexFor](const QVector<int> &itemIds, int before, int playlistId) {
+            forcePlaylistId_ = playlistId;
+            forcePlaylistKey_ = db_->playlistKeyOf(playlistId);
+            appendItems(itemIds, indexFor(before, forcePlaylistKey_));
+            forcePlaylistId_ = forcePlaylistKey_ = 0;
+        };
+        b.remove = [this](const QVector<int> &ids) { removeRows(ids); };
+        b.generate = [this](const QVector<QDateTime> &hours, bool replace) {
+            const GenerateResult r = scheduler_.generateHours(hours, eter::now(), replace);
+            syncRowsFromDb();
+            reconcile();
+            refreshTable();
+            QStringList parts{TR("%1 órára %2 elem készült").arg(r.hours).arg(r.entries)};
+            if (r.adBlocks) parts << TR("%1 reklámblokk").arg(r.adBlocks);
+            if (r.empty) parts << TR("%1 hely üresen maradt (üres kategória)").arg(r.empty);
+            return parts.join(QStringLiteral(" · "));
+        };
+        plPage_->setDayBackend(b);
+    }
     stack_->addWidget(plPage_);
     eventsPage_ = new TimedEventsPage(db_);
     connect(eventsPage_, &TimedEventsPage::message, this, [this](const QString &m) { say(m, 8000); });
@@ -837,6 +897,7 @@ void MainWindow::buildUi()
     rowItemsTimer_->setInterval(400);
     connect(rowItemsTimer_, &QTimer::timeout, this, &MainWindow::refreshRowItems);
     connect(db_, &Database::itemsChanged, rowItemsTimer_, qOverload<>(&QTimer::start));
+    connect(db_, &Database::itemsUpdated, rowItemsTimer_, qOverload<>(&QTimer::start));
     updateDbStatus();
 }
 
@@ -933,6 +994,7 @@ QWidget *MainWindow::buildDeck()
     nextBtn_->setToolTip(TR("Elindítja a készenlétben álló lejátszót, a szólót kiúsztatja"));
     nextBtn_->setMinimumHeight(70);
     auto *stopBtn = new QPushButton(TR("Stop"));
+    stopBtn->setObjectName("allStopButton");
     stopBtn->setProperty("danger", true);
     stopBtn->setProperty("tall", true);
     stopBtn->setFocusPolicy(Qt::NoFocus);
@@ -1106,16 +1168,7 @@ void MainWindow::setServerSync(ServerSync *sync)
     };
     connect(sync_, &ServerSync::statusChanged, this, update);
     // Külső eszköz által a szerveren végzett változások átvétele után a felület is frissül.
-    connect(sync_, &ServerSync::externalChanges, this, [this](const QStringList &tables, int) {
-        if (!db_) return;
-        if (tables.contains(QStringLiteral("categories")) || tables.contains(QStringLiteral("item_categories"))) emit db_->categoriesChanged();
-        if (tables.contains(QStringLiteral("clocks")) || tables.contains(QStringLiteral("clock_slots"))
-            || tables.contains(QStringLiteral("clock_slot_weights")) || tables.contains(QStringLiteral("clock_injects"))
-            || tables.contains(QStringLiteral("week_grids")) || tables.contains(QStringLiteral("week_grid"))
-            || tables.contains(QStringLiteral("week_grid_periods")) || tables.contains(QStringLiteral("grid_overrides")))
-            emit db_->clocksChanged();
-        db_->notifyItemsChanged();
-    });
+    connect(sync_, &ServerSync::externalChanges, this, [this](const QStringList &tables, int) { applyExternalChanges(tables, {}, true); });
     update();
 }
 
@@ -1166,7 +1219,8 @@ QWidget *MainWindow::buildPlaylistPanel()
 
     auto *head = new QFrame;
     head->setObjectName("panelHeader");
-    auto *h = new QHBoxLayout(head);
+    // Sortörő: keskeny panelen a gombok a következő sorba kerülnek (nem vágódnak le a jobb szélen).
+    auto *h = new FlowLayout(head);
     h->setContentsMargins(10, 8, 10, 8);
     h->setSpacing(6);
     auto *title = new QLabel(TR("Playlist"));
@@ -1192,6 +1246,7 @@ QWidget *MainWindow::buildPlaylistPanel()
     // Mentett playlist beillesztése blokként
     auto *plBtn = mk(TR("Playlist beillesztése"),
                      TR("Mentett playlist beillesztése blokként (a Playlist szerkesztőben készíthető)"));
+    plBtn->setObjectName("playlistInsert");
     auto *plMenu = new QMenu(plBtn);
     plBtn->setMenu(plMenu);
     connect(plMenu, &QMenu::aboutToShow, this, [this, plMenu] {
@@ -1223,6 +1278,7 @@ QWidget *MainWindow::buildPlaylistPanel()
         // Szegmentált kapcsoló, mint az Üzemmód és az Átmenetek (a téma stíluslapja festi: #viewSwitch).
         auto *grp = new QWidget;
         grp->setObjectName("viewSwitch");
+        uic::tag(grp, "playlist.view", TR("Nézetváltó (normál, tömör, kártya)"), uic::groupPlaylist(), uic::SimpleHidden);
         grp->setAttribute(Qt::WA_StyledBackground);
         auto *gl = new QHBoxLayout(grp);
         gl->setContentsMargins(2, 2, 2, 2);
@@ -1257,7 +1313,6 @@ QWidget *MainWindow::buildPlaylistPanel()
         connect(refresh, &QPushButton::clicked, this, [this] { refreshPlaylistFromDb(); });
         h->addWidget(refresh);
     }
-    h->addStretch(1);
     h->addWidget(home);
     h->addWidget(vtBtn);
     h->addWidget(plBtn);
@@ -1329,11 +1384,12 @@ QWidget *MainWindow::buildPlaylistPanel()
 
     auto *foot = new QFrame;
     foot->setObjectName("panelFooter");
+    uic::tag(foot, "playlist.footer", TR("Lábléc (elemszám, tipp)"), uic::groupPlaylist());
     auto *f = new QHBoxLayout(foot);
     f->setContentsMargins(10, 7, 10, 7);
     listInfo_ = new QLabel;
     listInfo_->setObjectName("small");
-    auto *hint = new QLabel(TR("Elem hozzáadása: húzd ide a hangtárból · a sorok és a blokkok húzással átrendezhetők"));
+    auto *hint = new ElideLabel(TR("Elem hozzáadása: húzd ide a hangtárból · a sorok és a blokkok húzással átrendezhetők"));
     hint->setObjectName("small");
     listHint_ = hint;
     hint->setToolTip(hint->text());
@@ -1472,6 +1528,7 @@ QWidget *MainWindow::buildPflBar()
 {
     auto *foot = new QFrame;
     foot->setObjectName("panelFooter");
+    uic::tag(foot, "library.pfl", TR("Előhallgatás sáv"), uic::groupLibrary(), uic::SimpleHidden);
     auto *f = new QHBoxLayout(foot);
     f->setContentsMargins(10, 7, 10, 7);
     f->setSpacing(10);
@@ -3108,6 +3165,8 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
 // futott), kimarad.
 void MainWindow::runTimedEvents()
 {
+    // Csak olvasó gép (szerver mód, egy másik gép ír): az időzítések ott futnak, itt nem (két gép ne induljon egyszerre).
+    if (playoutHeld_) return;
     const QDateTime now = eter::now();
     constexpr int kLeadS = 5 * 60;
     for (const TimedEvent &e : QVector<TimedEvent>(events_)) {
@@ -4531,7 +4590,10 @@ void MainWindow::moveRows(const QVector<int> &ids, int to)
             row.groupName.clear();
         }
         if (row.groupId != before) db_->setEntryGroup(row.id, row.groupId, row.groupName);
-        if (!rows_.isEmpty()) {
+        if (forcePlaylistId_) {
+            row.playlistId = forcePlaylistId_;
+            row.playlistKey = forcePlaylistKey_;
+        } else if (!rows_.isEmpty()) {
             const Row &neighbour = insertAt + k > 0 ? rows_[std::min<int>(insertAt + k, rows_.size()) - 1] : rows_[0];
             row.playlistId = neighbour.playlistId;
             row.playlistKey = neighbour.playlistKey;
@@ -5213,7 +5275,8 @@ void MainWindow::appendItems(const QVector<int> &itemIds, int at, int groupId, c
     db_->beginBatch();
     for (int itemId : itemIds) {
         int playlist = nowPlaylist;
-        if (index < rows_.size()) playlist = index > 0 ? rows_[index - 1].playlistId : rows_[index].playlistId;
+        if (forcePlaylistId_) playlist = forcePlaylistId_;
+        else if (index < rows_.size()) playlist = index > 0 ? rows_[index - 1].playlistId : rows_[index].playlistId;
         else if (index > 0 && rows_[index - 1].playlistKey > nowKey) playlist = rows_[index - 1].playlistId;
         const Entry e = db_->addEntry(playlist, itemId, source, -1, groupId, group);
         if (!e.id) continue;
@@ -5745,6 +5808,7 @@ void MainWindow::refreshTable()
 {
     sweepParked();
     if (remoteCtl_) remoteCtl_->stateChanged();
+    if (plPage_) plPage_->dayDataChanged();      // a Playlist szerkesztő napi nézete követi az adás-playlistet
     // Az újraépítés közbeni görgetés nem kézi görgetés.
     programmaticScroll_ = true;
     struct Restore { MainWindow *w; ~Restore() { w->programmaticScroll_ = false; w->followPlaying(); } } restore{this};

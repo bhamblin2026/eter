@@ -60,6 +60,7 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("settings"), tools, TR("Beállítások…"), QStringLiteral("Ctrl+,"), 0},
         {QStringLiteral("info"), tools, TR("Infó panel"), QStringLiteral("Ctrl+I"), 0},
         {QStringLiteral("layout_lock"), tools, TR("Elrendezés zárolása"), QStringLiteral("Ctrl+Shift+L"), 0},
+        {QStringLiteral("ui_profile"), tools, TR("Felületprofil váltása (Teljes, Egyszerű, saját)"), QStringLiteral("Ctrl+Shift+U"), 0},
         {QStringLiteral("stream_encoder"), tools, TR("Stream enkóder…"), QStringLiteral("Ctrl+Shift+S"), 0},
         {QStringLiteral("streams_start"), tools, TR("Minden stream indítása"), QString(), 0},
         {QStringLiteral("streams_stop"), tools, TR("Minden stream leállítása"), QString(), 0},

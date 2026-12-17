@@ -191,7 +191,7 @@ void WebSync::buildCatalog()
     catalogDirty_ = false;
     QSet<int> cats;
     if (!cfg_.allMusic)
-        for (int c : cfg_.categories) cats.insert(c);
+        for (int c : cfg_.categories) cats.unite(db_->categoryBranch(c));   // az alkategóriákkal együtt
     QJsonArray items;
     catalogIds_.clear();
     for (const Item &it : db_->items()) {

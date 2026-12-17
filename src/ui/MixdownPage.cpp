@@ -1486,7 +1486,7 @@ void MixdownPage::refreshLibrary()
     libCat_->blockSignals(true);
     libCat_->clear();
     libCat_->addItem(TR("Minden kategória"), 0);
-    for (const Category &c : db_->itemCategories()) libCat_->addItem(c.name, c.id);
+    for (const Category &c : db_->itemCategories()) libCat_->addItem(c.label(), c.id);
     libCat_->setCurrentIndex(std::max(0, libCat_->findData(cat)));
     libCat_->blockSignals(false);
     const QString q = libSearch_->text().trimmed();

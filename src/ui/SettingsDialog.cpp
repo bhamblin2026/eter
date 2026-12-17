@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <QJsonObject>
 #include <QInputDialog>
+#include "db/DbMigrate.h"
+#include "db/DbMode.h"
 #include "db/ServerSync.h"
 #include "net/ArtistInfo.h"
 #include <functional>
@@ -27,6 +29,7 @@
 #include <QColorDialog>
 #include <QFontDatabase>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QLineEdit>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -151,7 +154,8 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             {QStringLiteral("pt"), QStringLiteral("Reinicie o programa para aplicar")},
             {QStringLiteral("hu"), QStringLiteral("A váltáshoz indítsd újra a programot")}};
         const QString chosen = language->currentData().toString();
-        langNote->setText(pending ? restart.value(chosen) + QStringLiteral(" · ") + restart.value(i18n::language()) : QString());
+        const QString en = restart.value(QStringLiteral("en"));
+        langNote->setText(pending ? restart.value(chosen, en) + QStringLiteral(" · ") + restart.value(i18n::language(), en) : QString());
     };
     langRow->addWidget(new QLabel(i18n::language() == QLatin1String("en") ? QStringLiteral("Language")
                                                                            : QStringLiteral("Language · ") + TR("Nyelv")));
@@ -159,6 +163,13 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     langRow->addSpacing(16);
     langRow->addWidget(langNote);
     langRow->addStretch(1);
+    auto *langFolder = new QPushButton(TR("Fordítófájlok mappája…"));
+    langFolder->setToolTip(TR("Ide tehető egy translations/<kód>.json fájl: új nyelv, vagy egy beépített nyelv felülírása. Újraindítás után érvényes."));
+    connect(langFolder, &QPushButton::clicked, this, [] {
+        QDir().mkpath(i18n::userTranslationsDir());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(i18n::userTranslationsDir()));
+    });
+    langRow->addWidget(langFolder);
     root->addLayout(langRow);
     root->addSpacing(8);
     connect(language, &QComboBox::activated, this, [language, showNote] {
@@ -1937,7 +1948,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         auto *cats = new QListWidget;
         cats->setObjectName("webCategories");
         for (const Category &c : db->itemCategories()) {
-            auto *it = new QListWidgetItem(c.name, cats);
+            auto *it = new QListWidgetItem(c.label(), cats);
             it->setData(Qt::UserRole, c.id);
             it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
             it->setCheckState(cur.categories.contains(c.id) ? Qt::Checked : Qt::Unchecked);
@@ -2363,7 +2374,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             const int id = tplSel->currentData().toInt();
             QStringList cats;
             for (const Category &c : db->categories())
-                if (categoryMixTemplate(db, c.id) == id && id > 0) cats << c.name;
+                if (categoryOwnMixTemplate(db, c.id) == id && id > 0) cats << c.label();
             tplCats->setText(id == 0 ? QString()
                              : cats.isEmpty() ? TR("Ehhez a sablonhoz még nincs kategória rendelve (Hangtár → Kategóriák…).")
                                               : TR("Ezek a kategóriák használják: %1").arg(cats.join(QStringLiteral(", "))));
@@ -2428,7 +2439,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             list.erase(std::remove_if(list.begin(), list.end(), [id](const MixTemplate &t) { return t.id == id; }), list.end());
             saveMixTemplates(db, list);
             for (const Category &c : db->categories())
-                if (categoryMixTemplate(db, c.id) == id) setCategoryMixTemplate(db, c.id, 0);
+                if (categoryOwnMixTemplate(db, c.id) == id) setCategoryMixTemplate(db, c.id, 0);
             fill(nullptr);
             refreshTemplates(0);
             main_->reloadMixSettings();
@@ -3021,6 +3032,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             summary->setText(main_->databaseSummary());
         });
         connect(importBtn, &QPushButton::clicked, this, [this] { main_->importDatabase(this); });
+        openBtn->setEnabled(!main_->database()->isServer());
         connect(openBtn, &QPushButton::clicked, this, [this] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(main_->database()->path()).absolutePath()));
         });
@@ -3033,6 +3045,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             auto *c = new QLabel(t);
             c->setObjectName("caption");
             root->addWidget(c);
+            return c;
         };
         auto small = [&](const QString &t) {
             auto *l = new QLabel(t);
@@ -3041,8 +3054,27 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             root->addWidget(l);
             return l;
         };
+        // Működési mód: helyi SQLite (alapértelmezett) vagy külső szerver mint egyetlen adatbázis.
+        cap(TR("MŰKÖDÉSI MÓD"));
+        auto *modeLocal = new QRadioButton(TR("Helyi adatbázis (SQLite) – egyszerű, hálózat nélkül is megy"));
+        modeLocal->setObjectName("dbModeLocal");
+        auto *modeServer = new QRadioButton(TR("Külső szerver (MariaDB / MySQL) az egyetlen adatbázis – a helyi fájlt az Éter nem használja"));
+        modeServer->setObjectName("dbModeServer");
+        const bool serverNow = main_->database()->isServer();
+        const bool serverWanted = dbmode::serverSelected();
+        modeServer->setChecked(serverWanted);
+        modeLocal->setChecked(!serverWanted);
+        root->addWidget(modeLocal);
+        root->addWidget(modeServer);
+        auto *modeNote = small(QString());
+        modeNote->setObjectName("dbModeNote");
+        small(TR("Külső szerver módban a kapcsolat kiesése az adást is érinti: az adásbiztonság a szerver üzemeltetőjének feladata. "
+                 "A táblák előtag nélkül jönnek létre (items, categories, …), így külső eszközök (például saját szkriptek) közvetlenül "
+                 "olvashatják és írhatják őket; a hangtárban és az ütemezésben végzett változásokat az Éter néhány másodpercen belül átveszi. "
+                 "Egyszerre egy gép írhat az adatbázisba; a többi csak olvas, és bármikor átveheti az írást. Ha a szerver kiesik, az adás a "
+                 "betöltött playlistből megy tovább, az adásnapló pedig a kapcsolat visszatértével kerül fel."));
         cap(TR("KÜLSŐ SQL SZERVER (MYSQL / MARIADB)"));
-        small(TR("A szerver a fő tároló: a hangtár, az ütemező, a playlistek, a mixek, a beállítások és az adásnapló minden "
+        auto *mirrorText = small(TR("A szerver a fő tároló: a hangtár, az ütemező, a playlistek, a mixek, a beállítások és az adásnapló minden "
                  "változása néhány másodpercen belül felkerül rá. Ezen a gépen helyi tartalék is marad, így ha a szerver vagy "
                  "a hálózat kiesik, az adás zavartalanul megy tovább, a változások pedig a kapcsolat visszatértével kerülnek "
                  "fel. Egyszerre egy gép ír a szerverre; induláskor az Éter letölti, ha egy másik gép újabb adatot hagyott ott. "
@@ -3106,7 +3138,37 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         result->setObjectName("sqlTestResult");
         result->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-        cap(TR("ADATOK"));
+        auto *migCap = cap(TR("KÖLTÖZÉS A HELYI ÉS A SZERVER-ADATBÁZIS KÖZÖTT"));
+        auto *migText = small(TR("A másolás a helyi SQLite fájlt nem módosítja. A cél adatbázis teljes tartalma lecserélődik."));
+        auto *migRow = new QHBoxLayout;
+        auto *migUp = new QPushButton(TR("Helyi adatbázis feltöltése a szerverre…"));
+        migUp->setObjectName("dbMigUp");
+        auto *migDown = new QPushButton(TR("Szerver letöltése helyi adatbázisba…"));
+        migDown->setObjectName("dbMigDown");
+        migRow->addWidget(migUp);
+        migRow->addWidget(migDown);
+        migRow->addStretch(1);
+        auto *bkRow = new QHBoxLayout;
+        auto *bkDays = new QSpinBox;
+        bkDays->setObjectName("dbBackupDays");
+        bkDays->setRange(0, 365);
+        bkDays->setValue(QSettings().value(QStringLiteral("db/serverBackupDays"), 7).toInt());
+        bkDays->setSpecialValueText(TR("kikapcsolva"));
+        bkDays->setSuffix(TR(" nap"));
+        bkDays->setToolTip(TR("Szerver módban az író gép naponta helyi SQLite fájlba menti a szerver tartalmát (a „biztonsagi-mentesek” mappába); "
+                              "ennyi napi mentés marad meg."));
+        connect(bkDays, &QSpinBox::valueChanged, this, [](int v) { QSettings().setValue(QStringLiteral("db/serverBackupDays"), v); });
+        auto *bkNow = new QPushButton(TR("Mentés most"));
+        bkNow->setObjectName("dbBackupNow");
+        bkNow->setEnabled(main_->database()->isServer());
+        connect(bkNow, &QPushButton::clicked, this, [this] { main_->serverBackupNow(true); });
+        bkRow->addWidget(new QLabel(TR("A szerver napi mentése:")));
+        bkRow->addWidget(bkDays);
+        bkRow->addWidget(bkNow);
+        bkRow->addStretch(1);
+        root->addLayout(migRow);
+        root->addLayout(bkRow);
+        auto *dataCap = cap(TR("ADATOK"));
         auto *state = small(QString());
         state->setObjectName("sqlState");
         auto *actRow = new QHBoxLayout;
@@ -3198,6 +3260,121 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
                 return !dlg.wasCanceled();
             });
         };
+        // Működési mód: a mirror-vezérlők csak helyi módban láthatók; a váltás újraindításkor lép életbe.
+        auto applyModeUi = [=] {
+            const bool srv = modeServer->isChecked();
+            for (QWidget *w : {static_cast<QWidget *>(pullBox), static_cast<QWidget *>(up), static_cast<QWidget *>(down),
+                               static_cast<QWidget *>(off), static_cast<QWidget *>(refreshNow), static_cast<QWidget *>(state),
+                               static_cast<QWidget *>(dataCap), static_cast<QWidget *>(mirrorText)})
+                w->setVisible(!srv);
+            migUp->setEnabled(!serverNow || main_->serverWriter());
+            migUp->setText(serverNow ? TR("Visszaállítás mentésből a szerverre…") : TR("Helyi adatbázis feltöltése a szerverre…"));
+            migDown->setEnabled(true);
+            migDown->setText(serverNow ? TR("Szerver mentése helyi fájlba…") : TR("Szerver letöltése helyi adatbázisba…"));
+            if (srv == serverNow)
+                modeNote->setText(QString());
+            else
+                modeNote->setText(srv ? TR("A váltás az Éter újraindításakor lép életbe: ezután a szerver az egyetlen adatbázis. Ha a szerver még üres, "
+                                           "az Éter létrehozza rajta a táblákat; a mostani adatokat a lenti gombbal költöztetheted át.")
+                                      : TR("A váltás az Éter újraindításakor lép életbe: ezután a helyi SQLite adatbázis lesz használatban."));
+        };
+        connect(modeServer, &QRadioButton::toggled, this, [=](bool on) {
+            dbmode::setServerSelected(on);
+            if (on) saveFields();
+            applyModeUi();
+        });
+        applyModeUi();
+        connect(migUp, &QPushButton::clicked, this, [=, this] {
+            saveFields();
+            const sqlsrv::Config c = current();
+            if (!c.complete()) {
+                result->setText(TR("Add meg a kiszolgálót, a felhasználót és az adatbázis nevét."));
+                return;
+            }
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const sqlsrv::ServerInfo i = sqlsrv::probe(c);
+            QApplication::restoreOverrideCursor();
+            if (!i.ok) {
+                result->setText(describe(i));
+                return;
+            }
+            QString path = main_->database()->path();
+            if (serverNow) {
+                // Szerver módban: visszaállítás egy mentésből (napi mentés vagy export); a szerver tartalma lecserélődik.
+                if (main_->anythingPlaying()) {
+                    QMessageBox::warning(this, TR("Visszaállítás mentésből"), TR("Most szól valami. A visszaállítás után a program újraindul, ezért előbb állítsd le az adást."));
+                    return;
+                }
+                path = QFileDialog::getOpenFileName(this, TR("Visszaállítás mentésből"),
+                                                    QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/biztonsagi-mentesek"),
+                                                    TR("SQLite (*.sqlite)"));
+                if (path.isEmpty()) return;
+                if (!qEnvironmentVariableIsSet("ETER_SQL_AUTOCONFIRM")
+                    && QMessageBox::question(this, TR("Visszaállítás mentésből"),
+                                          TR("A szerver teljes tartalma lecserélődik erre a mentésre:\n%1\n\nA program ezután újraindul. Folytatod?")
+                                              .arg(QDir::toNativeSeparators(path)),
+                                          QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+                    return;
+            } else if (!qEnvironmentVariableIsSet("ETER_SQL_AUTOCONFIRM")
+                && QMessageBox::question(this, TR("Feltöltés a szerverre"),
+                                      TR("A helyi adatbázis felkerül a szerverre; ami ott Éter-adat van, lecserélődik. A helyi fájl érintetlen marad, "
+                                         "az Éter pedig újraindul, és ezután a szerverrel dolgozik.\n\nFolytatod?"),
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+                return;
+            QString err;
+            const bool ok = progressRun(TR("Feltöltés a szerverre"), [&](const sqlsrv::Progress &p) { return dbmig::toServer(path, c, p, &err); });
+            if (!ok) {
+                QMessageBox::warning(this, TR("Feltöltés a szerverre"), TR("A feltöltés nem sikerült:\n%1").arg(err));
+                return;
+            }
+            c.save();
+            dbmode::setServerSelected(true);
+            if (qEnvironmentVariableIsSet("ETER_SQL_NORELAUNCH")) {
+                result->setText(TR("Feltöltve; újraindításkor lép életbe."));
+                return;
+            }
+            QTimer::singleShot(300, main_, [m = main_] { m->relaunch(QCoreApplication::arguments().mid(1)); });
+        });
+        connect(migDown, &QPushButton::clicked, this, [=, this] {
+            saveFields();
+            const sqlsrv::Config c = current();
+            if (!c.complete()) {
+                result->setText(TR("Add meg a kiszolgálót, a felhasználót és az adatbázis nevét."));
+                return;
+            }
+            QString err;
+            if (serverNow) {
+                const QString target = QFileDialog::getSaveFileName(this, TR("Szerver mentése helyi fájlba"),
+                                                                    QDir::home().filePath(QStringLiteral("eter-szerver.sqlite")), TR("SQLite (*.sqlite)"));
+                if (target.isEmpty()) return;
+                const bool ok = progressRun(TR("Letöltés a szerverről"), [&](const sqlsrv::Progress &p) { return dbmig::fromServer(c, target, p, &err); });
+                if (!ok) QMessageBox::warning(this, TR("Letöltés a szerverről"), TR("A letöltés nem sikerült:\n%1").arg(err));
+                else result->setText(TR("Elmentve: %1").arg(QDir::toNativeSeparators(target)));
+                return;
+            }
+            if (!qEnvironmentVariableIsSet("ETER_SQL_AUTOCONFIRM")
+                && QMessageBox::question(this, TR("Letöltés a szerverről"),
+                                      TR("A helyi adatbázis lecserélődik a szerveren lévőre. Előtte biztonsági mentés készül róla, az Éter pedig "
+                                         "újraindul.\n\nFolytatod?"),
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+                return;
+            const QString tmp = main_->database()->path() + QStringLiteral(".sqlsrv");
+            const bool ok = progressRun(TR("Letöltés a szerverről"), [&](const sqlsrv::Progress &p) { return dbmig::fromServer(c, tmp, p, &err); });
+            if (!ok || !main_->stageDatabaseImport(tmp, &err)) {
+                QFile::remove(tmp);
+                QMessageBox::warning(this, TR("Letöltés a szerverről"), TR("A letöltés nem sikerült:\n%1").arg(err));
+                return;
+            }
+            QFile::remove(tmp);
+            dbmode::setServerSelected(false);
+            if (qEnvironmentVariableIsSet("ETER_SQL_NORELAUNCH")) {
+                result->setText(TR("Letöltve; újraindításkor lép életbe."));
+                return;
+            }
+            QTimer::singleShot(300, main_, [m = main_] { m->relaunch(QCoreApplication::arguments().mid(1)); });
+        });
+        (void)migCap;
+        (void)migText;
         connect(up, &QPushButton::clicked, this, [=, this] {
             saveFields();
             sqlsrv::Config c = current();

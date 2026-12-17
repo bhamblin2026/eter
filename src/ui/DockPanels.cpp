@@ -2,6 +2,7 @@
 
 #include "i18n.h"
 #include "ui/Theme.h"
+#include "ui/UiCustom.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -145,7 +146,7 @@ void DockTitleBar::refresh()
 
 void DockTitleBar::setExtra(const QString &text, const QString &color)
 {
-    extra_->setVisible(!text.isEmpty() && !fixed_);
+    extra_->setVisible(!text.isEmpty() && !collapsed());
     extra_->setText(text);
     extra_->setStyleSheet(color.isEmpty() ? QString()
                                           : QStringLiteral("QLabel { font-size: 10px; font-weight: 600; border-radius: 8px; padding: 1px 7px; "
@@ -168,8 +169,9 @@ void DockTitleBar::setMaximized(bool on)
 
 void DockTitleBar::paintEvent(QPaintEvent *e)
 {
-    if (fixed_) return;
+    if (collapsed()) return;
     QPainter p(this);
+    if (dim_) p.setOpacity(0.35);
     p.fillRect(rect(), theme::c("#1f232a"));
     p.fillRect(QRect(0, height() - 1, width(), 1), theme::c("#30353e"));
     QWidget::paintEvent(e);
@@ -178,6 +180,21 @@ void DockTitleBar::paintEvent(QPaintEvent *e)
 void DockTitleBar::setFixed(bool on)
 {
     fixed_ = on;
+    applyCollapsed();
+}
+
+void DockTitleBar::setCustomHidden(bool hidden, bool preview)
+{
+    userHidden_ = hidden;
+    dim_ = preview;
+    title_->setStyleSheet(preview ? QStringLiteral("color: rgba(232,234,237,0.35);") : QString());
+    applyCollapsed();
+    update();
+}
+
+void DockTitleBar::applyCollapsed()
+{
+    const bool on = collapsed();
     for (QWidget *w : {static_cast<QWidget *>(grip_), static_cast<QWidget *>(title_), static_cast<QWidget *>(float_),
                        static_cast<QWidget *>(max_), static_cast<QWidget *>(close_)})
         w->setVisible(!on);
@@ -187,15 +204,19 @@ void DockTitleBar::setFixed(bool on)
     if (dock_->layout()) dock_->layout()->invalidate();
 }
 
-QSize DockTitleBar::sizeHint() const { return fixed_ ? QSize(0, 0) : QSize(QWidget::sizeHint().width(), 28); }
-QSize DockTitleBar::minimumSizeHint() const { return fixed_ ? QSize(0, 0) : QSize(80, 28); }
+QSize DockTitleBar::sizeHint() const { return collapsed() ? QSize(0, 0) : QSize(QWidget::sizeHint().width(), 28); }
+QSize DockTitleBar::minimumSizeHint() const { return collapsed() ? QSize(0, 0) : QSize(80, 28); }
 
 QDockWidget *makeDock(const QString &key, const QString &title, QWidget *content, QWidget *parent)
 {
     auto *d = new QDockWidget(title, parent);
     d->setObjectName(QStringLiteral("dock_") + key);
     d->setWidget(content);
-    d->setTitleBarWidget(new DockTitleBar(d));
+    auto *tb = new DockTitleBar(d);
+    d->setTitleBarWidget(tb);
+    // A felület testreszabása: a panel címe elrejthető (az „Egyszerű” profilban gyárilag rejtve).
+    uic::tag(tb, QStringLiteral("dock.%1").arg(key).toLatin1().constData(), TR("„%1” panel címe").arg(title), uic::groupDockTitles(),
+             uic::SimpleHidden);
     d->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
     return d;
 }

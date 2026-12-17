@@ -3,6 +3,7 @@
 #include <QScreen>
 #include <QGuiApplication>
 #include "Theme.h"
+#include "UiCustom.h"
 #include "Widgets.h"
 
 #include <QComboBox>
@@ -166,6 +167,8 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     transport(pauseBtn_, TR("Szünet"));
     stopBtn_ = new QPushButton;
     stopBtn_->setIcon(theme::icon(theme::Icon::Stop, theme::text));
+    for (QWidget *b : {static_cast<QWidget *>(playBtn_), static_cast<QWidget *>(pauseBtn_), static_cast<QWidget *>(stopBtn_)})
+        uic::Manager::instance().reapply(b);   // a profil saját ikonja marad
     transport(stopBtn_, TR("Stop – megáll és az elejére áll"));
     ejectBtn_ = new QPushButton;
     ejectBtn_->setIcon(theme::icon(theme::Icon::Eject, theme::text));
@@ -180,6 +183,15 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     fadeBtn_->setToolTip(TR("2,5 másodperc alatt lehalkít, majd megáll"));
     meter_ = new MeterWidget(6);
     meter_->setMaximumWidth(220);
+    // A felület testreszabása (minden lejátszón ugyanaz a kulcs).
+    uic::tag(playBtn_, "player.play", TR("Lejátszás"), uic::groupPlayer());
+    uic::tag(pauseBtn_, "player.pause", TR("Szünet"), uic::groupPlayer(), uic::SimpleHidden);
+    uic::tag(stopBtn_, "player.stop", TR("Stop"), uic::groupPlayer());
+    uic::tag(cueBtn_, "player.cue", TR("CUE"), uic::groupPlayer(), uic::SimpleHidden | uic::Textual);
+    uic::tag(fadeBtn_, "player.fade", TR("Kiúsztatás"), uic::groupPlayer(), uic::Textual);
+    uic::tag(ejectBtn_, "player.eject", TR("Kiadás"), uic::groupPlayer(), uic::SimpleHidden);
+    uic::tag(bioBtn_, "player.bio", TR("Életrajz"), uic::groupPlayer(), uic::SimpleHidden | uic::Textual);
+    uic::tag(meter_, "player.meter", TR("Szintjelző"), uic::groupPlayer());
 
     auto *foot = new QHBoxLayout;
     foot->setSpacing(6);
@@ -293,6 +305,8 @@ void PlayerWidget::refreshIcons()
     playBtn_->setIcon(theme::icon(theme::Icon::Play, lit ? theme::onColor(theme::amber) : theme::text, lit));
     pauseBtn_->setIcon(theme::icon(theme::Icon::Pause, theme::text));
     stopBtn_->setIcon(theme::icon(theme::Icon::Stop, theme::text));
+    for (QWidget *b : {static_cast<QWidget *>(playBtn_), static_cast<QWidget *>(pauseBtn_), static_cast<QWidget *>(stopBtn_)})
+        uic::Manager::instance().reapply(b);   // a profil saját ikonja marad
     ejectBtn_->setIcon(theme::icon(theme::Icon::Eject, theme::text));
 }
 

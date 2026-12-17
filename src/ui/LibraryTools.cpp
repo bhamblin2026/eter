@@ -499,7 +499,7 @@ QWidget *LibraryPanel::makeToolBars()
     connect(catMenu, &QMenu::aboutToShow, this, [this, catMenu] {
         catMenu->clear();
         for (const Category &c : db_->itemCategories())
-            catMenu->addAction(swatchIcon(QColor(c.color)), c.name, this, [this, c] {
+            catMenu->addAction(swatchIcon(QColor(c.color)), c.label(), this, [this, c] {
                 const QVector<int> ids = selectedItemIds();
                 db_->setItemsCategory(ids, c.id);
                 emit message(TR("%1 elem áthelyezve ide: %2").arg(ids.size()).arg(c.name));

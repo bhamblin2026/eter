@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QMainWindow>
 #include <QPointer>
+#include <QThread>
 #include <QHash>
 #include <QSet>
 #include <QVector>
@@ -644,6 +645,36 @@ private:
     class ServerSync *sync_ = nullptr;
     class ArtistInfoService *artistInfo_ = nullptr;
     QLabel *sqlStatus_ = nullptr;
+    class ServerMonitor *dbMonitor_ = nullptr;
+    void setupUiCustom();
+    QList<QPointer<QToolButton>> uiProfileBtns_;
+    QToolButton *cleanUiProfileBtn_ = nullptr;
+    QDockWidget *uiCustomDock_ = nullptr;
+    QWidget *uiOverlay_ = nullptr;
+    QFrame *dbBar_ = nullptr;
+    QWidget *dbBarTb_ = nullptr;
+    QLabel *dbBarText_ = nullptr;
+    QPushButton *dbBarBtn_ = nullptr;
+    bool dbOnline_ = true;
+    bool dbWriter_ = true;
+    bool dbLostWriter_ = false;      // egy másik gép vette át (nem a felhasználó indult olvasóként)
+    QString dbWriterName_, dbError_;
+    qint64 dbMs_ = 0, dbWriterAge_ = 0;
+    bool dbBackupRunning_ = false;
+    bool playoutHeld_ = false;       // csak olvasó gép: manuális mód, időzítések nélkül
+    void holdPlayout();
+    QSet<int> extDuringLoad_;
+    bool extCatsDuringLoad_ = false;
+    QVector<QPointer<QThread>> dbThreads_;   // futó háttérszálak (mentés, betöltés): kilépéskor megvárja        // a háttérben töltés közben részlegesen átvett elemek (a betöltés után újra)
+    // Külső változások gyűjtése (nagy hangtár: egy sorozatnyi szkript-írás egyszer frissít), háttérben töltés.
+    QSet<QString> extTables_;
+    QSet<int> extIds_;
+    bool extAll_ = false, extLoading_ = false, extReloadAgain_ = false;
+    class QTimer *extTimer_ = nullptr;
+    qint64 extFirstMs_ = 0;
+    void flushExternalChanges();
+    void reloadItemsInBackground();
+    void updateDbUi();
     QToolButton *tabSettings_ = nullptr;
     QToolButton *tabPl_ = nullptr;
     // Stream enkóderek (Stream fül; Eszközök → Stream enkóder…) és a fülsor STREAM jelzője.
@@ -775,7 +806,8 @@ public:
     void applyAdjust(int fixRowId, const AdjustPlan &plan);
     QVector<Item> fillPool(int fixRowId, int categoryId, const QSet<int> &avoidItems = {}) const;   // beszúrható számok
     bool gapFillOne(int fixRowId, qint64 gapMs, qint64 *left = nullptr, const QSet<int> &avoid = {}, int *picked = nullptr);       // hiány: egy szám, amely kitölti (kicsit túllóghat)
-    QHash<int, QDateTime> plannedStart_;               // a várakozó sorok becsült kezdése
+    QHash<int, QDateTime> plannedStart_;
+    int forcePlaylistId_ = 0, forcePlaylistKey_ = 0;   // a Playlist szerkesztő napi nézete: ebbe az órába kerüljön               // a várakozó sorok becsült kezdése
     int defaultFillCategory(int fixRowId) const;
     void openFixDialog();
     QString fixDebug() const;                          // fejlesztéshez
@@ -824,6 +856,15 @@ public:
     // Külső SQL szerver (fő tároló, helyi tartalékkal): a háttérszál, és az állapota az állapotsorban.
     void setServerSync(class ServerSync *sync);
     class ServerSync *serverSync() const { return sync_; }
+    // Külső szerver mód (MainWindowServer.cpp): figyelő, kiesés és visszatérés, csak olvasó mód, napi mentés.
+    void startServerMode(bool writer);
+    // A felület testreszabása (MainWindowUiCustom.cpp).
+    void openUiCustomizer();
+    void closeUiCustomizer();
+    void applyExternalChanges(const QStringList &tables, const QList<int> &itemIds = {}, bool allItems = true);
+    bool serverWriter() const { return dbWriter_; }
+    void takeOverServer();
+    void serverBackupNow(bool manual);
     class ArtistInfoService *artistInfo() const { return artistInfo_; }
     void openSettingsPage(const QString &title);   // a Beállítások egy lapja (a fül felirata)
     void toggleInfoWindow();

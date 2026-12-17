@@ -59,7 +59,8 @@ Item itemFromJson(const QJsonObject &o)
 
 QJsonObject categoryToJson(const Category &c)
 {
-    return QJsonObject{{"id", c.id}, {"kind", c.kind}, {"name", c.name}, {"color", c.color}};
+    return QJsonObject{{"id", c.id}, {"kind", c.kind}, {"name", c.name}, {"color", c.color}, {"parent", c.parentId},
+                       {"depth", c.depth}, {"path", c.label()}, {"count", c.itemCount}, {"branchCount", c.branchCount}};
 }
 
 Category categoryFromJson(const QJsonObject &o)
@@ -68,6 +69,11 @@ Category categoryFromJson(const QJsonObject &o)
     c.id = o.value("id").toInt();
     c.kind = o.value("kind").toString();
     c.name = o.value("name").toString();
+    c.parentId = o.value("parent").toInt();
+    c.depth = o.value("depth").toInt();
+    c.path = o.value("path").toString();
+    c.itemCount = o.value("count").toInt();
+    c.branchCount = o.value("branchCount").toInt();
     c.color = o.value("color").toString();
     return c;
 }

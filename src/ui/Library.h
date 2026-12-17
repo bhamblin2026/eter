@@ -66,6 +66,7 @@ public:
     void setFilter(const QSet<int> &categoryIds, const QString &text);
     const Item *itemAt(int row) const;
     int totalCount() const;                  // a nézetbe tartozó elemek (bekapcsolt, ill. kikapcsolt) száma
+    void refreshItems(const QHash<int, Item> &fresh);   // sok elem egyszerre (külső változás), újratöltés nélkül
     void refreshItem(int itemId);            // egy elem adatai újra a db-ből (háttérelemzés), helyben
     void markPlayed(int itemId, qint64 at);  // adásba ment: helyben frissül (nem tölti újra a hangtárat)
     // Kikapcsolt elemek nézete: csak a kikapcsoltak látszanak (a normál nézetben csak a bekapcsoltak).
@@ -101,6 +102,8 @@ private:
     // gyors egymás utáni szűrő-/rendezésváltások csak az utolsó állapotot rendezik. A szöveges oszlopok rendezési
     // kulcsai (QCollatorSortKey) elemenként egyszer készülnek; ezek összevetése gyors (nagy hangtárnál a lényeg).
     void ensureSorted() const;
+    int compareRows(int a, int b) const;          // a rendezés szerinti összevetés (all_ indexek)
+    void repositionRows(const QSet<int> &itemIdx);
     // Egy elem változása után a sorrend frissítése (a kijelölés és az aktuális sor az elemmel együtt mozog).
     void resortRows();
     bool sortUsesPlayInfo() const;
@@ -176,7 +179,12 @@ protected:
 
 public:
     void trimSilence(const QVector<int> &ids);   // csend levágása a kijelölt elemeken (háttérben)
+protected:
+    void showEvent(class QShowEvent *e) override;
+
 private:
+    bool reloadPending_ = false;   // rejtve maradt le egy hangtár-frissítés
+    void reloadFromDb();
     void reloadCategories();
     void contextMenu(const QPoint &pos);
     void deleteSelected();
@@ -343,15 +351,16 @@ private:
     void remove();
 
     Database *db_;
-    QListWidget *list_;
+    class QTreeWidget *tree_;
     QLineEdit *name_;
-    QComboBox *kind_, *color_;
+    QComboBox *kind_, *color_, *parent_;
     QComboBox *mixTpl_ = nullptr;     // a kategória mix sablonja (Beállítások → Automatikus mix → Sablon)
     class TransOutEdit *transOut_ = nullptr;   // a kategória elemeinek kilépése a következő elemre
-    void fillTemplates(int select);
-    QLabel *info_;
-    QPushButton *save_, *delete_;
-    int editingId_ = 0;
+    void fillTemplates(int select, int parentId = 0);
+    void fillParents(int id, const QString &kind, int select);
+    QLabel *info_, *path_;
+    QPushButton *save_, *delete_, *addSub_;
+    int editingId_ = 0, newParent_ = 0;
 };
 
 class LogDialog : public QDialog {

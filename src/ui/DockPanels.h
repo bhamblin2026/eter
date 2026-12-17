@@ -20,6 +20,8 @@ public:
     void setLocked(bool locked);
     void setMaximized(bool on);
     void setFixed(bool on);   // fix (nem dokkolható) elrendezés: a fejléc eltűnik
+    // A felület testreszabása: a panelcím elrejtve (preview: szerkesztés közben halványan látszik).
+    Q_INVOKABLE void setCustomHidden(bool hidden, bool preview);
     void refresh();
 
 signals:
@@ -36,7 +38,11 @@ private:
     QWidget *grip_ = nullptr;
     QToolButton *float_ = nullptr, *max_ = nullptr, *close_ = nullptr;
     bool locked_ = false;
-    bool fixed_ = false;
+    bool fixed_ = false;      // a program szerint
+    bool userHidden_ = false; // a profil szerint
+    bool dim_ = false;
+    void applyCollapsed();
+    bool collapsed() const { return fixed_ || userHidden_; }
 };
 
 // Egy panel létrehozása a megadott tartalommal; objectName: "dock_<kulcs>" (az elrendezés mentéséhez).

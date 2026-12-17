@@ -1,5 +1,7 @@
 // A főablak: hiányzó fájlok ellenőrzése (a playlist várakozó elemei és a teljes hangtár).
 #include "MainWindow.h"
+#include "audio/FileTags.h"
+#include "core/TagSync.h"
 #include "Widgets.h"
 #include "core/FileCheck.h"
 #include "i18n.h"
@@ -370,6 +372,12 @@ void MainWindow::onWatchChanges(const QVector<WatchChange> &changes)
             continue;
         }
         changed.insert(c.id);
+        if (tagsync::autoSaved()) {
+            // A megváltozott fájl címkéi (Hangtár → Címkék újraolvasása → automatikus): csak olvasás.
+            eter::FileTags tags;
+            if (eter::readFileTags(c.newPath.toStdString(), tags, false))
+                tagsync::apply(db_, c.id, tags, tagsync::Fields::load(), tagsync::overwriteSaved());
+        }
         const Item it = db_->item(c.id);
         const QString len = QStringLiteral("%1 → %2").arg(fmtTime(c.oldDurationMs), fmtTime(c.durationMs));
         if (c.newPath != c.oldPath)

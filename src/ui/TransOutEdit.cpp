@@ -7,10 +7,21 @@
 #include <QHBoxLayout>
 #include <QLabel>
 
-ClockTrans categoryTrans(Database *db, int categoryId)
+ClockTrans categoryOwnTrans(Database *db, int categoryId)
 {
     if (categoryId <= 0) return {};
     return ClockTrans::fromString(db->setting(QStringLiteral("trans_cat_%1").arg(categoryId)));
+}
+
+// Az érvényes kilépés: a kategóriáé, ennek híján a legközelebbi szülőé (alkategóriák öröklése).
+ClockTrans categoryTrans(Database *db, int categoryId)
+{
+    const QHash<int, int> parents = categoryId > 0 ? db->categoryParents() : QHash<int, int>();
+    for (int c = categoryId, guard = 0; c > 0 && guard < 64; c = parents.value(c), ++guard) {
+        const ClockTrans t = categoryOwnTrans(db, c);
+        if (!t.isAuto()) return t;
+    }
+    return {};
 }
 
 void setCategoryTrans(Database *db, int categoryId, const ClockTrans &trans)

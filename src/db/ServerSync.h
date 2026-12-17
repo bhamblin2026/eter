@@ -58,7 +58,9 @@ struct ServerInfo {
 };
 
 // A kapcsolat megnyitása a megadott néven (a hívó szálában használható). Üres: rendben, különben a hiba szövege.
-QString openServer(const Config &cfg, const QString &connectionName);
+QString openServer(const Config &cfg, const QString &connectionName, bool foundRows = false, int ioTimeoutSec = 30);
+// A TLS-ellenőrzés környezeti változója (csak a fő szálon hívható; a háttérszál indítása előtt).
+void prepareTls(const Config &cfg);
 ServerInfo probe(const Config &cfg);
 
 // A helyi adatbázis szinkronállapota (a fájlból, induláskor; a táblák hiányozhatnak).

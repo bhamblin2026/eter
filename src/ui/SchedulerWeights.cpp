@@ -25,7 +25,7 @@ QComboBox *categoryCombo(Database *db, int current)
     auto *c = new QComboBox;
     c->setMinimumWidth(170);
     for (const Category &cat : db->itemCategories())
-        c->addItem(swatchIcon(QColor(cat.color)), QStringLiteral("%1 (%2)").arg(cat.name).arg(cat.itemCount), cat.id);
+        c->addItem(swatchIcon(QColor(cat.color)), QStringLiteral("%1 (%2)").arg(cat.label()).arg(cat.branchCount), cat.id);
     c->setCurrentIndex(std::max(0, c->findData(current)));
     return c;
 }

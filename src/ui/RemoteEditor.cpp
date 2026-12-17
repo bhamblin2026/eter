@@ -794,7 +794,7 @@ int RemoteEditorWindow::chooseUploadCategory()
     auto *v = new QVBoxLayout(&dlg);
     v->addWidget(new QLabel(TR("Melyik kategóriába kerüljenek a feltöltött elemek a playout hangtárában?")));
     auto *cat = new QComboBox;
-    for (const Category &c : db_->itemCategories()) cat->addItem(c.name, c.id);
+    for (const Category &c : db_->itemCategories()) cat->addItem(c.label(), c.id);
     cat->setCurrentIndex(std::max(0, cat->findData(QSettings().value("remoteEditor/uploadCategory").toInt())));
     v->addWidget(cat);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

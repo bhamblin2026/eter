@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.99.2",
- "name": "Éter 0.99.2",
+ "tag_name": "v0.108.0",
+ "name": "Éter 0.108.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-16T08:43:52Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.99.2",
- "body": "### Fixed\n- **A long artist name widened the player panel** and pushed the rest of the interface aside. When online artist\n  data was found for the track, the artist label could no longer shrink below the width of its full text; it now\n  shrinks with the panel and the full name is in its tooltip.",
+ "published_at": "2026-12-17T22:23:52Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.108.0",
+ "body": "### Added\n- **Interface customisation** (*Windows → Interface → Customise interface…*, or the *Interface: …* button in the header).\n  Any marked element of the main window can be hidden or shown: panel titles („Player”, „Playlist” …), the player,\n  playlist, control and library buttons, the tabs, the header buttons (Layout, Presenter view, ⚙) and the parts of the\n  status bar – 68 elements in 7 groups.\n  - Edit mode: every element gets a badge; click it to hide/show (hidden ones stay visible but faded while editing), or\n    tick it in the list on the right. Right-click a button (or double-click it in the list): icon and label – 28 built-in\n    drawn icons in the theme colour or your own image (PNG/SVG/…), *icon and label*, *icon only* (label in the tooltip)\n    or *label only*, and the label text itself (for buttons whose label the program sets, e.g. Microphone, only the icon).\n    While editing, the interface's buttons do nothing, so nothing starts by accident.\n  - Profiles: *Full* (everything), *Simple* (only what presenting needs: no panel titles, no CUE / pause / eject, no\n    extra playlist and library buttons, only the Broadcast tab) and any number of your own; switch from the header\n    button, the Windows menu or with *Ctrl+Shift+U*. A profile can be exported to a file (own images embedded) and\n    imported on another machine; *Reset* restores the factory state.\n  - Visibility is enforced: if the program would show a hidden element, it stays hidden, and when the profile shows it\n    again the program's own state (shown or hidden) comes back.\n\n### Fixed\n- Narrow switches in the header and the control panel („Automatic mix”, mode buttons) were cut off on both sides; the\n  label is now shortened with „…”.\n- The playlist toolbar was cut off at the right edge of a narrow panel; its buttons now wrap to the next line. The\n  playlist footer's hint is shortened with „…” instead of being cut.",
  "assets": []
 }

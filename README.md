@@ -151,6 +151,13 @@ for Icecast and a backup playout in one desktop application.
 - **MIDI control** (*Settings → MIDI*): a MIDI mixer such as the RØDECaster Pro, or any controller, with learn mode:
   buttons start and stop players, *Next*, fade-out and cartwall; faders set volumes or work as fader start, and a
   mic fader can switch the Mic (ON AIR) on when raised and off when pulled down.
+- **Interface customisation** (*Windows → Interface → Customise interface…*): hide or show any element (panel titles,
+  buttons, tabs, status bar parts), change button icons and labels; *Full*, *Simple* and your own profiles, switched with
+  the header button or *Ctrl+Shift+U*, exportable to a file.
+- **Database mode** (*Settings → SQL server*): work with the local SQLite file (default) or use a MariaDB / MySQL server as
+  the only database (no local file, no sync; your own scripts can use the tables directly, and Éter picks up their changes
+  within seconds). One machine writes, others can run read-only; a server outage does not stop the broadcast; daily
+  backups. Move data in either direction.
 - **External SQL server** (MySQL / MariaDB, *Settings → SQL server*): the server is the main store, with a local
   copy as a reserve so the broadcast never depends on the network; migration of the existing database included.
   The mirror is two-way: library and scheduling changes that your own tools write into the `eter_` tables are taken
@@ -195,7 +202,7 @@ for Icecast and a backup playout in one desktop application.
 
 ### Preparation
 
-- **Library** in SQLite with user-defined categories (an item can also be in additional categories, e.g. a song in Music and in Christmas), import of files, whole folders and lists (CSV, TXT, M3U; e.g. from StationPlaylist), and an item editor
+- **Library** in SQLite with user-defined categories and subcategories of any depth (THE MIX › 80s › Rock; a parent category shows and schedules its whole branch, or only its own items if you choose) (an item can also be in additional categories, e.g. a song in Music and in Christmas), import of files, whole folders and lists (CSV, TXT, M3U; e.g. from StationPlaylist; the category may be a path such as `80s/Rock`), and an item editor
   for title, artist, album, year, category, cue-in, mix-in, intro, outro and cue-out markers (the mix-in point is lined up with the previous item's outro start, so a song with a quiet or fading-in opening segues deeper; an early outro start on a short item lets its dry tail sweep over the next intro; markers can be nudged from the keyboard:
   1–5 to pick, ← → with Shift/Alt for 1 s / 10 ms steps, times typed as 1:23.45).
 - **Trim silence** (item editor and bulk, in the library) sets the start point, the outro of jingles and the end point (cue out) where the sound
@@ -234,6 +241,8 @@ for Icecast and a backup playout in one desktop application.
   that point. Items that are not music are not faded out by default: they play to their end under the next item.
 - **Playlist editor**: build playlists by hand, save them into categories and insert them into
   the main playlist as collapsible blocks.
+  Its *Generated days* view edits the on-air playlist of any day from today on (tomorrow's, say) hour by hour:
+  every change goes on air at once, missing hours can be generated from their clocks, and played rows are hidden.
 - **Timed events**: send a library item or a saved playlist into the playlist (as next or at the end),
   or start it on air, once on a date or weekly on chosen days.
 
@@ -251,7 +260,8 @@ See the [backup playout guide](docs/backup-playout.md) for setup, takeover behav
 
 ### Other
 
-- English, German, Dutch, Brazilian Portuguese and Hungarian interface (Settings → Language); the browser remote follows the browser's language.
+- **File tags (ID3, Vorbis, MP4), read-only**: import reads album and year too; the item editor shows all tags and the embedded cover and can take them over; *Re-read tags from the files…* refreshes many items at once (empty fields only, or overwrite); the cover shows in the Info panel. Éter never writes to the audio files.
+- English, German, Dutch, Brazilian Portuguese and Hungarian interface (Settings → Language); the browser remote follows the browser's language. More languages can be added (or a built-in one corrected) with a plain `translations/<code>.json` file, no rebuild needed – see [docs/TRANSLATING.md](docs/TRANSLATING.md).
 - **Command palette** (Ctrl+K): find and add a track, play a cartwall button, open a page or run any menu action from
   one field.
 - **Undo / redo in the playlist** (Ctrl+Z, Ctrl+Shift+Z) and multi-row selection (Ctrl/Shift + click).
@@ -386,7 +396,7 @@ of the latest release in the browser, so a new release needs no change to the si
 - `src/db` – SQLite layer and migrations; `schema.sql` – the database schema
 - `src/sched` – playlist generation
 - `packaging` – desktop entry, Windows resources, the libproxy stand-in used in the AppImage
-- `i18n/en.json`, `i18n/de.json`, `i18n/nl.json`, `i18n/pt.json` – English, German, Dutch and Brazilian Portuguese interface text (see [CONTRIBUTING.md](CONTRIBUTING.md))
+- `i18n/en.json`, `i18n/de.json`, `i18n/nl.json`, `i18n/pt.json` – English, German, Dutch and Brazilian Portuguese interface text (see [CONTRIBUTING.md](CONTRIBUTING.md)); `translations/` – external language files; `scripts/i18n_tool.py` – translator export/import/check
 
 Source comments are in Hungarian. The changes of each version are listed in [CHANGELOG.md](CHANGELOG.md); a summary of what is new since 0.18 is in
 [docs/whats-new-since-0.18.md](docs/whats-new-since-0.18.md).

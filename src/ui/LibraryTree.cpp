@@ -3,8 +3,10 @@
 #include "i18n.h"
 #include "Library.h"
 #include "Theme.h"
+#include "UiCustom.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDragEnterEvent>
 #include <QHBoxLayout>
@@ -54,6 +56,29 @@ LibraryTree::LibraryTree(QWidget *parent) : QTreeWidget(parent)
     setDropIndicatorShown(false);
     setExpandsOnDoubleClick(true);
     setAccessibleName(TR("Kategóriafa"));
+    // Alul: az alkategóriák kapcsolója (a fával együtt költözik, ha a fa felugró ablakban látszik).
+    branch_ = new QCheckBox(TR("Alkategóriákkal együtt"), this);
+    branch_->setObjectName("libraryTreeBranch");
+    uic::tag(branch_, "library.branch", TR("„Alkategóriákkal együtt” kapcsoló"), uic::groupLibrary(), uic::SimpleHidden);
+    branch_->setToolTip(TR("Be: egy kategória kijelölésekor az alkategóriáinak elemei is látszanak (az egész ág), a számok is az ágé.\n"
+                           "Ki: csak a kategóriába közvetlenül tett elemek."));
+    branch_->setChecked(QSettings().value("library/treeBranch", true).toBool());
+    connect(branch_, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue("library/treeBranch", on);
+        emit branchModeChanged(on);
+    });
+    setViewportMargins(0, 0, 0, branch_->sizeHint().height() + 8);
+}
+
+bool LibraryTree::branchMode() const { return branch_->isChecked(); }
+void LibraryTree::setBranchMode(bool on) { branch_->setChecked(on); }
+
+void LibraryTree::resizeEvent(QResizeEvent *e)
+{
+    QTreeWidget::resizeEvent(e);
+    const int h = branch_->sizeHint().height();
+    setViewportMargins(0, 0, 0, h + 8);
+    branch_->setGeometry(6, height() - h - 4, width() - 12, h);
 }
 
 QTreeWidgetItem *LibraryTree::categoryAt(const QPoint &pos) const
@@ -239,6 +264,10 @@ QWidget *LibraryPanel::buildTree(QWidget *right)
     connect(tree_, &QTreeWidget::itemCollapsed, this, opened);
     connect(tree_, &QWidget::customContextMenuRequested, this, &LibraryPanel::treeContextMenu);
     connect(tree_, &LibraryTree::itemsDropped, this, &LibraryPanel::dropOnCategory);
+    connect(tree_, &LibraryTree::branchModeChanged, this, [this] {
+        reloadTree();
+        refilterNow();
+    });
     return split_;
 }
 
@@ -246,9 +275,13 @@ void LibraryPanel::saveTreeOpen()
 {
     // A becsukott ágak kerülnek mentésre: egy új típus (az első kategóriájával) így nyitva jelenik meg.
     QStringList closed;
-    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *n = tree_->topLevelItem(i);
-        if (n->childCount() && !n->isExpanded()) closed << n->data(0, LibraryTree::ValueRole).toString();
+    for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
+        QTreeWidgetItem *n = *it;
+        if (!n->childCount() || n->isExpanded()) continue;
+        if (n->data(0, LibraryTree::TypeRole).toInt() == LibraryTree::NodeCategory)
+            closed << QStringLiteral("cat%1").arg(n->data(0, LibraryTree::ValueRole).toInt());
+        else
+            closed << n->data(0, LibraryTree::ValueRole).toString();
     }
     QSettings().setValue("library/treeClosed", closed);
 }
@@ -260,7 +293,21 @@ void LibraryPanel::scheduleTreeReload()
 
 QSet<int> LibraryPanel::filterCategories() const
 {
-    if (selCat_) return {selCat_};
+    if (selCat_) {
+        if (!tree_ || !tree_->branchMode()) return {selCat_};
+        // Az egész ág: a kategória és minden alkategóriája (a betöltött kategóriákból).
+        QSet<int> out{selCat_};
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            for (const Category &c : cats_)
+                if (c.parentId && out.contains(c.parentId) && !out.contains(c.id)) {
+                    out.insert(c.id);
+                    grew = true;
+                }
+        }
+        return out;
+    }
     if (selKind_.isEmpty()) return {};
     QSet<int> out{-1};   // egy kategória nélküli típus semmit se mutasson (az üres halmaz minden elemet jelentene)
     for (const Category &c : cats_)
@@ -273,7 +320,7 @@ QString LibraryPanel::filterName() const
     if (model_->disabledView()) return TR("Kikapcsolt elemek");
     if (selCat_)
         for (const Category &c : cats_)
-            if (c.id == selCat_) return QStringLiteral("%1 › %2").arg(kindLabel(c.kind), c.name);
+            if (c.id == selCat_) return QStringLiteral("%1 › %2").arg(kindLabel(c.kind), c.label());
     if (!selKind_.isEmpty()) return kindLabel(selKind_);
     if (!model_->smart().isEmpty()) return LibraryModel::smartName(model_->smart());
     return TR("Minden elem");
@@ -314,9 +361,13 @@ void LibraryPanel::reloadTree()
     // nagy hangtáron nem olcsók), minden más nyitva.
     QStringList closed;
     if (tree_->topLevelItemCount()) {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *n = tree_->topLevelItem(i);
-            if (n->childCount() && !n->isExpanded()) closed << n->data(0, LibraryTree::ValueRole).toString();
+        for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
+            QTreeWidgetItem *n = *it;
+            if (!n->childCount() || n->isExpanded()) continue;
+            if (n->data(0, LibraryTree::TypeRole).toInt() == LibraryTree::NodeCategory)
+                closed << QStringLiteral("cat%1").arg(n->data(0, LibraryTree::ValueRole).toInt());
+            else
+                closed << n->data(0, LibraryTree::ValueRole).toString();
         }
     } else {
         closed = QSettings().value("library/treeClosed", QStringList{QStringLiteral("maint")}).toStringList();
@@ -358,15 +409,36 @@ void LibraryPanel::reloadTree()
         if (list.isEmpty()) continue;
         QTreeWidgetItem *k = add(nullptr, LibraryTree::NodeKind, kind, kindLabel(kind), loc.toString(kindCount.value(kind)),
                                  swatchIcon(kindColor(kind)));
+        // Alkategóriák: a lista fa sorrendben jön (mélység szerint); a szám az egész ágé, ha a kapcsoló be van kapcsolva.
+        const bool branch = tree_->branchMode();
+        QHash<int, int> branchMain, branchExtra;
+        if (branch)
+            for (const Category &c : list) {
+                for (int p = c.id, guard = 0; p && guard < 64; ++guard) {
+                    branchMain[p] += mainCount.value(c.id);
+                    branchExtra[p] += extraCount.value(c.id);
+                    int next = 0;
+                    for (const Category &q : list)
+                        if (q.id == p) next = q.parentId;
+                    p = next;
+                }
+            }
+        QHash<int, QTreeWidgetItem *> nodes;
         for (const Category &c : list) {
-            const int x = extraCount.value(c.id);
-            QTreeWidgetItem *n = add(k, LibraryTree::NodeCategory, c.id, c.name,
-                                     x ? QStringLiteral("%1 +%2").arg(loc.toString(mainCount.value(c.id))).arg(loc.toString(x))
-                                       : loc.toString(mainCount.value(c.id)),
+            const int m = branch ? branchMain.value(c.id) : mainCount.value(c.id);
+            const int x = branch ? branchExtra.value(c.id) : extraCount.value(c.id);
+            QTreeWidgetItem *parentNode = nodes.value(c.parentId, k);
+            QTreeWidgetItem *n = add(parentNode, LibraryTree::NodeCategory, c.id, c.name,
+                                     x ? QStringLiteral("%1 +%2").arg(loc.toString(m)).arg(loc.toString(x)) : loc.toString(m),
                                      swatchIcon(QColor(c.color)));
-            if (x) n->setToolTip(1, TR("%1 elem fő kategóriaként, további %2 elem további kategóriaként")
-                                        .arg(mainCount.value(c.id)).arg(x));
+            n->setToolTip(0, c.label());
+            if (x) n->setToolTip(1, TR("%1 elem fő kategóriaként, további %2 elem további kategóriaként").arg(m).arg(x));
+            nodes.insert(c.id, n);
+            const QString openKey = QStringLiteral("cat%1").arg(c.id);
+            n->setData(0, Qt::UserRole + 10, openKey);
         }
+        for (auto it = nodes.cbegin(); it != nodes.cend(); ++it)
+            if (it.value()->childCount()) it.value()->setExpanded(isOpen(QStringLiteral("cat%1").arg(it.key())));
         k->setExpanded(isOpen(kind));
     }
 
@@ -415,7 +487,9 @@ void LibraryPanel::selectTreeNode()
     const bool was = treeRebuilding_;
     treeRebuilding_ = true;
     if (found) {
-        if (found->parent() && !found->parent()->isExpanded() && type == LibraryTree::NodeCategory) found->parent()->setExpanded(true);
+        if (type == LibraryTree::NodeCategory)
+            for (QTreeWidgetItem *p = found->parent(); p; p = p->parent())
+                if (!p->isExpanded()) p->setExpanded(true);
         tree_->setCurrentItem(found);
     } else {
         tree_->setCurrentItem(nullptr);

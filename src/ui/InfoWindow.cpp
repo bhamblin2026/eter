@@ -1,4 +1,10 @@
 #include "InfoWindow.h"
+#include "audio/FileTags.h"
+#include <QImage>
+#include <QPixmap>
+#include <QPointer>
+#include <QThread>
+#include <QApplication>
 
 #include "Theme.h"
 #include "i18n.h"
@@ -436,6 +442,29 @@ QWidget *InfoWindow::buildContent(const Item &it)
 
     // ---- A szám ----
     v->addWidget(caption(TR("A SZÁM")));
+    if (!it.path.isEmpty() && !it.path.contains(QStringLiteral("://"))) {
+        // A fájlba ágyazott borító (ha van): háttérszálon olvassuk, hogy a lassú hálózati meghajtó ne akassza a felületet.
+        auto *coverLbl = new QLabel;
+        coverLbl->setFixedSize(132, 132);
+        coverLbl->setAlignment(Qt::AlignCenter);
+        coverLbl->setVisible(false);
+        coverLbl->setAccessibleName(TR("Borító"));
+        v->addWidget(coverLbl, 0, Qt::AlignLeft);
+        QThread *t = QThread::create([path = it.path, ptr = QPointer<QLabel>(coverLbl)] {
+            eter::FileTags tags;
+            if (!eter::readFileTags(path.toStdString(), tags, true) || tags.cover.empty()) return;
+            QImage img;
+            if (!img.loadFromData(tags.cover.data(), static_cast<uint>(tags.cover.size()))) return;
+            img = img.scaled(264, 264, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QMetaObject::invokeMethod(qApp, [ptr, img] {
+                if (!ptr) return;
+                ptr->setPixmap(QPixmap::fromImage(img).scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                ptr->setVisible(true);
+            });
+        });
+        connect(t, &QThread::finished, t, &QObject::deleteLater);
+        t->start(QThread::LowPriority);
+    }
     auto *title = new QLabel(it.title.isEmpty() ? TR("(cím nélkül)") : it.title);
     title->setObjectName("trackTitle");
     title->setWordWrap(true);

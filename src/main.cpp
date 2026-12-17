@@ -1,5 +1,6 @@
 #include "core/NowPlaying.h"
 #include "sched/Scheduler.h"
+#include "ui/LibraryTree.h"
 #include "core/CrashReport.h"
 #include "core/VolumeEnvelope.h"
 #include "audio/Engine.h"
@@ -66,12 +67,22 @@ Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int 
 #include <QDockWidget>
 #include "core/ArtistSplit.h"
 #include "db/ServerSync.h"
+#include "db/DbMigrate.h"
+#include "db/Dialect.h"
+#include "ui/ServerConfigDialog.h"
+#include "ui/UiCustom.h"
+#include "ui/UiCustomEditor.h"
+#include "db/DbMode.h"
 #include "net/ArtistInfo.h"
 #include "core/Vocal.h"
 #include <QHeaderView>
 #include <QMimeData>
 #include <QDropEvent>
 #include "i18n.h"
+#include "core/TagSync.h"
+#include "audio/FileTags.h"
+#include "ui/TagRereadDialog.h"
+#include <QGroupBox>
 #include <QSpinBox>
 #include <QLineEdit>
 #include "ui/ItemEditor.h"
@@ -475,6 +486,18 @@ int main(int argc, char **argv)
         QString lang = qEnvironmentVariable("ETER_LANG");
         if (lang.isEmpty()) lang = testRun ? QStringLiteral("hu") : QSettings().value("ui/language", QStringLiteral("en")).toString();
         i18n::setLanguage(lang);
+        if (qEnvironmentVariableIsSet("ETER_I18N_TEST")) {
+            // Fejlesztői ellenőrzés: a nyelvlista, a nevek, a külső fájl hatása. Kilép.
+            QStringList names;
+            for (const QString &c : i18n::languages()) names << c + QStringLiteral("=") + i18n::languageName(c);
+            fprintf(stderr, "LANGS %s\n", qPrintable(names.join(QLatin1Char(' '))));
+            fprintf(stderr, "CUR %s locale=%s\n", qPrintable(i18n::language()), qPrintable(i18n::locale().name()));
+            for (const QString &k : qEnvironmentVariable("ETER_I18N_TEST").split(QLatin1Char('|')))
+                fprintf(stderr, "TR [%s] -> [%s]\n", qPrintable(QString(k).replace(QLatin1Char('\n'), QStringLiteral("<NL>"))),
+                        qPrintable(i18n::text(k.toUtf8().constData()).replace(QLatin1Char('\n'), QStringLiteral("<NL>"))));
+            fflush(stderr);
+            std::_Exit(0);
+        }
     }
 
     QCommandLineParser parser;
@@ -741,7 +764,13 @@ int main(int argc, char **argv)
     // Egy adatbázissal egyszerre csak egy példány futhat: két példány ugyanazt a playlistet játszaná
     // egymáshoz képest eltolva (visszhangszerűen), és egymás mentéseit írná felül.
     QDir().mkpath(QFileInfo(dbPath).absolutePath());
-    QLockFile instanceLock(dbPath + QStringLiteral(".lock"));
+    // Külső szerver mód: nincs helyi adatbázisfájl; a példányzár a szerver és az adatbázis neve szerinti fájlon van.
+    const bool serverMode = dbmode::serverSelected();
+    sqlsrv::Config serverCfg = dbmode::serverConfig();
+    const QString lockBase = serverMode
+        ? QFileInfo(dbPath).absolutePath() + QStringLiteral("/server-") + QString::number(qHash(dbmode::serverLabel(serverCfg)), 16)
+        : dbPath;
+    QLockFile instanceLock(lockBase + QStringLiteral(".lock"));
     instanceLock.setStaleLockTime(0);                 // csak egy ténylegesen futó folyamat zárol (összeomlás után nem ragad be)
     // Újraindításkor (például adatbázis-import után) megvárja, amíg az előző példány kilép.
     if (!instanceLock.tryLock(qEnvironmentVariableIsSet("ETER_RELAUNCH") ? 20000 : 200)) {
@@ -757,8 +786,8 @@ int main(int argc, char **argv)
     }
     elog::startupMark("a program előkészítése");
     // Külső SQL szerver: ha a szerveren egy másik gép újabb adatot hagyott, az lesz az importálandó adatbázis.
-    const bool sqlActive = sqlsrv::startupCheck(dbPath, !qEnvironmentVariableIsSet("ETER_SQL_NONINTERACTIVE"));
-    {
+    const bool sqlActive = !serverMode && sqlsrv::startupCheck(dbPath, !qEnvironmentVariableIsSet("ETER_SQL_NONINTERACTIVE"));
+    if (!serverMode) {
         const bool pending = QFile::exists(dbPath + QStringLiteral(".import"));
         const QString importErr = MainWindow::applyPendingImport(dbPath);
         if (!importErr.isEmpty())
@@ -767,7 +796,75 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Importált adatbázis a helyén: %s\n", qPrintable(dbPath));
     }
     elog::startupMark("SQL szerver ellenőrzése");
-    if (!db.open(dbPath, &dbErr)) {
+    if (serverMode) {
+        // Külső szerver mód: a szerver az egyetlen adatbázis. Ha nem érhető el, nincs helyi tartalék: újra lehet próbálni.
+        for (;;) {
+            if (db.openServer(serverCfg, &dbErr)) break;
+            Splash::finish();
+            if (qEnvironmentVariableIsSet("ETER_DB_SERVER_NOWAIT")) {
+                std::fprintf(stderr, "Az adatbázis-szerver nem érhető el: %s\n", qPrintable(dbErr));
+                return 1;
+            }
+            QMessageBox box(QMessageBox::Critical, QStringLiteral("Éter"), TR("Az adatbázis-szerver nem érhető el"), QMessageBox::NoButton);
+            box.setInformativeText(TR("Az Éter külső szerver módban fut, és nem tud csatlakozni ide: %1.\n\n%2").arg(dbmode::serverLabel(serverCfg), dbErr));
+            QPushButton *retry = box.addButton(TR("Újra"), QMessageBox::AcceptRole);
+            QPushButton *cfgBtn = box.addButton(TR("Beállítások…"), QMessageBox::ActionRole);
+            QPushButton *local = box.addButton(TR("Váltás helyi adatbázisra"), QMessageBox::ActionRole);
+            box.addButton(TR("Kilépés"), QMessageBox::RejectRole);
+            box.exec();
+            if (box.clickedButton() == cfgBtn) {
+                if (serverdlg::edit(nullptr)) serverCfg = dbmode::serverConfig();
+                continue;
+            }
+            if (box.clickedButton() == local) {
+                dbmode::setServerSelected(false);
+                QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
+                return 0;
+            }
+            if (box.clickedButton() != retry) return 1;
+        }
+    }
+    // Szerver mód: egyszerre egy gép írhat. Ha egy másik gép él (friss jelzés), át lehet venni, vagy csak olvasva indulni.
+    bool serverWriter = true;
+    if (serverMode) {
+        const Database::WriterInfo wi = db.writerInfo();
+        const qint64 staleSec = qEnvironmentVariableIsSet("ETER_WRITER_STALE") ? qEnvironmentVariableIntValue("ETER_WRITER_STALE") : 20;
+        if (!wi.id.isEmpty() && wi.id != sqlsrv::clientId() && wi.age < staleSec) {
+            const QString how = qEnvironmentVariable("ETER_DB_WRITER");
+            if (how == QLatin1String("take")) {
+                serverWriter = true;
+            } else if (how == QLatin1String("read")) {
+                serverWriter = false;
+            } else {
+                Splash::finish();
+                QMessageBox box(QMessageBox::Question, QStringLiteral("Éter"), TR("Egy másik gép használja az adatbázist"), QMessageBox::NoButton);
+                box.setInformativeText(TR("A(z) „%1” gép most is ezt az adatbázist használja (utolsó jelzése %2 mp-e). Egyszerre csak egy gép "
+                                          "írhat bele.\n\nHa átveszed, az a gép csak olvas tovább (az adása megy, de nem naplóz). Csak olvasva "
+                                          "a hangtár és az ütemezés látható, a változtatások nem mentődnek.").arg(wi.name).arg(wi.age));
+                QPushButton *take = box.addButton(TR("Átveszem"), QMessageBox::AcceptRole);
+                QPushButton *read = box.addButton(TR("Csak olvasva indulok"), QMessageBox::ActionRole);
+                box.addButton(TR("Kilépés"), QMessageBox::RejectRole);
+                box.exec();
+                if (box.clickedButton() == take) serverWriter = true;
+                else if (box.clickedButton() == read) serverWriter = false;
+                else return 1;
+            }
+        }
+        // A kapcsolat nélkül sorba állt adásnapló-írások (ha a program kapcsolat nélkül állt le) a gépen maradnak.
+        dialect::setQueueFile(lockBase + QStringLiteral("-sor.json"));
+        if (serverWriter) {
+            db.claimWriter();
+            if (dialect::queuedWrites() > 0) {
+                QString qe;
+                const int n = dialect::replayQueue(QSqlDatabase::database(), &qe);
+                std::fprintf(stderr, "Sorban maradt írások lefutottak: %d\n", n);
+            }
+            db.serverHousekeeping();
+        } else {
+            dialect::setReadOnly(true);
+        }
+    }
+    if (!serverMode && !db.open(dbPath, &dbErr)) {
         Splash::finish();
         QMessageBox::critical(nullptr, QStringLiteral("Éter"),
                               TR("Az adatbázis nem nyitható meg:\n%1\n\n%2").arg(dbPath, dbErr));
@@ -797,6 +894,7 @@ int main(int argc, char **argv)
     ServerSync serverSync(dbPath);
     window.setServerSync(&serverSync);
     if (sqlActive) serverSync.start();
+    if (serverMode) window.startServerMode(serverWriter);
     window.show();
     QTimer::singleShot(0, &window, [] { elog::startupDone(); });
     if (qEnvironmentVariableIsSet("ETER_DIAG")) {
@@ -2989,6 +3087,7 @@ int main(int argc, char **argv)
             Item it;
             it.categoryId = cat;
             it.kind = QStringLiteral("music");
+        it.artist = QStringLiteral("Teszt");
             it.path = QFileInfo(f).absoluteFilePath();
             it.title = QFileInfo(f).completeBaseName();
             it.durationMs = dec.durationFrames() * 1000 / eter::kRate;
@@ -3893,6 +3992,11 @@ int main(int argc, char **argv)
             QVector<int> items;
             for (int v = 0; v < table->rowCount(); ++v)
                 if (table->rowHeight(v) == 48) items << v;
+            if (items.size() < 10) {
+                std::printf("ETER_MULTI_TEST: kevés a sor (%d); az ETER_TRANS_TEST playlistjével kell futtatni.\n", int(items.size()));
+                QApplication::exit(1);
+                return;
+            }
             auto pick = [&](std::initializer_list<int> which) {
                 table->clearSelection();
                 QItemSelection sel;
@@ -3978,6 +4082,11 @@ int main(int argc, char **argv)
             std::printf("kulcs: %s | %s\n", qPrintable(duplicateKey("The Tears For Fears", "Shout (U.S. Remix) [12\"]").replace(QChar(0x1f), '|')),
                         qPrintable(duplicateKey("Tears for Fears", "SHOUT feat. Someone").replace(QChar(0x1f), '|')));
             // Egy név szerinti duplikátum (más fájl), egy előadó nélküli elem, és egy intró-javaslat.
+            if (db->items().isEmpty() || !qEnvironmentVariableIsSet("ETER_TRANS_TEST")) {
+                std::printf("ETER_LIBTOOLS_TEST: üres a hangtár; az ETER_TRANS_TEST mappájával kell futtatni.\n");
+                QApplication::exit(1);
+                return;
+            }
             Item it = db->items().first();
             it.path = dir + "/masolat.mp3";
             QFile::copy(qEnvironmentVariable("ETER_TRANS_TEST") + "/jingle.mp3", it.path);
@@ -4068,6 +4177,11 @@ int main(int argc, char **argv)
             auto dump = [&](const char *what) {
                 std::printf("%s (visszavonható: %d): %s\n", what, window.undoCount(), qPrintable(window.rowSummaryForTest().mid(0, 9).join(" ")));
             };
+            if (items().size() < 9) {
+                std::printf("ETER_UNDO_TEST: kevés a sor (%d); az ETER_TRANS_TEST playlistjével kell futtatni.\n", int(items().size()));
+                QApplication::exit(1);
+                return;
+            }
             dump("előtte");
             pick({5, 7});
             emit table->rowMoved(items()[5], items()[2]);
@@ -5801,6 +5915,479 @@ int main(int argc, char **argv)
             QApplication::exit(0);
         });
     }
+    if (qEnvironmentVariableIsSet("ETER_CATPATH_TEST")) {
+        // Fejlesztéshez: lista-import kategória-útvonallal (CSV oszlop és M3U #EXTGRP).
+        const QString dir = qEnvironmentVariable("ETER_CATPATH_TEST");
+        QString err;
+        const int mix = db.addCategory(QStringLiteral("THE MIX"), "music", "#5cb0ff");
+        const int e80 = db.addCategory(QStringLiteral("80s"), "music", "#5cb0ff", &err, mix);
+        db.addCategory(QStringLiteral("Rock"), "music", "#5cb0ff", &err, e80);
+        const int e90 = db.addCategory(QStringLiteral("90s"), "music", "#5cb0ff", &err, mix);
+        db.addCategory(QStringLiteral("Rock"), "music", "#5cb0ff", &err, e90);
+        db.addCategory(QStringLiteral("Jingle"), "jingle", "#3ddc84");
+        for (int i = 0; i < 6; ++i) {           // már a hangtárban vannak: az import csak frissít (nincs importáló ablak)
+            Item it;
+            it.categoryId = mix;
+            it.path = QStringLiteral("%1/c%2.wav").arg(dir).arg(i);
+            it.title = QStringLiteral("c%1").arg(i);
+            it.durationMs = 5000;
+            db.addItem(it);
+        }
+        db.notifyItemsChanged();
+        for (const QString &q : {QStringLiteral("80s/Rock"), QStringLiteral("90s\\Rock"), QStringLiteral("THE MIX › 80s"),
+                                 QStringLiteral("rock"), QStringLiteral("jingle"), QStringLiteral("Nincs ilyen")})
+            std::printf("keresés „%s” → %s\n", qPrintable(q), qPrintable(db.categoryPath(db.categoryByPath(q))));
+        QFile csv(dir + "/lista.csv");
+        csv.open(QIODevice::WriteOnly);
+        csv.write(QStringLiteral("Path;Artist;Title;Category\n%1/c0.wav;A;Egy;80s/Rock\n%1/c1.wav;B;Kettő;THE MIX/90s/Rock\n"
+                                 "%1/c2.wav;C;Három;80s/Rock/Ballada\n%1/c3.wav;D;Négy;Ismeretlen/Valami\n").arg(dir).toUtf8());
+        csv.close();
+        QFile m3u(dir + "/lista.m3u");
+        m3u.open(QIODevice::WriteOnly);
+        m3u.write(QStringLiteral("#EXTM3U\n#EXTINF:5,E - Öt\n#EXTGRP:90s/Rock\n%1/c4.wav\n#EXTGRP:Jingle\n%1/c5.wav\n").arg(dir).toUtf8());
+        m3u.close();
+        QTimer::singleShot(600, &window, [&window, &db, dir] {
+            MainWindow *w = &window;
+            auto load = [w, dir](const QString &name) {
+                QFile f(dir + "/" + name);
+                f.open(QIODevice::ReadOnly);
+                const listimp::Table t = listimp::parse(f.readAll(), name);
+                listimp::Options o;
+                o.map = listimp::autoMap(t);
+                w->library()->importList(listimp::records(t, o), true);
+            };
+            std::fflush(stdout);
+            load(QStringLiteral("lista.csv"));
+            QTimer::singleShot(2500, &window, [&db, dir, load] {
+                load(QStringLiteral("lista.m3u"));
+                QTimer::singleShot(2500, qApp, [&db, dir] {
+                    for (int i = 0; i < 6; ++i) {
+                        const Item it = db.item(db.itemIdByPath(QStringLiteral("%1/c%2.wav").arg(dir).arg(i)));
+                        std::printf("c%d.wav (%s) → %s\n", i, qPrintable(it.title), qPrintable(it.categoryName));
+                    }
+                    std::fflush(stdout);
+                    QApplication::exit(0);
+                });
+            });
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_UIC_TEST")) {
+        // Fejlesztéshez: a felület testreszabása (profilok, rejtés, ikon, szerkesztő), képek az ETER_UIC_TEST mappába.
+        QTimer::singleShot(2500, &window, [&window] {
+            const QString dir = qEnvironmentVariable("ETER_UIC_TEST");
+            uic::Manager &m = uic::Manager::instance();
+            auto shot = [&](const char *name) {
+                QApplication::processEvents();
+                window.grab().save(dir + QLatin1Char('/') + QLatin1String(name) + QStringLiteral(".png"));
+            };
+            QMap<QString, int> groups;
+            for (const uic::Entry &e : m.entries()) ++groups[e.group];
+            std::printf("elemek: %d\n", int(m.entries().size()));
+            for (auto it = groups.cbegin(); it != groups.cend(); ++it) std::printf("  %s: %d\n", qPrintable(it.key()), it.value());
+            shot("1-teljes");
+            m.setCurrent(QStringLiteral("simple"));
+            auto vis = [&](const char *key) {
+                const QList<QWidget *> ws = m.widgetsOf(QString::fromLatin1(key));
+                return ws.isEmpty() ? -1 : int(ws.first()->isVisible());
+            };
+            std::printf("egyszerű: CUE látszik=%d, Lista ürítése=%d, Kiúsztatás=%d, Ütemező fül=%d\n", vis("player.cue"), vis("playlist.clear"),
+                        vis("player.fade"), vis("tab.scheduler"));
+            shot("2-egyszeru");
+            // A program megjelenítené: a profil szerint rejtve marad; a profil visszaállítva a program szándéka szerint.
+            QWidget *clear = m.widgetsOf(QStringLiteral("playlist.clear")).value(0);
+            if (clear) clear->setVisible(true);
+            std::printf("a program megjelenítené: Lista ürítése látszik=%d\n", vis("playlist.clear"));
+            m.setCurrent(QStringLiteral("full"));
+            std::printf("teljes: Lista ürítése=%d, CUE=%d\n", vis("playlist.clear"), vis("player.cue"));
+            // Saját profil: ikon, csak ikon, felirat
+            const QString id = m.createProfile(QStringLiteral("Teszt"), QStringLiteral("simple"));
+            m.setCurrent(id);
+            m.setHidden(QStringLiteral("playlist.clear"), false);
+            m.setIcon(QStringLiteral("playlist.clear"), QStringLiteral("builtin:clear"));
+            m.setStyle(QStringLiteral("playlist.clear"), 1);
+            m.setIcon(QStringLiteral("playlist.delete"), QStringLiteral("builtin:trash"));
+            m.setText(QStringLiteral("playlist.delete"), QStringLiteral("Ki vele"));
+            auto *cb = qobject_cast<QAbstractButton *>(m.widgetsOf(QStringLiteral("playlist.clear")).value(0));
+            auto *db = qobject_cast<QAbstractButton *>(m.widgetsOf(QStringLiteral("playlist.delete")).value(0));
+            std::printf("saját: ürítés felirat=„%s” ikon=%d tipp=%d; törlés felirat=„%s” ikon=%d\n", cb ? qPrintable(cb->text()) : "-",
+                        cb && !cb->icon().isNull(), cb && cb->toolTip().contains(QStringLiteral("Lista ürítése")), db ? qPrintable(db->text()) : "-",
+                        db && !db->icon().isNull());
+            shot("3-sajat");
+            const QString file = dir + QStringLiteral("/teszt.eterui.json");
+            QString err;
+            std::printf("export: %d\n", m.exportProfile(id, file, &err));
+            const QString imp = m.importProfile(file, &err);
+            m.setCurrent(imp);
+            std::printf("import: %s, név=%s, ürítés rejtve=%d, törlés felirat=„%s”\n", qPrintable(imp), qPrintable(m.profileName(imp)),
+                        m.isHidden(QStringLiteral("playlist.clear")), qPrintable(m.text(QStringLiteral("playlist.delete"))));
+            m.setCurrent(QStringLiteral("simple"));
+            std::printf("szerkesztő nyitása\n");
+            std::fflush(stdout);
+            window.openUiCustomizer();
+            std::printf("szerkesztő nyitva\n");
+            std::fflush(stdout);
+            QTimer::singleShot(600, &window, [&window, dir] {
+                auto shot = [&](const char *name) {
+                    QApplication::processEvents();
+                    window.grab().save(dir + QLatin1Char('/') + QLatin1String(name) + QStringLiteral(".png"));
+                };
+                shot("4-szerkeszto");
+                uic::Manager &m = uic::Manager::instance();
+                std::printf("szerkesztés: CUE látszik (halványan)=%d\n", int(m.widgetsOf(QStringLiteral("player.cue")).value(0)->isVisible()));
+                // Kattintás a Kiúsztatás gombra szerkesztés közben: elrejti (és nem úsztat ki).
+                if (QWidget *fade = m.widgetsOf(QStringLiteral("player.fade")).value(0)) {
+                    QMouseEvent press(QEvent::MouseButtonPress, QPointF(5, 5), fade->mapToGlobal(QPointF(5, 5)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(fade, &press);
+                    std::printf("kattintás után a Kiúsztatás rejtve=%d\n", int(m.isHidden(QStringLiteral("player.fade"))));
+                    QApplication::sendEvent(fade, &press);
+                    std::printf("újra kattintva rejtve=%d\n", int(m.isHidden(QStringLiteral("player.fade"))));
+                }
+                qputenv("ETER_UIC_SHOT", dir.toUtf8());
+                uic::editButton(&window, QStringLiteral("playlist.clear"));
+                window.closeUiCustomizer();
+                std::printf("bezárva: CUE látszik=%d\n", int(m.widgetsOf(QStringLiteral("player.cue")).value(0)->isVisible()));
+                m.setCurrent(QStringLiteral("full"));
+                std::fflush(stdout);
+                QApplication::exit(0);
+            });
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_OFFLINE_TEST")) {
+        // Fejlesztéshez (szerver mód): kétmásodpercenként egy adásnapló-bejegyzés és az állapot (kapcsolat, sorban álló írások).
+        static Item it;
+        it.categoryId = db.addCategory(QStringLiteral("Offline"), "music", "#5cb0ff");
+        it.title = QStringLiteral("Offline teszt");
+        it.kind = QStringLiteral("music");
+        it.artist = QStringLiteral("Teszt");
+        it.path = QStringLiteral("/tmp/offline.wav");
+        it.durationMs = 1000;
+        it.id = db.addItem(it);
+        auto *t = new QTimer(&app);
+        QObject::connect(t, &QTimer::timeout, &app, [&db] {
+            const int id = db.logStart(it, -1, 1, QStringLiteral("auto"));
+            QElapsedTimer et;
+            et.start();
+            const int n = int(db.items().size());
+            std::printf("offline=%d sor=%d logId=%d elemek=%d (%lld ms)\n", dialect::offline(), dialect::queuedWrites(), id, n, static_cast<long long>(et.elapsed()));
+            std::fflush(stdout);
+        });
+        t->start(2000);
+    }
+    if (qEnvironmentVariableIsSet("ETER_MIG_TEST")) {
+        // Fejlesztéshez: helyi SQLite → szerver → új SQLite fájl, táblánkénti sorszámok összevetése.
+        QTimer::singleShot(6000, &app, [&db] {
+            sqlsrv::Config cfg;
+            const QStringList f = qEnvironmentVariable("ETER_MIG_TEST").split(';');
+            if (f.size() >= 5) {
+                cfg.host = f[0];
+                cfg.port = f[1].toInt();
+                cfg.user = f[2];
+                cfg.password = f[3];
+                cfg.database = f[4];
+                cfg.verifyCert = false;
+            }
+            QString err;
+            const int cat = db.addCategory(QStringLiteral("Mig árvíztűrő ő"), "music", "#5cb0ff");
+            for (int k = 0; k < 5; ++k) {
+                Item it;
+                it.categoryId = cat;
+                it.title = QStringLiteral("Cím %1 – ünnep ő").arg(k);
+                it.artist = QStringLiteral("Előadó");
+                it.path = QStringLiteral("/tmp/mig/%1.wav").arg(k);
+                it.durationMs = 1000 * (k + 1);
+                it.bpm = 120.5 + k;
+                db.addItem(it);
+            }
+            if (qEnvironmentVariableIsSet("ETER_MIG_LONGPATH")) {
+                // Hibás sor a végén (a szerveren túl hosszú elérési út): a feltöltésnek egészében el kell maradnia.
+                Item bad;
+                bad.categoryId = cat;
+                bad.title = QStringLiteral("Hosszú");
+                bad.path = QStringLiteral("/tmp/") + QString(800, QLatin1Char('x'));
+                bad.durationMs = 1000;
+                db.addItem(bad);
+            }
+            const QString out = QStringLiteral("/tmp/mig_out.sqlite");
+            const bool a = dbmig::toServer(db.path(), cfg, nullptr, &err);
+            std::printf("fel: %d %s\n", a, qPrintable(err));
+            err.clear();
+            const bool b = a && dbmig::fromServer(cfg, out, nullptr, &err);
+            std::printf("le: %d %s\n", b, qPrintable(err));
+            std::fflush(stdout);
+            QApplication::exit(0);
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_TAGS_TEST")) {
+        // Fejlesztéshez: a fájlcímkék olvasása (ID3, FLAC), az átvétel (üres mezők / felülírás), az elemszerkesztő panelje.
+        const QString dir = qEnvironmentVariable("ETER_TAGS_TEST");
+        db.setSetting("auto_generate", "0");
+        const int cat = db.addCategory(QStringLiteral("Zene"), "music", "#5cb0ff");
+        QVector<int> ids;
+        for (const QString &name : {QStringLiteral("t0.mp3"), QStringLiteral("t1.mp3"), QStringLiteral("t2.flac")}) {
+            const QString path = dir + "/" + name;
+            eter::Decoder dec;
+            if (dec.open(path.toStdString()))
+                std::printf("%s dekóder: cím „%s” album „%s” év %d\n", qPrintable(name), dec.title().c_str(), dec.album().c_str(), dec.year());
+            eter::FileTags t;
+            const bool ok = eter::readFileTags(path.toStdString(), t, true);
+            std::printf("%s címkék: ok=%d formátum=%s db=%zu borító=%zu bájt (%s) év=%d bpm=%s kulcs=%s\n", qPrintable(name), ok, t.format.c_str(), t.all.size(),
+                        t.cover.size(), t.coverFormat.c_str(), t.year, t.bpm.c_str(), t.key.c_str());
+            Item it;
+            it.categoryId = cat;
+            it.path = path;
+            it.title = QFileInfo(path).completeBaseName();
+            it.durationMs = 5000;
+            ids << db.addItem(it);
+        }
+        db.notifyItemsChanged();
+        auto dump = [&db, &ids](const char *when) {
+            for (int id : ids) {
+                const Item it = db.item(id);
+                QString album;
+                int year = 0;
+                db.itemExtra(id, &album, &year);
+                std::printf("%-14s %-8s cím „%s” előadó „%s” album „%s” év %d műfaj „%s” bpm %.1f hangnem %d\n", when, qPrintable(QFileInfo(it.path).fileName()),
+                            qPrintable(it.title), qPrintable(it.artist), qPrintable(album), year, qPrintable(it.genre), it.bpm, it.musicKey);
+            }
+        };
+        dump("import után");
+        QStringList sum;
+        int n = TagRereadDialog::runNow(&db, ids, tagsync::Fields(), false, &sum);
+        std::printf("üres mezők: %d elem frissült: %s\n", n, qPrintable(sum.join(QStringLiteral(" | "))));
+        dump("üres mezők");
+        db.updateItemDetails(ids[0], cat, QStringLiteral("Régi cím"), QStringLiteral("Régi előadó"), QStringLiteral("Régi album"), 1999);
+        sum.clear();
+        n = TagRereadDialog::runNow(&db, ids, tagsync::Fields(), false, &sum);
+        std::printf("üres mezők, megvan: %d elem frissült (várt 0)\n", n);
+        dump("megőrizve");
+        tagsync::Fields only;
+        only.title = only.artist = only.genre = only.bpm = only.key = false;       // csak album + év
+        sum.clear();
+        n = TagRereadDialog::runNow(&db, ids, only, true, &sum);
+        std::printf("felülírás (album, év): %d elem: %s\n", n, qPrintable(sum.join(QStringLiteral(" | "))));
+        dump("felülírás");
+        window.appendItems(ids);
+        QTimer::singleShot(600, &window, [&window, ids] {
+            ItemEditorDialog *ed = window.openItemEditor(ids.first());
+            for (QGroupBox *g : ed->findChildren<QGroupBox *>())
+                if (g->isCheckable()) g->setChecked(true);
+            QTimer::singleShot(800, ed, [ed] {
+                const QString shot = qEnvironmentVariable("ETER_TAGS_SHOT");
+                if (!shot.isEmpty()) ed->grab().save(shot);
+                // Az „Átvétel” gomb: a kipipált sorok az űrlapba kerülnek.
+                for (QPushButton *b : ed->findChildren<QPushButton *>())
+                    if (b->text() == TR("Kijelöltek átvétele")) b->click();
+                std::printf("űrlap átvétel után: cím „%s”\n", qPrintable(ed->findChild<QLineEdit *>() ? ed->findChild<QLineEdit *>()->text() : QString()));
+                std::fflush(stdout);
+                QApplication::exit(0);
+            });
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_SUBCAT_TEST")) {
+        // Fejlesztéshez: alkategóriák. Fa (útvonal, mélység, ág elemszáma), körbe tétel tiltása, a hangtár szűrője az
+        // egész ágra, az ütemező az egész ágból / csak a saját elemekből, törlés a szülőbe.
+        const QString dir = qEnvironmentVariable("ETER_SUBCAT_TEST");
+        db.setSetting("auto_generate", "0");
+        QString err;
+        const int mix = db.addCategory(QStringLiteral("THE MIX"), "music", "#5cb0ff");
+        const int e80 = db.addCategory(QStringLiteral("80s"), "music", "#5cb0ff", &err, mix);
+        const int rock = db.addCategory(QStringLiteral("Rock"), "music", "#5cb0ff", &err, e80);
+        const int ball = db.addCategory(QStringLiteral("Balladák"), "jingle", "#c58cff", &err, rock);   // a típus a szülőé lesz
+        const int e90 = db.addCategory(QStringLiteral("90s"), "music", "#5cb0ff", &err, mix);
+        const int rock90 = db.addCategory(QStringLiteral("Rock"), "music", "#5cb0ff", &err, e90);       // ugyanaz a név más szülő alatt
+        const int dup = db.addCategory(QStringLiteral("Rock"), "music", "#5cb0ff", &err, e80);
+        std::printf("azonos név más szülő alatt: %s; ugyanott még egyszer: %s\n", rock90 ? "megy" : "NEM", dup ? "MEGY (HIBA)" : "elutasítva");
+        int n = 0;
+        auto add = [&](int cat, const QString &title) {
+            Item it;
+            it.categoryId = cat;
+            it.path = QStringLiteral("%1/c%2.wav").arg(dir).arg(n++);
+            it.title = title;
+            it.durationMs = 200000;
+            return db.addItem(it);
+        };
+        add(mix, "Mix 1");
+        add(e80, "80s 1");
+        add(e80, "80s 2");
+        add(rock, "Rock 1");
+        add(ball, "Ballada 1");
+        add(e90, "90s 1");
+        db.notifyItemsChanged();
+        for (const Category &c : db.categories())
+            std::printf("  %s%s [%s] saját %d, ág %d\n", QString(c.depth * 2, QLatin1Char(' ')).toUtf8().constData(), qPrintable(c.label()),
+                        qPrintable(c.kind), c.itemCount, c.branchCount);
+        std::printf("körbe tétel (80s a Rock alá): %s\n", db.setCategoryParent(e80, rock, &err) ? "MEGY (HIBA)" : "elutasítva");
+        QStringList br;
+        for (int id : db.categoryBranch(e80)) br << db.categoryPath(id);
+        br.sort();
+        std::printf("a 80s ága: %s\n", qPrintable(br.join(QStringLiteral(", "))));
+        std::printf("elem kategórianeve: %s\n", qPrintable(db.item(db.itemIdByPath(QStringLiteral("%1/c4.wav").arg(dir))).categoryName));
+        // ütemező: egész ág / csak saját
+        auto gen = [&](bool own) {
+            const int clock = db.addClock(own ? QStringLiteral("Saját") : QStringLiteral("Ág"), "#5cb0ff");
+            ClockSlot sl;
+            sl.clockId = clock;
+            sl.type = QStringLiteral("category");
+            sl.categoryId = e80;
+            sl.count = 12;
+            sl.ownOnly = own;
+            db.addSlot(sl);
+            const QDateTime h(eter::now().date().addDays(own ? 3 : 2), QTime(10, 0));
+            const int wd = h.date().dayOfWeek() - 1;
+            db.setGrid(wd, 10, clock);
+            Scheduler sch(&db);
+            sch.generateHours({h}, eter::now(), true);
+            QSet<QString> got;
+            for (const Entry &e : db.pendingEntries())
+                if (e.playlistKey == Scheduler::keyOf(h)) got.insert(e.item.title);
+            QStringList l(got.begin(), got.end());
+            l.sort();
+            std::printf("óraséma (%s): %s\n", own ? "csak a saját elemei" : "egész ág", qPrintable(l.join(QStringLiteral(", "))));
+            for (const ClockSlot &x : db.clockSlots(clock)) std::printf("  forrás: %s\n", qPrintable(x.label));
+        };
+        gen(false);
+        gen(true);
+        // hangtár szűrője
+        QTimer::singleShot(600, &window, [&window, &db, e80, rock, dir] {
+            Q_UNUSED(dir);
+            LibraryPanel *lib = window.library();
+            lib->selectCategoryNode(e80, QString());
+            QApplication::processEvents();
+            auto *view = lib->findChild<QTableView *>();
+            std::printf("hangtár, 80s (ág): %d sor\n", view ? view->model()->rowCount() : -1);
+            if (auto *tree = lib->findChild<LibraryTree *>()) {
+                tree->setBranchMode(false);
+                QApplication::processEvents();
+                std::printf("hangtár, 80s (csak saját): %d sor\n", view ? view->model()->rowCount() : -1);
+                tree->setBranchMode(true);
+            }
+            // törlés a szülőbe: a Rock elemei és a Balladák a 80s alá
+            QString err;
+            const bool ok = db.deleteCategory(rock, &err, true);
+            std::printf("Rock törlése a szülőbe: %s %s\n", ok ? "kész" : "HIBA", qPrintable(err));
+            for (const Category &c : db.categories())
+                if (c.kind == QLatin1String("music"))
+                    std::printf("  %s saját %d, ág %d\n", qPrintable(c.label()), c.itemCount, c.branchCount);
+            if (qEnvironmentVariableIsSet("ETER_SUBCAT_SHOT")) {
+                const QString out = qEnvironmentVariable("ETER_SUBCAT_SHOT");
+                auto *dlg = new CategoriesDialog(&db, &window);
+                dlg->resize(900, 540);
+                dlg->show();
+                QApplication::processEvents();
+                dlg->grab().save(out + "/cats.png");
+                dlg->close();
+                lib->setParent(nullptr);
+                lib->resize(1100, 600);
+                lib->show();
+                lib->selectCategoryNode(e80, QString());
+                QApplication::processEvents();
+                lib->grab().save(out + "/lib.png");
+            }
+            std::fflush(stdout);
+            QApplication::exit(0);
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_DAYEDIT_TEST")) {
+        // Fejlesztéshez: Playlist szerkesztő → Generált napok. Holnap 6–8 óra generálása, áthúzás órák között,
+        // beszúrás a hangtárból, törlés; a végén az adatbázis sorrendje egyezik-e a főablakéval és a szerkesztőével.
+        const QString dir = qEnvironmentVariable("ETER_DAYEDIT_TEST");
+        db.setSetting("auto_generate", "0");
+        const int music = db.addCategory(QStringLiteral("Zene"), "music", "#5cb0ff");
+        QVector<int> songs;
+        for (int i = 0; i < 40; ++i) {
+            Item it;
+            it.categoryId = music;
+            it.path = QStringLiteral("%1/s%2.wav").arg(dir).arg(i);
+            it.title = QStringLiteral("Szám %1").arg(i);
+            it.artist = QStringLiteral("Előadó %1").arg(i);
+            it.durationMs = 200000 + i * 1000;
+            songs << db.addItem(it);
+        }
+        {
+            const int other = db.addCategory(QStringLiteral("Beszúrás"), "jingle", "#f5a524");
+            Item it;
+            it.categoryId = other;
+            it.path = dir + QStringLiteral("/s0.wav");
+            it.path = QStringLiteral("%1/extra.wav").arg(dir);
+            it.title = QStringLiteral("Beszúrt elem");
+            it.durationMs = 10000;
+            songs << db.addItem(it);
+        }
+        const int clock = db.addClock(QStringLiteral("Reggeli"), "#5cb0ff");
+        ClockSlot sl;
+        sl.clockId = clock;
+        sl.type = QStringLiteral("fill");
+        sl.categoryId = music;
+        db.addSlot(sl);
+        for (int d = 0; d < 7; ++d)
+            for (int h : {6, 7, 8}) db.setGrid(d, h, clock);
+        db.notifyItemsChanged();
+        QTimer::singleShot(800, &window, [&window, &db, songs] {
+            PlaylistEditorPage *pe = window.playlistPage();
+            const QDate tomorrow = eter::now().date().addDays(1);
+            pe->showDay(tomorrow);
+            auto dump = [pe](const char *what) {
+                const QStringList l = pe->dayLinesForTest();
+                std::printf("== %s (%d sor)\n", what, int(l.size()));
+                for (int i = 0; i < l.size(); ++i)
+                    if ((i >= 12 && i < 18) || (i >= 28 && i < 33) || (i >= 46 && i < 51)) std::printf("  %3d %s\n", i, qPrintable(l[i].left(100)));
+            };
+            auto rowOf = [pe](const QString &needle, int from = 0) {
+                const QStringList l = pe->dayLinesForTest();
+                for (int i = from; i < l.size(); ++i)
+                    if (l[i].contains(needle)) return i;
+                return -1;
+            };
+            dump("indulás");
+            pe->dayGenerateMissingForTest();
+            QApplication::processEvents();
+            dump("generálás után");
+            // a 08 óra első sorát a 07 óra elejére
+            const int h7 = rowOf(QStringLiteral("07:00 –")), h8 = rowOf(QStringLiteral("08:00 –"));
+            const QString moved = pe->dayLinesForTest().value(h8 + 1).section(QStringLiteral(" | "), 1, 1);
+            pe->dayDropForTest(h8 + 1, h7 + 1);
+            QApplication::processEvents();
+            const int at = rowOf(moved);
+            std::printf("áthúzva: %s → sor %d (a 07 óra első sora: %d)\n", qPrintable(moved), at, rowOf(QStringLiteral("07:00 –")) + 1);
+            // beszúrás: a 08 óra fejlécére ejtve = a 07 óra végére
+            pe->dayInsertForTest({songs.last()}, rowOf(QStringLiteral("08:00 –")));
+            QApplication::processEvents();
+            const int ins = rowOf(QStringLiteral("Beszúrt elem"));
+            std::printf("beszúrva: sor %d, közvetlenül a 08 fejléc előtt: %s\n", ins, ins + 1 == rowOf(QStringLiteral("08:00 –")) ? "igen" : "NEM");
+            // törlés: a 06 óra első sora
+            int delRow = rowOf(QStringLiteral("06:00 –")) + 1;
+            while (pe->dayLinesForTest().value(delRow).contains(QStringLiteral("⊘"))) ++delRow;
+            const QString gone = pe->dayLinesForTest().value(delRow).section(QStringLiteral(" | "), 1, 1);
+            pe->dayRemoveForTest(delRow);
+            QApplication::processEvents();
+            std::printf("törölve: %s → %s\n", qPrintable(gone), rowOf(gone) < 0 ? "eltűnt" : "MÉG OTT");
+            dump("szerkesztés után");
+            const QStringList before = pe->dayLinesForTest();
+            window.reloadPlaylistForTest();
+            pe->showDay(tomorrow);
+            QApplication::processEvents();
+            QStringList a = before, b = pe->dayLinesForTest();
+            for (QString &x : a) x = x.section(QStringLiteral(" | "), 1, 1);
+            for (QString &x : b) x = x.section(QStringLiteral(" | "), 1, 1);
+            std::printf("adatbázisból újratöltve a sorrend: %s\n", a == b ? "egyezik" : "ELTÉR");
+            // a fő playlistben is ott van-e (a 07 óra első eleme)
+            QStringList main;
+            for (int i = 0; i < window.rowCountForTest(); ++i) main << window.rowTitleForTest(i);
+            std::printf("a fő playlistben: %s %s\n", qPrintable(moved), main.contains(moved) ? "megvan" : "NINCS");
+            if (qEnvironmentVariableIsSet("ETER_DAYEDIT_SHOT")) {
+                window.resize(1500, 900);
+                window.showPage(3);
+                QApplication::processEvents();
+                pe->setParent(nullptr);
+                pe->resize(1500, 850);
+                pe->show();
+                QApplication::processEvents();
+                pe->grab().save(qEnvironmentVariable("ETER_DAYEDIT_SHOT"));
+            }
+            std::fflush(stdout);
+            QApplication::exit(0);
+        });
+    }
     if (qEnvironmentVariableIsSet("ETER_ARTISTW_TEST")) {
         // Fejlesztéshez: egy hosszú előadónév (megtalált előadói adatokkal) ne szélesítse ki a lejátszó panelt.
         QTimer::singleShot(800, &window, [&window] {
@@ -6226,7 +6813,7 @@ int main(int argc, char **argv)
         QTimer::singleShot(qEnvironmentVariableIntValue("ETER_WATCH_STATE") * 1000, [] { QApplication::exit(0); });
     }
     const QStringList files = parser.positionalArguments();
-    if (!files.isEmpty() && !parser.isSet(uiTestOpt) && !parser.isSet(schedTestOpt) && !parser.isSet(mixTestOpt) && !parser.isSet(recTestOpt) && !parser.isSet(plTestOpt) && !parser.isSet(cartTestOpt) && !parser.isSet(editTestOpt) && !parser.isSet(eventTestOpt) && !parser.isSet(lookTestOpt) && !parser.isSet(nextTestOpt) && !parser.isSet(overlayTestOpt) && !parser.isSet(serveTestOpt) && !parser.isSet(countTestOpt) && !parser.isSet(clickTestOpt) && !parser.isSet(fileTestOpt) && !parser.isSet(fixTestOpt) && !parser.isSet(loggerTestOpt) && !parser.isSet(threeTestOpt) && !parser.isSet(dbTestOpt) && !parser.isSet(envTestOpt) && !parser.isSet(freshTestOpt) && !parser.isSet(fillTestOpt) && !qEnvironmentVariableIsSet("ETER_ANALYZE_WATCH") && !qEnvironmentVariableIsSet("ETER_FLOW_SHOT") && !qEnvironmentVariableIsSet("ETER_SMARTMIX_TEST") && !qEnvironmentVariableIsSet("ETER_MIXER_TEST") && !qEnvironmentVariableIsSet("ETER_MIXDOWN_TEST") && !qEnvironmentVariableIsSet("ETER_WEB_TEST") && !qEnvironmentVariableIsSet("ETER_CART_SHOT") && !qEnvironmentVariableIsSet("ETER_CARTGRID_TEST") && !qEnvironmentVariableIsSet("ETER_LIBTREE_TEST") && !qEnvironmentVariableIsSet("ETER_ITEMSHARE_TEST") && !qEnvironmentVariableIsSet("ETER_SHORTCUT_TEST") && !qEnvironmentVariableIsSet("ETER_STOPAFTER_TEST") && !qEnvironmentVariableIsSet("ETER_OUTRO_TEST") && !qEnvironmentVariableIsSet("ETER_ADS_SECTOR") && !qEnvironmentVariableIsSet("ETER_ADS_CLOCKSLOT") && !qEnvironmentVariableIsSet("ETER_ADS_EMPTY") && !qEnvironmentVariableIsSet("ETER_CUEOUT_EDITOR") && !qEnvironmentVariableIsSet("ETER_ARTISTW_TEST") && !qEnvironmentVariableIsSet("ETER_WATCH_TEST") && !qEnvironmentVariableIsSet("ETER_LINE_TEST") && !qEnvironmentVariableIsSet("ETER_ADS_TEST") && !qEnvironmentVariableIsSet("ETER_PLAYMAP_TEST") && !qEnvironmentVariableIsSet("ETER_LOADTO_TEST") && !qEnvironmentVariableIsSet("ETER_MIXIN_TEST") && !qEnvironmentVariableIsSet("ETER_WEIGHTUI_SHOT") && !qEnvironmentVariableIsSet("ETER_WEIGHT_TEST") && !qEnvironmentVariableIsSet("ETER_NAV_TEST") && !qEnvironmentVariableIsSet("ETER_OUTPROC_TEST") && !qEnvironmentVariableIsSet("ETER_REQTHROTTLE_TEST") && !qEnvironmentVariableIsSet("ETER_EDITOR_SHOT") && !qEnvironmentVariableIsSet("ETER_LOGSCHED_TEST") && !qEnvironmentVariableIsSet("ETER_CLEAN_TEST") && !qEnvironmentVariableIsSet("ETER_PRESENTER_SHOT") && !qEnvironmentVariableIsSet("ETER_LIBLOG_SHOT") && !qEnvironmentVariableIsSet("ETER_UI32_SHOT") && !qEnvironmentVariableIsSet("ETER_V033_SHOT") && !qEnvironmentVariableIsSet("ETER_THEME_SHOT") && !qEnvironmentVariableIsSet("ETER_SQL_TEST") && !qEnvironmentVariableIsSet("ETER_ADB_TEST") && !qEnvironmentVariableIsSet("ETER_INFO_TEST") && !qEnvironmentVariableIsSet("ETER_MIXPV_SHOT") && !qEnvironmentVariableIsSet("ETER_MIDI_TEST") && !qEnvironmentVariableIsSet("ETER_ELOG_TEST") && !qEnvironmentVariableIsSet("ETER_TPL_TEST") && !qEnvironmentVariableIsSet("ETER_STREAM_TEST") && !qEnvironmentVariableIsSet("ETER_ENC_TEST") && !qEnvironmentVariableIsSet("ETER_STREAMDLG_SHOT")) window.library()->importPaths(files);
+    if (!files.isEmpty() && !parser.isSet(uiTestOpt) && !parser.isSet(schedTestOpt) && !parser.isSet(mixTestOpt) && !parser.isSet(recTestOpt) && !parser.isSet(plTestOpt) && !parser.isSet(cartTestOpt) && !parser.isSet(editTestOpt) && !parser.isSet(eventTestOpt) && !parser.isSet(lookTestOpt) && !parser.isSet(nextTestOpt) && !parser.isSet(overlayTestOpt) && !parser.isSet(serveTestOpt) && !parser.isSet(countTestOpt) && !parser.isSet(clickTestOpt) && !parser.isSet(fileTestOpt) && !parser.isSet(fixTestOpt) && !parser.isSet(loggerTestOpt) && !parser.isSet(threeTestOpt) && !parser.isSet(dbTestOpt) && !parser.isSet(envTestOpt) && !parser.isSet(freshTestOpt) && !parser.isSet(fillTestOpt) && !qEnvironmentVariableIsSet("ETER_ANALYZE_WATCH") && !qEnvironmentVariableIsSet("ETER_FLOW_SHOT") && !qEnvironmentVariableIsSet("ETER_SMARTMIX_TEST") && !qEnvironmentVariableIsSet("ETER_MIXER_TEST") && !qEnvironmentVariableIsSet("ETER_MIXDOWN_TEST") && !qEnvironmentVariableIsSet("ETER_WEB_TEST") && !qEnvironmentVariableIsSet("ETER_CART_SHOT") && !qEnvironmentVariableIsSet("ETER_CARTGRID_TEST") && !qEnvironmentVariableIsSet("ETER_LIBTREE_TEST") && !qEnvironmentVariableIsSet("ETER_ITEMSHARE_TEST") && !qEnvironmentVariableIsSet("ETER_SHORTCUT_TEST") && !qEnvironmentVariableIsSet("ETER_STOPAFTER_TEST") && !qEnvironmentVariableIsSet("ETER_OUTRO_TEST") && !qEnvironmentVariableIsSet("ETER_ADS_SECTOR") && !qEnvironmentVariableIsSet("ETER_ADS_CLOCKSLOT") && !qEnvironmentVariableIsSet("ETER_ADS_EMPTY") && !qEnvironmentVariableIsSet("ETER_CUEOUT_EDITOR") && !qEnvironmentVariableIsSet("ETER_ARTISTW_TEST") && !qEnvironmentVariableIsSet("ETER_DAYEDIT_TEST") && !qEnvironmentVariableIsSet("ETER_SUBCAT_TEST") && !qEnvironmentVariableIsSet("ETER_CATPATH_TEST") && !qEnvironmentVariableIsSet("ETER_WATCH_TEST") && !qEnvironmentVariableIsSet("ETER_LINE_TEST") && !qEnvironmentVariableIsSet("ETER_ADS_TEST") && !qEnvironmentVariableIsSet("ETER_PLAYMAP_TEST") && !qEnvironmentVariableIsSet("ETER_LOADTO_TEST") && !qEnvironmentVariableIsSet("ETER_MIXIN_TEST") && !qEnvironmentVariableIsSet("ETER_WEIGHTUI_SHOT") && !qEnvironmentVariableIsSet("ETER_WEIGHT_TEST") && !qEnvironmentVariableIsSet("ETER_NAV_TEST") && !qEnvironmentVariableIsSet("ETER_OUTPROC_TEST") && !qEnvironmentVariableIsSet("ETER_REQTHROTTLE_TEST") && !qEnvironmentVariableIsSet("ETER_EDITOR_SHOT") && !qEnvironmentVariableIsSet("ETER_LOGSCHED_TEST") && !qEnvironmentVariableIsSet("ETER_CLEAN_TEST") && !qEnvironmentVariableIsSet("ETER_PRESENTER_SHOT") && !qEnvironmentVariableIsSet("ETER_LIBLOG_SHOT") && !qEnvironmentVariableIsSet("ETER_UI32_SHOT") && !qEnvironmentVariableIsSet("ETER_V033_SHOT") && !qEnvironmentVariableIsSet("ETER_THEME_SHOT") && !qEnvironmentVariableIsSet("ETER_SQL_TEST") && !qEnvironmentVariableIsSet("ETER_ADB_TEST") && !qEnvironmentVariableIsSet("ETER_INFO_TEST") && !qEnvironmentVariableIsSet("ETER_MIXPV_SHOT") && !qEnvironmentVariableIsSet("ETER_MIDI_TEST") && !qEnvironmentVariableIsSet("ETER_ELOG_TEST") && !qEnvironmentVariableIsSet("ETER_TPL_TEST") && !qEnvironmentVariableIsSet("ETER_STREAM_TEST") && !qEnvironmentVariableIsSet("ETER_ENC_TEST") && !qEnvironmentVariableIsSet("ETER_STREAMDLG_SHOT")) window.library()->importPaths(files);
 
     if (parser.isSet(importTestOpt)) {
         // Az importáló ablak teljes útja: mappa, kategóriaválasztás, beolvasás.

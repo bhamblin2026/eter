@@ -33,8 +33,10 @@ CREATE TABLE categories (
     kind  TEXT NOT NULL CHECK (kind IN ('music','jingle','ad','news','voicetrack','playlist','other')),
     name  TEXT NOT NULL,
     color TEXT,                              -- '#rrggbb', a listák címkéihez
-    UNIQUE (kind, name)
+    parent_id INTEGER REFERENCES categories(id) ON DELETE SET NULL   -- alkategória szülője; NULL = gyökér (a típus alatt)
 ) STRICT;
+CREATE UNIQUE INDEX ux_categories_name ON categories (kind, COALESCE(parent_id, 0), name);
+CREATE INDEX idx_categories_parent ON categories (parent_id);
 
 CREATE TABLE items (
     id            INTEGER PRIMARY KEY,
@@ -126,6 +128,7 @@ CREATE TABLE clock_slots (
     sweeper_duck_db REAL NOT NULL DEFAULT -6,   -- ennyivel halkul alatta a zene
     trans          TEXT NOT NULL DEFAULT '',    -- az elem átmenete: „be:ki:igazítás:halkítás” (üres = automatikus)
     backtime       INTEGER NOT NULL DEFAULT 0 CHECK (backtime IN (0,1)),  -- 'ads': a blokk a következő fix pontnál ér véget
+    own_only       INTEGER NOT NULL DEFAULT 0 CHECK (own_only IN (0,1)),  -- 'category'/'fill': csak a saját elemei (az alkategóriák nélkül)
     UNIQUE (clock_id, position),
     CHECK ( (slot_type = 'item' AND item_id IS NOT NULL)
          OR (slot_type IN ('category','fill') AND category_id IS NOT NULL)
@@ -393,6 +396,6 @@ CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at);
 CREATE TABLE ad_schedule_hist (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, air_date TEXT NOT NULL, hour INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', status TEXT NOT NULL) STRICT;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
 
-PRAGMA user_version = 31;
+PRAGMA user_version = 32;
 
 COMMIT;

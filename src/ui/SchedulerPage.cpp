@@ -909,6 +909,9 @@ QWidget *SchedulerPage::buildClockPanel()
     slotUpToFit_->setToolTip(TR("A darabszám csak felső határ: ha a következő fix pontig (vagy az óra végéig) nem fér el "
                                 "ennyi, kevesebb kerül be, és az utolsó hossza a hátralévő időhöz igazodik."));
     row1->addWidget(slotUpToFit_);
+    slotOwnOnly_ = new QCheckBox(TR("csak a saját elemei"));
+    slotOwnOnly_->setToolTip(TR("Be: csak a kategóriába közvetlenül tett elemekből válogat. Ki (alap): az egész ágból, az alkategóriák elemeivel együtt."));
+    row1->addWidget(slotOwnOnly_);
     row1->addWidget(slotItemLabel_, 1);
     row1->addWidget(slotPick_);
     slotAdLabel_ = new QLabel(TR("Blokkhely sorszáma az órában"));
@@ -1464,6 +1467,7 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(slotFixed_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotFixMode_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotUpToFit_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
+    connect(slotOwnOnly_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotAdBlock_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     connect(slotBack_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotEnergyMin_, &QComboBox::activated, this, &SchedulerPage::applySlot);
@@ -1768,12 +1772,13 @@ void SchedulerPage::showSlot()
     slotType_->setCurrentIndex(std::max(0, slotType_->findData(s.type)));
     slotCategory_->clear();
     for (const Category &c : db_->itemCategories())
-        slotCategory_->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.name).arg(c.itemCount), c.id);
+        slotCategory_->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.label()).arg(c.branchCount), c.id);
     slotCategory_->setCurrentIndex(std::max(0, slotCategory_->findData(s.categoryId)));
     slotCount_->setValue(s.type == "ads" ? 1 : s.count);
     slotAdBlock_->setValue(s.type == "ads" ? std::max(1, s.count) : 1);
     slotBack_->setChecked(s.backtime);
     slotUpToFit_->setChecked(s.upToFit);
+    slotOwnOnly_->setChecked(s.ownOnly);
     slotFixed_->setChecked(s.fixedOffsetS >= 0);
     const int off = std::max(0, s.fixedOffsetS);
     slotTime_->setTime(QTime(0, off / 60, off % 60));
@@ -1786,7 +1791,7 @@ void SchedulerPage::showSlot()
     slotSweeper_->clear();
     slotSweeper_->addItem(TR("nincs"), 0);
     for (const Category &c : db_->itemCategories())
-        slotSweeper_->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.name).arg(c.itemCount), c.id);
+        slotSweeper_->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.label()).arg(c.branchCount), c.id);
     slotSweeper_->setCurrentIndex(std::max(0, slotSweeper_->findData(s.sweeperCategoryId)));
     slotSweeperDuck_->setValue(s.sweeperDuckDb);
     {
@@ -1821,6 +1826,7 @@ void SchedulerPage::showSlot()
     slotCountLabel_->setVisible(!isItem && !isFill && !isNote && !isAds);
     slotCount_->setVisible(!isItem && !isFill && !isNote && !isAds);
     slotUpToFit_->setVisible(!isItem && !isFill && !isNote && !isAds);
+    slotOwnOnly_->setVisible(!isItem && !isNote && !isAds);
     slotItemLabel_->setVisible(isItem);
     slotPick_->setVisible(isItem);
     slotNote_->setVisible(isNote);
@@ -1898,6 +1904,7 @@ void SchedulerPage::applySlot()
     }
     s.count = s.type == "category" ? slotCount_->value() : 1;
     s.upToFit = s.type == "category" && slotUpToFit_->isChecked();
+    s.ownOnly = (s.type == "category" || s.type == "fill") && slotOwnOnly_->isChecked();
     s.energyMin = s.type != "item" ? slotEnergyMin_->currentData().toInt() : 0;
     s.energyMax = s.type != "item" ? slotEnergyMax_->currentData().toInt() : 0;
     if (s.energyMin && s.energyMax && s.energyMin > s.energyMax) std::swap(s.energyMin, s.energyMax);
@@ -2012,7 +2019,7 @@ ItemPickerDialog::ItemPickerDialog(Database *db, QWidget *parent, const QString 
     category->setAccessibleName(TR("Kategória szűrő"));
     category->addItem(TR("Minden kategória"), 0);
     for (const Category &c : db->itemCategories())
-        category->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.name).arg(c.itemCount), c.id);
+        category->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.label()).arg(c.branchCount), c.id);
     if (!rememberKey.isEmpty())
         category->setCurrentIndex(std::max(0, category->findData(db->setting(rememberKey, "0").toInt())));
     auto *filters = new QHBoxLayout;
@@ -2074,7 +2081,7 @@ void SchedulerPage::reloadFixCategories()
     fixCategory_->clear();
     fixCategory_->addItem(TR("az előtte szóló zene kategóriája"), QStringLiteral("0"));
     fixCategory_->addItem(TR("az óra sémájának kitöltő kategóriája"), QStringLiteral("-1"));
-    for (const Category &c : db_->itemCategories()) fixCategory_->addItem(c.name, QString::number(c.id));
+    for (const Category &c : db_->itemCategories()) fixCategory_->addItem(c.label(), QString::number(c.id));
     fixCategory_->setCurrentIndex(std::max(0, fixCategory_->findData(current)));
     reloadClockFill();
 }
@@ -2088,7 +2095,7 @@ void SchedulerPage::reloadClockFill()
     clockFill_->addItem(TR("az általános beállítás szerint"), QString());
     clockFill_->addItem(TR("az előtte szóló zene kategóriája"), QStringLiteral("0"));
     clockFill_->addItem(TR("a séma kitöltő kategóriája"), QStringLiteral("-1"));
-    for (const Category &c : db_->itemCategories()) clockFill_->addItem(c.name, QString::number(c.id));
+    for (const Category &c : db_->itemCategories()) clockFill_->addItem(c.label(), QString::number(c.id));
     const QString cur = id ? db_->setting(QStringLiteral("fix_fill_category_clock_%1").arg(id), QString()) : QString();
     clockFill_->setCurrentIndex(std::max(0, clockFill_->findData(cur)));
 }

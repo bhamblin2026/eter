@@ -1,5 +1,185 @@
 # Changelog
 
+## 0.108.0
+
+### Added
+- **Interface customisation** (*Windows → Interface → Customise interface…*, or the *Interface: …* button in the header).
+  Any marked element of the main window can be hidden or shown: panel titles („Player”, „Playlist” …), the player,
+  playlist, control and library buttons, the tabs, the header buttons (Layout, Presenter view, ⚙) and the parts of the
+  status bar – 68 elements in 7 groups.
+  - Edit mode: every element gets a badge; click it to hide/show (hidden ones stay visible but faded while editing), or
+    tick it in the list on the right. Right-click a button (or double-click it in the list): icon and label – 28 built-in
+    drawn icons in the theme colour or your own image (PNG/SVG/…), *icon and label*, *icon only* (label in the tooltip)
+    or *label only*, and the label text itself (for buttons whose label the program sets, e.g. Microphone, only the icon).
+    While editing, the interface's buttons do nothing, so nothing starts by accident.
+  - Profiles: *Full* (everything), *Simple* (only what presenting needs: no panel titles, no CUE / pause / eject, no
+    extra playlist and library buttons, only the Broadcast tab) and any number of your own; switch from the header
+    button, the Windows menu or with *Ctrl+Shift+U*. A profile can be exported to a file (own images embedded) and
+    imported on another machine; *Reset* restores the factory state.
+  - Visibility is enforced: if the program would show a hidden element, it stays hidden, and when the profile shows it
+    again the program's own state (shown or hidden) comes back.
+
+### Fixed
+- Narrow switches in the header and the control panel („Automatic mix”, mode buttons) were cut off on both sides; the
+  label is now shortened with „…”.
+- The playlist toolbar was cut off at the right edge of a narrow panel; its buttons now wrap to the next line. The
+  playlist footer's hint is shortened with „…” instead of being cut.
+
+## 0.107.1
+
+### Fixed
+- **Server mode: outside changes made in a long transaction were lost.** If a script (Python DB-API works in transactions
+  by default) committed after Éter had written something itself, the script's change-log rows got lower ids than what the
+  monitor had already seen and were skipped. The monitor now remembers the ids it has not seen yet ("holes") and picks
+  them up when the transaction commits (watched for 15 minutes; a rolled-back transaction's hole expires).
+- **Server mode: two machines on air.** A machine that starts read-only, or loses the writer lock to another machine,
+  now switches to manual mode (what is playing plays to the end, nothing starts by itself) and does not run timed events.
+  The saved mode setting is not changed.
+- **Server mode: a background library reload could overwrite newer changes** that arrived while it was loading; those
+  items (and category renames) are re-applied after the load.
+- **Server mode: daily backup, export and the background library load read a consistent snapshot** (one transaction),
+  so a backup taken during broadcast is never self-contradictory.
+- **Server mode: restoring a backup / uploading to the server is all-or-nothing** (one transaction); on an error or
+  cancel the server keeps its previous data instead of being left half empty.
+- **Server mode: an SQL error while preparing a play-log write was silently queued** instead of being reported; a write
+  prepared while offline is prepared when it runs, if the connection is back by then.
+- **Server mode: text comparison matched SQLite**: tables use `utf8mb4_bin` (before: `utf8mb4_unicode_ci`, where e.g.
+  the categories “Pop” and “Póp” collided). Existing server databases are converted on start.
+- **Server mode without trigger privilege**: instead of a full-table checksum and a full reload, the two big tables get
+  a server-maintained `eter_mod` timestamp column (no trigger needed), so only changed items are re-read (every 10 s;
+  5-minute look-back for late commits; deletes are detected from the row count). Small tables still use a checksum.
+- **The TLS environment variable** is set only on the main thread (worker threads raced with it).
+- **Background server threads** (daily backup, library load) are stopped and waited for on exit; no half-written file.
+- **Speed with a large library:** tempo / key estimation and silence trimming no longer reload the whole library every
+  20 items (only the changed rows are updated); a hidden library panel (e.g. the playlist editor's) reloads when it is
+  shown, not on every change; when an analysed or played item changes its sort position only that row moves; the status
+  bar's item count in server mode no longer queries `COUNT(*)`; the machine id is read once.
+- Developer test hooks that need `ETER_TRANS_TEST` exit with a message instead of crashing without it.
+
+## 0.107.0
+
+### Changed
+- **Server mode tuned for large libraries (tested with 250 000 items on MariaDB).**
+  - The change log now records the item id (`change_log.row_id`), so an outside change re-reads only the changed items:
+    1 item ≈ 30 ms, 5 000 items ≈ 120 ms on the UI thread (before: a full library reload, about 2–3 s).
+  - Outside changes are collected: while a script keeps writing, Éter waits for 2.5 s of quiet (at most 20 s) and then
+    applies everything at once.
+  - More than 20 000 changed items (or the checksum fallback, or reconnecting): the whole library is read on a background
+    thread on its own connection; the UI keeps working with the old data meanwhile and only swaps the list at the end.
+  - Éter's own writes no longer force a full reload either: the items cache follows the change log, and only writes to the
+    library tables invalidate it (before: any write – e.g. every play-log entry – made the next library access re-read
+    all items). Playing an item no longer drops the cache (also in local mode).
+  - The library list moves only the changed rows to their new place instead of re-sorting all rows.
+  - Renaming a category updates the category names in memory instead of reloading the library.
+  - Checksum fallback (no trigger privilege) runs every 30 s instead of 10 s.
+
+## 0.106.0
+
+### Added
+- **Server mode: outside changes are picked up within seconds.** Triggers on the library and scheduling tables write a
+  `change_log` row for every change (with the writing connection's id), and a background monitor on its own connection
+  checks it every 2 s; changes made by other machines or your own scripts reload the library, categories, clocks, grids,
+  saved playlists and timed events. If the server does not allow triggers (privilege / binary log), Éter falls back to
+  `CHECKSUM TABLE` every 10 s.
+- **Server mode: one writing machine, others read-only.** A `writer_lock` row with a heartbeat. If another machine is live
+  at start, Éter asks: *Take over*, *Start read-only* or *Quit*. A read-only machine sees the data (and outside changes)
+  but saves nothing; a yellow bar offers *Take over*. The machine that loses the lock switches to read-only on its own.
+- **Server mode: the broadcast survives a server outage.** Within seconds Éter switches to offline mode: no query waits
+  on the network, the library stays loaded, a red bar shows the state, and play-log writes (play log, ad plays,
+  last played, playlist row status) are queued – also in a file, so a restart does not lose them – and written in order
+  when the server is back. The status bar shows the server's response time.
+- **Server mode: daily backup and restore.** The writing machine saves the server to a local SQLite file once a day
+  (`biztonsagi-mentesek`, 7 days kept by default, *Settings → SQL server*), *Backup now*, and *Restore a backup to the
+  server…*.
+- The startup error dialog has a *Settings…* button for the server connection.
+
+## 0.105.0
+
+### Added
+- **Database mode: local SQLite or an external server as the only database** (*Settings → SQL server → Operating
+  mode*). In server mode Éter uses a MariaDB / MySQL database directly and ignores the local SQLite file – no mirror,
+  no sync. The local mode is unchanged and stays the default.
+  - The tables are created on the server on first start (empty database required), **without a prefix** (`items`,
+    `categories`, …), so your own scripts can read and write them directly. Éter does not yet notice outside changes
+    until restart / its own operations (planned next).
+  - On-air safety in server mode is the server operator's responsibility; if the server is not reachable at start,
+    Éter offers *Retry*, *Switch to the local database* or *Quit*.
+  - *Moving*: upload the local database to the server (the local file stays untouched) or download the server into the
+    local database, in either direction, with a generic table copier. Export in server mode saves the server contents to a
+    SQLite file; file import is disabled in server mode.
+  - Internals: SQL dialect layer (`INSERT OR IGNORE`, upserts, `unixepoch()`, `MAX/MIN(a,b)`, reserved words), generated
+    MySQL schema (`scripts/gen_mysql_schema.py` → `schema_mysql.sql`), counted writes for the items cache.
+
+## 0.104.0
+
+### Added
+- **Reading file tags (ID3 and friends), read-only.** Éter reads tags and the embedded cover with FFmpeg and never
+  writes to an audio file.
+  - Import now also takes the **album** and **year** from the file (before: title, artist, genre, BPM, key).
+  - *Item editor → Data → The file's tags*: all tags of the file (ID3v2, Vorbis, MP4, …) with the embedded cover; rows
+    that differ from the form are ticked, and *Take the checked ones* fills the form (Save writes the database).
+  - *Library → right click → Re-read tags from the files…*: refreshes the selected items (title, artist, album, year,
+    genre, BPM, key – each optional), either only the empty fields or overwriting. Optionally, a changed file in a watched
+    folder gets its tags re-read automatically with the same settings.
+  - The embedded cover also shows in the Info panel.
+
+## 0.103.0
+
+### Added
+- **External translation files.** Éter now loads `translations/<code>.json` at startup (next to the program,
+  in `../share/eter/translations`, or in the user's data folder; the later one wins), so a language can be added or
+  corrected without rebuilding. A file named like a built-in language (`en`, `de`, `nl`, `pt`) overrides it; any
+  other code (`es`, `pt_PT`, …) becomes a new entry in the language list. `@language` (display name) and `@locale`
+  (number and date formats) are optional keys; anything untranslated shows in English. Settings → Language has a
+  new *Translation files folder…* button that opens the user's folder.
+- **`scripts/i18n_tool.py`** for translators: `export` writes a spreadsheet (CSV) with the Hungarian source, the English
+  reference and an empty column (optionally only the missing rows); the table can be filled by hand or with an AI
+  tool; `import` validates it (`%1…%9` placeholders, `\n` line breaks, `&` shortcuts, HTML tags, straight quotes) and
+  writes the file; `check` reports coverage. See the new `docs/TRANSLATING.md`.
+
+## 0.102.0
+
+### Added
+- **Category paths in list import.** The category column of a CSV/TXT list, and `#EXTGRP:` in an M3U list, may now
+  be a path: `80s/Rock`, `80s\Rock`, `THE MIX › 80s › Rock` (also a plain name, as before). The path is matched
+  against the end of the category paths, case-insensitively; when several match, the least deep one wins. If the
+  beginning of the path exists but the rest does not (`80s/Rock/Ballads` with no Ballads yet), the missing
+  subcategories are created under it. An unknown category leaves the item in its category, and the import summary
+  lists the unknown names and the number of new subcategories.
+
+## 0.101.0
+
+### Added
+- **Subcategories, any number of levels.** A category can now have a parent (for example THE MIX › 80s › Rock ›
+  Ballads); items can be in any category of the tree, parents included.
+  - *Categories* window: a tree per type, *New category* and *New subcategory*, a *Parent* choice, and moving by
+    dragging a category under another one (or onto the type row). A subcategory takes its type from the root; its
+    mix template and *After* setting are inherited from the parent unless it has its own. The same name may be used
+    under different parents. Deleting a category with items moves its items and subcategories to the parent (after
+    a confirmation).
+  - Library: the category tree shows the subcategories; a category node shows the whole branch, and the counts are
+    branch counts. *Include subcategories* under the tree switches to the category's own items only. The Category
+    column shows the full path.
+  - Scheduler: a clock element with a parent category picks from the whole branch; *own items only* on the element
+    restricts it to the category's own items. Weighted categories, injects, filling to the exact time and the
+    website's request catalogue also use the whole branch. Category pickers everywhere show the full path.
+- Database schema 32 (`categories.parent_id`, `clock_slots.own_only`; existing installations are migrated).
+
+## 0.100.0
+
+### Added
+- **The Playlist editor edits the generated days too.** A new switch at the top, *Saved playlists* / *Generated
+  days*, opens the on-air playlist of any day from today on (for example tomorrow's) in one list, with a collapsible
+  header for each hour (clock, number of items, length and the difference from 60 minutes).
+  - Changes go on air at once: there is no Save button. Adding from the library (drag or double-click), moving a row
+    (also between hours) and deleting go straight into the on-air playlist through the same operations as the main
+    playlist (with undo there), and every change of the on-air playlist shows in the editor at once.
+  - Played rows are not shown; the playing and the loaded (standby) rows are locked.
+  - Hours that are not generated yet can be generated from their clock, one by one (*Generate* on the hour header)
+    or all missing hours of the day at once; an hour that has not started can be regenerated (with a confirmation:
+    the scheduler's rows are replaced, rows added by hand stay).
+  - The left side lists the hours of the day with their state; a click scrolls to the hour.
+
 ## 0.99.2
 
 ### Fixed

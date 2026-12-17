@@ -57,9 +57,19 @@ inline void saveMixTemplates(Database *db, const QVector<MixTemplate> &list)
     db->setSetting("mix_templates", QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
 }
 
-inline int categoryMixTemplate(Database *db, int categoryId)
+// A kategória saját sablona (0: nincs megadva).
+inline int categoryOwnMixTemplate(Database *db, int categoryId)
 {
     return categoryId > 0 ? db->setting(QStringLiteral("mix_template_cat_%1").arg(categoryId), "0").toInt() : 0;
+}
+
+// Az érvényes sablon: a sajátja, ennek híján a legközelebbi szülőé (alkategóriák öröklése).
+inline int categoryMixTemplate(Database *db, int categoryId)
+{
+    const QHash<int, int> parents = categoryId > 0 ? db->categoryParents() : QHash<int, int>();
+    for (int c = categoryId, guard = 0; c > 0 && guard < 64; c = parents.value(c), ++guard)
+        if (const int t = categoryOwnMixTemplate(db, c)) return t;
+    return 0;
 }
 
 inline void setCategoryMixTemplate(Database *db, int categoryId, int templateId)

@@ -1,5 +1,7 @@
 #include "i18n.h"
 #include "Widgets.h"
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 #include <QHBoxLayout>
 #include <QToolButton>
 
@@ -477,4 +479,98 @@ void ViewTabs::setCurrent(int view)
 {
     current_ = std::clamp(view, 0, 2);
     for (int v = 0; v < 3; ++v) btn_[v]->setChecked(v == current_);
+}
+
+// ---- ElideToolButton ----
+
+void ElideToolButton::paintEvent(QPaintEvent *)
+{
+    QStylePainter p(this);
+    QStyleOptionToolButton opt;
+    initStyleOption(&opt);
+    const int room = width() - 22 - (opt.icon.isNull() ? 0 : opt.iconSize.width() + 4);
+    if (fontMetrics().horizontalAdvance(opt.text) > room) opt.text = fontMetrics().elidedText(opt.text, Qt::ElideRight, qMax(room, 0));
+    p.drawComplexControl(QStyle::CC_ToolButton, opt);
+}
+
+// ---- FlowLayout ----
+
+FlowLayout::FlowLayout(QWidget *parent) : QLayout(parent) {}
+
+FlowLayout::~FlowLayout()
+{
+    while (QLayoutItem *it = takeAt(0)) delete it;
+}
+
+void FlowLayout::addItem(QLayoutItem *item) { items_ << item; }
+
+QSize FlowLayout::minimumSize() const
+{
+    QSize s;
+    for (QLayoutItem *it : items_) s = s.expandedTo(it->minimumSize());
+    const QMargins m = contentsMargins();
+    return s + QSize(m.left() + m.right(), m.top() + m.bottom());
+}
+
+QSize FlowLayout::sizeHint() const
+{
+    int w = 0, h = 0, n = 0;
+    for (QLayoutItem *it : items_) {
+        if (it->isEmpty()) continue;
+        const QSize s = it->sizeHint();
+        w += s.width();
+        h = qMax(h, s.height());
+        ++n;
+    }
+    const QMargins m = contentsMargins();
+    const int gap = spacing() >= 0 ? spacing() : 6;
+    return QSize(w + qMax(0, n - 1) * gap + m.left() + m.right(), h + m.top() + m.bottom());
+}
+
+void FlowLayout::setGeometry(const QRect &r)
+{
+    QLayout::setGeometry(r);
+    doLayout(r, false);
+}
+
+int FlowLayout::doLayout(const QRect &rect, bool testOnly) const
+{
+    const QMargins m = contentsMargins();
+    const QRect area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
+    const int gap = spacing() >= 0 ? spacing() : 6;
+    int x = area.x(), y = area.y(), lineH = 0;
+    // Soronként: az elemek a sor magasságában, függőlegesen középre.
+    QList<QPair<QLayoutItem *, QRect>> line;
+    auto flush = [&] {
+        if (!testOnly)
+            for (auto &[it, g] : line) it->setGeometry(QRect(g.x(), g.y() + (lineH - g.height()) / 2, g.width(), g.height()));
+        line.clear();
+    };
+    for (QLayoutItem *it : items_) {
+        if (it->isEmpty()) continue;
+        const QSize sz = it->sizeHint();
+        if (x > area.x() && x + sz.width() > area.right() + 1) {
+            flush();
+            x = area.x();
+            y += lineH + gap;
+            lineH = 0;
+        }
+        line.append({it, QRect(QPoint(x, y), sz)});
+        x += sz.width() + gap;
+        lineH = qMax(lineH, sz.height());
+    }
+    flush();
+    return y + lineH - rect.y() + m.bottom();
+}
+
+void ElideLabel::paintEvent(QPaintEvent *e)
+{
+    const QRect r = contentsRect();
+    if (fontMetrics().horizontalAdvance(text()) <= r.width() || textFormat() == Qt::RichText) {
+        QLabel::paintEvent(e);
+        return;
+    }
+    QPainter p(this);
+    p.setPen(palette().color(foregroundRole()));
+    p.drawText(r, int(alignment()) | Qt::TextSingleLine, fontMetrics().elidedText(text(), Qt::ElideRight, r.width()));
 }

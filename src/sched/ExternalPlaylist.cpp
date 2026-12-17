@@ -123,12 +123,15 @@ ext::Parsed ext::parse(const QByteArray &data, const QString &encoding)
     const QString text = decode(data, encoding, &out.encoding);
     Line pending;
     bool hasInfo = false;
+    QString group;                       // #EXTGRP: a következő elem kategóriája (útvonal is lehet: „80s/Rock”)
     for (QString line : text.split(QLatin1Char('\n'))) {
         line = line.trimmed();
         if (line.isEmpty()) continue;
         if (line.startsWith(QLatin1Char('#'))) {
             if (line.startsWith(QLatin1String("#EXTM3U"), Qt::CaseInsensitive)) {
                 out.extended = true;
+            } else if (line.startsWith(QLatin1String("#EXTGRP:"), Qt::CaseInsensitive)) {
+                group = line.mid(8).trimmed();
             } else if (line.startsWith(QLatin1String("#EXTINF:"), Qt::CaseInsensitive)) {
                 pending = Line{};
                 hasInfo = true;
@@ -160,8 +163,10 @@ ext::Parsed ext::parse(const QByteArray &data, const QString &encoding)
         }
         Line l = hasInfo ? pending : Line{};
         l.path = line;
+        if (l.category.isEmpty()) l.category = group;
         out.lines << l;
         hasInfo = false;
+        group.clear();
     }
     return out;
 }

@@ -72,6 +72,7 @@ private:
     class QPushButton *overflowFix_ = nullptr;
     QVector<int> overflowSlots_;          // ezek a sorok csordulnak túl
     class QCheckBox *slotUpToFit_ = nullptr;
+    class QCheckBox *slotOwnOnly_ = nullptr;      // csak a kategória saját elemei (az alkategóriák nélkül)
     QPushButton *slotWeights_ = nullptr, *injectBtn_ = nullptr;   // arányok a nyíláson; beszórás az órasémán
     void editWeights();
     void editInjects();

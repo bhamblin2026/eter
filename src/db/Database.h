@@ -1,11 +1,14 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
+#include "db/ServerSync.h"
+
 #include <QDate>
 #include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
@@ -14,7 +17,12 @@
 struct Category {
     int id = 0;
     QString kind, name, color;
-    int itemCount = 0;
+    int itemCount = 0;              // a saját elemei (és playlistjei)
+    int parentId = 0;               // szülő kategória (alkategória); 0 = a típus alatt, gyökér
+    int depth = 0;                  // a fában: 0 = gyökér
+    int branchCount = 0;            // az egész ág elemszáma (a kategória és minden alkategóriája)
+    QString path;                   // „THE MIX › 80s › Rock” (gyökérnél a név)
+    QString label() const { return path.isEmpty() ? name : path; }
 };
 
 // Az óraséma elemének átmenete (Ütemező → Óraséma → Átmenet), a playlist sorában is: hogyan jön az elem az előző
@@ -55,6 +63,13 @@ struct Item {
     int categoryId = 0;             // a fő kategória (ez látszik a hangtárban, ez szól a mix sablonnál)
     QVector<int> extraCategories;   // további kategóriák (25. séma): az ütemező és a szűrők ezekben is megtalálják
     bool inCategory(int c) const { return c && (categoryId == c || extraCategories.contains(c)); }
+    bool inAnyCategory(const QSet<int> &cats) const
+    {
+        if (cats.contains(categoryId)) return true;
+        for (int c : extraCategories)
+            if (cats.contains(c)) return true;
+        return false;
+    }
     QString categoryName, kind, color;
     QString title, artist, path;
     qint64 durationMs = 0;
@@ -185,6 +200,7 @@ struct ClockSlot {
     int fixedOffsetS = -1;          // −1 = folytatólagos
     int energyMin = 0, energyMax = 0;   // a választható elemek energiája; 0 = nincs korlát
     bool backtime = false;          // „ads”: a blokk a következő fix pontnál (vagy az óra végén) ér véget (visszaidőzítés)
+    bool ownOnly = false;           // „category”/„fill”: csak a kategória saját elemei (különben az egész ága, az alkategóriákkal)
     bool upToFit = false;           // „category”: legfeljebb count darab, de csak amennyi a következő fix pontig elfér
     QString note;                   // "note": a playlistben megjelenő felirat (nem szól, nem foglal időt)
     int sweeperCategoryId = 0;      // sweeper az ide vezető átmenetre ebből a kategóriából; 0 = nincs
@@ -286,15 +302,33 @@ struct LogRow {
 QString kindLabel(const QString &kind);
 QStringList kindKeys();
 
+
 class Database : public QObject {
     Q_OBJECT
 public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 31;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 32;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
+    // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
+    bool openServer(const sqlsrv::Config &cfg, QString *err = nullptr);
+    bool isServer() const { return server_; }
+    // Szerver mód: újrakapcsolódás, változáskövetés („triggers” vagy „checksum”), az író gép zárja.
+    bool reconnectServer(QString *err = nullptr);
+    const sqlsrv::Config &serverConfig() const { return serverCfg_; }
+    QString changeTracking() const { return changeTracking_; }
+    static const QStringList &watchedTables();
+    struct WriterInfo {
+        QString id, name;
+        qint64 heartbeat = 0;
+        qint64 age = 0;          // mp az utolsó jelzés óta (a szerver órája szerint)
+    };
+    WriterInfo writerInfo();
+    bool claimWriter();
+    void serverHousekeeping() { housekeeping(); }   // szerver mód: csak az író gép futtatja, a zár megszerzése után
+    void bumpExternalVersion() { ++externalVersion_; itemsCacheChanges_ = -1; catPathsValid_ = false; }   // külső változás: a hangtár-gyorsítótár érvénytelen
 
     QString setting(const QString &key, const QString &fallback = {});
     void setSetting(const QString &key, const QString &value);
@@ -303,9 +337,20 @@ public:
     QVector<Category> categories();
     QVector<Category> itemCategories();              // a hangtár kategóriái (a playlist típusúak nélkül)
     QVector<Category> playlistCategories();          // csak a playlist típusúak
-    int addCategory(const QString &name, const QString &kind, const QString &color, QString *err = nullptr);
+    int addCategory(const QString &name, const QString &kind, const QString &color, QString *err = nullptr, int parentId = 0);
+    // Alkategóriák: szülő beállítása (0 = gyökér); a típus a szülőé lesz, az egész ágon. Körbe nem tehető.
+    bool setCategoryParent(int id, int parentId, QString *err = nullptr);
+    QHash<int, int> categoryParents();               // kategória → szülő (gyorsítótárazva)
+    QSet<int> categoryBranch(int id);                // a kategória és minden alkategóriája
+    QString categoryPath(int id);                    // „THE MIX › 80s › Rock”
+    // Kategória név vagy útvonal szerint („Rock”, „80s/Rock”, „THE MIX › 80s › Rock”; a végére illeszt, kis- és nagybetű
+    // mindegy; több találatnál a legkevésbé mély). create: ha az útvonal eleje megvan, a hiányzó alkategóriákat
+    // létrehozza alatta (*created: hány készült). 0 = nincs ilyen.
+    int categoryByPath(const QString &path, bool create = false, int *created = nullptr);
     bool updateCategory(int id, const QString &name, const QString &kind, const QString &color, QString *err = nullptr);
-    bool deleteCategory(int id, QString *err = nullptr);
+    // toParent: az elemei, playlistjei és alkategóriái a szülőhöz kerülnek (különben csak üres kategória törölhető;
+    // az alkategóriák ilyenkor is a szülő alá kerülnek).
+    bool deleteCategory(int id, QString *err = nullptr, bool toParent = false);
 
     // Hangtár
     int itemIdByPath(const QString &path);              // 0 = nincs
@@ -318,6 +363,20 @@ public:
     // A gyorsítótár elengedése: a hangtár saját példánya így helyben módosítható, másolat nélkül (különben egy
     // nagy hangtár kétszer lenne a memóriában). A következő items() újra beolvas.
     void dropItemsCache();
+    // Szerver mód, nagy hangtár: részleges frissítés a külső változásokból, illetve teljes beolvasás a háttérben.
+    struct ItemDelta {
+        QVector<int> updated, inserted, removed;
+        QVector<Item> updatedItems;     // a módosultak friss adatai
+        bool full = false;          // nincs érvényes gyorsítótár (vagy hiba): teljes újratöltés kell
+    };
+    ItemDelta applyExternalItems(const QSet<int> &ids);
+    static QVector<Item> loadAllItems(class QSqlDatabase db, const QHash<int, QString> &paths, bool *ok);
+    QHash<int, QString> categoryPathsCopy();
+    QVector<Item> refreshCachedCategoryNames();
+    void setItemsCache(const QVector<Item> &items, qint64 writeStamp, qint64 logMax);
+    qint64 changeLogMax();          // a változásnapló utolsó sora (szerver mód, triggerekkel; különben 0)
+    void updateCachedItem(const Item &fresh);
+    void notifyItemsUpdated(const QVector<Item> &items) { emit itemsUpdated(items); }
     Item item(int id);
     int itemCount();
     void setItemsCategory(const QVector<int> &ids, int categoryId);
@@ -425,6 +484,8 @@ public:
     int saveSavedPlaylist(int id, int categoryId, const QString &name, const QVector<int> &itemIds, QString *err = nullptr);
     void deleteSavedPlaylist(int id);
     bool playlistGenerated(int playlistId);
+    QSet<int> generatedHours(const QDate &date);
+    int playlistKeyOf(int playlistId);              // ÉÉÉÉHHNNÓÓ; 0, ha nincs ilyen óra   // a nap legenerált órái (új playlist-rekordot nem hoz létre)
     int playlistEntryCount(int playlistId);   // az óra elemei (bármilyen állapotban)
     void markGenerated(int playlistId, int clockId);
     // A megadott órától kezdve törli az ütemező még várakozó sorait (újrageneráláshoz).
@@ -533,6 +594,7 @@ public:
 signals:
     void categoriesChanged();
     void itemsChanged();
+    void itemsUpdated(const QVector<Item> &items);   // meglévő elemek adatai változtak (kívülről); a lista helyben frissül
     void itemAnalyzed(int itemId);            // a háttérelemzés kitöltötte az elem tempóját, hangnemét vagy intróját (csak a sora frissül)
     void itemPlayed(int itemId, qint64 at);   // adásba ment (unix mp): csak a „Legutóbb adásban” és a lejátszásszám változott
     void itemsMerged(const QHash<int, int> &removedToKept);   // duplikátumok összevonása után
@@ -543,8 +605,22 @@ signals:
 
 private:
     bool createSchema(QString *err);
+    QHash<int, int> catParents_;
+    bool catParentsValid_ = false;
+    QHash<int, QString> catPath_;                    // alkategória → teljes útvonal (az elemek kategórianevéhez)
+    bool catPathsValid_ = false;
+    void ensureCatPaths();
     void housekeeping();
     QString path_;
+    sqlsrv::Config serverCfg_;
+    void tagServerConnection();
+    void ensureServerExtras();
+    QString changeTracking_;
+    qint64 ownSeen_ = 0;            // a változásnaplóból eddig behúzott saját írások
+    bool catchUpOwnItemWrites();
+    bool server_ = false;
+    qint64 externalVersion_ = 0;
+    bool createSchemaServer(QString *err);
     QVector<Item> itemsCache_;
     qint64 itemsCacheChanges_ = -1, itemsCacheVersion_ = -1;
 };

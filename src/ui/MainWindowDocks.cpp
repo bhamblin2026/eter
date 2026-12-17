@@ -1,5 +1,8 @@
 // A főablak dokkolható panelei: létrehozás, alaphelyzet, teljes méret, zárolás, mentett elrendezések, Ablakok menü.
 #include "MainWindow.h"
+#include "UiCustom.h"
+#include "UiCustomEditor.h"
+#include "db/DbMode.h"
 
 #include "CartwallPanel.h"
 #include "DockPanels.h"
@@ -500,6 +503,12 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             connect(a, &QAction::triggered, this, [this, k] { setPlaylistView(k); });
         }
     }
+    {
+        // A felület profilja (Teljes, Egyszerű, saját) és a testreszabás.
+        m->addSeparator();
+        QMenu *ui = m->addMenu(TR("Felület: %1").arg(uic::Manager::instance().profileName(uic::Manager::instance().current())));
+        uic::fillProfileMenu(ui, [this] { openUiCustomizer(); });
+    }
     if (!docking_) return;
     m->addSeparator();
     QAction *lh = m->addAction(TR("Elrendezés"));
@@ -537,6 +546,14 @@ void MainWindow::buildBurgerMenu(QMenu *m)
 void MainWindow::updateDbStatus()
 {
     if (!dbStatus_) return;
+    if (db_->isServer()) {
+        // A szerveren nem kérdezi le újra (COUNT(*) nagy táblán): a memóriában lévő hangtár mérete.
+        const QString label = dbmode::serverLabel(db_->serverConfig());
+        const qint64 n = db_->items().size();
+        dbStatus_->setText(cleanUi_ ? TR("Adatbázis: %1 elem").arg(n) : TR("Adatbázis: %1 · %2 elem").arg(label).arg(n));
+        dbStatus_->setToolTip(label);
+        return;
+    }
     if (cleanUi_) {
         dbStatus_->setText(TR("Adatbázis: %1 elem").arg(db_->itemCount()));
         dbStatus_->setToolTip(db_->path());
@@ -610,7 +627,7 @@ void MainWindow::setCleanUi(bool on, bool fromUser)
     // Fejléc: ☰ menü, a menüsor rejtve; az Elrendezés, a Műsorvezetői nézet és a ⚙ a fejléc jobb szélén.
     menuBar()->setVisible(!on);
     for (QWidget *w : {static_cast<QWidget *>(burgerBtn_), static_cast<QWidget *>(brandLabel_), static_cast<QWidget *>(cleanLayoutBtn_),
-                       static_cast<QWidget *>(cleanPresenterBtn_), static_cast<QWidget *>(gearBtn_)})
+                       static_cast<QWidget *>(cleanPresenterBtn_), static_cast<QWidget *>(gearBtn_), static_cast<QWidget *>(cleanUiProfileBtn_)})
         if (w) w->setVisible(on);
     // A menük Alt+betűvel a ☰ alól (a rejtett menüsor ezt nem kezeli).
     qDeleteAll(altShortcuts_);

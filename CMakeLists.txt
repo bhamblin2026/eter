@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.99.2 LANGUAGES C CXX)
+project(eter VERSION 0.108.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -45,6 +45,18 @@ add_executable(eter
     src/i18n_nl.cpp
     src/i18n_pt.cpp
     src/audio/Decoder.cpp
+    src/audio/FileTags.cpp
+    src/db/Dialect.cpp
+    src/db/DbMode.cpp
+    src/db/DbMigrate.cpp
+    src/db/ServerMonitor.cpp
+    src/ui/ServerConfigDialog.cpp
+    src/ui/UiCustom.cpp
+    src/ui/UiCustomEditor.cpp
+    src/ui/MainWindowUiCustom.cpp
+    src/ui/MainWindowServer.cpp
+    src/core/TagSync.cpp
+    src/ui/TagRereadDialog.cpp
     src/audio/Source.cpp
     src/audio/Stream.cpp
     src/audio/Engine.cpp
@@ -84,6 +96,7 @@ add_executable(eter
     src/ui/SettingsPresenter.cpp
     src/ui/MixEditorPage.cpp
     src/ui/PlaylistEditorPage.cpp
+    src/ui/PlaylistEditorDay.cpp
     src/ui/CartwallPanel.cpp
     src/ui/ItemEditor.cpp
     src/ui/TimedEventsPage.cpp

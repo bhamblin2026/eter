@@ -192,8 +192,9 @@ QVector<Item> MainWindow::fillPool(int fixRowId, int categoryId, const QSet<int>
         }
         struct Cand { Item item; qint64 nearest; };
         QVector<Cand> all;
+        const QSet<int> branch = const_cast<Database *>(db_)->categoryBranch(categoryId);   // az alkategóriákkal együtt
         for (const Item &it : const_cast<Database *>(db_)->items()) {
-            if (!it.inCategory(categoryId) || !it.enabled || it.airMs() <= 0 || missingItems_.contains(it.id) || avoidItems.contains(it.id)) continue;
+            if (!it.inAnyCategory(branch) || !it.enabled || it.airMs() <= 0 || missingItems_.contains(it.id) || avoidItems.contains(it.id)) continue;
             if (const qint64 t = removedByHand_.value(it.id); t && QDateTime::currentMSecsSinceEpoch() - t < 2 * 3600 * 1000LL) continue;
             if (const QStringList names = artists::split(it.artist, seps, groups);
                 std::any_of(names.begin(), names.end(), [&](const QString &a) { return nearArtists.contains(a); }))
@@ -710,7 +711,7 @@ void MainWindow::openFixDialog()
     v->addWidget(info);
     auto *catRow = new QHBoxLayout;
     auto *cat = new QComboBox;
-    for (const Category &c : db_->itemCategories()) cat->addItem(c.name, c.id);
+    for (const Category &c : db_->itemCategories()) cat->addItem(c.label(), c.id);
     cat->setCurrentIndex(std::max(0, cat->findData(defaultFillCategory(f.rowId))));
     auto *allowRemove = new QCheckBox(TR("Elemet ki is vehet (cserélhet)"));
     allowRemove->setChecked(true);

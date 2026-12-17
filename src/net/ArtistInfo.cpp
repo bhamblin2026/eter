@@ -16,7 +16,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QStandardPaths>
-#include <QSqlQuery>
+#include "db/Dialect.h"
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -120,7 +120,7 @@ void ArtistInfoService::reload()
     // 0.35: az előadói adatlap több forrásból áll össze. A korábbi „nincs ilyen” bejegyzések (az ingyenes TheAudioDB-
     // kulcs mintaválaszai miatt) nem akadályozhatják az új forrásokat.
     if (db_->setting(QStringLiteral("online_meta_ver")) != QLatin1String("2")) {
-        QSqlQuery q;
+        DbQuery q;
         q.exec(QStringLiteral("DELETE FROM online_meta WHERE found = 0"));
         db_->setSetting(QStringLiteral("online_meta_ver"), QStringLiteral("2"));
     }
@@ -158,7 +158,7 @@ void ArtistInfoService::setSettings(const Settings &s)
     db_->setSetting(QStringLiteral("wiki_enabled"), s.wikiEnabled ? QStringLiteral("1") : QStringLiteral("0"));
     if (sourcesChanged) {
         // Más forrással újra érdemes keresni, ami eddig nem volt meg.
-        QSqlQuery q;
+        DbQuery q;
         q.exec(QStringLiteral("DELETE FROM online_meta WHERE found = 0"));
     }
     reload();

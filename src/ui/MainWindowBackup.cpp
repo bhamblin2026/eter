@@ -2,6 +2,8 @@
 // távoli szerkesztés élő állapotát, benne azzal, hol tart a szóló elem). Ha a tartalék átveszi az adást, ez a főablak
 // fut rajta a másolattal; a fő gép visszatérésekor a Visszaadás pontosan onnan adja vissza neki az adást, ahol tart.
 #include "MainWindow.h"
+#include "db/DbMigrate.h"
+#include "db/DbMode.h"
 #include "i18n.h"
 #include "net/Remote.h"
 #include "PlayerWidget.h"
@@ -29,10 +31,15 @@ QJsonObject MainWindow::remoteSnapshot()
     QTemporaryDir dir;
     if (!dir.isValid()) return {};
     const QString path = dir.filePath(QStringLiteral("snapshot.sqlite"));
+    if (db_->isServer()) {
+        QString e;
+        if (!dbmig::fromServer(dbmode::serverConfig(), path, nullptr, &e)) return {};
+    } else {
     QSqlQuery q;
     QString quoted = path;
     quoted.replace(QLatin1Char('\''), QStringLiteral("''"));
     if (!q.exec(QStringLiteral("VACUUM INTO '%1'").arg(quoted))) return {};
+    }
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return {};
     const QByteArray data = f.readAll();

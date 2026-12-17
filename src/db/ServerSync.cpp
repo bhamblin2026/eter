@@ -61,12 +61,16 @@ void Config::save() const
 
 QString clientId()
 {
-    QSettings s;
-    QString id = s.value(QStringLiteral("sql/clientId")).toString();
-    if (id.isEmpty()) {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        s.setValue(QStringLiteral("sql/clientId"), id);
-    }
+    // Egyszer olvassa (a figyelő szál kétmásodpercenként kérdezi; a QSettings-et ne nyissa minden alkalommal).
+    static const QString id = [] {
+        QSettings s;
+        QString v = s.value(QStringLiteral("sql/clientId")).toString();
+        if (v.isEmpty()) {
+            v = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            s.setValue(QStringLiteral("sql/clientId"), v);
+        }
+        return v;
+    }();
     return id;
 }
 
@@ -159,7 +163,14 @@ static void closeConnection(const QString &name)
     QSqlDatabase::removeDatabase(name);
 }
 
-QString openServer(const Config &cfg, const QString &name)
+void prepareTls(const Config &cfg)
+{
+    const bool off = qEnvironmentVariableIsSet("MARIADB_TLS_DISABLE_PEER_VERIFICATION");
+    if (cfg.verifyCert && off) qunsetenv("MARIADB_TLS_DISABLE_PEER_VERIFICATION");
+    else if (!cfg.verifyCert && !off) qputenv("MARIADB_TLS_DISABLE_PEER_VERIFICATION", "1");
+}
+
+QString openServer(const Config &cfg, const QString &name, bool foundRows, int ioTimeoutSec)
 {
     if (!QSqlDatabase::isDriverAvailable(QStringLiteral("QMYSQL")))
         return TR("A MySQL/MariaDB illesztő (Qt QMYSQL) nincs telepítve ezen a gépen.");
@@ -170,17 +181,16 @@ QString openServer(const Config &cfg, const QString &name)
     db.setUserName(cfg.user);
     db.setPassword(cfg.password);
     db.setDatabaseName(cfg.database.trimmed());
-    QString options = QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=30;MYSQL_OPT_WRITE_TIMEOUT=30");
+    QString options = QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=%1;MYSQL_OPT_WRITE_TIMEOUT=%1").arg(ioTimeoutSec);
+    if (foundRows) options += QStringLiteral(";CLIENT_FOUND_ROWS=1");    // az UPDATE a talált sorokat számolja (mint az SQLite)
     // Tanúsítvány-ellenőrzés nélkül: a MariaDB-ügyfélkönyvtár környezeti változója (minden Qt-verzióval működik), és a
     // Qt 6.10-től elfogadott kapcsolódási beállítás is.
-    if (cfg.verifyCert) {
-        qunsetenv("MARIADB_TLS_DISABLE_PEER_VERIFICATION");
-    } else {
-        qputenv("MARIADB_TLS_DISABLE_PEER_VERIFICATION", "1");
+    // A környezeti változót csak a fő szál állítja (más szálból a getenv-vel versenyezne); a háttérszálak indítása előtt a
+    // fő szál már beállította (prepareTls).
+    if (QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread()) prepareTls(cfg);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
-        options += QStringLiteral(";MYSQL_OPT_SSL_VERIFY_SERVER_CERT=0");
+    if (!cfg.verifyCert) options += QStringLiteral(";MYSQL_OPT_SSL_VERIFY_SERVER_CERT=0");
 #endif
-    }
     db.setConnectOptions(options);
     if (!db.open()) {
         QString e = db.lastError().text().trimmed();
@@ -1435,6 +1445,7 @@ void ServerSync::start()
         setStatus(Off, 0, {}, {});
         return;
     }
+    prepareTls(cfg);
     thread_ = new QThread;
     thread_->setObjectName(QStringLiteral("eter-sql-sync"));
     worker_ = new SyncWorker(this, dbPath_);

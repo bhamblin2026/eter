@@ -317,7 +317,7 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
             for (const Category &c : ecats) {
                 QPixmap pm(10, 10);
                 pm.fill(QColor(c.color));
-                combo->addItem(QIcon(pm), c.name, c.id);
+                combo->addItem(QIcon(pm), c.label(), c.id);
                 if (map.value(name).toInt() == c.id || (!map.contains(name) && c.name.compare(shown, Qt::CaseInsensitive) == 0))
                     sel = combo->count() - 1;
             }

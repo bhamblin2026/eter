@@ -5948,12 +5948,12 @@ void MainWindow::refreshTable()
             if (row.state == Row::Played) {
                 fg = statusFg = QColor("#101010");
                 bg = statusBg = QColor("#00dce5");
-            } else if (row.state == Row::Playing) {
+            } else if (row.state == Row::Playing || row.state == Row::Cued) {
+                // Reference IMG_0084 establishes cyan for Done and white for upcoming.
+                // Active/cued background colors are not established; use neutral white
+                // and the explicit status text until verified against a live reference.
                 fg = statusFg = QColor("#101010");
-                bg = statusBg = QColor("#a5e89b");
-            } else if (row.state == Row::Cued) {
-                fg = statusFg = QColor("#101010");
-                bg = statusBg = QColor("#fff4a0");
+                bg = statusBg = QColor("#ffffff");
             } else if (row.state == Row::Pending && !row.parked && (row.item.kind == QLatin1String("music") || !cat.isValid())) {
                 fg = QColor("#101010");
                 bg = QColor("#ffffff");

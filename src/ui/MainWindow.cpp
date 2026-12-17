@@ -6990,7 +6990,10 @@ void MainWindow::showExternalReport(QWidget *parent, const QVector<ExtReport> &r
 // A lejátszott és kihagyott sorokból csak a legutóbbi néhány marad a listában; a többit a napló őrzi.
 void MainWindow::trimHistory()
 {
-    const int keep = keepPlayed_;
+    // Keep a longer operational history in the classic station log, without
+    // changing the ordinary Éter workspace's configured retention.
+    const int keep = property("wmrnClassicControlRoom").toBool()
+        ? std::max(keepPlayed_, 500) : keepPlayed_;
     int done = 0;
     for (const Row &r : rows_)
         if (r.state == Row::Played || r.state == Row::Skipped || r.state == Row::Failed) ++done;

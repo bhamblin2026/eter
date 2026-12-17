@@ -5756,14 +5756,19 @@ void MainWindow::refreshTable()
         if (classicGrid) {
             table_->setItemDelegate(new QStyledItemDelegate(table_));
             table_->setHorizontalHeaderLabels({QStringLiteral("Air Time"), QStringLiteral("Description"),
-                QStringLiteral("Event #"), QStringLiteral("Category"), QStringLiteral("Length"), QStringLiteral("Status")});
+                QStringLiteral("Event #"), QStringLiteral("Pot #"), QStringLiteral("Length"), QStringLiteral("Status")});
             for (int c = 0; c < 6; ++c) {
                 table_->setColumnHidden(c, false);
                 table_->horizontalHeader()->setSectionResizeMode(c, c == 1 ? QHeaderView::Stretch : QHeaderView::Interactive);
             }
             table_->setColumnWidth(0, 90);
             table_->setColumnWidth(2, 75);
-            table_->setColumnWidth(3, 100);
+            table_->setColumnWidth(3, 55);
+            // Keep logical column zero for native row identity and timing.
+            for (int visual = 0; visual < 6; ++visual) {
+                const int order[] = {3, 5, 0, 1, 2, 4};
+                table_->horizontalHeader()->moveSection(table_->horizontalHeader()->visualIndex(order[visual]), visual);
+            }
             table_->setColumnWidth(4, 65);
             table_->setColumnWidth(5, 100);
             table_->horizontalHeader()->show();
@@ -5772,6 +5777,8 @@ void MainWindow::refreshTable()
             table_->setItemDelegate(new RowDelegate(this, table_));
             table_->setHorizontalHeaderLabels({TR("Kezdés"), TR("Cím"), TR("Előadó"),
                 TR("Kategória"), TR("Hossz"), TR("Állapot")});
+            for (int c = 0; c < 6; ++c)
+                table_->horizontalHeader()->moveSection(table_->horizontalHeader()->visualIndex(c), c);
             for (int c = 1; c < 6; ++c) table_->setColumnHidden(c, true);
             table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
             table_->horizontalHeader()->hide();
@@ -5984,7 +5991,8 @@ void MainWindow::refreshTable()
         }
         const QString description = classic && !row.item.artist.isEmpty()
             ? row.item.title + QStringLiteral(" — ") + row.item.artist : row.item.title;
-        const QString cells[6] = {QString(), description, classic ? QString::number(row.id) : row.item.artist, row.item.categoryName,
+        const QString cells[6] = {QString(), description, classic ? QString::number(row.id) : row.item.artist,
+                                  classic ? (row.player >= 0 && (row.state == Row::Playing || row.state == Row::Cued) ? QString::number(row.player + 1) : QString()) : row.item.categoryName,
                                   row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?"), status};
         for (int c = 0; c < 6; ++c) {
             auto *item = table_->item(v, c);

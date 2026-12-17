@@ -730,8 +730,26 @@ void MainWindow::fillPanelsMenu(QMenu *m)
                 const int p = onAirPlayer();
                 if (p >= 0) players_[p]->stop();
             });
-            buttons->addWidget(fade);
-            buttons->addWidget(end);
+            // IMG_0084: master stop/start above side-by-side Fade/End,
+            // followed by a full-width Fade-N-Go button.
+            auto *master = new QHBoxLayout;
+            auto *stop = new QPushButton(QStringLiteral("■"), transport);
+            auto *start = new QPushButton(QStringLiteral("▶"), transport);
+            stop->setMinimumHeight(64);
+            start->setMinimumHeight(64);
+            stop->setStyleSheet(QStringLiteral("font-size: 32px;"));
+            start->setStyleSheet(QStringLiteral("font-size: 32px;"));
+            stop->setToolTip(QStringLiteral("Stop all playback"));
+            start->setToolTip(QStringLiteral("Start next cued event"));
+            connect(stop, &QPushButton::clicked, this, [this] { if (!presenterMode()) stopAll(); });
+            connect(start, &QPushButton::clicked, this, [this] { if (!presenterMode()) next(); });
+            master->addWidget(stop);
+            master->addWidget(start);
+            buttons->addLayout(master);
+            auto *fadeEnd = new QHBoxLayout;
+            fadeEnd->addWidget(fade);
+            fadeEnd->addWidget(end);
+            buttons->addLayout(fadeEnd);
             buttons->addWidget(fadeGo);
             auto *status = new QLabel(transport);
             status->setAlignment(Qt::AlignCenter);

@@ -754,12 +754,20 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             auto *status = new QLabel(transport);
             status->setAlignment(Qt::AlignCenter);
             status->setStyleSheet(QStringLiteral("QLabel { background: #000000; color: #ffffff; padding: 5px; font-weight: bold; }"));
-            buttons->insertWidget(0, status);
+            // Station identity belongs in the horizontal clock/header panel (IMG_0084).
+            auto *header = new QWidget(clockPanel_);
+            header->setObjectName(QStringLiteral("wmrnClassicHeader"));
+            auto *headerLayout = new QHBoxLayout(header);
+            headerLayout->setContentsMargins(0, 0, 0, 0);
+            headerLayout->addWidget(status);
+            if (clockPanel_->layout()) clockPanel_->layout()->addWidget(header);
+            else header->hide();
             auto *eventInfo = new QLabel(transport);
             eventInfo->setWordWrap(true);
             eventInfo->setMinimumHeight(48);
             eventInfo->setStyleSheet(QStringLiteral("QLabel { background: #ffffff; color: #101010; border: 1px inset #888888; padding: 4px; }"));
-            buttons->insertWidget(1, eventInfo);
+            headerLayout->addWidget(new QLabel(QStringLiteral("Event"), header));
+            headerLayout->addWidget(eventInfo, 1);
             auto updateTransport = [this, transport, fade, end, fadeGo, status, eventInfo] {
                 const bool active = transport->isVisible() && !presenterMode() && property("wmrnClassicControlRoom").toBool();
                 if (!active) return;
@@ -807,6 +815,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             updateTransport();
         }
         if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->show();
+        if (auto *header = clockPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicHeader"))) header->show();
         setStyleSheet(QStringLiteral(
             "QMainWindow, QDockWidget, QMenuBar, QToolBar { background: #d4d0c8; color: #202020; }"
             "QDockWidget::title { background: #b7b7b7; color: #202020; padding: 2px; }"
@@ -837,6 +846,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             applyVisibleDocks(property("wmrnPreviousControlRoomVisible").toStringList());
             setProperty("wmrnClassicControlRoom", false);
             if (auto *transport = ctlPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicTransport"))) transport->hide();
+            if (auto *header = clockPanel_->findChild<QWidget *>(QStringLiteral("wmrnClassicHeader"))) header->hide();
             setStyleSheet(property("wmrnPreviousControlRoomStyle").toString());
             refreshTable();
         }

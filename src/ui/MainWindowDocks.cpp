@@ -682,6 +682,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
                 QStringLiteral("Unlock the workspace layout before applying the Control Room preset."));
             return;
         }
+        if (property("wmrnClassicControlRoom").toBool()) return;
         // Preserve the operator's existing workspace before rearranging the live panels.
         setProperty("wmrnPreviousControlRoomState", liveLayoutState());
         setProperty("wmrnPreviousControlRoomVisible", liveVisibleDocks());
@@ -694,9 +695,6 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         auto *control = docks_.value(QStringLiteral("control"));
         auto *clock = docks_.value(QStringLiteral("clock"));
         auto *log = docks_.value(QStringLiteral("playlist"));
-        auto *cart = docks_.value(QStringLiteral("cart"));
-        auto *mixer = docks_.value(QStringLiteral("mixer"));
-        auto *strip = docks_.value(QStringLiteral("strip"));
         addDockWidget(Qt::TopDockWidgetArea, player);
         splitDockWidget(player, clock, Qt::Horizontal);
         addDockWidget(Qt::BottomDockWidgetArea, log);
@@ -714,13 +712,15 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             "QPushButton:pressed, QToolButton:pressed { border: 2px inset #aaaaaa; }"
             "QHeaderView::section { background: #d4d0c8; color: #202020; font-weight: bold; padding: 3px; }"
             "QTableView { background: #ffffff; alternate-background-color: #f2f2f2; color: #202020; gridline-color: #c0c0c0; selection-background-color: #315b91; selection-color: #ffffff; }"));
-        auto resize = [this, player, control, clock, log, cart, mixer, strip] {
+        auto resize = [this, player, control, clock, log] {
+            if (!property("wmrnClassicControlRoom").toBool()) return;
             resizeDocks({player, clock}, {1050, 430}, Qt::Horizontal);
             resizeDocks({log, control}, {1050, 430}, Qt::Horizontal);
             resizeDocks({player, log}, {125, 875}, Qt::Vertical);
         };
         resize();
         QTimer::singleShot(0, this, resize);
+        refreshTable();
         say(QStringLiteral("Broadcast Control Room workspace applied."), 5000);
     });
     workflow->addAction(QStringLiteral("Restore previous workspace"), this, [this] {
@@ -733,6 +733,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             applyVisibleDocks(property("wmrnPreviousControlRoomVisible").toStringList());
             setProperty("wmrnClassicControlRoom", false);
             setStyleSheet(property("wmrnPreviousControlRoomStyle").toString());
+            refreshTable();
         }
     });
     workflow->addAction(QStringLiteral("Station Log - upcoming programming"), this, [this] {

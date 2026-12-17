@@ -486,7 +486,34 @@ void MainWindow::fillPanelsMenu(QMenu *m)
             dock->raise();
         }
     });
-    prod->addAction(QStringLiteral("Spots / Advertising"), this, [this] { if (!presenterMode()) showPage(7); });
+    // Production library sections use existing category kinds, not duplicate audio records.
+    const auto openProdKind = [this](const QString &kind) {
+        if (presenterMode() || !library_) return;
+        showPage(0);
+        library_->setView(0);
+        library_->setSmartFilter(QString());
+        library_->selectCategoryNode(0, kind);
+        if (auto *dock = docks_.value(QStringLiteral("library"))) {
+            liveHidden_.removeAll(dock);
+            dock->show();
+            dock->raise();
+        }
+        library_->focusList();
+    };
+    const QString sections[][2] = {
+        {QStringLiteral("Songs"), QStringLiteral("music")},
+        {QStringLiteral("Spots"), QStringLiteral("ad")},
+        {QStringLiteral("Imaging / Jingles"), QStringLiteral("jingle")},
+        {QStringLiteral("News"), QStringLiteral("news")},
+        {QStringLiteral("Voice Tracks"), QStringLiteral("voicetrack")},
+        {QStringLiteral("Other / Archive Audio"), QStringLiteral("other")}
+    };
+    for (const auto &section : sections) {
+        const QString kind = section[1];
+        prod->addAction(section[0], this, [openProdKind, kind] { openProdKind(kind); });
+    }
+    prod->addSeparator();
+    prod->addAction(QStringLiteral("Advertising Planner"), this, [this] { if (!presenterMode()) showPage(7); });
     prod->addAction(QStringLiteral("Mix Editor"), this, [this] { if (!presenterMode()) showPage(2); });
     prod->addAction(QStringLiteral("Playlist Editor"), this, [this] { if (!presenterMode()) showPage(3); });
     prod->addAction(QStringLiteral("Mixdown"), this, [this] { if (!presenterMode()) showPage(5); });

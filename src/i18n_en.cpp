@@ -7777,5 +7777,19 @@ const I18nPair kEnglish[] = {
      "“%1” panel title"},
     {"Felületprofil váltása (Teljes, Egyszerű, saját)",
      "Switch interface profile (Full, Simple, own)"},
+    {"%1 reklámspot kimaradt, mert %2 percnél többet késett volna (csak ebben az időpontban; a kampányban megmarad).",
+     "%1 commercial spot(s) skipped because they would have run more than %2 minutes late (only at this time; they stay in the campaign)."},
+    {"Késve induló spot legfeljebb",
+     "Play a delayed spot at most"},
+    {" perc késéssel",
+     " min late"},
+    {"bármennyi késéssel (nincs határ)",
+     "however late (no limit)"},
+    {"Ha egy reklámblokk a tervezett időpontja után ennyi idő alatt sem kerül adásba (például mert az adás késik), a spotjai abban az időpontban kimaradnak, és a lista nem telik meg lejárt reklámokkal. A kampányból és a blokkhelyről nem törlődnek: a következő betervezéskor (például másnap) újra adásba mennek. Az elindult blokk végigmegy. A riportban „Késés miatt kimaradt” állapotot kapnak.",
+     "If a commercial block has not gone on air within this time after its scheduled start (for example because the programme is running late), its spots are skipped at that time, so the playlist does not fill up with expired commercials. They are not removed from the campaign or the block slot: they air again the next time they are scheduled (for example the next day). A block that has already started plays to the end. In the report they are marked “Skipped (late)”."},
+    {"Késés miatt kimaradt",
+     "Skipped (late)"},
+    {"A szerver túl régi: %1 %2. Az Éter külső szerver módjához MariaDB 10.5 vagy újabb, illetve MySQL 8.0.13 vagy újabb kell. Frissítsd a szervert, vagy futtass mellette egy újabbat (például Dockerben); addig a helyi adatbázissal dolgozhatsz.",
+     "The server is too old: %1 %2. Éter's external server mode needs MariaDB 10.5 or newer, or MySQL 8.0.13 or newer. Upgrade the server, or run a newer one next to it (for example in Docker); until then you can keep working with the local database."},
 };
-const int kEnglishCount = 3887;
+const int kEnglishCount = 3894;

@@ -14,6 +14,7 @@ AdSettings AdSettings::load(Database *db)
     s.onePerSector = db->setting("ad_one_per_sector", "1") == QLatin1String("1");
     s.carry = db->setting("ad_carry", "1") == QLatin1String("1");
     s.hardFixed = db->setting("ad_block_hard", "0") == QLatin1String("1");
+    s.maxDelayMin = std::max(0, db->setting("ad_max_delay_min", "0").toInt());
     return s;
 }
 
@@ -27,6 +28,7 @@ void AdSettings::save(Database *db) const
     db->setSetting("ad_one_per_sector", onePerSector ? "1" : "0");
     db->setSetting("ad_carry", carry ? "1" : "0");
     db->setSetting("ad_block_hard", hardFixed ? "1" : "0");
+    db->setSetting("ad_max_delay_min", QString::number(maxDelayMin));
 }
 
 AdPlanner::AdPlanner(Database *db) : db_(db), set_(AdSettings::load(db))

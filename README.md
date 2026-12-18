@@ -120,6 +120,9 @@ for Icecast and a backup playout in one desktop application.
   each element's estimated start time.
   A campaign can have a sector (an editable list: bank, telecom, alcohol…); the planner keeps the same client and the
   same sector out of one block.
+  Late commercials can have a limit (*Ads → block settings*): a block that has not gone on air within N minutes of its
+  scheduled time is skipped for that time only (it stays in the campaign and airs again when next scheduled); the
+  report marks it *Skipped (late)*.
 - **Watched folders** (*Settings → Watched folders*): files that are replaced regularly (a daily programme, news) are
   followed by the library: new length, new content, or a new file name with a new date, with no manual re-import.
 - **External playlists** (*Settings → External playlists*): playlists written by another scheduler (for example
@@ -158,7 +161,7 @@ for Icecast and a backup playout in one desktop application.
   the only database (no local file, no sync; your own scripts can use the tables directly, and Éter picks up their changes
   within seconds). One machine writes, others can run read-only; a server outage does not stop the broadcast; daily
   backups. Move data in either direction.
-- **External SQL server** (MySQL / MariaDB, *Settings → SQL server*): the server is the main store, with a local
+- **External SQL server** (MariaDB 10.5+ / MySQL 8.0.13+, *Settings → SQL server*; an older server is refused with a clear message): the server is the main store, with a local
   copy as a reserve so the broadcast never depends on the network; migration of the existing database included.
   The mirror is two-way: library and scheduling changes that your own tools write into the `eter_` tables are taken
   over by the running program (see [docs/SQL-EXTERNAL.md](docs/SQL-EXTERNAL.md)).
@@ -282,6 +285,10 @@ See the [backup playout guide](docs/backup-playout.md) for setup, takeover behav
 ![Item editor](docs/screenshots/item-editor.png)
 
 ## Install
+
+Minimum systems at a glance: **Linux** x86-64 with glibc 2.39+ (Ubuntu 24.04 and later), **Windows** 10 or 11 (64-bit),
+**macOS** 14 or newer (Apple Silicon, or an Intel Mac from 2018 on); optional external SQL server: **MariaDB 10.5+** or
+**MySQL 8.0.13+**. Details for every system: [docs/SYSTEM-REQUIREMENTS.md](docs/SYSTEM-REQUIREMENTS.md).
 
 ### Linux
 

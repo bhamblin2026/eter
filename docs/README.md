@@ -5,6 +5,7 @@ Start with the guide that matches what you want to do:
 ## Using Éter
 
 - [Install Éter and get started](../README.md#install) — downloads, platform requirements, first-run settings, and backups.
+- [System requirements](SYSTEM-REQUIREMENTS.md) — the minimum for Linux, Windows and macOS, and for an external MariaDB / MySQL server.
 - [Remote playlist editing](remote-editing.md) — connect an editor computer to the studio playout.
 - [Backup playout](backup-playout.md) — prepare a second computer to take over if the main playout fails.
 - [Connect a website](website-integration.md) — choose the WordPress plugin or Éter Web.

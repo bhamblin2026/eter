@@ -1,5 +1,6 @@
 #include "i18n.h"
 #include "ItemEditor.h"
+#include "Widgets.h"
 #include "audio/FileTags.h"
 #include <QGroupBox>
 #include <QHeaderView>
@@ -44,6 +45,7 @@
 #include <QSpinBox>
 #include <QKeyEvent>
 #include <QWheelEvent>
+#include <QScreen>
 #include <QSettings>
 #include <QRegularExpression>
 #include <QTimer>
@@ -834,7 +836,8 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
                                "kijelöli a pontot (lejátszás közben odaugrik)."));
     clickPlays_->setChecked(QSettings().value("editor/clickPlays", false).toBool());
     connect(clickPlays_, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("editor/clickPlays", on); });
-    auto *hint = new QLabel(TR("A jelölők a címkéjüknél vagy a vonaluknál fogva húzhatók · kattintás a hullámformán: a pont kijelölése · Szóköz: lejátszás · 1–5, ← →: jelölők"));
+    // Keskeny ablakban „…”-ra rövidül (különben a hosszabb fordításoknál az ablak szélesebb lenne a képernyőnél).
+    auto *hint = new ElideLabel(TR("A jelölők a címkéjüknél vagy a vonaluknál fogva húzhatók · kattintás a hullámformán: a pont kijelölése · Szóköz: lejátszás · 1–5, ← →: jelölők"));
     hint->setToolTip(TR("Billentyűk a jelölőkhöz:\n1–5: cue in, intró vége, outro, cue out, mix in kiválasztása\n← →: ±0,1 mp · Shift: ±1 mp · Alt: ±10 ms\nHúzás: ezredmásodpercre · Shift + húzás: tizedannyit mozdul\nGörgő: nagyítás a mutató körül · Shift + görgő: görgetés · + / − / 0: nagyítás, kicsinyítés, teljes\nEnter: pontos idő begépelése (1:23.456 vagy 83.456)\nP: meghallgatás a jelölő előtt 3 mp-cel\nM: a jelölő a lejátszási pozícióhoz (vagy a kijelölt ponthoz)\nSzóköz: előhallgatás indítása / leállítása"));
     hint->setObjectName("small");
     envBtn_ = new QPushButton(TR("Hangerőgörbe"));
@@ -881,7 +884,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     connect(zoomOut, &QPushButton::clicked, this, [zoomAtMarker] { zoomAtMarker(0.5); });
     connect(zoomFit, &QPushButton::clicked, this, [this] { wave_->resetZoom(); });
     connect(trim, &QPushButton::clicked, this, &ItemEditorDialog::trimSilence);
-    transport->addWidget(hint);
+    transport->addWidget(hint, 1);
     connect(envBtn_, &QPushButton::toggled, this, [this, hint](bool on) {
         setEnvelopeEditing(on);
         hint->setText(on ? TR("Kattints a hullámformára: új pont a görbén · húzd: szint és idő · jobb gomb vagy dupla kattintás: törlés")
@@ -997,6 +1000,20 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     saveClose_->setProperty("accent", true);
     bottom->addWidget(saveClose_);
     root->addLayout(bottom);
+    // Kis képernyőn az ablak ne lógjon ki (a mentett vagy alapméret a képernyő szabad területéhez igazodik).
+    QTimer::singleShot(0, this, [this] {
+        const QScreen *sc = screen();
+        if (!sc) return;
+        const QRect avail = sc->availableGeometry();
+        const QSize want(qMin(width(), avail.width() - 16), qMin(height(), avail.height() - 16));
+        if (want != size()) resize(want.expandedTo(minimumSizeHint().boundedTo(avail.size())));
+        QRect g = frameGeometry();
+        if (!avail.contains(g)) {
+            g.moveLeft(qBound(avail.left(), g.left(), qMax(avail.left(), avail.right() - g.width())));
+            g.moveTop(qBound(avail.top(), g.top(), qMax(avail.top(), avail.bottom() - g.height())));
+            move(g.topLeft());
+        }
+    });
 
     for (QLineEdit *e : {title_, artist_, album_, genre_}) connect(e, &QLineEdit::textEdited, this, [this] { markDirty(); });
     connect(year_, &QSpinBox::valueChanged, this, [this] { if (!loading_) markDirty(); });

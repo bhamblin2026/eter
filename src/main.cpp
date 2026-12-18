@@ -454,6 +454,13 @@ int main(int argc, char **argv)
     QApplication::setApplicationName("Eter");
     if (!headless) QApplication::setApplicationDisplayName(QStringLiteral("Éter"));
     QApplication::setApplicationVersion(ETER_VERSION);
+    if (qEnvironmentVariableIsSet("ETER_SRVVER_TEST")) {   // fejlesztéshez: a szerververzió-ellenőrzés
+        for (const char *v : {"10.1.48-MariaDB-0ubuntu0.18.04.1", "5.5.5-10.1.48-MariaDB", "5.5.68-MariaDB", "10.4.34-MariaDB",
+                              "10.5.0-MariaDB", "10.11.14-MariaDB-0ubuntu0.24.04.1", "11.4.2-MariaDB", "8.0.12", "8.0.13",
+                              "8.4.3", "5.7.44-log", "9.1.0", ""})
+            std::printf("%-36s %s\n", v, sqlsrv::versionProblem(QString::fromLatin1(v)).isEmpty() ? "jó" : "RÉGI");
+        return 0;
+    }
     if (!headless) QApplication::setDesktopFileName("eter");
     // Hibanapló a program mappájában (logs/eter-ÉÉÉÉ-HH-NN.txt): hibák, figyelmeztetések, váratlan kilépés, összeomlás.
     if (!headless) {
@@ -5968,6 +5975,81 @@ int main(int argc, char **argv)
                     std::fflush(stdout);
                     QApplication::exit(0);
                 });
+            });
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_ADEXP_TEST")) {
+        QTimer::singleShot(4000, &window, [&window, &db] {
+            AdCampaign c;
+            c.name = QStringLiteral("Teszt");
+            c.startDate = QDate::currentDate().addDays(-1);
+            c.endDate = QDate::currentDate().addDays(30);
+            const int id = db.saveAdCampaign(c);
+            window.devAdExpireTest(id);
+            // a riport állapota
+            for (const auto &r : db.adScheduled(QDate::currentDate().addDays(-1), QDate::currentDate().addDays(1)))
+                std::printf("riport: %s\n", qPrintable(r.status));
+            std::fflush(stdout);
+            QApplication::exit(0);
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_MINW_TEST")) {
+        // Fejlesztéshez: a szerkesztőablak és az Ütemező legkisebb szélessége (a legszélesebb elemekkel), képek a mappába.
+        QTimer::singleShot(6000, &window, [&window, &db] {
+            const QString dir = qEnvironmentVariable("ETER_MINW_TEST");
+            auto offenders = [](QWidget *root) {
+                QList<QPair<int, QString>> l;
+                for (QWidget *w : root->findChildren<QWidget *>()) {
+                    if (!w->isVisible()) continue;
+                    if (!qobject_cast<QLabel *>(w) && !qobject_cast<QAbstractButton *>(w) && !qobject_cast<QComboBox *>(w)
+                        && !qobject_cast<QLineEdit *>(w) && !qobject_cast<QAbstractSpinBox *>(w))
+                        continue;
+                    const int mw = w->minimumSizeHint().width();
+                    QString t = w->metaObject()->className() + QStringLiteral(" ") + w->objectName();
+                    if (auto *b = qobject_cast<QAbstractButton *>(w)) t += QStringLiteral(" „") + b->text() + QStringLiteral("”");
+                    if (auto *lb = qobject_cast<QLabel *>(w)) t += QStringLiteral(" „") + lb->text().left(40) + QStringLiteral("”");
+                    l << qMakePair(mw, t);
+                }
+                std::sort(l.begin(), l.end(), [](auto &a, auto &b) { return a.first > b.first; });
+                for (int i = 0; i < qMin<int>(8, l.size()); ++i) std::printf("    %d %s\n", l[i].first, qPrintable(l[i].second));
+            };
+            std::printf("elemek: %d\n", int(db.items().size()));
+            if (!db.items().isEmpty()) {
+                auto *dlg = new ItemEditorDialog(&db, window.engine(), db.items().first().id, &window);
+                dlg->show();
+                QApplication::processEvents();
+                std::printf("szerkesztő: legkisebb %dx%d, méret %dx%d\n", dlg->minimumSizeHint().width(), dlg->minimumSizeHint().height(),
+                            dlg->width(), dlg->height());
+                offenders(dlg);
+                dlg->grab().save(dir + QStringLiteral("/editor.png"));
+                dlg->close();
+            }
+            const QSize ws(qEnvironmentVariableIntValue("ETER_MINW_W") > 0 ? qEnvironmentVariableIntValue("ETER_MINW_W") : 1916,
+                           qEnvironmentVariableIntValue("ETER_MINW_H") > 0 ? qEnvironmentVariableIntValue("ETER_MINW_H") : 1000);
+            window.resize(ws);
+            window.showPage(1);
+            std::printf("főablak: legkisebb %dx%d, méret %dx%d\n", window.minimumSize().width(), window.minimumSize().height(), window.width(), window.height());
+            QTimer::singleShot(800, &window, [&window, dir, offenders] {
+                SchedulerPage *sp = nullptr;
+                for (QWidget *w : QApplication::allWidgets())
+                    if (auto *p = qobject_cast<SchedulerPage *>(w)) sp = p;
+                std::printf("ütemező: %s\n", sp ? "megvan" : "nincs");
+                if (sp) {
+                    std::printf("ütemező: legkisebb %d, méret %d\n", sp->minimumSizeHint().width(), sp->width());
+                    offenders(sp);
+                    std::printf("ütemező a főablakban: látható=%d, szélesség %d, %s\n", sp->isVisible(), sp->width(),
+                                sp->isVisible() && sp->width() < sp->minimumSizeHint().width() ? "SZŰK (levágva)" : "elfér");
+                    if (!sp->isVisible()) {
+                        sp->resize(1900, 560);
+                        sp->show();
+                    }
+                    QApplication::processEvents();
+                    std::printf("ütemező látható=%d %dx%d\n", sp->isVisible(), sp->width(), sp->height());
+                    sp->grab().save(dir + QStringLiteral("/scheduler-page.png"));
+                }
+                window.grab().save(dir + QStringLiteral("/scheduler.png"));
+                std::fflush(stdout);
+                QApplication::exit(0);
             });
         });
     }

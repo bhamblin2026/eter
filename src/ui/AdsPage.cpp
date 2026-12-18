@@ -266,6 +266,10 @@ void AdsPage::showViewForTest(int view)
         onePerSector_->setChecked(s.onePerSector);
         carry_->setChecked(s.carry);
         hard_->setChecked(s.hardFixed);
+        {
+            const QSignalBlocker bd(maxDelay_);
+            maxDelay_->setValue(s.maxDelayMin);
+        }
         loading_ = false;
         loadPlaces();
         refreshReport();
@@ -843,6 +847,24 @@ QWidget *AdsPage::buildPlaces()
     for (QCheckBox *c : {onePerClient_, onePerSector_}) rv->addWidget(c);
     rv->addWidget(sectorBtn, 0, Qt::AlignLeft);
     for (QCheckBox *c : {carry_, hard_}) rv->addWidget(c);
+    // Késve induló reklám: a határidőn túl az adott időpontban kimarad (a kampányban és a blokkhelyen megmarad).
+    auto *delayRow = new QHBoxLayout;
+    auto *delayLabel = new QLabel(TR("Késve induló spot legfeljebb"));
+    maxDelay_ = new QSpinBox;
+    maxDelay_->setObjectName("adMaxDelay");
+    maxDelay_->setRange(0, 240);
+    maxDelay_->setSuffix(TR(" perc késéssel"));
+    maxDelay_->setSpecialValueText(TR("bármennyi késéssel (nincs határ)"));
+    maxDelay_->setValue(s.maxDelayMin);
+    maxDelay_->setToolTip(TR("Ha egy reklámblokk a tervezett időpontja után ennyi idő alatt sem kerül adásba (például mert az adás "
+                             "késik), a spotjai abban az időpontban kimaradnak, és a lista nem telik meg lejárt reklámokkal. A "
+                             "kampányból és a blokkhelyről nem törlődnek: a következő betervezéskor (például másnap) újra "
+                             "adásba mennek. Az elindult blokk végigmegy. A riportban „Késés miatt kimaradt” állapotot kapnak."));
+    delayLabel->setBuddy(maxDelay_);
+    delayRow->addWidget(delayLabel);
+    delayRow->addWidget(maxDelay_);
+    delayRow->addStretch(1);
+    rv->addLayout(delayRow);
     auto saveSettings = [this] {
         AdSettings n;
         n.maxBlockS = maxLen_->value();
@@ -853,8 +875,10 @@ QWidget *AdsPage::buildPlaces()
         n.onePerSector = onePerSector_->isChecked();
         n.carry = carry_->isChecked();
         n.hardFixed = hard_->isChecked();
+        n.maxDelayMin = maxDelay_->value();
         n.save(db_);
     };
+    connect(maxDelay_, &QSpinBox::valueChanged, this, saveSettings);
     connect(maxLen_, &QSpinBox::valueChanged, this, saveSettings);
     connect(maxN_, &QSpinBox::valueChanged, this, saveSettings);
     connect(intro_, &QComboBox::currentIndexChanged, this, saveSettings);

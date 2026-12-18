@@ -57,6 +57,11 @@ struct ServerInfo {
     qint64 queryMs = 0;         // a lekérdezések ideje
 };
 
+// A szerver verziója elég-e az Éter sémájához (MariaDB 10.5+, MySQL 8.0.13+). Üres: rendben, különben a hiba szövege.
+// A verziót a SELECT VERSION() adja, pl. „10.1.48-MariaDB-0ubuntu0.18.04.1” vagy „8.0.36”.
+QString versionProblem(const QString &version);
+bool versionAtLeast(const QString &version, int major, int minor, int patch);   // (fejlesztői ellenőrzéshez is)
+
 // A kapcsolat megnyitása a megadott néven (a hívó szálában használható). Üres: rendben, különben a hiba szövege.
 QString openServer(const Config &cfg, const QString &connectionName, bool foundRows = false, int ioTimeoutSec = 30);
 // A TLS-ellenőrzés környezeti változója (csak a fő szálon hívható; a háttérszál indítása előtt).

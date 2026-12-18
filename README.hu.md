@@ -114,7 +114,7 @@ tartalék playout egyetlen asztali alkalmazásban.
   gombok indítják és leállítják a lejátszókat, a Következő, a kiúsztatás és a cartwall gombjai; a faderek hangerőt
   állítanak, vagy fader-indításként működnek; a mikrofon fadere felhúzva bekapcsolja, lehúzva kikapcsolja a
   Mikrofon (ON AIR) gombot.
-- **Külső SQL szerver** (MySQL / MariaDB, *Beállítások → SQL szerver*): a szerver a fő tároló, helyi tartalékkal,
+- **Külső SQL szerver** (MariaDB 10.5+ / MySQL 8.0.13+, *Beállítások → SQL szerver*; a régebbi szervert érthető üzenettel elutasítja): a szerver a fő tároló, helyi tartalékkal,
   így az adás sosem függ a hálózattól; a meglévő adatbázis átvihető (migrálás).
 - **Saját elrendezés**: a nem használt lapok elrejthetők (*Beállítások → Lapok*); minden lista oszlopai
   átméretezhetők, a szélességeket a program megjegyzi. A felület mérete a *Beállítások → Megjelenés* lapon állítható.
@@ -226,6 +226,11 @@ fut, mindkettő adásba kerülhet: a tartalék a lefagyó vagy áramszünet miat
 ![Elemszerkesztő](docs/screenshots/item-editor.png)
 
 ## Telepítés
+
+Legkisebb rendszerek egy pillantásra: **Linux** x86-64, glibc 2.39+ (Ubuntu 24.04 és újabb), **Windows** 10 vagy 11
+(64 bites), **macOS** 14 vagy újabb (Apple Silicon, vagy 2018-as, illetve újabb Intel Mac); a külön SQL szerverhez
+(nem kötelező) **MariaDB 10.5+** vagy **MySQL 8.0.13+** kell. Minden rendszer részletei:
+[docs/SYSTEM-REQUIREMENTS.md](docs/SYSTEM-REQUIREMENTS.md) (angolul).
 
 ### Linux
 

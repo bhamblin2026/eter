@@ -19,6 +19,7 @@ struct AdSettings {
     int maxBlockS = 180, maxSpots = 6;
     int introItem = 0, outroItem = 0;
     bool onePerClient = true, onePerSector = true, carry = true, hardFixed = false;
+    int maxDelayMin = 0;   // késve induló reklám: ennyi perc után kimarad (csak abban az időpontban); 0 = nincs határ
     static AdSettings load(Database *db);
     void save(Database *db) const;
 };

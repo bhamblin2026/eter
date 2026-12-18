@@ -7777,5 +7777,19 @@ const I18nPair kPortuguese[] = {
      "Título do painel “%1”"},
     {"Felületprofil váltása (Teljes, Egyszerű, saját)",
      "Mudar perfil de interface (Completo, Simples, próprio)"},
+    {"%1 reklámspot kimaradt, mert %2 percnél többet késett volna (csak ebben az időpontban; a kampányban megmarad).",
+     "%1 spot(s) comercial(is) ignorado(s) porque iriam ao ar com mais de %2 minutos de atraso (só neste horário; continuam na campanha)."},
+    {"Késve induló spot legfeljebb",
+     "Tocar spot atrasado no máximo"},
+    {" perc késéssel",
+     " min atrasado"},
+    {"bármennyi késéssel (nincs határ)",
+     "com qualquer atraso (sem limite)"},
+    {"Ha egy reklámblokk a tervezett időpontja után ennyi idő alatt sem kerül adásba (például mert az adás késik), a spotjai abban az időpontban kimaradnak, és a lista nem telik meg lejárt reklámokkal. A kampányból és a blokkhelyről nem törlődnek: a következő betervezéskor (például másnap) újra adásba mennek. Az elindult blokk végigmegy. A riportban „Késés miatt kimaradt” állapotot kapnak.",
+     "Se um bloco comercial não for ao ar dentro deste tempo após o horário previsto (por exemplo, porque a programação está atrasada), os spots são ignorados nesse horário, e a playlist não se enche de comerciais vencidos. Eles não são removidos da campanha nem do lugar do bloco: voltam ao ar na próxima programação (por exemplo, no dia seguinte). Um bloco que já começou toca até o fim. No relatório aparecem como “Ignorado por atraso”."},
+    {"Késés miatt kimaradt",
+     "Ignorado por atraso"},
+    {"A szerver túl régi: %1 %2. Az Éter külső szerver módjához MariaDB 10.5 vagy újabb, illetve MySQL 8.0.13 vagy újabb kell. Frissítsd a szervert, vagy futtass mellette egy újabbat (például Dockerben); addig a helyi adatbázissal dolgozhatsz.",
+     "O servidor é antigo demais: %1 %2. O modo de servidor externo do Éter exige MariaDB 10.5 ou mais recente, ou MySQL 8.0.13 ou mais recente. Atualize o servidor ou execute um mais novo ao lado dele (por exemplo, no Docker); até lá, você pode continuar trabalhando com o banco de dados local."},
 };
-const int kPortugueseCount = 3887;
+const int kPortugueseCount = 3894;

@@ -2090,6 +2090,7 @@ void MainWindow::tick()
         updateStartTimes();
         autoGenerate();
         runTimedEvents();
+        expireLateAds();
         autoAdjustFixes();
         followPlaying();
         table_->viewport()->update();                       // haladási sávok, hátralévő idők
@@ -3163,6 +3164,111 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
 // fix eleme elé kerül, így előbb az esemény szól, utána az óra eleje (nem vetélkednek). „A playlist végére”
 // esedékességkor kerül be. Egy alkalom csak egyszer; ha az időpontja több mint egy perce elmúlt (a program akkor nem
 // futott), kimarad.
+// Késve induló reklám (Reklám → Blokkbeállítások): ha egy spot a blokk tervezett kezdete után a megadott időn belül
+// sem került adásba, abban az időpontban kimarad (a kampányból és a blokkhelyről nem törlődik; másnap újra betervezi
+// az ütemező). Ha a blokk már elindult, a többi spotja végigmegy. Ha egy blokk minden spotja kimaradt, a blokk
+// intrója és zárása is.
+void MainWindow::expireLateAds()
+{
+    if (playoutHeld_ || !db_) return;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (nowMs - adDelayReadAt_ > 30000) {       // a beállítás félpercenként (nem minden másodpercben az adatbázisból)
+        adDelayReadAt_ = nowMs;
+        adMaxDelayMin_ = std::max(0, db_->setting(QStringLiteral("ad_max_delay_min"), QStringLiteral("0")).toInt());
+    }
+    if (adMaxDelayMin_ <= 0) return;
+    QVector<int> need;
+    for (const Row &r : rows_)
+        if (r.live() && r.state != Row::Playing && !adDue_.contains(r.id)) need << r.id;
+    if (!need.isEmpty()) {
+        if (adDue_.size() > 20000) adDue_.clear();
+        const QHash<int, qint64> due = db_->adEntryDue(need);
+        for (int id : need) adDue_.insert(id, due.value(id, 0));
+    }
+    const qint64 now = nowMs / 1000, limit = qint64(adMaxDelayMin_) * 60;
+    QSet<int> startedGroups;
+    for (const Row &r : rows_)
+        if (r.groupId && (r.state == Row::Playing || r.state == Row::Played)) startedGroups.insert(r.groupId);
+    QVector<int> expired;
+    QSet<int> groups;
+    for (const Row &r : rows_) {
+        if (!r.live() || r.state == Row::Playing) continue;
+        const qint64 due = adDue_.value(r.id, 0);
+        if (due <= 0 || now <= due + limit) continue;
+        if (r.groupId && startedGroups.contains(r.groupId)) continue;   // a blokk már szól: a spotjai végigmennek
+        expired << r.id;
+        if (r.groupId) groups.insert(r.groupId);
+    }
+    if (expired.isEmpty()) return;
+    // A blokk többi sora (intró, zárás), ha a blokkban nem marad élő reklámspot.
+    QVector<int> extra;
+    for (int g : std::as_const(groups)) {
+        bool liveAd = false;
+        for (const Row &r : rows_)
+            if (r.groupId == g && r.live() && adDue_.value(r.id, 0) > 0 && !expired.contains(r.id)) liveAd = true;
+        if (liveAd) continue;
+        for (const Row &r : rows_)
+            if (r.groupId == g && r.live() && r.state != Row::Playing && !expired.contains(r.id)) extra << r.id;
+    }
+    db_->beginBatch();
+    auto skip = [&](int id, bool ad) {
+        for (Row &r : rows_) {
+            if (r.id != id) continue;
+            const int pl = r.player;
+            const bool cued = r.state == Row::Cued && pl >= 0;
+            r.state = Row::Skipped;
+            r.player = -1;
+            db_->setEntryStatus(r.id, "skipped");
+            if (ad) db_->markAdExpired(r.id);
+            if (cued) players_[pl]->eject();
+            break;
+        }
+    };
+    for (int id : std::as_const(expired)) skip(id, true);
+    for (int id : std::as_const(extra)) skip(id, false);
+    persistOrder();
+    db_->endBatch();
+    reconcile();
+    refreshTable();
+    std::fprintf(stderr, "Késve induló reklám: %d spot kimaradt (határ: %d perc)\n", int(expired.size()), adMaxDelayMin_);
+    sayWarning(TR("Reklám"), TR("%1 reklámspot kimaradt, mert %2 percnél többet késett volna (csak ebben az időpontban; a kampányban "
+                                 "megmarad).").arg(expired.size()).arg(adMaxDelayMin_), 12000);
+}
+
+void MainWindow::devAdExpireTest(int campaignId)
+{
+    // 2–4. sor: lejárt blokk (intró a 2., spotok a 3–4.), 5–6.: elindult blokk lejárt spottal, 7.: még nem esedékes spot.
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    auto dump = [this](const char *t) {
+        std::printf("%s:", t);
+        for (const Row &r : std::as_const(rows_))
+            std::printf(" %d[%s]", r.groupId, r.state == Row::Skipped ? "kimaradt" : r.state == Row::Played ? "lejátszva"
+                                                          : r.state == Row::Playing ? "SZÓL" : r.state == Row::Cued ? "cued" : r.state == Row::Failed ? "hiba" : "vár");
+        std::printf("\n");
+    };
+    if (rows_.size() < 8) { std::printf("kevés sor\n"); return; }
+    for (int i = 1; i < 8; ++i) rows_[i].state = Row::Pending;   // az álmeghajtóval a nem létező fájlok hibásak
+    for (int i : {2, 3, 4}) rows_[i].groupId = 901;
+    for (int i : {5, 6}) rows_[i].groupId = 902;
+    rows_[5].state = Row::Played;
+    db_->markAdEntry(rows_[3].id, campaignId, now - 600);
+    db_->markAdEntry(rows_[4].id, campaignId, now - 600);
+    db_->markAdEntry(rows_[6].id, campaignId, now - 600);
+    db_->markAdEntry(rows_[7].id, campaignId, now + 600);
+    dump("előtte");
+    db_->setSetting(QStringLiteral("ad_max_delay_min"), QStringLiteral("0"));
+    adDelayReadAt_ = 0;
+    expireLateAds();
+    dump("határ nélkül");
+    db_->setSetting(QStringLiteral("ad_max_delay_min"), QStringLiteral("5"));
+    adDelayReadAt_ = 0;
+    expireLateAds();
+    dump("5 perc");
+    const QHash<int, qint64> due = db_->adEntryDue({rows_[3].id, rows_[7].id});
+    std::printf("due ok: %d %d\n", int(due.value(rows_[3].id) == now - 600), int(due.value(rows_[7].id) == now + 600));
+    std::fflush(stdout);
+}
+
 void MainWindow::runTimedEvents()
 {
     // Csak olvasó gép (szerver mód, egy másik gép ír): az időzítések ott futnak, itt nem (két gép ne induljon egyszerre).

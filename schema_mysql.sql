@@ -332,6 +332,8 @@ CREATE TABLE ad_places (
 CREATE TABLE ad_entries (
     entry_id BIGINT NOT NULL PRIMARY KEY,
     campaign_id BIGINT NOT NULL,
+    due_at BIGINT,
+    expired BIGINT NOT NULL DEFAULT 0 CHECK (expired IN (0,1)),
     FOREIGN KEY (entry_id) REFERENCES playlist_entries(id) ON DELETE CASCADE,
     FOREIGN KEY (campaign_id) REFERENCES ad_campaigns(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -355,4 +357,4 @@ CREATE TABLE ad_schedule_hist (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '32');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '33');

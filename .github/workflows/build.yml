@@ -175,14 +175,30 @@ jobs:
       - name: Install dependencies
         # A Homebrew párhuzamos letöltésnél néha „File exists … .cellar/…” hibával áll meg, miközben a csomag fel is kerül;
         # ezért újrapróbáljuk, és a végén ellenőrizzük, hogy minden tényleg telepítve van.
+        # Gyorsítás (az Intel gépen ez a lépés kb. 20 perc volt): a Homebrew ne frissítse magát és a már telepített
+        # függő csomagokat, és ami a gépen már megvan (a runner-kép cmake-je, ninjája), azt ne telepítse újra.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_ENV_HINTS: '1'
         run: |
-          pkgs="cmake ninja lame libvorbis libogg mpg123 libsodium nasm"
-          for attempt in 1 2 3; do
-            brew install $pkgs && break
-            echo "brew install failed (attempt $attempt), retrying..."
-            sleep 10
-          done
-          brew list $pkgs > /dev/null
+          tools="cmake ninja nasm"
+          libs="lame libvorbis libogg mpg123 libsodium"
+          missing=""
+          for t in $tools; do command -v "$t" > /dev/null 2>&1 || missing="$missing $t"; done
+          for l in $libs; do brew list --versions "$l" > /dev/null 2>&1 || missing="$missing $l"; done
+          echo "to install:${missing:- (nothing)}"
+          if [ -n "$missing" ]; then
+            for attempt in 1 2 3; do
+              brew install $missing && break
+              echo "brew install failed (attempt $attempt), retrying..."
+              sleep 10
+            done
+          fi
+          for t in $tools; do command -v "$t" > /dev/null || { echo "missing tool: $t"; exit 1; }; done
+          brew list $libs > /dev/null
 
       # A hivatalos Qt (nem a Homebrew-é): az régebbi macOS-en is fut, nem csak azon, amin a GitHub éppen fordít.
       - name: Install Qt

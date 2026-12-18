@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.109.1
+
+### Fixed
+- **External server too old.** With MariaDB 10.1 (the Ubuntu 18.04 package) the program stopped with a raw SQL syntax
+  error at the first table (`… near 'STORED' …`). Éter now checks the server version right after connecting – in server
+  mode and in the SQL server settings (connection test) – and says what is wrong and what to do: *"The server is too
+  old: MariaDB 10.1.48. Éter's external server mode needs MariaDB 10.5 or newer, or MySQL 8.0.13 or newer. Upgrade the
+  server, or run a newer one next to it (for example in Docker); until then you can keep working with the local
+  database."* Nothing is created on such a server.
+- If creating the schema is interrupted for any reason, the tables already created are removed again, so after fixing
+  the cause the next attempt starts from an empty database and no manual clean-up is needed. A leftover of such an
+  earlier attempt (only Éter's own tables, all empty) is also cleaned up automatically at the next start. A database
+  that holds anything else is still never touched.
+
+### Added
+- **System requirements** for Linux, Windows and macOS and for an external SQL server: `docs/SYSTEM-REQUIREMENTS.md`,
+  with a short summary in the README. The minimum server is MariaDB 10.5 or MySQL 8.0.13.
+
+## 0.109.0
+
+### Added
+- **Limit for late commercials** (*Ads → Block settings → Play a delayed spot at most … min late*). If a commercial
+  block has not gone on air within the set time after its scheduled start (for example because the programme is running
+  late), its spots are skipped at that time, together with the block's intro/outro, so the playlist does not fill up
+  with expired commercials. They are not removed from the campaign or the block slot and air again the next time they
+  are scheduled (e.g. the next day). A block that has already started plays to the end. The report shows them as
+  *Skipped (late)*. Default: no limit (as before). Database schema 33 (`ad_entries.due_at`, `ad_entries.expired`;
+  migrated automatically, also on a MariaDB/MySQL server).
+
+### Fixed
+- The *Edit item* window could be wider than the screen (with longer translations, e.g. Portuguese, about 1640 px): the
+  hint line in the transport bar is now shortened with „…” instead of widening the window, and the window always fits
+  on the screen.
+- Scheduler: the selected clock element's settings were cut off on the right in a narrow panel (e.g. „Quantidade”
+  showing as „Quanti”); the rows now wrap, labels stay with their fields, and as a last resort the area scrolls
+  horizontally.
+- Scheduler: the clock's element list was very small and could not be enlarged; the list and the selected element's
+  settings are now separated by a draggable splitter (its position is remembered).
+
+## 0.108.1
+
+### Changed
+- Build (GitHub Actions, macOS): Homebrew no longer updates itself and the already installed dependents on every run,
+  and tools the runner image already has (cmake, ninja) are not reinstalled. The Intel (x86_64) macOS build spent about
+  20 minutes installing packages; it should now take a few.
+
 ## 0.108.0
 
 ### Added

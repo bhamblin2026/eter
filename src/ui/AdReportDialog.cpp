@@ -33,6 +33,7 @@ QString statusLabel(const QString &st)
     if (st == QLatin1String("played")) return TR("Lejátszva");
     if (st == QLatin1String("skipped")) return TR("Kihagyva");
     if (st == QLatin1String("missed")) return TR("Nem ment adásba");
+    if (st == QLatin1String("expired")) return TR("Késés miatt kimaradt");
     return TR("Betervezve");
 }
 

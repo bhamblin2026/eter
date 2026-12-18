@@ -548,7 +548,8 @@ int FlowLayout::doLayout(const QRect &rect, bool testOnly) const
     };
     for (QLayoutItem *it : items_) {
         if (it->isEmpty()) continue;
-        const QSize sz = it->sizeHint();
+        QSize sz = it->sizeHint();
+        sz.setWidth(qMin(sz.width(), qMax(it->minimumSize().width(), area.width())));   // a sornál szélesebb elem is férjen el
         if (x > area.x() && x + sz.width() > area.right() + 1) {
             flush();
             x = area.x();

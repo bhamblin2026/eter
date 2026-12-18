@@ -7777,5 +7777,19 @@ const I18nPair kDutch[] = {
      "Titel van paneel “%1”"},
     {"Felületprofil váltása (Teljes, Egyszerű, saját)",
      "Interfaceprofiel wisselen (Volledig, Eenvoudig, eigen)"},
+    {"%1 reklámspot kimaradt, mert %2 percnél többet késett volna (csak ebben az időpontban; a kampányban megmarad).",
+     "%1 reclamespot(s) overgeslagen omdat ze meer dan %2 minuten te laat zouden starten (alleen op dit tijdstip; ze blijven in de campagne)."},
+    {"Késve induló spot legfeljebb",
+     "Vertraagde spot hoogstens"},
+    {" perc késéssel",
+     " min te laat"},
+    {"bármennyi késéssel (nincs határ)",
+     "ongeacht de vertraging (geen grens)"},
+    {"Ha egy reklámblokk a tervezett időpontja után ennyi idő alatt sem kerül adásba (például mert az adás késik), a spotjai abban az időpontban kimaradnak, és a lista nem telik meg lejárt reklámokkal. A kampányból és a blokkhelyről nem törlődnek: a következő betervezéskor (például másnap) újra adásba mennek. Az elindult blokk végigmegy. A riportban „Késés miatt kimaradt” állapotot kapnak.",
+     "Als een reclameblok niet binnen deze tijd na het geplande begin wordt uitgezonden (bijvoorbeeld omdat het programma uitloopt), worden de spots op dat tijdstip overgeslagen, zodat de playlist niet volloopt met verlopen reclame. Ze worden niet uit de campagne of de blokplaats verwijderd: bij de volgende planning (bijvoorbeeld de volgende dag) gaan ze weer uit. Een blok dat al begonnen is, speelt tot het einde. In het rapport staan ze als „Overgeslagen wegens vertraging”."},
+    {"Késés miatt kimaradt",
+     "Overgeslagen wegens vertraging"},
+    {"A szerver túl régi: %1 %2. Az Éter külső szerver módjához MariaDB 10.5 vagy újabb, illetve MySQL 8.0.13 vagy újabb kell. Frissítsd a szervert, vagy futtass mellette egy újabbat (például Dockerben); addig a helyi adatbázissal dolgozhatsz.",
+     "De server is te oud: %1 %2. De externe servermodus van Éter vereist MariaDB 10.5 of nieuwer, of MySQL 8.0.13 of nieuwer. Werk de server bij of draai er een nieuwere naast (bijvoorbeeld in Docker); tot die tijd kun je met de lokale database blijven werken."},
 };
-const int kDutchCount = 3887;
+const int kDutchCount = 3894;

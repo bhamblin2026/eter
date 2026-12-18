@@ -37,6 +37,7 @@
 #include <QToolButton>
 #include "sched/Scheduler.h"
 #include "sched/ExternalPlaylist.h"
+#include <QSettings>
 #include <QSplitter>
 #include <QScrollArea>
 #include <QTableView>
@@ -104,6 +105,19 @@ static QColor cellColor(const QString &hex)
     const QColor base = theme::c("#1b1e24");
     auto mix = [](int a, int b) { return (a * 38 + b * 62) / 100; };
     return QColor(mix(c.red(), base.red()), mix(c.green(), base.green()), mix(c.blue(), base.blue()));
+}
+
+
+// A tördelődő sorok csoportjai (felirat + mező): ha egyik eleme sem látszik, a csoport sem foglal helyet.
+static void syncSlotGroups(std::initializer_list<QWidget *> members)
+{
+    for (QWidget *m : members) {
+        QWidget *g = m ? m->parentWidget() : nullptr;
+        if (!g) continue;
+        bool any = false;
+        for (QWidget *c : g->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) any = any || !c->isHidden();
+        g->setVisible(any);
+    }
 }
 
 SchedulerPage::SchedulerPage(Database *db, Scheduler *scheduler, QWidget *parent)
@@ -744,6 +758,7 @@ QWidget *SchedulerPage::buildClockPanel()
     clock_->setMinimumWidth(150);
     clock_->setAccessibleName(TR("Óraséma kiválasztása"));
     clockName_ = new QLineEdit;
+    clockName_->setMinimumWidth(120);   // a név ne csak néhány betűnyi darabja látszódjon
     clockName_->setPlaceholderText(TR("A séma neve"));
     clockName_->setMaxLength(40);
     clockName_->setAccessibleName(TR("A séma neve"));
@@ -823,7 +838,12 @@ QWidget *SchedulerPage::buildClockPanel()
     slotTable_->setDropIndicatorShown(true);
     slotTable_->setDragDropOverwriteMode(false);
     slotTable_->viewport()->installEventFilter(this);
-    v->addWidget(slotTable_, 1);
+    // Az elemek listája és a kijelölt elem beállításai között húzható elválasztó (a lista magasabbra húzható).
+    auto *slotsTop = new QWidget;
+    auto *tv = new QVBoxLayout(slotsTop);
+    tv->setContentsMargins(0, 0, 0, 0);
+    tv->setSpacing(0);
+    tv->addWidget(slotTable_, 1);
 
     auto *bar = new QFrame;
     bar->setObjectName("panelFooter");
@@ -849,7 +869,7 @@ QWidget *SchedulerPage::buildClockPanel()
     b->addWidget(injectBtn_);
     b->addStretch(1);
     b->addWidget(total_);
-    v->addWidget(bar);
+    tv->addWidget(bar);
     // Túlcsordulás: a darabszámos elemek becsült hossza nem fér el két fix pont között.
     auto *warn = new QFrame;
     warn->setObjectName("panelFooter");
@@ -865,7 +885,7 @@ QWidget *SchedulerPage::buildClockPanel()
     wl->addWidget(overflow_, 1);
     wl->addWidget(overflowFix_);
     warn->hide();
-    v->addWidget(warn);
+    tv->addWidget(warn);
     connect(overflowFix_, &QPushButton::clicked, this, &SchedulerPage::fixOverflow);
     overflow_->setProperty("frame", QVariant::fromValue<QObject *>(warn));
 
@@ -876,7 +896,17 @@ QWidget *SchedulerPage::buildClockPanel()
     fl->setContentsMargins(10, 10, 10, 10);
     fl->setSpacing(8);
     fl->addWidget(caption(TR("A KIJELÖLT ELEM")));
-    auto *row1 = new QHBoxLayout;
+    // Sortörő sor: keskeny panelen (vagy hosszabb feliratú nyelven) a mezők a következő sorba kerülnek, nem vágódnak le.
+    // Keskeny ablakban tördelődik; az összetartozó elemek (felirat + mező) együtt maradnak.
+    auto group = [](std::initializer_list<QWidget *> ws) {
+        auto *w = new QWidget;
+        auto *h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(8);
+        for (QWidget *x : ws) h->addWidget(x);
+        return w;
+    };
+    auto *row1 = new FlowLayout;
     row1->setSpacing(8);
     slotType_ = new QComboBox;
     slotType_->addItem(TR("Kategóriából, véletlenszerűen"), "category");
@@ -893,18 +923,15 @@ QWidget *SchedulerPage::buildClockPanel()
     slotCount_ = new QSpinBox;
     slotCount_->setRange(1, 20);
     slotCountLabel_->setBuddy(slotCount_);
-    slotItemLabel_ = new QLabel;
+    slotItemLabel_ = new ElideLabel;
     slotItemLabel_->setTextFormat(Qt::PlainText);
-    slotItemLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     slotPick_ = new QPushButton(TR("Választás…"));
     row1->addWidget(slotType_);
-    row1->addWidget(slotCategoryLabel_);
-    row1->addWidget(slotCategory_, 1);
+    row1->addWidget(group({slotCategoryLabel_, slotCategory_}));
     slotWeights_ = new QPushButton(TR("Arányok…"));
     slotWeights_->setToolTip(TR("Több kategóriából húzzon megadott arányban, például 40% holland, 20% polka, 20% country, 20% oldies"));
     row1->addWidget(slotWeights_);
-    row1->addWidget(slotCountLabel_);
-    row1->addWidget(slotCount_);
+    row1->addWidget(group({slotCountLabel_, slotCount_}));
     slotUpToFit_ = new QCheckBox(TR("legfeljebb, amennyi elfér"));
     slotUpToFit_->setToolTip(TR("A darabszám csak felső határ: ha a következő fix pontig (vagy az óra végéig) nem fér el "
                                 "ennyi, kevesebb kerül be, és az utolsó hossza a hátralévő időhöz igazodik."));
@@ -912,7 +939,8 @@ QWidget *SchedulerPage::buildClockPanel()
     slotOwnOnly_ = new QCheckBox(TR("csak a saját elemei"));
     slotOwnOnly_->setToolTip(TR("Be: csak a kategóriába közvetlenül tett elemekből válogat. Ki (alap): az egész ágból, az alkategóriák elemeivel együtt."));
     row1->addWidget(slotOwnOnly_);
-    row1->addWidget(slotItemLabel_, 1);
+    slotItemLabel_->setMinimumWidth(160);
+    row1->addWidget(slotItemLabel_);
     row1->addWidget(slotPick_);
     slotAdLabel_ = new QLabel(TR("Blokkhely sorszáma az órában"));
     slotAdBlock_ = new QSpinBox;
@@ -924,24 +952,22 @@ QWidget *SchedulerPage::buildClockPanel()
     slotBack_ = new QCheckBox(TR("Visszaidőzítés: a blokk a következő fix pontnál (vagy az óra végén) érjen véget"));
     slotBack_->setToolTip(TR("A blokk a hosszától függően korábban indul, hogy pontosan a következő fix időpontban (vagy az óra "
                              "végén) érjen véget; az előtte lévő zene ehhez igazodik. Például a :58-as blokk így ér véget az óra elején."));
-    row1->addWidget(slotAdLabel_);
-    row1->addWidget(slotAdBlock_);
+    row1->addWidget(group({slotAdLabel_, slotAdBlock_}));
     row1->addWidget(slotBack_);
     slotNote_ = new QLineEdit;
     slotNote_->setObjectName("slotNote");
     slotNote_->setPlaceholderText(TR("A playlistben megjelenő felirat, például: Időjárás élőben a stúdióból"));
     slotNote_->setAccessibleName(TR("Jegyzet"));
     slotNote_->setMaxLength(200);
-    row1->addWidget(slotNote_, 1);
+    slotNote_->setMinimumWidth(260);
+    row1->addWidget(slotNote_);
     fl->addLayout(row1);
-    auto *row2 = new QHBoxLayout;
+    auto *row2 = new FlowLayout;
     row2->setSpacing(8);
     slotFixed_ = new QCheckBox(TR("Fix időpont az órán belül (perc:másodperc)"));
     slotTime_ = new QTimeEdit;
     slotTime_->setDisplayFormat("mm:ss");
     slotTime_->setAccessibleName(TR("Fix időpont"));
-    row2->addWidget(slotFixed_);
-    row2->addWidget(slotTime_);
     slotFixMode_ = new QComboBox;
     slotFixMode_->setObjectName("slotFixMode");
     slotFixMode_->setAccessibleName(TR("Fix időpont típusa"));
@@ -950,8 +976,7 @@ QWidget *SchedulerPage::buildClockPanel()
     slotFixMode_->addItem(TR("SOFT: megvárja a szólót"), QStringLiteral("soft"));
     slotFixMode_->setToolTip(TR("HARD fix idő (például az óra eleje): pontosan az időben indul, a szóló elem kiúszik. SOFT fix idő (például "
                                 "a félóra): megvárja, amíg a szóló elem véget ér, és csak utána indul."));
-    row2->addWidget(slotFixMode_);
-    row2->addSpacing(16);
+    row2->addWidget(group({slotFixed_, slotTime_, slotFixMode_}));
     // Energiasáv: csak ilyen energiájú elem kerülhet ide (az ismeretlen energiájú is).
     slotEnergyLabel_ = new QLabel(TR("Energia"));
     slotEnergyMin_ = new QComboBox;
@@ -966,14 +991,10 @@ QWidget *SchedulerPage::buildClockPanel()
     slotEnergyMax_->setToolTip(TR("A legnagyobb energia, ami ide kerülhet"));
     slotEnergyLabel_->setBuddy(slotEnergyMin_);
     slotEnergyDash_ = new QLabel(QStringLiteral("–"));
-    row2->addWidget(slotEnergyLabel_);
-    row2->addWidget(slotEnergyMin_);
-    row2->addWidget(slotEnergyDash_);
-    row2->addWidget(slotEnergyMax_);
-    row2->addStretch(1);
+    row2->addWidget(group({slotEnergyLabel_, slotEnergyMin_, slotEnergyDash_, slotEnergyMax_}));
     fl->addLayout(row2);
     // Sweeper: a hely első eleme előtti átmenetre egy elem ebből a kategóriából, ráfektetve (a mix pontnál indul).
-    auto *row3 = new QHBoxLayout;
+    auto *row3 = new FlowLayout;
     row3->setSpacing(8);
     slotSweeperLabel_ = new QLabel(TR("Sweeper az átmenetre"));
     slotSweeper_ = new QComboBox;
@@ -989,11 +1010,8 @@ QWidget *SchedulerPage::buildClockPanel()
     slotSweeperDuck_->setSuffix(TR(" dB"));
     slotSweeperDuck_->setToolTip(TR("Ennyivel halkul a zene a sweeper alatt (0: nem halkul)"));
     slotSweeperDuckLabel_->setBuddy(slotSweeperDuck_);
-    row3->addWidget(slotSweeperLabel_);
-    row3->addWidget(slotSweeper_);
-    row3->addWidget(slotSweeperDuckLabel_);
-    row3->addWidget(slotSweeperDuck_);
-    row3->addStretch(1);
+    row3->addWidget(group({slotSweeperLabel_, slotSweeper_}));
+    row3->addWidget(group({slotSweeperDuckLabel_, slotSweeperDuck_}));
     fl->addLayout(row3);
     // Átmenet: hogyan jön az elem az előző után (belépés), és hogyan jön utána a következő (kilépés).
     slotTransBox_ = new QWidget;
@@ -1059,11 +1077,21 @@ QWidget *SchedulerPage::buildClockPanel()
         scroll->setObjectName("slotFormScroll");
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setWidgetResizable(true);
-        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);   // végső esetben görgethető, nem vágódik le
         scroll->setWidget(slotForm_);
         scroll->setMinimumHeight(110);
-        scroll->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-        v->addWidget(scroll);
+        auto *vs = new QSplitter(Qt::Vertical);
+        vs->setObjectName("clockSlotSplit");
+        vs->setChildrenCollapsible(false);
+        vs->setHandleWidth(7);
+        vs->addWidget(slotsTop);
+        vs->addWidget(scroll);
+        vs->setStretchFactor(0, 1);
+        vs->setStretchFactor(1, 1);
+        const QByteArray saved = QSettings().value(QStringLiteral("scheduler/clockSlotSplit")).toByteArray();
+        if (saved.isEmpty() || !vs->restoreState(saved)) vs->setSizes({1, 1});   // alapból fele-fele
+        connect(vs, &QSplitter::splitterMoved, this, [vs] { QSettings().setValue(QStringLiteral("scheduler/clockSlotSplit"), vs->saveState()); });
+        v->addWidget(vs, 1);
     }
 
     // Szabályok
@@ -1838,6 +1866,7 @@ void SchedulerPage::showSlot()
     slotTransBox_->setVisible(!isNote && !isAds);
     for (QWidget *w : std::initializer_list<QWidget *>{slotSweeperDuckLabel_, slotSweeperDuck_})
         w->setVisible(!isNote && !isAds && s.sweeperCategoryId > 0);
+    syncSlotGroups({slotCategory_, slotCount_, slotAdBlock_, slotFixed_, slotEnergyLabel_, slotSweeper_, slotSweeperDuck_});
     slotTime_->setEnabled(s.fixedOffsetS >= 0);
     slotHint_->setText(isAds ? TR("A Reklám oldal blokkhelyének blokkja: a perce a Reklám oldalról jön (óránként más lehet), a kampányok a generáláskor töltődnek bele. "
                                   "Előtte és utána más elem is tehető (időjárás, beszélgetés). Üres blokk helyőrző feliratot kap, és nem szól; kampánnyal újragenerálva megtelik. "
@@ -1912,6 +1941,7 @@ void SchedulerPage::applySlot()
     s.fixedOffsetS = s.type != "fill" && slotFixed_->isChecked() ? t.minute() * 60 + t.second() : -1;
     s.trans.fixedMode = s.fixedOffsetS >= 0 ? slotFixMode_->currentData().toString() : QString();
     slotFixMode_->setVisible(s.fixedOffsetS >= 0 && s.type != "note");
+    syncSlotGroups({slotFixMode_});
     db_->updateSlot(s);
     reloadSlots(s.id);
 }

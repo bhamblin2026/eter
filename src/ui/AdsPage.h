@@ -101,6 +101,7 @@ private:
     QSpinBox *maxLen_ = nullptr, *maxN_ = nullptr;
     QComboBox *intro_ = nullptr, *outro_ = nullptr;
     QCheckBox *onePerClient_ = nullptr, *onePerSector_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;
+    QSpinBox *maxDelay_ = nullptr;
     // teljesülés
     QDateEdit *day_ = nullptr;
     QTableWidget *report_ = nullptr, *blocks_ = nullptr;

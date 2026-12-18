@@ -309,7 +309,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 32;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 33;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -516,8 +516,10 @@ public:
     bool adPlacesOwn(int weekday);                       // van-e saját beállítása a napnak
     void setAdPlaces(int weekday, const QHash<int, QVector<int>> &places, bool own = true);
     QVector<int> adPlacesAt(const QDate &day, int hour); // az adott napra érvényes percek
-    void markAdEntry(int entryId, int campaignId);
+    void markAdEntry(int entryId, int campaignId, qint64 dueAt = 0);
     QHash<int, int> adEntryCampaigns(const QVector<int> &entryIds);   // sor → kampány
+    QHash<int, qint64> adEntryDue(const QVector<int> &entryIds);      // sor → a blokk tervezett kezdete (unix mp)
+    void markAdExpired(int entryId);                                  // a késés határa miatt kimaradt (a riporthoz)
     QHash<int, int> adPlayedCounts(qint64 from, qint64 to);           // kampány → adásba ment spotok (az időszakban)
     struct AdPlay { qint64 at = 0; int campaignId = 0; QString campaign, client, title; qint64 durationMs = 0; };
     QVector<AdPlay> adPlays(qint64 from, qint64 to);
@@ -621,6 +623,8 @@ private:
     bool server_ = false;
     qint64 externalVersion_ = 0;
     bool createSchemaServer(QString *err);
+    static QStringList serverSchemaTables();
+    void dropServerTables(const QStringList &tables);
     QVector<Item> itemsCache_;
     qint64 itemsCacheChanges_ = -1, itemsCacheVersion_ = -1;
 };

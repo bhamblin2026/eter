@@ -1,5 +1,9 @@
 # Writing to the Éter SQL server from external tools
 
+> **Server requirement:** MariaDB **10.5** or newer, or MySQL **8.0.13** or newer. Éter checks this when it connects and
+> refuses an older server (for example MariaDB 10.1 from Ubuntu 18.04) with a clear message before it creates anything;
+> see [SYSTEM-REQUIREMENTS.md](SYSTEM-REQUIREMENTS.md).
+
 With the external SQL server enabled (*Settings → SQL server*), Éter mirrors its local database into `eter_*` tables on
 MySQL / MariaDB. Since 0.91.0 the mirror works in both directions: changes your own programs write to the writable tables
 are taken over by the running Éter, with no restart.

@@ -610,6 +610,16 @@ bool Database::open(const QString &path, QString *err)
         q.exec("PRAGMA foreign_keys = ON");
         v = 32;
     }
+    if (v == 32) {
+        // 33. séma: a reklámsor tervezett ideje (ad_entries.due_at, unix mp) – a késve induló spot ennyi idő után kimarad.
+        if (!q.exec("ALTER TABLE ad_entries ADD COLUMN due_at INTEGER")
+            || !q.exec("ALTER TABLE ad_entries ADD COLUMN expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0,1))")
+            || !q.exec("PRAGMA user_version = 33")) {
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+            return false;
+        }
+        v = 33;
+    }
     housekeeping();
     return true;
 }
@@ -627,6 +637,16 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
     serverCfg_ = cfg;
     tagServerConnection();
     DbQuery q;
+    // Túl régi szerveren a séma félúton elakadna (pl. MariaDB 10.1: generált oszlop, hosszú utf8mb4 indexek).
+    if (q.exec("SELECT VERSION()") && q.next()) {
+        const QString vp = sqlsrv::versionProblem(q.value(0).toString());
+        q.finish();
+        if (!vp.isEmpty()) {
+            if (err) *err = vp;
+            return false;
+        }
+    }
+    q.finish();
     // Az Éter-séma verziója a schema_info táblában van (SQLite-nál: PRAGMA user_version).
     int version = 0;
     if (q.exec("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'schema_info'") && q.next()) {
@@ -634,11 +654,26 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
         if (q.exec("SELECT v FROM schema_info WHERE `k` = 'version'") && q.next()) version = q.value(0).toInt();
     } else {
         q.finish();
-        // Üres szerver-adatbázis kell: ha vannak benne más táblák (nem Éter-séma), nem írunk bele.
-        if (q.exec("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name NOT LIKE 'eter\\_%'") && q.next() &&
-            q.value(0).toInt() > 0) {
-            if (err) *err = TR("A szerver adatbázisa nem üres, és nem Éter-séma: nem írok bele. Adj meg egy üres adatbázist.");
-            return false;
+        // Üres szerver-adatbázis kell: ha vannak benne más táblák (nem Éter-séma), nem írunk bele. Kivétel egy korábbi,
+        // félbeszakadt sémalétrehozás maradéka: csak az Éter sémájának táblái, mind üresen – ezeket eltakarítjuk.
+        QStringList others;
+        if (q.exec("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name NOT LIKE 'eter\\_%'"))
+            while (q.next()) others << q.value(0).toString();
+        q.finish();
+        if (!others.isEmpty()) {
+            const QStringList ours = serverSchemaTables();
+            bool leftover = true;
+            for (const QString &t : std::as_const(others)) {
+                if (!ours.contains(t)) { leftover = false; break; }
+                if (!q.exec(QStringLiteral("SELECT COUNT(*) FROM `%1`").arg(t)) || !q.next() || q.value(0).toLongLong() > 0) leftover = false;
+                q.finish();
+                if (!leftover) break;
+            }
+            if (!leftover) {
+                if (err) *err = TR("A szerver adatbázisa nem üres, és nem Éter-séma: nem írok bele. Adj meg egy üres adatbázist.");
+                return false;
+            }
+            dropServerTables(others);
         }
     }
     q.finish();
@@ -649,6 +684,14 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
     if (version > kSchemaVersion) {
         if (err) *err = TR("A szerveren újabb Éter-séma van (%1), mint amit ez a program ismer (%2). Frissítsd az Étert.").arg(version).arg(kSchemaVersion);
         return false;
+    }
+    // A szerver sémájának frissítése (az SQLite-os migrációk megfelelői).
+    if (version == 32) {
+        QSqlQuery m;
+        if (m.exec(QStringLiteral("ALTER TABLE ad_entries ADD COLUMN due_at BIGINT NULL"))
+            && m.exec(QStringLiteral("ALTER TABLE ad_entries ADD COLUMN expired BIGINT NOT NULL DEFAULT 0"))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '33' WHERE k = 'version'")))
+            version = 33;
     }
     if (version < kSchemaVersion) {
         if (err) *err = TR("A szerver Éter-sémája (%1) régebbi, mint amit ez a program ismer (%2), és nincs hozzá frissítés.").arg(version).arg(kSchemaVersion);
@@ -800,15 +843,41 @@ bool Database::createSchemaServer(QString *err)
         sql += (c >= 0 ? line.left(c) : line) + '\n';
     }
     DbQuery q;
+    QStringList created;
+    static const QRegularExpression createRe(QStringLiteral("^CREATE TABLE (?:IF NOT EXISTS )?`?(\\w+)`?"));
     for (const QString &stmt : sql.split(';', Qt::SkipEmptyParts)) {
         const QString s = stmt.trimmed();
         if (s.isEmpty()) continue;
         if (!q.exec(s)) {
             if (err) *err = q.lastError().text() + "\n" + s.left(80);
+            q.finish();
+            dropServerTables(created);   // ne maradjon félkész séma: a következő próba üres adatbázist találjon
             return false;
         }
+        if (const auto m = createRe.match(s); m.hasMatch()) created << m.captured(1);
     }
     return true;
+}
+
+// Az Éter szerver-sémájának táblái (a schema_mysql.sql-ből).
+QStringList Database::serverSchemaTables()
+{
+    QStringList out;
+    QFile f(":/schema_mysql.sql");
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    static const QRegularExpression re(QStringLiteral("^CREATE TABLE (?:IF NOT EXISTS )?`?(\\w+)`?"), QRegularExpression::MultilineOption);
+    auto it = re.globalMatch(QString::fromUtf8(f.readAll()));
+    while (it.hasNext()) out << it.next().captured(1);
+    return out;
+}
+
+void Database::dropServerTables(const QStringList &tables)
+{
+    if (tables.isEmpty()) return;
+    QSqlQuery q;
+    q.exec(QStringLiteral("SET FOREIGN_KEY_CHECKS = 0"));
+    for (int i = tables.size() - 1; i >= 0; --i) q.exec(QStringLiteral("DROP TABLE IF EXISTS `%1`").arg(tables.at(i)));
+    q.exec(QStringLiteral("SET FOREIGN_KEY_CHECKS = 1"));
 }
 
 bool Database::createSchema(QString *err)
@@ -842,7 +911,8 @@ void Database::housekeeping()
     // Előző futásból megmaradt, már nem várakozó sorok törlése; ami szólt, azt a napló őrzi.
     DbQuery q;
     q.exec("INSERT INTO ad_schedule_hist (campaign_id, item_id, air_date, hour, block, status) "
-           "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), pe.status FROM playlist_entries pe "
+           "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), "
+           "CASE WHEN a.expired = 1 THEN 'expired' ELSE pe.status END FROM playlist_entries pe "
            "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id WHERE pe.status <> 'pending'");
     q.exec("DELETE FROM playlist_entries WHERE status <> 'pending'");
     q.exec("DELETE FROM playlists WHERE id NOT IN (SELECT DISTINCT playlist_id FROM playlist_entries) "
@@ -2876,13 +2946,34 @@ QVector<int> Database::adPlacesAt(const QDate &day, int hour)
     return out;
 }
 
-void Database::markAdEntry(int entryId, int campaignId)
+void Database::markAdEntry(int entryId, int campaignId, qint64 dueAt)
 {
     DbQuery q;
-    q.prepare("INSERT OR REPLACE INTO ad_entries (entry_id, campaign_id) VALUES (?, ?)");
+    q.prepare("INSERT OR REPLACE INTO ad_entries (entry_id, campaign_id, due_at) VALUES (?, ?, ?)");
     q.addBindValue(entryId);
     q.addBindValue(campaignId);
+    q.addBindValue(dueAt > 0 ? QVariant(dueAt) : QVariant());
     run(q);
+}
+
+void Database::markAdExpired(int entryId)
+{
+    DbQuery q;
+    q.prepare("UPDATE ad_entries SET expired = 1 WHERE entry_id = ?");
+    q.addBindValue(entryId);
+    run(q);
+}
+
+QHash<int, qint64> Database::adEntryDue(const QVector<int> &entryIds)
+{
+    QHash<int, qint64> out;
+    if (entryIds.isEmpty()) return out;
+    QStringList ids;
+    for (int id : entryIds) ids << QString::number(id);
+    DbQuery q;
+    if (q.exec(QStringLiteral("SELECT entry_id, due_at FROM ad_entries WHERE due_at IS NOT NULL AND entry_id IN (%1)").arg(ids.join(QLatin1Char(',')))))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toLongLong());
+    return out;
 }
 
 QHash<int, int> Database::adEntryCampaigns(const QVector<int> &entryIds)
@@ -2930,7 +3021,8 @@ QVector<Database::AdScheduled> Database::adScheduled(const QDate &from, const QD
     QVector<AdScheduled> out;
     DbQuery q;
     q.prepare("SELECT d, h, blk, cid, c.name, c.client, COALESCE(i.title, ''), st FROM ("
-              " SELECT p.air_date AS d, p.hour AS h, COALESCE(pe.group_name, '') AS blk, a.campaign_id AS cid, pe.item_id AS iid, pe.status AS st, pe.position AS pos "
+              " SELECT p.air_date AS d, p.hour AS h, COALESCE(pe.group_name, '') AS blk, a.campaign_id AS cid, pe.item_id AS iid, "
+              "        CASE WHEN a.expired = 1 THEN 'expired' ELSE pe.status END AS st, pe.position AS pos "
               "  FROM playlist_entries pe JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id "
               " UNION ALL "
               " SELECT air_date, hour, block, campaign_id, item_id, status, 0 FROM ad_schedule_hist) u "

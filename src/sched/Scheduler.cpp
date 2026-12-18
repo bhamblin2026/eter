@@ -580,7 +580,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 const bool fix = first && (hard || mode == 2);
                 const int at = std::clamp(startSec >= 0 ? startSec : b.minute * 60, 0, 3599);
                 const Entry e = db_->addEntry(playlist, it.id, "scheduler", fix ? at : -1, gid, gname);
-                if (e.id && campaign) db_->markAdEntry(e.id, campaign);
+                if (e.id && campaign) db_->markAdEntry(e.id, campaign, base + at);   // a blokk tervezett kezdete (a késés határához)
                 if (e.id && fix) {
                     ClockTrans tr;
                     tr.fixedMode = hard ? QStringLiteral("hard") : QStringLiteral("soft");

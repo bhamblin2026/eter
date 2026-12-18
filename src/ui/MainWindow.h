@@ -506,6 +506,7 @@ private:
                 *selMore_ = nullptr;
 public:
     void selectAllPending();              // Ctrl+A a playlistben (fejlesztői ellenőrzéshez is)
+    void devAdExpireTest(int campaignId); // fejlesztéshez: a késve induló reklámok kihagyása (ETER_ADEXP_TEST)
 private:
 
     // Visszavonás a playlistben (Szerkesztés → Visszavonás, Ctrl+Z): a kézi módosítások előtti és utáni állapot a
@@ -663,6 +664,10 @@ private:
     bool dbBackupRunning_ = false;
     bool playoutHeld_ = false;       // csak olvasó gép: manuális mód, időzítések nélkül
     void holdPlayout();
+    void expireLateAds();
+    int adMaxDelayMin_ = 0;
+    qint64 adDelayReadAt_ = 0;
+    QHash<int, qint64> adDue_;       // playlist-sor → a reklámblokk tervezett kezdete (0: nem reklám)
     QSet<int> extDuringLoad_;
     bool extCatsDuringLoad_ = false;
     QVector<QPointer<QThread>> dbThreads_;   // futó háttérszálak (mentés, betöltés): kilépéskor megvárja        // a háttérben töltés közben részlegesen átvett elemek (a betöltés után újra)

@@ -392,6 +392,32 @@ void removeTriggers(QSqlDatabase &db)
 
 // ---- Állapot --------------------------------------------------------------------------------------------------------
 
+bool versionAtLeast(const QString &version, int major, int minor, int patch)
+{
+    QString v = version.trimmed();
+    if (v.startsWith(QLatin1String("5.5.5-"))) v = v.mid(6);   // a régi MariaDB-k a MySQL-kliensek kedvéért így jelentkeznek
+    const QStringList p = v.section('-', 0, 0).split('.');
+    const int a = p.value(0).toInt(), b = p.value(1).toInt(), c = p.value(2).toInt();
+    if (a != major) return a > major;
+    if (b != minor) return b > minor;
+    return c >= patch;
+}
+
+QString versionProblem(const QString &version)
+{
+    if (version.trimmed().isEmpty()) return {};   // nem kérdezhető le: nem állítjuk meg miatta
+    const bool maria = version.contains(QLatin1String("mariadb"), Qt::CaseInsensitive);
+    const bool ok = maria ? versionAtLeast(version, 10, 5, 0) : versionAtLeast(version, 8, 0, 13);
+    if (ok) return {};
+    QString shown = version.trimmed();
+    if (shown.startsWith(QLatin1String("5.5.5-"))) shown = shown.mid(6);
+    shown = shown.section('-', 0, 0);
+    return TR("A szerver túl régi: %1 %2. Az Éter külső szerver módjához MariaDB 10.5 vagy újabb, illetve MySQL 8.0.13 "
+              "vagy újabb kell. Frissítsd a szervert, vagy futtass mellette egy újabbat (például Dockerben); addig a helyi "
+              "adatbázissal dolgozhatsz.")
+        .arg(maria ? QStringLiteral("MariaDB") : QStringLiteral("MySQL"), shown);
+}
+
 ServerInfo probe(const Config &cfg)
 {
     ServerInfo info;
@@ -410,6 +436,10 @@ ServerInfo probe(const Config &cfg)
         info.ok = true;
         QSqlQuery q(srv);
         if (q.exec(QStringLiteral("SELECT VERSION()")) && q.next()) info.version = q.value(0).toString();
+        if (const QString vp = versionProblem(info.version); !vp.isEmpty()) {
+            info.ok = false;
+            info.error = vp;
+        }
         if (q.exec(QStringLiteral("SHOW TABLES LIKE 'eter\\_meta'")) && q.next()) {
             const QHash<QString, QString> m = readMeta(srv);
             info.hasData = m.contains(QStringLiteral("generation"));

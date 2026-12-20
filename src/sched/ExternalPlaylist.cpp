@@ -471,7 +471,7 @@ QVector<int> ExternalPlaylists::hourSlice(const ExtFile &f, int hour, QVector<Re
     return out;
 }
 
-int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now)
+int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now, bool replace)
 {
     if (!enabled()) return -1;
     const QDateTime hour = eter::timing::hourSlot(hourIn);
@@ -479,10 +479,10 @@ int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now)
     const QVector<ExtFile> files = scan();
     const ExtFile *f = fileFor(hour, files);
     if (!f) return -1;
-    return importFrom(*f, hour, now);
+    return importFrom(*f, hour, now, replace);
 }
 
-int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, const QDateTime &now)
+int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, const QDateTime &now, bool replace)
 {
     const ExtFile *f = &file;
     const QDateTime hour = eter::timing::hourSlot(hourIn);
@@ -513,7 +513,10 @@ int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, 
         return -1;
     }
 
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("external-log"), TR("Külső műsorrend importálása"));
+    if (!mutation.ready()) return -1;
     const int playlist = db_->playlistFor(hour.date(), hour.time().hour());
+    if (replace && !db_->deleteSchedulerEntriesAt(key)) return -1;
     const bool fixedHour = db_->setting("ext_fixed_hour", "1") == "1";
     const qint64 base = hour.toSecsSinceEpoch(), nowSecs = now.toSecsSinceEpoch();
     qint64 t = 0;
@@ -542,6 +545,8 @@ int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, 
     }
     db_->markGenerated(playlist, clockId(db_));
     remember(key, *f);
+    if (rep.added) db_->notifyItemsChanged();
+    if (!mutation.commit()) return -1;
     notedMissing_.remove(key);
     elog::info(QStringLiteral("Külső playlist"),
                QStringLiteral("%1 → %2 %3:00: %4 elem (%5 a hangtárból, %6 új, %7 hiányzik), %8")
@@ -549,7 +554,6 @@ int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, 
                    .arg(added).arg(rep.fromLibrary).arg(rep.added).arg(rep.missing).arg(mmss(rep.lengthMs)));
     for (const QString &p : std::as_const(rep.missingPaths))
         elog::warning(QStringLiteral("Külső playlist"), QStringLiteral("%1: nem található: %2").arg(f->name, p));
-    if (rep.added) db_->notifyItemsChanged();
     reports_ << rep;
     return added;
 }
@@ -579,8 +583,7 @@ int ExternalPlaylists::refresh(const QDateTime &now, int aheadHours)
             const int playlist = db_->playlistFor(hour.date(), hour.time().hour());
             if (!db_->playlistGenerated(playlist)) continue;   // az ütemező úgyis a fájlból készíti el
         }
-        db_->deleteSchedulerEntriesAt(key);
-        if (importHour(hour, now) >= 0) {
+        if (importFrom(*f, hour, now, true) >= 0) {
             ++changed;
             elog::info(QStringLiteral("Külső playlist"),
                        QStringLiteral("%1 megváltozott vagy megérkezett: %2:00 újraolvasva").arg(f->name).arg(hour.time().hour(), 2, 10, QLatin1Char('0')));
@@ -588,6 +591,7 @@ int ExternalPlaylists::refresh(const QDateTime &now, int aheadHours)
     }
     // A régi bejegyzések törlése (két napnál régebbi órák).
     const int oldest = thisHour.addDays(-2).date().toString("yyyyMMdd").toInt() * 100;
+    recs = records();
     bool pruned = false;
     for (auto it = recs.begin(); it != recs.end();) {
         if (it.key().toInt() < oldest) {
@@ -634,9 +638,7 @@ int ExternalPlaylists::importFile(const QString &path, const QDateTime &now, QSt
         if (f.target.hour >= 0 && h != f.target.hour) continue;
         const QDateTime hour = eter::timing::civilInstant(f.target.date, QTime(h, 0), now.timeZone());
         if (!hour.isValid() || hour < thisHour) continue;
-        const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + h;
-        db_->deleteSchedulerEntriesAt(key);
-        if (importFrom(f, hour, now) >= 0) ++hours;
+        if (importFrom(f, hour, now, true) >= 0) ++hours;
     }
     if (!hours && error) *error = TR("A fájl órái már elmúltak, vagy nincs bennük lejátszható elem.");
     return hours;

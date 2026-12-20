@@ -1,20 +1,19 @@
 # WMRN development checkpoint
 
-- Active directive: **v3.0**. Branch: `development/wmrn-broadcast-edition` in `bhamblin2026/eter`. Previous checkpoint: `4beaa69`. Preserve native Éter layouts, themes, controls, preferences and accessibility.
-- **Playlist versions** runs from Playback or the hour context menu. Schema 32 records immutable, checksum-verified snapshots with parent, source, operator and timestamp. Approved repairs and reconciliation write versions atomically. Native undo-tracked edits record an observed before/after version. Operators can compare saved versions, pin up to six per hour, and configure unpinned retention. Restoration previews and rechecks the live revision and only changes fully pending, future, uncommitted programming. It preserves fixed/protected anchors and linked transitions. Existing timed claims, item metadata unrelated to the queue, remote edits outside undo tracking, and scheduler generation are outside version restoration.
-- **Reconcile playout history** compares scheduled entries, deferred markers, checkpoint revision, recent repair and persistent as-played evidence. It classifies interrupted, missed, duplicate or uncertain events. Only a single confirmed completion matching the durable entry, recording and fixed offset can be approved. The transaction marks the pending entry completed without launching audio. Local as-played context survives queue-row cleanup and records the civil slot, latest saved version, log times/mode and recovery relationship. Logged local elapsed time does not establish encoder transmission or public reception.
-- Startup cleanup preserves the interrupted hour and open local events until checkpoint revision validation. Legacy evidence with no durable context cannot approve completion. Existing manual recovery, exact-position validation, and crash encoder hold remain in place.
-- Backup heartbeat loss no longer triggers automatic takeover. Manual takeover still requires operator confirmation, and the takeover starts with encoders held. Automatic operation needs an authenticated independent authority, a durable committed epoch, and a fencing token enforced by the shared broadcast output.
-- Verified: portable C++20/UBSan and established 30-day fixture, with ownership and reconciliation cases. Disposable SQLite tests covered v31→v32 migration, version/retention integrity, concurrent stale changes, interrupted restoration rollback, recovery startup retention, durable event IDs, and duplicate completion rejection. Bash scripts passed syntax checks. Full Qt compilation, PowerShell execution and Windows protected playout remain outstanding.
-- Next: native Windows verification, then broader transactional version capture for remote/generated edits and independently enforced ownership.
+- Active directive **v3.0**. Branch `development/wmrn-broadcast-edition` in `bhamblin2026/eter`. Baseline for this batch `8284bcb`. Preserve native Éter layout, controls, preferences and accessibility.
+- **Version capture** commits native queue edits, authenticated remote edits, scheduler generation, external log imports, queued fixed events, manual timing corrections and their affected-hour versions together. Existing approved repair/restore paths retain atomic history. Current and committed hours are guarded during regeneration. New remote clients send a session revision and receive a stale-edit error. Legacy clients use row/commit checks. Runtime housekeeping, external database mirroring and library-only item metadata edits do not create playlist versions.
+- **As-played reconciliation** in Playback and the hour menu reads schema 33 evidence and exports CSV. It records stable log and entry IDs, scheduled/forecast and local timestamps, locally mixed duration, encoder counts at start, mode, source and revision/recovery relationships. Queue outcomes survive row deletion. Completion evidence excludes known zero-duration play. Forecast timestamps are estimates. Non-queue carts, microphones and standalone voice tracks remain in the original play log. Public reception requires independent evidence.
+- **Ownership** has a portable lease and receiving-output simulation. It rejects expired and superseded fences and fails closed after loss of authority. Production failover still requires an authenticated independent authority with a durable linearizable generation, clock and audit history, plus a shared ingest/output gateway that enforces each grant, rejects stale frames or sessions and revokes the previous sender. The existing encoder feed and external streaming endpoints have no such integration. Unattended encoder recovery remains disabled.
+- Verified portable C++20/UBSan broadcast workflow tests and disposable SQLite migration, concurrent-write, history rollback, duplicate completion and durable-outcome checks. The earlier 30-day simulation was outside this change’s verification. Full Qt compilation, native remote operations, audio-device checks and Windows protected playout are pending.
+- Next: run the native Windows suite, then implement incremental preflight with persistent issue acknowledgement and resolution.
 
 ## Resume
 
 ```sh
 git status -sb
 mkdir -p build/schedule-check
-c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -Isrc tests/schedule_precision.cpp src/sched/PrecisionFill.cpp -o build/schedule-check/precision
-build/schedule-check/precision
+c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -Isrc tests/broadcast_workflows.cpp -o build/schedule-check/broadcast
+build/schedule-check/broadcast
 python3 tests/playlist_recovery_sql.py
 ```
 

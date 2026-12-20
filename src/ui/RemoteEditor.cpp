@@ -392,7 +392,12 @@ void RemoteEditorWindow::setOnline(bool on, const QString &text)
 
 int RemoteEditorWindow::send(const QString &op, const QJsonObject &args, std::function<void(const QJsonObject &)> onAck)
 {
-    const int id = client_->sendOp(op, args);
+    QJsonObject payload = args;
+    if (!queueStamp_.isEmpty() && (op == QLatin1String("move") || op == QLatin1String("insert")
+        || op == QLatin1String("remove") || op == QLatin1String("overlay")
+        || op == QLatin1String("saveTransition") || op == QLatin1String("deleteTransition")))
+        payload.insert("queueStamp", queueStamp_);
+    const int id = client_->sendOp(op, payload);
     if (!id) {
         statusBar()->showMessage(TR("Nincs kapcsolat a playouttal – a módosítás nem ment át."), 8000);
         if (onAck) onAck(QJsonObject{{"ok", false}, {"error", TR("nincs kapcsolat")}});
@@ -528,6 +533,7 @@ void RemoteEditorWindow::applyLibrary(const QJsonObject &m)
 
 void RemoteEditorWindow::applyState(const QJsonObject &m)
 {
+    queueStamp_ = m.value("queueStamp").toString();
     lastState_ = m;
     if (!haveLibrary_) return;
     QVector<Row> rows;

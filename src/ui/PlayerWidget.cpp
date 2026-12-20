@@ -386,6 +386,7 @@ void PlayerWidget::play()
     if (src_->duration() > 0 && src_->position() >= src_->duration() - 2400) src_->seek(cue_);
     fadeRequested_ = false;
     heldByUser = false;
+    playStartFrames = renderedFrames();
     src_->play();
     refreshState();
     emit stateChanged();
@@ -418,6 +419,7 @@ void PlayerWidget::playMixed(int fadeInMs, double startLevelDb)
     if (!src_->loaded()) return;
     fadeRequested_ = false;
     heldByUser = false;
+    playStartFrames = renderedFrames();
     src_->play(fadeInMs, static_cast<float>(std::pow(10.0, startLevelDb / 20.0)));
     refreshState();
     emit stateChanged();

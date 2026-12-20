@@ -93,6 +93,7 @@ private:
     void setOnline(bool on, const QString &text);
     void contextMenu(const QPoint &pos);
     void openConnectDialog();
+    QString queueStamp_;
     int send(const QString &op, const QJsonObject &args, std::function<void(const QJsonObject &ack)> onAck = {});
     void applyPerms();
     int chooseUploadCategory();                        // 0: mégse

@@ -683,6 +683,10 @@ void SchedulerPage::generateDialog()
 
 void SchedulerPage::reportGenerated(const GenerateResult &r, int firstKey)
 {
+    if (r.storageFailed) {
+        QMessageBox::warning(this, TR("Ütemezés"), TR("A lista módosítása nem menthető; a változások visszavonva."));
+        return;
+    }
     QStringList parts{TR("%1 órára %2 elem készült").arg(r.hours).arg(r.entries)};
     if (r.adBlocks) parts << TR("%1 reklámblokk").arg(r.adBlocks);
     if (r.adUnplaced) parts << TR("%1 kért reklámadás nem fért el (Reklám → Blokkhelyek és teljesülés)").arg(r.adUnplaced);

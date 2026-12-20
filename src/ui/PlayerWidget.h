@@ -35,6 +35,8 @@ public:
     double autoCueDb = -45.0;             // automatikus kezdőpont küszöbe (a szám eleji csend vége)
 
     qint64 position() const { return src_->position(); }
+    qint64 renderedFrames() const { return src_->renderedFrames(); }
+    qint64 playStartFrames = 0;
     qint64 duration() const { return src_->duration(); }
     bool seekConfirmed(qint64 frame) const { return src_->seekConfirmed(frame); }
     // Az a pont, ahol a következő elemnek indulnia kell; −1, amíg a hullámforma nincs kész.

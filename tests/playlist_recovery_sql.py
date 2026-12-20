@@ -19,7 +19,7 @@ def prepared(source, function):
 revision_query, _ = prepared(RECOVERY_CODE, "Database::playlistRevision")
 reopen_entry, close_log = prepared(RECOVERY_CODE, "Database::reopenInterruptedEntry")
 park_entry, identity, delete_record, save_record = prepared(RECOVERY_CODE, "Database::applyParkingRepair")
-purge_history, purge_entries = prepared(DB_CODE, "Database::purgeSchedulerEntriesBefore")
+purge_history, missed_insert, purge_entries = prepared(DB_CODE, "Database::purgeSchedulerEntriesBefore")
 purge_entries = purge_entries.replace("%1", re.search(r'kKeyExpr = "([^"]+)"', DB_CODE)[1])
 
 db = sqlite3.connect(":memory:")
@@ -53,7 +53,7 @@ def apply(revision, entries):
     return True
 
 original = snapshot(1)
-assert len(original[0]) == 36
+assert len(original[0]) == 43
 assert not apply(original, [1, 3])  # A fixed marker rejects the full transaction.
 assert snapshot(1) == original
 assert not apply(original, [1, 4])  # An active row rejects the full transaction.
@@ -79,6 +79,7 @@ assert db.execute("SELECT ended_at,end_reason FROM play_log").fetchone() == (115
 with db:
     db.execute(park_entry, (1, 2, 1, 0, ",,"))
     db.execute(purge_history, (2026110102, ",3,4,", ",,"))
+    db.execute(missed_insert, (2026110102, ",3,4,", ",,"))
     db.execute(purge_entries, (2026110102, ",3,4,", ",,"))
 assert db.execute("SELECT id FROM playlist_entries ORDER BY id").fetchall() == [(2,), (3,), (4,), (5,)]
 claim, _ = prepared(DB_CODE, "Database::queueFixedEvent")
@@ -181,12 +182,12 @@ migration_statements = [
     "".join(re.findall(r'"([^"]*)"', statement))
     for statement in re.findall(r'q\.exec\(((?:"[^"]*"\s*)+)\)', migration)
 ]
-assert len(migration_statements) == 7, migration_statements
+assert len(migration_statements) == 13, migration_statements
 for _ in range(2):
     with versioned:
         for statement in migration_statements:
             versioned.execute(statement)
-assert versioned.execute("PRAGMA user_version").fetchone() == (32,)
+assert versioned.execute("PRAGMA user_version").fetchone() == (33,)
 
 with versioned:
     versioned.execute("INSERT INTO categories(id,kind,name) VALUES(1,'music','Fixture')")
@@ -282,4 +283,83 @@ with versioned:
     added_id = versioned.execute(add_entry, (2, 2, 2, "manual", None, None, None)).lastrowid
     assert added_id > 99
 assert versioned.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-print("SQLite version 32 migration, startup preservation, immutable as-played evidence, retention and restoration checks passed")
+print("SQLite version 31→33 migration, startup preservation, immutable as-played evidence, retention and restoration checks passed")
+
+# Broadcast reports use scheduled civil identity even after queue and playlist cleanup.
+REPORT_CODE = (ROOT / "src/db/BroadcastReport.cpp").read_text(encoding="utf-8")
+metrics, = prepared(REPORT_CODE, "Database::setLocalPlayMetrics")
+end_play, render_time = prepared(REPORT_CODE, "Database::finishLocalPlay")
+local_events, outcome_events = prepared(REPORT_CODE, "Database::broadcastReport")
+version_rows, = prepared(VERSION_CODE, "Database::playlistVersionRows")
+with versioned:
+    versioned.execute("INSERT INTO playlists(id,air_date,hour) VALUES(3,'2027-11-01',2)")
+    versioned.execute(
+        "INSERT INTO playlist_entries(id,playlist_id,item_id,position,source,fixed_start_s) "
+        "VALUES(110,3,1,1,'scheduler',120),(200,3,2,2,'scheduler',240)"
+    )
+    versioned.execute("INSERT INTO transitions(to_entry_id,from_entry_id,mix_out_ms) VALUES(200,110,1000)")
+    before_segue = versioned.execute(version_rows, (3,)).fetchall()
+    versioned.execute("UPDATE transitions SET mix_out_ms=2000 WHERE to_entry_id=200")
+    assert versioned.execute(version_rows, (3,)).fetchall() != before_segue
+    for started, duration in [(1230, 3150), (1250, 0), (1255, 4100)]:
+        log = versioned.execute(
+            "INSERT INTO play_log(started_at,item_id,entry_id,kind,title,mode,player) "
+            "VALUES(?,1,110,'music','Test','auto',1)", (started,)
+        ).lastrowid
+        versioned.execute(metrics, (log, 1220000, "fixed", "scheduler", 2, 1))
+        assert versioned.execute(end_play, ("finished", log)).rowcount == 1
+        versioned.execute(render_time, (duration, log))
+        assert versioned.execute(end_play, ("error", log)).rowcount == 0
+    versioned.execute("UPDATE playlist_entries SET status='skipped' WHERE id=200")
+    versioned.execute("DELETE FROM playlists WHERE id=3")
+
+observed = versioned.execute(local_events, ("2027-11-01", 2)).fetchall()
+assert len(observed) == 3 and len({event[0] for event in observed}) == 3
+assert [event[14:18] for event in observed] == [(3150, 2, 1, 2), (0, 2, 1, 2), (4100, 2, 1, 2)]
+assert all(event[11:14] == (1220000, "fixed", "scheduler") for event in observed)
+assert versioned.execute(outcome_events, ("2027-11-01", 2)).fetchone()[:5] == (200, 2, "Test", 240, "skipped")
+assert versioned.execute(add_entry, (2, 2, 1, "manual", None, None, None)).lastrowid > 200
+
+# Use two connections to model a remote editor arriving while a scheduler transaction holds the write lock.
+import tempfile
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / "version-edits.sqlite"
+    writer = sqlite3.connect(path, timeout=0)
+    competing = sqlite3.connect(path, timeout=0)
+    try:
+        writer.executescript(SCHEMA)
+        for statement in migration_statements:
+            writer.execute(statement)
+        with writer:
+            writer.execute("INSERT INTO categories(id,kind,name) VALUES(1,'music','Fixture')")
+            writer.execute("INSERT INTO items(id,category_id,title,file_path,duration_ms) VALUES(1,1,'Test','fixture.wav',1000)")
+            writer.execute("INSERT INTO playlists(id,air_date,hour) VALUES(1,'2027-11-01',1)")
+        payload = b"[]"
+        arguments = ("rev-fixture", 1, None, 123, "fixture", "Approved", "", payload, seal("rev-fixture", None, payload))
+        try:
+            with writer:
+                writer.execute(add_entry, (1, 1, 1, "scheduler", None, None, None))
+                try:
+                    competing.execute(add_entry, (1, 1, 1, "manual", None, None, None))
+                except sqlite3.OperationalError as error:
+                    assert "locked" in str(error)
+                    competing.rollback()
+                else:
+                    raise AssertionError("Concurrent edit unexpectedly bypassed SQLite's write lock")
+                writer.execute(insert_version, arguments)
+                writer.execute(insert_version, arguments)  # Simulate version write failure after the queue edit.
+        except sqlite3.IntegrityError:
+            pass
+        else:
+            raise AssertionError("Injected revision failure was not raised")
+        assert competing.execute(version_rows, (1,)).fetchall() == []
+        assert competing.execute(latest_version, (1,)).fetchone() is None
+        with competing:
+            competing.execute(add_entry, (1, 1, 1, "manual", None, None, None))
+            competing.execute(insert_version, arguments)
+        assert writer.execute(version_rows, (1,)).fetchone()[6] == "manual"
+        assert writer.execute(latest_version, (1,)).fetchone()[0] == "rev-fixture"
+    finally:
+        competing.close()
+        writer.close()
+print("SQLite report evidence, duplicate completion, durable outcomes, concurrent writes and interrupted revision rollback checks passed")

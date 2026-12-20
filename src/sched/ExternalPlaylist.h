@@ -81,8 +81,8 @@ public:
     bool covers(const QDateTime &hour) const;
 
     // Az óra elkészítése a fájlból. −1: nincs fájl (vagy egyetlen elemet sem adott): a hívó a tartalékból generál.
-    int importHour(const QDateTime &hour, const QDateTime &now);
-    int importFrom(const ExtFile &f, const QDateTime &hour, const QDateTime &now);
+    int importHour(const QDateTime &hour, const QDateTime &now, bool replace = false);
+    int importFrom(const ExtFile &f, const QDateTime &hour, const QDateTime &now, bool replace);
     // Egy tetszőleges fájl kézi beolvasása (a neve adja az időpontot): a még hátralévő órái újra elkészülnek.
     int importFile(const QString &path, const QDateTime &now, QString *error);
     // Egy „Külső” órához nem volt fájl: a tartalék sémából készül (napló, jelentés, állapotsor).

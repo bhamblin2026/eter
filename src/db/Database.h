@@ -2,6 +2,7 @@
 #pragma once
 #include "PlaylistRepair.h"
 #include "PlaylistVersion.h"
+#include "BroadcastReport.h"
 #include "sched/ScheduleTiming.h"
 
 #include <QDate>
@@ -301,7 +302,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 32;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 33;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
 
@@ -390,7 +391,7 @@ public:
     void setItemAutoMix(int id, qint64 mixOutMs);
     void beginBatch();
     void endBatch();
-    void notifyItemsChanged() { emit itemsChanged(); }
+    void notifyItemsChanged();
     void notifyItemAnalyzed(int itemId) { emit itemAnalyzed(itemId); }
     // Elemek ki- és visszakapcsolása (reason: miért; visszakapcsoláskor nem számít). Jelzi az itemsChanged-et.
     void setItemsEnabled(const QVector<int> &ids, bool enabled, const QString &reason = QString());
@@ -439,8 +440,9 @@ public:
     int playlistEntryCount(int playlistId);   // az óra elemei (bármilyen állapotban)
     void markGenerated(int playlistId, int clockId);
     // A megadott órától kezdve törli az ütemező még várakozó sorait (újrageneráláshoz).
-    void deleteSchedulerEntriesAt(int key);       // egy óra (ÉÉÉÉHHNNÓÓ) várakozó ütemezett sorai
-    void deleteSchedulerEntriesFrom(int fromKey);
+    bool replaceablePlaylist(int playlist);
+    bool deleteSchedulerEntriesAt(int key);
+    std::function<bool(int)> playlistReplacementLocked;
     // A megadott óra előtti, le nem játszott ütemezett sorok törlése.
     void purgeSchedulerEntriesBefore(int beforeKey, const QSet<int> &retained = {});
 
@@ -503,6 +505,26 @@ public:
     void deleteEntry(int entryId);
     int openEntriesForItem(int itemId);          // hány playlist-sor vár még erre az elemre vagy szól éppen (nem lejátszott, nem kihagyott)
     void deleteDoneEntriesForItem(int itemId);   // az elem lejátszott és kihagyott sorai a playlistekből
+    // The outer owner commits queue edits and their history together. Nested callers share its origin and snapshots.
+    class PlaylistMutation {
+    public:
+        PlaylistMutation(Database &db, const QString &source, const QString &description, const QString &author = {});
+        ~PlaylistMutation();
+        PlaylistMutation(const PlaylistMutation &) = delete;
+        PlaylistMutation &operator=(const PlaylistMutation &) = delete;
+        bool ready() const;
+        bool commit();
+    private:
+        friend class Database;
+        Database &db_;
+        PlaylistMutation *owner_;
+        QString source_, description_, author_;
+        QHash<int, QVector<PlaylistVersionRow>> before_;
+        bool *previousFailure_ = nullptr;
+        bool active_ = false, failed_ = false, itemsChanged_ = false;
+    };
+    QString playlistMutationStamp() const;
+    bool hasPlaylistMutation() const { return playlistMutation_ != nullptr; }
     void saveOrder(const QVector<QPair<int, int>> &entryAndPlaylist);
     int existingPlaylistForHour(int hourKey);
     QVector<PlaylistVersionRow> playlistVersionRows(int playlist, bool *ok = nullptr);
@@ -565,6 +587,11 @@ public:
     int voiceTrackCategory();            // az első voice track típusú kategória; ha nincs, létrehozza
 
     // Adásnapló
+    void setLocalPlayMetrics(int log, qint64 scheduled, const QString &basis, const QString &source,
+                             int encoderEnabled, int encoderConnected);
+    void finishLocalPlay(int log, const QString &reason, qint64 localDurationMs);
+    bool recordBroadcastOutcome(int entry, const QString &kind, const QString &relationship = {});
+    QVector<BroadcastReportRow> broadcastReport(int playlist, const QDateTime &hour);
     int logStart(const Item &item, int entryId, int player, const QString &mode);
     void logEnd(int logId, const QString &reason);
     int logMic(const QString &title, const QString &mode);
@@ -586,6 +613,12 @@ signals:
 
 private:
     bool createSchema(QString *err);
+    bool trackPlaylistMutation(int playlist);
+    bool trackEntryMutation(int entry);
+    void writeTransition(const Transition &t);
+    PlaylistMutation *playlistMutation_ = nullptr;
+    QString playlistMutationSession_;
+    quint64 playlistMutationSequence_ = 0;
     void housekeeping();
     bool initPlaylistHistory(QString *err);
     QString path_;

@@ -20,7 +20,7 @@ QByteArray encodeRows(const QVector<PlaylistVersionRow> &rows)
     QJsonArray payload;
     for (const auto &row : rows)
         payload.append(QJsonArray{row.entry, row.item, row.fixed, row.group, row.overlay, row.duck,
-            row.scheduled, row.parked, row.overlaid, row.linked, row.pending, row.groupName, row.note, row.transition});
+            row.scheduled, row.parked, row.overlaid, row.linked, row.pending, row.groupName, row.note, row.transition, row.segue});
     return QJsonDocument(payload).toJson(QJsonDocument::Compact);
 }
 
@@ -32,10 +32,10 @@ bool decodeRows(const QByteArray &bytes, QVector<PlaylistVersionRow> &rows)
     QSet<int> ids;
     for (const auto &value : json.array()) {
         const auto a = value.toArray();
-        if (a.size() != 14) return false;
+        if (a.size() != 14 && a.size() != 15) return false;
         PlaylistVersionRow row{a[0].toInt(), a[1].toInt(), a[2].toInt(-1), a[3].toInt(), a[4].toInteger(),
             a[5].toDouble(), a[6].toBool(), a[7].toBool(), a[8].toBool(), a[9].toBool(), a[10].toBool(),
-            a[11].toString(), a[12].toString(), a[13].toString()};
+            a[11].toString(), a[12].toString(), a[13].toString(), a.size() == 15 ? a[14].toString() : QString()};
         if (row.entry <= 0 || row.item <= 0 || row.fixed < -1 || row.fixed >= 3600 || ids.contains(row.entry)) return false;
         ids.insert(row.entry);
         rows << row;
@@ -95,7 +95,26 @@ bool Database::initPlaylistHistory(QString *err)
                "SELECT NEW.id,e.id,NEW.item_id,e.playlist_id,p.air_date,p.hour,e.fixed_start_s,"
                "(SELECT id FROM playlist_versions_v1 WHERE playlist_id=p.id ORDER BY rowid DESC LIMIT 1) "
                "FROM playlist_entries e JOIN playlists p ON p.id=e.playlist_id WHERE e.id=NEW.entry_id; END") &&
-        q.exec("PRAGMA user_version = 32");
+        q.exec("CREATE TABLE IF NOT EXISTS playout_event_metrics_v1 ("
+               "log_id INTEGER PRIMARY KEY REFERENCES play_log(id) ON DELETE CASCADE,"
+               "scheduled_ms INTEGER,schedule_basis TEXT NOT NULL,source TEXT NOT NULL,"
+               "rendered_ms INTEGER,encoder_enabled INTEGER,encoder_connected INTEGER) STRICT") &&
+        q.exec("CREATE TABLE IF NOT EXISTS playlist_outcomes_v1 ("
+               "playlist_id INTEGER NOT NULL,entry_id INTEGER NOT NULL,item_id INTEGER NOT NULL,"
+               "civil_date TEXT NOT NULL,civil_hour INTEGER NOT NULL,fixed_offset INTEGER,"
+               "kind TEXT NOT NULL CHECK(kind IN ('skipped','missed','replaced')),title TEXT NOT NULL,"
+               "observed_at INTEGER NOT NULL,relationship TEXT NOT NULL DEFAULT '',"
+               "PRIMARY KEY(playlist_id,entry_id,kind)) STRICT") &&
+        q.exec("CREATE INDEX IF NOT EXISTS idx_as_played_civil_v1 ON as_played_context_v1(civil_date,civil_hour)") &&
+        q.exec("CREATE INDEX IF NOT EXISTS idx_playlist_outcomes_civil_v1 ON playlist_outcomes_v1(civil_date,civil_hour)") &&
+        q.exec("CREATE INDEX IF NOT EXISTS idx_playlist_outcomes_entry_v1 ON playlist_outcomes_v1(entry_id)") &&
+        q.exec("CREATE TRIGGER IF NOT EXISTS queue_skipped_outcome_v1 AFTER UPDATE OF status ON playlist_entries "
+               "WHEN NEW.status='skipped' AND OLD.status<>'skipped' BEGIN "
+               "INSERT OR IGNORE INTO playlist_outcomes_v1(playlist_id,entry_id,item_id,civil_date,civil_hour,"
+               "fixed_offset,kind,title,observed_at) "
+               "SELECT p.id,NEW.id,NEW.item_id,p.air_date,p.hour,NEW.fixed_start_s,'skipped',i.title,unixepoch() "
+               "FROM playlists p JOIN items i ON i.id=NEW.item_id WHERE p.id=NEW.playlist_id; END") &&
+        q.exec("PRAGMA user_version = 33");
     if (ok && connection.commit()) return true;
     if (err) *err = q.lastError().text().isEmpty() ? connection.lastError().text() : q.lastError().text();
     connection.rollback();
@@ -118,7 +137,10 @@ QVector<PlaylistVersionRow> Database::playlistVersionRows(int playlist, bool *ok
     q.prepare("SELECT e.id,e.item_id,COALESCE(e.fixed_start_s,-1),COALESCE(e.group_id,0),"
               "e.overlay_offset_ms,e.overlay_duck_db,e.source,e.parked,e.status,e.group_name,e.note,e.trans,"
               "(EXISTS(SELECT 1 FROM transitions t WHERE t.from_entry_id=e.id OR t.to_entry_id=e.id) "
-              "OR EXISTS(SELECT 1 FROM ad_entries a WHERE a.entry_id=e.id)) "
+              "OR EXISTS(SELECT 1 FROM ad_entries a WHERE a.entry_id=e.id)),"
+              "COALESCE((SELECT json_array(t.from_entry_id,t.mix_out_ms,t.cue_in_ms,t.fade_out_ms,t.fade_in_ms,"
+              "t.out_end_ms,t.vt_item_id,t.vt_offset_ms,t.vt_duck_db,t.fade_out_curve,t.start_level_db,t.out_gain_db,t.in_gain_db) "
+              "FROM transitions t WHERE t.to_entry_id=e.id),'') "
               "FROM playlist_entries e WHERE e.playlist_id=? ORDER BY e.position,e.id LIMIT 2049");
     q.addBindValue(playlist);
     if (!q.exec()) return {};
@@ -128,7 +150,7 @@ QVector<PlaylistVersionRow> Database::playlistVersionRows(int playlist, bool *ok
         rows << PlaylistVersionRow{q.value(0).toInt(), q.value(1).toInt(), q.value(2).toInt(), q.value(3).toInt(),
             q.value(4).toLongLong(), q.value(5).toDouble(), q.value(6).toString() == QLatin1String("scheduler"),
             q.value(7).toBool(), !q.value(4).isNull(), q.value(12).toBool(), q.value(8).toString() == QLatin1String("pending"),
-            q.value(9).toString(), q.value(10).toString(), q.value(11).toString()};
+            q.value(9).toString(), q.value(10).toString(), q.value(11).toString(), q.value(13).toString()};
     }
     if (ok) *ok = !q.lastError().isValid();
     return rows;
@@ -340,7 +362,8 @@ RepairResult Database::restorePlaylistVersion(int playlist, const QString &id, c
             QSqlQuery added(connection);
             added.prepare("INSERT INTO playlist_entries(id,playlist_id,position,item_id,source,parked,note,trans) "
                           "VALUES (MAX(COALESCE((SELECT MAX(id) FROM playlist_entries),0),"
-                          "COALESCE((SELECT MAX(entry_id) FROM as_played_context_v1),0))+1,?,?,?,?,?,?,?)");
+                          "COALESCE((SELECT MAX(entry_id) FROM as_played_context_v1),0),"
+                          "COALESCE((SELECT MAX(entry_id) FROM playlist_outcomes_v1),0))+1,?,?,?,?,?,?,?)");
             added.addBindValue(playlist);
             added.addBindValue(++position);
             added.addBindValue(row.item);
@@ -370,6 +393,7 @@ RepairResult Database::restorePlaylistVersion(int playlist, const QString &id, c
     if (!recordPlaylistChange(playlist, before, after, QStringLiteral("version-restore"),
                                   TR("Lejátszási lista visszaállítása: %1").arg(id), author, true)
         || !connection.commit()) return fail(RepairResult::StorageFailure);
+    ++playlistMutationSequence_;
     return RepairResult::Applied;
 }
 
@@ -378,16 +402,16 @@ QVector<AsPlayedEvidence> Database::reconciliationEvidence(int playlist)
     QSqlQuery q;
     q.prepare("WITH observed AS ("
               "SELECT c.entry_id,c.item_id,c.playlist_id,COALESCE(c.fixed_offset,-1) fixed_offset,"
-              "l.end_reason,l.started_at,l.ended_at,c.version_id,l.mode,1 durable "
+              "l.end_reason,l.started_at,l.ended_at,c.version_id,l.mode,1 durable,m.rendered_ms "
               "FROM as_played_context_v1 c JOIN play_log l ON l.id=c.log_id JOIN playlists p ON p.id=c.playlist_id "
-              "AND p.air_date=c.civil_date AND p.hour=c.civil_hour WHERE c.playlist_id=? "
+              "AND p.air_date=c.civil_date AND p.hour=c.civil_hour LEFT JOIN playout_event_metrics_v1 m ON m.log_id=l.id WHERE c.playlist_id=? "
               "UNION ALL SELECT e.id,l.item_id,e.playlist_id,COALESCE(e.fixed_start_s,-1),"
-              "l.end_reason,l.started_at,l.ended_at,NULL,l.mode,0 "
+              "l.end_reason,l.started_at,l.ended_at,NULL,l.mode,0,NULL "
               "FROM play_log l JOIN playlist_entries e ON e.id=l.entry_id WHERE e.playlist_id=? "
               "AND NOT EXISTS(SELECT 1 FROM as_played_context_v1 c WHERE c.log_id=l.id)) "
               "SELECT entry_id,item_id,playlist_id,fixed_offset,"
-              "SUM(CASE WHEN end_reason='finished' AND ended_at IS NOT NULL THEN 1 ELSE 0 END),"
-              "SUM(CASE WHEN ended_at IS NOT NULL AND COALESCE(end_reason,'')<>'finished' THEN 1 ELSE 0 END),"
+              "SUM(CASE WHEN end_reason='finished' AND ended_at IS NOT NULL AND COALESCE(rendered_ms,1)>0 THEN 1 ELSE 0 END),"
+              "SUM(CASE WHEN ended_at IS NOT NULL AND (COALESCE(end_reason,'')<>'finished' OR rendered_ms=0) THEN 1 ELSE 0 END),"
               "SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END),"
               "MIN(started_at),MAX(COALESCE(ended_at,0)),SUM(MAX(0,COALESCE(ended_at,started_at)-started_at)),"
               "MAX(version_id),GROUP_CONCAT(DISTINCT mode),MIN(durable) FROM observed "
@@ -467,5 +491,6 @@ RepairResult Database::reconcileCompletedEntries(int playlist, const QVector<int
     if (!ok || !recordPlaylistChange(playlist, before, after, QStringLiteral("reconciliation"),
              TR("Befejezett lejátszások egyeztetése (%1)").arg(updated), author, true)
         || !connection.commit()) return fail(RepairResult::StorageFailure);
+    ++playlistMutationSequence_;
     return RepairResult::Applied;
 }

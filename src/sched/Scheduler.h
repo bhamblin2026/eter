@@ -7,6 +7,7 @@
 #include <algorithm>
 
 struct GenerateResult {
+    bool storageFailed = false;
     int hours = 0;          // ennyi órához készült playlist
     int entries = 0;        // ennyi elem került be
     int relaxed = 0;        // ennyi helyen kellett lazítani valamelyik szabályon

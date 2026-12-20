@@ -28,7 +28,8 @@ QByteArray Database::playlistRevision(int playlist)
               "e.overlay_offset_ms, e.overlay_duck_db, e.trans, e.note, e.group_name, i.file_path, i.duration_ms, "
               "i.cue_in_ms, i.cue_out_ms, i.mix_out_ms, i.auto_mix_out_ms, i.enabled, i.category_id, i.dayparts, "
               "p.air_date, p.hour, i.title, i.artist, i.fade_out_ms, i.intro_ms, i.mix_in_ms, i.volume_env, "
-              "t.from_entry_id,t.mix_out_ms,t.cue_in_ms,t.fade_out_ms,t.fade_in_ms,t.vt_item_id "
+              "t.from_entry_id,t.mix_out_ms,t.cue_in_ms,t.fade_out_ms,t.fade_in_ms,t.vt_item_id,"
+              "t.vt_offset_ms,t.vt_duck_db,t.out_end_ms,t.fade_out_curve,t.start_level_db,t.out_gain_db,t.in_gain_db "
               "FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id "
               "JOIN items i ON i.id = e.item_id LEFT JOIN transitions t ON t.to_entry_id=e.id "
               "WHERE e.playlist_id = ? ORDER BY e.position, e.id LIMIT 2049");
@@ -42,6 +43,9 @@ QByteArray Database::playlistRevision(int playlist)
         QDataStream stream(&bytes, QIODevice::WriteOnly);
         stream.setVersion(QDataStream::Qt_6_0);
         for (int col = 0; col < 36; ++col) stream << q.value(col);
+        // Retain the existing revision for rows without custom transitions.
+        if (!q.value(30).isNull())
+            for (int col = 36; col < 43; ++col) stream << q.value(col);
         digest.addData(bytes);
     }
     if (count) return digest.result();
@@ -158,6 +162,7 @@ bool Database::applyParkingRepair(int playlist, const QByteArray &revision, cons
             restore ? QStringLiteral("parking-restore") : QStringLiteral("parking"),
             restore ? TR("Parkolt elemek visszaállítása") : TR("Felvételek parkolása"), {}, true)) return rollback();
     if (!q.exec() || !connection.commit()) return rollback();
+    ++playlistMutationSequence_;
     return true;
 }
 
@@ -319,6 +324,8 @@ RepairResult Database::applyPlaylistRepair(const PlaylistRepair &repair)
             if (location.size() != 3 || location[2].toInt() <= previousAnchor || (at && location[2].toInt() >= at)
                 || !parkRepairEntry(connection, repair.playlist, entry, protectedIds, false))
                 return fail(RepairResult::Ineligible);
+            if (!window.add.isEmpty() && !recordBroadcastOutcome(entry, QStringLiteral("replaced"), repair.id))
+                return fail(RepairResult::StorageFailure);
             parkedIds.append(entry);
         }
 
@@ -376,6 +383,7 @@ RepairResult Database::applyPlaylistRepair(const PlaylistRepair &repair)
             TR("Playlist-javítás: %1").arg(repair.id), repair.author, true)
         || !writeRepairRecord(connection, history, record) || !writeRepairRecord(connection, active, record)
         || !connection.commit()) return fail(RepairResult::StorageFailure);
+    ++playlistMutationSequence_;
     return RepairResult::Applied;
 }
 
@@ -449,6 +457,7 @@ RepairResult Database::restorePlaylistRepair(int playlist, const QByteArray &rev
     if (!writeRepairRecord(connection, repairHistoryKey(record.value("proposal").toString()), record)
         || !q.exec() || q.numRowsAffected() != 1 || !connection.commit())
         return fail(RepairResult::StorageFailure);
+    ++playlistMutationSequence_;
     return RepairResult::Applied;
 }
 

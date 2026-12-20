@@ -19,6 +19,7 @@ struct PlaylistVersionRow {
     QString groupName;
     QString note;
     QString transition;
+    QString segue;
     bool operator==(const PlaylistVersionRow &) const = default;
 };
 

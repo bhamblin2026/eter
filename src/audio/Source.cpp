@@ -363,6 +363,7 @@ void Source::mixInto(float *out, int frames)
     duckNow_ = duck;
     rd_.store(r + n);
     pos_.fetch_add(n);
+    if (n) renderedFrames_.fetch_add(n, std::memory_order_relaxed);
 
     if (pl > peakL_.load(std::memory_order_relaxed)) peakL_.store(pl, std::memory_order_relaxed);
     if (pr > peakR_.load(std::memory_order_relaxed)) peakR_.store(pr, std::memory_order_relaxed);

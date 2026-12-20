@@ -236,6 +236,7 @@ private:
         int player = -1;
         QDateTime startedAt;              // mikor került ténylegesen adásba
         int logId = 0;
+        qint64 logStartFrames = -1;
         bool scheduled = false;           // az ütemező tette be
         int timed = 0;                    // időzített esemény: 1 = „Következőként”, 2 = „Azonnal indul”; 0 = nem az
         QDateTime fixedAt;                // fix kezdési időpont, ha van
@@ -276,6 +277,7 @@ private:
     void previewHourCorrection(int hourKey);
     void restoreHourParking(int hourKey);
     void showPlaylistVersions(int hourKey = 0);
+    void showBroadcastReport(int hourKey = 0);
     void configurePlaylistVersionRetention();
     int choosePlaylistHour(const QString &title);
     void showRecoveryReconciliation(int hourKey = 0);
@@ -437,6 +439,7 @@ private:
     void onPlayerFinished(int player);
     void onPlayerEjected(int player);
     void syncRowStates();
+    void finishDeckLog(Row &row, const QString &reason);
     void removeSelected();
     // Jegyzetsor: az alatta álló elem felirata; mozgatható, törölhető, kivágható, másolható.
     int selectedNoteRowId() const;                       // a kijelölt jegyzetsor elemének azonosítója, vagy -1
@@ -565,7 +568,8 @@ private:
     QVector<UndoRow> undoSnapshot() const;
     void beginUndo(const QString &label);
     void endUndo();
-    void recordOperatorPlaylistChange(const UndoStep &step);
+    std::unique_ptr<Database::PlaylistMutation> undoMutation_;
+    bool undoInsideMutation_ = false;
     void applyUndo(const UndoStep &step, bool undo);
     void updateUndoActions();
     friend struct PlaylistUndo;
@@ -696,7 +700,7 @@ private:
     struct { int toRowId = -1; int player = -1; qint64 startFrame = 0; int itemId = 0; double duckDb = -9; } vtPending_;
     double vtDuckGain_ = 1.0;
     // Ráfektetett elemek
-    struct OverlayVoice { int rowId = -1; int logId = 0; double duckGain = 1.0; };
+    struct OverlayVoice { int rowId = -1; int logId = 0; double duckGain = 1.0; qint64 startFrames = 0; };
     OverlayVoice ovl_[eter::Engine::kOverlayVoices];
     bool overlayTargets(int index, int *a, int *c) const;   // aktív ráfektetés: az előtte (a) és utána (c) álló elem
     bool overlayActive(int index) const { return overlayTargets(index, nullptr, nullptr); }

@@ -7,6 +7,9 @@
 #include <QDateEdit>
 #include <QDialogButtonBox>
 #include <QFileInfo>
+#include <QFileDialog>
+#include <QSaveFile>
+#include <QTextStream>
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -283,4 +286,84 @@ void MainWindow::showRecoveryReconciliation(int hourKey)
     const auto result = db_->reconcileCompletedEntries(playlist, completions, revision, property("wmrnOperator").toString());
     if (result == RepairResult::Applied) refreshPlaylistFromDb();
     else sayWarning(QStringLiteral("Playlist"), repairError(result), 9000);
+}
+
+void MainWindow::showBroadcastReport(int hourKey)
+{
+    using eter::EventClass;
+    const auto title = TR("Adásnapló egyeztetése…");
+    if (!hourKey) hourKey = choosePlaylistHour(title);
+    if (!hourKey) return;
+    const auto slot = eter::timing::storedHour(hourKey, eter::now().timeZone());
+    const auto rows = db_->broadcastReport(db_->existingPlaylistForHour(hourKey), slot);
+    const auto label = [](EventClass reason) -> QString {
+        switch (reason) {
+        case EventClass::Completed: return TR("Befejezett helyi lejátszás");
+        case EventClass::PartiallyPlayed: return TR("Részben lejátszva");
+        case EventClass::Skipped: return TR("Kihagyva");
+        case EventClass::Missed: return TR("Elmulasztva");
+        case EventClass::Interrupted: return TR("Megszakítva");
+        case EventClass::ManuallyStopped: return TR("Kézzel leállítva");
+        case EventClass::Replaced: return TR("Lecserélve");
+        case EventClass::Recovered: return TR("Helyreállítva");
+        case EventClass::Unconfirmed: return TR("Nem igazolt");
+        }
+        return {};
+    };
+    const auto timestamp = [](qint64 ms) {
+        return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toString(Qt::ISODateWithMs) : QString();
+    };
+    int missed = 0, interrupted = 0, duplicates = 0;
+    QStringList details;
+    for (const auto &r : rows) {
+        missed += r.classification == EventClass::Missed;
+        interrupted += r.classification == EventClass::Interrupted || r.classification == EventClass::PartiallyPlayed;
+        duplicates += r.duplicateCompletion;
+        details << QStringLiteral("%1 · %2 · %3 → %4%5").arg(r.title, label(r.classification),
+            timestamp(r.scheduled), timestamp(r.started),
+            r.duplicateCompletion ? QStringLiteral(" · ") + TR("Ismételt befejezés") : QString());
+    }
+    QMessageBox dialog(QMessageBox::Information, title,
+        TR("%1 sor, %2 elmulasztva, %3 megszakítva vagy részben lejátszva, %4 ismételt befejezési jelzéssel.")
+            .arg(rows.size()).arg(missed).arg(interrupted).arg(duplicates)
+        + QStringLiteral("\n") + TR("A nyilvános vétel nincs igazolva."), QMessageBox::Close, this);
+    dialog.setTextFormat(Qt::PlainText);
+    if (!details.isEmpty()) dialog.setDetailedText(details.join(QLatin1Char('\n')));
+    auto *exportButton = rows.isEmpty() ? nullptr : dialog.addButton(TR("CSV exportálása…"), QMessageBox::ActionRole);
+    dialog.exec();
+    if (!exportButton || dialog.clickedButton() != exportButton) return;
+
+    const auto path = QFileDialog::getSaveFileName(this, TR("CSV exportálása…"),
+        QStringLiteral("as-played-%1.csv").arg(hourKey), QStringLiteral("CSV (*.csv)"));
+    if (path.isEmpty()) return;
+    const auto csvCell = [](QString value) {
+        const auto trimmed = value.trimmed();
+        bool numeric = false;
+        trimmed.toLongLong(&numeric);
+        if (!numeric && !trimmed.isEmpty() && QStringLiteral("=+-@").contains(trimmed.front()))
+            value.prepend(QLatin1Char('\''));
+        return QLatin1Char('"') + value.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QLatin1Char('"');
+    };
+    QSaveFile file(path);
+    if (file.open(QIODevice::WriteOnly)) {
+        QTextStream csv(&file);
+        csv << "log_id,entry_id,item_id,title,status,reason,schedule_basis,scheduled,local_started,local_ended,"
+               "offset_ms,local_mixed_ms,source,mode,playlist_revision,recovery_relationship,"
+               "encoder_active,encoder_connected,duplicate_completion,public_reception\r\n";
+        for (const auto &r : rows) {
+            const auto optionalNumber = [](qint64 n) { return n < 0 ? QString() : QString::number(n); };
+            const QStringList columns{optionalNumber(r.log ? r.log : -1), QString::number(r.entry), QString::number(r.item),
+                r.title, label(r.classification), r.reason, r.scheduleBasis, timestamp(r.scheduled), timestamp(r.started),
+                timestamp(r.ended), r.scheduled && r.started ? QString::number(r.started - r.scheduled) : QString(),
+                optionalNumber(r.localDurationMs), r.source, r.mode, r.version, r.recovery, optionalNumber(r.encoderEnabled),
+                optionalNumber(r.encoderConnected), r.duplicateCompletion ? QStringLiteral("true") : QStringLiteral("false"),
+                QStringLiteral("unverified")};
+            QStringList escaped;
+            for (const auto &column : columns) escaped << csvCell(column);
+            csv << escaped.join(QLatin1Char(',')) << "\r\n";
+        }
+        csv.flush();
+        if (csv.status() == QTextStream::Ok && file.commit()) return;
+    }
+    QMessageBox::warning(this, title, TR("A CSV-fájl nem menthető."));
 }

@@ -14,6 +14,8 @@
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QUuid>
+#include <memory>
 #include <QVariant>
 
 QStringList kindKeys() { return {"music", "jingle", "ad", "news", "voicetrack", "playlist", "other"}; }
@@ -31,9 +33,14 @@ QString kindLabel(const QString &kind)
     return TR("Egyéb");
 }
 
+// The playout database is used on its owning thread. Workers open their own connections.
+static thread_local bool *playlistSqlFailure = nullptr;
+
 static bool run(QSqlQuery &q)
 {
+    if (playlistSqlFailure && *playlistSqlFailure) return false;
     if (q.exec()) return true;
+    if (playlistSqlFailure) *playlistSqlFailure = true;
     qWarning("SQL hiba: %s\n  %s", qPrintable(q.lastError().text()), qPrintable(q.lastQuery()));
     return false;
 }
@@ -108,6 +115,8 @@ bool Database::open(const QString &path, QString *err)
         return false;
     }
     path_ = path;
+    playlistMutationSession_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    playlistMutationSequence_ = 0;
     QSqlQuery q;
     q.exec("PRAGMA foreign_keys = ON");
     q.exec("PRAGMA journal_mode = WAL");
@@ -1268,8 +1277,99 @@ void Database::setItemAutoMix(int id, qint64 mixOutMs)
     run(q);
 }
 
-void Database::beginBatch() { QSqlDatabase::database().transaction(); }
-void Database::endBatch() { QSqlDatabase::database().commit(); }
+void Database::beginBatch() { if (!playlistMutation_) QSqlDatabase::database().transaction(); }
+void Database::endBatch() { if (!playlistMutation_) QSqlDatabase::database().commit(); }
+
+Database::PlaylistMutation::PlaylistMutation(Database &db, const QString &source, const QString &description,
+                                             const QString &author)
+    : db_(db), owner_(db.playlistMutation_), source_(source), description_(description), author_(author)
+{
+    if (owner_) return;
+    owner_ = this;
+    db_.playlistMutation_ = this;
+    previousFailure_ = playlistSqlFailure;
+    active_ = !previousFailure_ && QSqlDatabase::database().transaction();
+    failed_ = !active_;
+    playlistSqlFailure = &failed_;
+}
+
+Database::PlaylistMutation::~PlaylistMutation()
+{
+    if (owner_ != this || db_.playlistMutation_ != this) return;
+    if (active_) QSqlDatabase::database().rollback();
+    db_.playlistMutation_ = nullptr;
+    playlistSqlFailure = previousFailure_;
+}
+
+bool Database::PlaylistMutation::ready() const { return !owner_->failed_; }
+
+bool Database::PlaylistMutation::commit()
+{
+    if (owner_ != this) return ready();
+    if (db_.playlistMutation_ != this) return !failed_;
+    bool changed = false;
+    for (auto it = before_.cbegin(); !failed_ && it != before_.cend(); ++it) {
+        bool ok = false;
+        const auto after = db_.playlistVersionRows(it.key(), &ok);
+        if (!ok) {
+            failed_ = true;
+        } else if (after != it.value()) {
+            changed = true;
+            failed_ = !db_.recordPlaylistChange(it.key(), it.value(), after, source_, description_, author_, true);
+        }
+    }
+    auto connection = QSqlDatabase::database();
+    if (active_ && (failed_ || !connection.commit())) {
+        connection.rollback();
+        failed_ = true;
+    }
+    active_ = false;
+    db_.playlistMutation_ = nullptr;
+    playlistSqlFailure = previousFailure_;
+    if (!failed_ && changed) ++db_.playlistMutationSequence_;
+    if (!failed_ && itemsChanged_) emit db_.itemsChanged();
+    return !failed_;
+}
+
+void Database::notifyItemsChanged()
+{
+    if (playlistMutation_) playlistMutation_->itemsChanged_ = true;
+    else emit itemsChanged();
+}
+
+QString Database::playlistMutationStamp() const
+{
+    return playlistMutationSession_ + QLatin1Char(':') + QString::number(playlistMutationSequence_);
+}
+
+bool Database::trackPlaylistMutation(int playlist)
+{
+    if (!playlistMutation_) return true;
+    auto &edit = *playlistMutation_;
+    if (edit.failed_) return false;
+    if (edit.before_.contains(playlist)) return true;
+    bool ok = false;
+    const auto rows = playlistVersionRows(playlist, &ok);
+    if (ok && playlist > 0) {
+        edit.before_.insert(playlist, rows);
+        return true;
+    }
+    edit.failed_ = true;
+    return false;
+}
+
+bool Database::trackEntryMutation(int entry)
+{
+    if (!playlistMutation_) return true;
+    QSqlQuery q;
+    q.prepare("SELECT playlist_id FROM playlist_entries WHERE id=?");
+    q.addBindValue(entry);
+    if (!run(q) || !q.next()) {
+        playlistMutation_->failed_ = true;
+        return false;
+    }
+    return trackPlaylistMutation(q.value(0).toInt());
+}
 
 // --------------------------------------------------------------- playlist
 
@@ -1292,10 +1392,12 @@ int Database::playlistFor(const QDate &date, int hour, int *key)
 Entry Database::addEntry(int playlistId, int itemId, const QString &source, int fixedStartS, int groupId, const QString &groupName)
 {
     Entry e;
+    if (!trackPlaylistMutation(playlistId)) return e;
     QSqlQuery q;
     q.prepare("INSERT INTO playlist_entries (id, playlist_id, position, item_id, source, fixed_start_s, group_id, group_name) "
               "VALUES (MAX(COALESCE((SELECT MAX(id) FROM playlist_entries),0),"
-              "COALESCE((SELECT MAX(entry_id) FROM as_played_context_v1),0))+1,"
+              "COALESCE((SELECT MAX(entry_id) FROM as_played_context_v1),0),"
+              "COALESCE((SELECT MAX(entry_id) FROM playlist_outcomes_v1),0))+1,"
               "?, (SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_entries WHERE playlist_id = ?), ?, ?, ?, ?, ?)");
     q.addBindValue(playlistId);
     q.addBindValue(playlistId);
@@ -1328,6 +1430,7 @@ int Database::nextGroupId()
 
 void Database::setEntryOverlay(int entryId, bool on, qint64 offsetMs, double duckDb)
 {
+    if (!trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET overlay_offset_ms = ?, overlay_duck_db = ? WHERE id = ?");
     q.addBindValue(on ? QVariant(offsetMs) : QVariant());
@@ -1338,6 +1441,7 @@ void Database::setEntryOverlay(int entryId, bool on, qint64 offsetMs, double duc
 
 void Database::setEntryTrans(int entryId, const ClockTrans &t)
 {
+    if (!trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET trans = ? WHERE id = ?");
     q.addBindValue(t.toString());
@@ -1347,6 +1451,7 @@ void Database::setEntryTrans(int entryId, const ClockTrans &t)
 
 void Database::setEntryNote(int entryId, const QString &note)
 {
+    if (!trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET note = ? WHERE id = ?");
     q.addBindValue(note.isNull() ? QStringLiteral("") : note);
@@ -1356,6 +1461,7 @@ void Database::setEntryNote(int entryId, const QString &note)
 
 void Database::setEntryGroup(int entryId, int groupId, const QString &groupName)
 {
+    if (!trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET group_id = ?, group_name = ? WHERE id = ?");
     q.addBindValue(groupId > 0 ? QVariant(groupId) : QVariant());
@@ -1438,17 +1544,16 @@ QVector<Entry> Database::queueFixedEvent(const TimedEvent &event, const QDateTim
                                          const QVector<int> &items, int groupId, const QString &label)
 {
     if (items.isEmpty() || !at.isValid()) return {};
-    QSqlDatabase connection = QSqlDatabase::database();
-    if (!connection.transaction()) return {};
-    const auto rollback = [&]() -> QVector<Entry> { connection.rollback(); return {}; };
-    QSqlQuery q(connection);
+    PlaylistMutation mutation(*this, QStringLiteral("fixed-event"), TR("Fix esemény sorba állítása"));
+    if (!mutation.ready()) return {};
+    QSqlQuery q;
     q.prepare("UPDATE timed_events SET last_fired_at = ?, enabled = ? WHERE id = ? "
               "AND enabled = 1 AND COALESCE(last_fired_at, 0) < ?");
     q.addBindValue(at.toSecsSinceEpoch());
     q.addBindValue(event.date.isValid() ? 0 : 1);
     q.addBindValue(event.id);
     q.addBindValue(at.toSecsSinceEpoch());
-    if (!run(q) || q.numRowsAffected() != 1) return rollback();
+    if (!run(q) || q.numRowsAffected() != 1) return {};
 
     const int playlist = playlistFor(at.date(), at.time().hour());
     const int offset = at.time().minute() * 60 + at.time().second();
@@ -1457,14 +1562,14 @@ QVector<Entry> Database::queueFixedEvent(const TimedEvent &event, const QDateTim
     QVector<Entry> added;
     for (const int itemId : items) {
         Entry entry = addEntry(playlist, itemId, QStringLiteral("manual"), added.isEmpty() ? offset : -1, groupId, label);
-        if (!entry.id || !entry.item.id || !entry.playlistKey) return rollback();
+        if (!entry.id || !entry.item.id || !entry.playlistKey) return {};
         timed.insert(QString::number(entry.id), mode);
         added.push_back(std::move(entry));
     }
     q.prepare("INSERT INTO settings (key, value) VALUES ('timed_entries', ?) "
               "ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     q.addBindValue(QString::fromUtf8(QJsonDocument(timed).toJson(QJsonDocument::Compact)));
-    if (!run(q) || !connection.commit()) return rollback();
+    if (!run(q) || !mutation.commit()) return {};
     emit timedEventsChanged();
     return added;
 }
@@ -1687,28 +1792,31 @@ void Database::markGenerated(int playlistId, int clockId)
 
 static const char *kKeyExpr = "(CAST(REPLACE(air_date, '-', '') AS INTEGER) * 100 + hour)";
 
-void Database::deleteSchedulerEntriesFrom(int fromKey)
+bool Database::replaceablePlaylist(int playlist)
 {
+    if (playlistReplacementLocked && playlistReplacementLocked(playlist)) return false;
+    if (!setting(QStringLiteral("playlist_repair_parking_v1/%1").arg(playlist)).isEmpty()) return false;
+    const QString protectedIds = QLatin1Char(',') + setting("schedule_protected_items") + QLatin1Char(',');
     QSqlQuery q;
-    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
-                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 >= ?)").arg(kKeyExpr));
-    q.addBindValue(fromKey);
-    run(q);
-    q.prepare(QStringLiteral("UPDATE playlists SET generated_at = NULL WHERE %1 >= ?").arg(kKeyExpr));
-    q.addBindValue(fromKey);
-    run(q);
+    q.prepare("SELECT 1 FROM playlist_entries WHERE playlist_id=? AND "
+              "(status='playing' OR (source='scheduler' AND (parked<>0 OR instr(?,',' || item_id || ',')<>0))) LIMIT 1");
+    q.addBindValue(playlist);
+    q.addBindValue(protectedIds);
+    return run(q) && !q.next();
 }
 
-void Database::deleteSchedulerEntriesAt(int key)
+bool Database::deleteSchedulerEntriesAt(int key)
 {
+    const int playlist = existingPlaylistForHour(key);
+    if (!playlist) return true;
+    if (!replaceablePlaylist(playlist) || !trackPlaylistMutation(playlist)) return false;
     QSqlQuery q;
-    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
-                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 = ?)").arg(kKeyExpr));
-    q.addBindValue(key);
-    run(q);
-    q.prepare(QStringLiteral("UPDATE playlists SET generated_at = NULL WHERE %1 = ?").arg(kKeyExpr));
-    q.addBindValue(key);
-    run(q);
+    q.prepare("DELETE FROM playlist_entries WHERE source='scheduler' AND status='pending' AND playlist_id=?");
+    q.addBindValue(playlist);
+    if (!run(q)) return false;
+    q.prepare("UPDATE playlists SET generated_at=NULL WHERE id=?");
+    q.addBindValue(playlist);
+    return run(q);
 }
 
 void Database::purgeSchedulerEntriesBefore(int beforeKey, const QSet<int> &retained)
@@ -1733,6 +1841,19 @@ void Database::purgeSchedulerEntriesBefore(int beforeKey, const QSet<int> &retai
         connection.rollback();
         return;
     }
+    q.prepare("INSERT OR IGNORE INTO playlist_outcomes_v1(playlist_id,entry_id,item_id,civil_date,civil_hour,"
+              "fixed_offset,kind,title,observed_at) "
+              "SELECT p.id,e.id,e.item_id,p.air_date,p.hour,e.fixed_start_s,'missed',i.title,unixepoch() "
+              "FROM playlist_entries e JOIN playlists p ON p.id=e.playlist_id JOIN items i ON i.id=e.item_id "
+              "WHERE e.source='scheduler' AND e.status='pending' AND (CAST(REPLACE(p.air_date,'-','') AS INTEGER)*100+p.hour) < ? "
+              "AND e.parked=0 AND instr(?, ',' || e.id || ',')=0 AND instr(?, ',' || e.item_id || ',')=0");
+    q.addBindValue(beforeKey);
+    q.addBindValue(deferred);
+    q.addBindValue(protectedIds);
+    if (!run(q)) {
+        connection.rollback();
+        return;
+    }
     q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
                              "AND playlist_id IN (SELECT id FROM playlists WHERE %1 < ?) "
                              "AND parked = 0 AND instr(?, ',' || id || ',') = 0 AND instr(?, ',' || item_id || ',') = 0").arg(kKeyExpr));
@@ -1744,6 +1865,7 @@ void Database::purgeSchedulerEntriesBefore(int beforeKey, const QSet<int> &retai
 
 void Database::setEntryStatus(int entryId, const QString &status)
 {
+    if (status == QLatin1String("skipped") && !trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET status = ? WHERE id = ?");
     q.addBindValue(status);
@@ -1753,6 +1875,7 @@ void Database::setEntryStatus(int entryId, const QString &status)
 
 void Database::setEntryParked(int entryId, bool parked)
 {
+    if (!trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET parked = ? WHERE id = ?");
     q.addBindValue(parked ? 1 : 0);
@@ -1762,6 +1885,7 @@ void Database::setEntryParked(int entryId, bool parked)
 
 void Database::deleteEntry(int entryId)
 {
+    if (!trackEntryMutation(entryId)) return;
     QSqlQuery q;
     q.prepare("DELETE FROM playlist_entries WHERE id = ?");
     q.addBindValue(entryId);
@@ -1796,9 +1920,11 @@ void Database::saveOrder(const QVector<QPair<int, int>> &rows)
         QStringList in;
         for (int p : std::as_const(pls)) in << QString::number(p);
         QSqlQuery s;
-        if (!in.isEmpty()
-            && s.exec(QStringLiteral("SELECT id, playlist_id, position FROM playlist_entries WHERE playlist_id IN (%1)").arg(in.join(QLatin1Char(',')))))
-            while (s.next()) cur.insert(s.value(0).toInt(), {s.value(1).toInt(), s.value(2).toInt()});
+        if (in.isEmpty()) return;
+        s.prepare(QStringLiteral("SELECT id, playlist_id, position FROM playlist_entries WHERE playlist_id IN (%1)")
+                        .arg(in.join(QLatin1Char(','))));
+        if (!run(s)) return;
+        while (s.next()) cur.insert(s.value(0).toInt(), {s.value(1).toInt(), s.value(2).toInt()});
     }
     QVector<std::array<int, 3>> moved;         // azonosító, óra, új pozíció
     QHash<int, int> counter;
@@ -1808,6 +1934,8 @@ void Database::saveOrder(const QVector<QPair<int, int>> &rows)
         if (it == cur.constEnd() || it->first != r.second || it->second != pos) moved.push_back({r.first, r.second, pos});
     }
     if (moved.isEmpty()) return;
+    for (const auto &m : moved)
+        if (!trackPlaylistMutation(m[1]) || !trackEntryMutation(m[0])) return;
     beginBatch();
     QSqlQuery q;
     q.prepare("UPDATE playlist_entries SET playlist_id = ?, position = ? WHERE id = ?");
@@ -2675,11 +2803,26 @@ Transition Database::transition(int toEntryId)
 
 void Database::saveTransition(const Transition &t)
 {
+    if (!remoteHook) {
+        Database::PlaylistMutation mutation(*this, QStringLiteral("mix-editor"), TR("Playlist-átmenet módosítása"));
+        if (!mutation.ready() || !trackEntryMutation(t.toEntryId)) return;
+        const auto before = transition(t.toEntryId);
+        if ((before.fromEntryId && !trackEntryMutation(before.fromEntryId)) ||
+            (t.fromEntryId && !trackEntryMutation(t.fromEntryId))) return;
+        writeTransition(t);
+        mutation.commit();
+        return;
+    }
     if (remoteHook)
         remoteHook("saveTransition", QJsonObject{{"to", t.toEntryId}, {"from", t.fromEntryId}, {"mix", t.mixOutMs}, {"outEnd", t.outEndMs},
                                                  {"fadeOut", t.fadeOutMs}, {"curve", t.fadeOutCurve}, {"cueIn", t.cueInMs},
                                                  {"fadeIn", t.fadeInMs}, {"startLevel", t.startLevelDb}, {"vt", t.vtItemId},
                                                  {"vtOffset", t.vtOffsetMs}, {"vtDuck", t.vtDuckDb}});
+    writeTransition(t);
+}
+
+void Database::writeTransition(const Transition &t)
+{
     QSqlQuery q;
     q.prepare("INSERT INTO transitions (to_entry_id, from_entry_id, mix_out_ms, fade_out_ms, fade_out_curve, "
               "cue_in_ms, fade_in_ms, start_level_db, vt_item_id, vt_offset_ms, vt_duck_db, out_end_ms) "
@@ -2708,11 +2851,20 @@ void Database::saveTransition(const Transition &t)
 
 void Database::deleteTransition(int toEntryId)
 {
-    if (remoteHook) remoteHook("deleteTransition", QJsonObject{{"to", toEntryId}});
+    std::unique_ptr<PlaylistMutation> mutation;
+    if (remoteHook) {
+        remoteHook("deleteTransition", QJsonObject{{"to", toEntryId}});
+    } else {
+        mutation = std::make_unique<PlaylistMutation>(*this, QStringLiteral("mix-editor"), TR("Playlist-átmenet törlése"));
+        if (!mutation->ready() || !trackEntryMutation(toEntryId)) return;
+        const auto before = transition(toEntryId);
+        if (before.fromEntryId && !trackEntryMutation(before.fromEntryId)) return;
+    }
     QSqlQuery q;
     q.prepare("DELETE FROM transitions WHERE to_entry_id = ?");
     q.addBindValue(toEntryId);
     run(q);
+    if (mutation) mutation->commit();
 }
 
 QHash<int, int> Database::transitionPairs()
@@ -3120,7 +3272,7 @@ bool Database::mirrorState(const QVector<MirrorRow> &rows, const QVector<Transit
     // Az átmenetek a mentéssel azonos úton, de a továbbítás nélkül.
     auto hook = std::move(remoteHook);
     remoteHook = nullptr;
-    for (const Transition &t : transitions) saveTransition(t);
+    for (const Transition &t : transitions) writeTransition(t);
     remoteHook = std::move(hook);
     return true;
 }

@@ -220,6 +220,11 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     cartRoute_ = s.value("audio/cartwall", QStringLiteral("@player1")).toString();
     fadeMs_ = std::clamp(db_->setting("default_fade_out_ms", "2500").toInt(), 100, 15000);
     scheduler_.setExternal(&ext_);
+    db_->playlistReplacementLocked = [this](int playlist) {
+        return std::any_of(rows_.cbegin(), rows_.cend(), [playlist](const Row &row) {
+            return row.playlistId == playlist && (row.state == Row::Playing || row.state == Row::Cued || row.player >= 0);
+        });
+    };
     for (const QString &value : db_->setting("schedule_protected_items").split(QLatin1Char(','))) {
         if (const int id = value.toInt(); id > 0) scheduleProtectedItems_.insert(id);
     }
@@ -390,6 +395,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
 
 MainWindow::~MainWindow()
 {
+    db_->playlistReplacementLocked = {};
     timer_->stop();
     writePlayoutCheckpoint(true);
     // Az elrendezés mentése (akkor is, ha a program nem az ablak bezárásával lép ki).
@@ -445,7 +451,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
         }
     }
     for (Row &row : rows_)
-        if (row.logId) db_->logEnd(row.logId, "stopped");
+        if (row.logId) finishDeckLog(row, QStringLiteral("stopped"));
     if (nowPlaying_) nowPlaying_->writeIdle();
     QSettings().setValue("window/geometry", saveGeometry());
     if (docksReady_ && docking_) {
@@ -1583,6 +1589,7 @@ void MainWindow::buildMenus()
     autoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("mode"), autoAction_);
     play->addAction(TR("Adás előtti ellenőrzés…"), this, &MainWindow::showBroadcastPreflight);
+    play->addAction(TR("Adásnapló egyeztetése…"), this, [this] { showBroadcastReport(); });
     play->addAction(TR("Lejátszási lista verziói…"), this, [this] { showPlaylistVersions(); });
     play->addAction(TR("Playlist-verziók megőrzése…"), this, &MainWindow::configurePlaylistVersionRetention);
     addRecoveryMenu(play);
@@ -2152,11 +2159,16 @@ bool MainWindow::startOverlay(Row &row)
     }
     src.setEnvelope(env::toSource(env::fromString(row.item.volumeEnv), eter::kRate));
     if (row.item.cueInMs > 0) src.seek(row.item.cueInMs * eter::kRate / 1000);
-    src.play();
     OverlayVoice &v = ovl_[voice];
+    v.startFrames = src.renderedFrames();
+    src.play();
     v.rowId = row.id;
     v.duckGain = std::pow(10.0, std::min(0.0, row.overlayDuckDb) / 20.0);
     v.logId = db_->logStart(row.item, row.id, 1, mode_ == Auto ? "auto" : "assist");
+    const auto scheduled = plannedStart_.value(row.id, row.fixedAt);
+    db_->setLocalPlayMetrics(v.logId, scheduled.isValid() ? scheduled.toMSecsSinceEpoch() : 0,
+        scheduled.isValid() ? QStringLiteral("forecast") : QStringLiteral("unknown"), QStringLiteral("overlay"),
+        streams_ ? streams_->activeCount() : -1, streams_ ? streams_->onAirCount() : -1);
     row.state = Row::Playing;
     row.overlayVoice = voice;
     row.startedAt = eter::now();
@@ -2170,8 +2182,9 @@ void MainWindow::endOverlay(int voice, const QString &reason)
 {
     OverlayVoice &v = ovl_[voice];
     if (v.rowId < 0) return;
-    engine_.source(static_cast<Engine::Channel>(Engine::Ovl1 + voice)).unload();
-    db_->logEnd(v.logId, reason);
+    auto &source = engine_.source(static_cast<Engine::Channel>(Engine::Ovl1 + voice));
+    source.unload();
+    db_->finishLocalPlay(v.logId, reason, (source.renderedFrames() - v.startFrames) * 1000 / eter::kRate);
     if (Row *row = rowById(v.rowId)) {
         row->state = Row::Played;
         row->overlayVoice = -1;
@@ -2257,6 +2270,9 @@ bool MainWindow::setRowOverlay(int rowId, bool on, qint64 offsetMs, double duckD
         say(TR("Csak várakozó elem fektethető rá az átmenetre."));
         return false;
     }
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("operator"), TR("Playlist-ráfektetés módosítása"),
+                                          property("wmrnOperator").toString());
+    if (!mutation.ready()) return false;
     const int index = indexOfRow(rowId);
     offsetMs = std::clamp<qint64>(offsetMs, -120000, 120000);
     duckDb = std::clamp(duckDb, -30.0, 0.0);
@@ -2292,6 +2308,10 @@ bool MainWindow::setRowOverlay(int rowId, bool on, qint64 offsetMs, double duckD
         row->overlayDuckDb = 0;
     }
     db_->setEntryOverlay(rowId, on, offsetMs, duckDb);
+    if (!mutation.commit()) {
+        if (!db_->hasPlaylistMutation()) refreshPlaylistFromDb();
+        return false;
+    }
     ++mixVersion_;
     reconcile();
     refreshTable();
@@ -4387,8 +4407,7 @@ void MainWindow::onPlayerFinished(int player)
                 say(TR("Megállás „%1” után: a következő elem a Következő gombbal indul.").arg(row->item.title), 0);
             }
         }
-        db_->logEnd(row->logId, players_[player]->finishReason());
-        row->logId = 0;
+        finishDeckLog(*row, players_[player]->finishReason());
         row->state = Row::Played;
         row->player = -1;
         db_->setEntryStatus(row->id, "played");
@@ -4425,8 +4444,7 @@ void MainWindow::markEjected(int player)
 {
     for (Row &row : rows_) {
         if (row.player == player && (row.state == Row::Cued || row.state == Row::Playing)) {
-            db_->logEnd(row.logId, "stopped");
-            row.logId = 0;
+            finishDeckLog(row, QStringLiteral("stopped"));
             row.state = Row::Skipped;
             row.player = -1;
             db_->setEntryStatus(row.id, "skipped");
@@ -4455,8 +4473,7 @@ bool MainWindow::releaseStaleRows()
             elog::warning(QStringLiteral("Lejátszás"), QStringLiteral("„%1” már nincs a(z) %2. lejátszóban (szólt): lezárva")
                                                        .arg(row.item.title).arg(row.player + 1));
         if (row.state == Row::Playing) {
-            db_->logEnd(row.logId, "finished");
-            row.logId = 0;
+            finishDeckLog(row, QStringLiteral("error"));
             row.state = Row::Played;
             db_->setEntryStatus(row.id, "played");
         } else {
@@ -4465,6 +4482,19 @@ bool MainWindow::releaseStaleRows()
         row.player = -1;
     }
     return any;
+}
+
+void MainWindow::finishDeckLog(Row &row, const QString &reason)
+{
+    if (!row.logId) return;
+    qint64 duration = -1;
+    if (row.logStartFrames >= 0 && row.player >= 0 && players_[row.player]->rowId == row.id) {
+        const auto frames = players_[row.player]->renderedFrames() - row.logStartFrames;
+        if (frames >= 0) duration = frames * 1000 / eter::kRate;
+    }
+    db_->finishLocalPlay(row.logId, reason, duration);
+    row.logId = 0;
+    row.logStartFrames = -1;
 }
 
 void MainWindow::syncRowStates()
@@ -4484,12 +4514,19 @@ void MainWindow::syncRowStates()
         if (s == Row::Playing) {
             recoveryHold_ = false;
             row.startedAt = eter::now().addMSecs(-p->position() * 1000 / eter::kRate);
-            if (!row.logId)
+            if (!row.logId) {
+                row.logStartFrames = p->playStartFrames;
                 row.logId = db_->logStart(row.item, row.id, row.player + 1, mode_ == Auto ? "auto" : "assist");
+                const bool fixed = row.fixedAt.isValid();
+                const auto scheduled = fixed ? row.fixedAt : plannedStart_.value(row.id);
+                db_->setLocalPlayMetrics(row.logId, scheduled.isValid() ? scheduled.toMSecsSinceEpoch() : 0,
+                    fixed ? QStringLiteral("fixed") : scheduled.isValid() ? QStringLiteral("forecast") : QStringLiteral("unknown"),
+                    row.scheduled ? QStringLiteral("scheduler") : QStringLiteral("manual"),
+                    streams_ ? streams_->activeCount() : -1, streams_ ? streams_->onAirCount() : -1);
+            }
         } else if (p->position() == p->cueFrame()) {
             // Megállították és az elejére állt: ez a lejátszás lezárult.
-            db_->logEnd(row.logId, "stopped");
-            row.logId = 0;
+            finishDeckLog(row, QStringLiteral("stopped"));
             row.startedAt = {};
         }
     }
@@ -4748,8 +4785,15 @@ void MainWindow::setRowNote(int rowId, const QString &note)
 {
     const int i = indexOfRow(rowId);
     if (i < 0) return;
-    rows_[i].note = note;
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("operator"), TR("Playlist-jegyzet módosítása"),
+                                          property("wmrnOperator").toString());
+    if (!mutation.ready()) return;
     db_->setEntryNote(rowId, note);
+    if (!mutation.commit()) {
+        sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
+        return;
+    }
+    rows_[i].note = note;
     refreshTable();
 }
 
@@ -4903,6 +4947,7 @@ void MainWindow::onViewRowMoved(int from, int to)
 
 void MainWindow::ungroup(int first, int count)
 {
+    PlaylistUndo undo(this, TR("Kivétel a blokkból"));
     for (int i = first; i < first + count && i < rows_.size(); ++i) {
         rows_[i].groupId = 0;
         rows_[i].groupName.clear();
@@ -4966,6 +5011,7 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
         QMenu menu(this);
         menu.addAction(TR("Óraigazítás előnézete…"), this, [this, key = vr.hourKey] { previewHourCorrection(key); });
         menu.addAction(TR("A parkolt elemek visszaállítása…"), this, [this, key = vr.hourKey] { restoreHourParking(key); });
+        menu.addAction(TR("Adásnapló egyeztetése…"), this, [this, key = vr.hourKey] { showBroadcastReport(key); });
         menu.addAction(TR("Lejátszási lista verziói…"), this, [this, key = vr.hourKey] { showPlaylistVersions(key); });
         menu.addAction(TR("Lejátszások egyeztetése…"), this, [this, key = vr.hourKey] { showRecoveryReconciliation(key); });
         menu.exec(table_->viewport()->mapToGlobal(pos));
@@ -5051,6 +5097,7 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
         }
         if (rows_[vr.row].groupId)
             menu.addAction(TR("Kivétel a blokkból"), this, [this, vr] {
+                PlaylistUndo undo(this, TR("Kivétel a blokkból"));
                 // A sor a blokkja mögé kerül, hogy a blokk ne szakadjon ketté.
                 const int id = rows_[vr.row].id;
                 const Row row = rows_[vr.row];
@@ -6899,22 +6946,23 @@ void MainWindow::applySchedule()
 
     if (deferredFixedRows_.size() != deferredCount) writePlayoutCheckpoint(false);
 
-    auto skip = [&](Row &row) {
+    auto skip = [&](Row &row, bool missed) {
         if (row.state == Row::Cued && row.player >= 0) players_[row.player]->eject();
         row.state = Row::Skipped;
         row.player = -1;
+        if (missed) db_->recordBroadcastOutcome(row.id, QStringLiteral("missed"));
         db_->setEntryStatus(row.id, "skipped");
         changed = true;
     };
     // A [first, end) szakaszból a megadott sorok kihagyva előre kerülnek, `lead` (ha van) közvetlenül utánuk.
-    auto regroup = [&](int end, int leadId, auto shouldSkip) {
+    auto regroup = [&](int end, int leadId, bool missed, auto shouldSkip) {
         QVector<Row> skipped, kept;
         Row lead;
         bool hasLead = false;
         for (int i = first; i < end; ++i) {
             Row row = rows_[i];
             if (row.id == leadId) { lead = row; hasLead = true; }
-            else if (shouldSkip(row)) { skip(row); skipped.push_back(row); }
+            else if (shouldSkip(row)) { skip(row, missed); skipped.push_back(row); }
             else kept.push_back(row);
         }
         int at = first;
@@ -6938,7 +6986,7 @@ void MainWindow::applySchedule()
     if (fixedIndex >= 0) {
         fixedId = rows_[fixedIndex].id;
         if (fixedIndex > first) {
-            regroup(fixedIndex + 1, fixedId, [](const Row &r) { return r.scheduled; });
+            regroup(fixedIndex + 1, fixedId, false, [](const Row &r) { return r.scheduled; });
             changed = true;
         }
     }
@@ -6960,7 +7008,7 @@ void MainWindow::applySchedule()
     if (currentHourReady) {
         int end = firstMovable();
         while (end < rows_.size() && rows_[end].playlistKey < nowKey) ++end;
-        if (std::any_of(rows_.cbegin() + first, rows_.cbegin() + end, expires)) regroup(end, -1, expires);
+        if (std::any_of(rows_.cbegin() + first, rows_.cbegin() + end, expires)) regroup(end, -1, true, expires);
     }
 
     if (changed) {
@@ -7030,7 +7078,9 @@ void MainWindow::autoGenerate()
     // Asszisztált módban a lejátszás az óra elé szaladt: rövidített átmenetek, léptetés), a lista utolsó órája
     // utáni órák is elkészülnek, hogy a lista ne fogyjon el.
     int topUp = 0;
-    if (topUpBlockedHour_ != hourKey) {
+    if (r.storageFailed && logNow)
+        elog::warning(QStringLiteral("Ütemező"), TR("A lista módosítása nem menthető; a változások visszavonva."));
+    if (!r.storageFailed && topUpBlockedHour_ != hourKey) {
         const qint64 need = qint64(hours) * 3600 * 1000;
         QDateTime next = eter::timing::elapsedHour(now).addSecs(qint64(hours) * 3600);
         for (int round = 0; round < 3; ++round) {
@@ -7185,6 +7235,8 @@ QVector<ExtReport> MainWindow::runExternalNow()
     ext_.takeReports();
     const int refreshed = ext_.refresh(now, hours);
     const GenerateResult r = scheduler_.generate(now, hours, false);
+    if (r.storageFailed)
+        sayWarning(QStringLiteral("Ütemező"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
     if (r.entries > 0 || refreshed > 0) {
         syncRowsFromDb();
         reconcile();
@@ -7434,7 +7486,8 @@ QJsonObject MainWindow::remoteState() const
     QJsonArray trs;
     for (const Transition &t : const_cast<Database *>(db_)->transitionsFor(ids)) trs.push_back(remote::transitionToJson(t));
     return QJsonObject{{"t", "state"}, {"now", eter::now().toString(Qt::ISODate)}, {"mode", mode_ == Auto ? "auto" : "assist"},
-                       {"mix", autoMix_ ? "auto" : "editor"}, {"rows", rows}, {"transitions", trs}};
+                       {"mix", autoMix_ ? "auto" : "editor"}, {"rows", rows}, {"transitions", trs},
+                       {"queueStamp", db_->playlistMutationStamp()}};
 }
 
 QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, QJsonObject *reply)
@@ -7456,9 +7509,25 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         if (c && !c->perms.contains(QStringLiteral("backup"))) return TR("Ehhez nincs jogod (%1).").arg(remote::permName("backup"));
         return applyHandback(m);
     }
+    const bool queueEdit = op == QLatin1String("move") || op == QLatin1String("insert")
+        || op == QLatin1String("remove") || op == QLatin1String("overlay")
+        || op == QLatin1String("saveTransition") || op == QLatin1String("deleteTransition");
+    if (queueEdit && m.contains("queueStamp") && m.value("queueStamp").toString() != db_->playlistMutationStamp())
+        return TR("A lista megváltozott; töltsd újra a távoli listát.");
+    std::unique_ptr<Database::PlaylistMutation> edit;
+    if (queueEdit) {
+        const QString description = op == QLatin1String("move") ? TR("Távoli sorrendmódosítás")
+            : op == QLatin1String("insert") ? TR("Távoli beszúrás")
+            : op == QLatin1String("remove") ? TR("Távoli törlés") : TR("Távoli átmenetmódosítás");
+        edit = std::make_unique<Database::PlaylistMutation>(*db_, QStringLiteral("remote"), description, c ? c->user : QString());
+        if (!edit->ready()) return TR("A lista módosítása nem menthető; a változások visszavonva.");
+    }
+    int queueBoundary = firstMovable();
+    for (int i = queueBoundary; i < rows_.size(); ++i)
+        if (rows_[i].state == Row::Cued || rows_[i].player >= 0) queueBoundary = i + 1;
     auto waitingRow = [this](int id) -> Row * {
         Row *r = rowById(id);
-        return r && (r->state == Row::Pending || r->state == Row::Cued) ? r : nullptr;
+        return r && r->state == Row::Pending && r->player < 0 ? r : nullptr;
     };
     auto knownRow = [this](int id) {
         const Row *r = rowById(id);
@@ -7468,13 +7537,16 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
     if (op == QLatin1String("saveTransition")) {
         const Transition t = remote::transitionFromJson(m);
         if (!knownRow(t.toEntryId) || !knownRow(t.fromEntryId)) return TR("Az átmenet sorai már nincsenek a playlistben.");
-        if (rowById(t.toEntryId)->state == Row::Playing) return TR("Az adásban lévő elem átmenete már nem módosítható.");
+        if (!waitingRow(t.toEntryId) || !waitingRow(t.fromEntryId)
+            || indexOfRow(t.toEntryId) < queueBoundary || indexOfRow(t.fromEntryId) < queueBoundary) return TR("Az adásban lévő elem átmenete már nem módosítható.");
         db_->saveTransition(t);
         onMixSaved({rowById(t.fromEntryId)->item.id, rowById(t.toEntryId)->item.id});
         what = TR("egyedi mix: %1 → %2").arg(rowById(t.fromEntryId)->item.title, rowById(t.toEntryId)->item.title);
     } else if (op == QLatin1String("deleteTransition")) {
         const int to = m.value("to").toInt();
-        if (!knownRow(to)) return TR("A sor már nincs a playlistben.");
+        if (!waitingRow(to) || indexOfRow(to) < queueBoundary) return TR("Csak várakozó sor módosítható.");
+        const auto transition = db_->transition(to);
+        if (transition.fromEntryId && (!waitingRow(transition.fromEntryId) || indexOfRow(transition.fromEntryId) < queueBoundary)) return TR("Csak várakozó sor módosítható.");
         db_->deleteTransition(to);
         onMixSaved({rowById(to)->item.id});
         what = TR("átmenet automatikusra");
@@ -7501,7 +7573,7 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         what = TR("a szám beállításai: %1").arg(it.title);
     } else if (op == QLatin1String("overlay")) {
         const int id = m.value("entry").toInt();
-        if (!rowById(id)) return TR("A sor már nincs a playlistben.");
+        if (!waitingRow(id) || indexOfRow(id) < queueBoundary) return TR("Csak várakozó sor módosítható.");
         if (!setRowOverlay(id, m.value("on").toBool(), m.value("offset").toInteger(), m.value("duck").toDouble()))
             return TR("Ez az elem most nem fektethető rá (csak várakozó elem, két elem között).");
         what = m.value("on").toBool() ? TR("ráfektetés: %1").arg(rowById(id)->item.title) : TR("ráfektetés megszüntetve");
@@ -7509,8 +7581,9 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         const int id = m.value("entry").toInt(), before = m.value("before").toInt();
         if (!waitingRow(id)) return TR("Csak a még várakozó sorok rendezhetők át.");
         const int from = indexOfRow(id);
-        const int to = before > 0 && rowById(before) ? indexOfRow(before) : rows_.size();
-        if (to < firstMovable()) return TR("Az adásban lévő elem elé nem tehető sor.");
+        if (before > 0 && !rowById(before)) return TR("A sor már nincs a playlistben.");
+        const int to = before > 0 ? indexOfRow(before) : rows_.size();
+        if (from < queueBoundary || to < queueBoundary) return TR("Az adásban lévő elem elé nem tehető sor.");
         moveRow(from, to, true);
         what = TR("sorrend: %1").arg(rowById(id) ? rowById(id)->item.title : QString());
     } else if (op == QLatin1String("insert")) {
@@ -7525,13 +7598,18 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         if (before > 0) {
             if (!rowById(before)) return TR("A sor már nincs a playlistben.");
             at = indexOfRow(before);
-            if (at < firstMovable()) return TR("Az adásban lévő elem elé nem tehető sor.");
+            if (at < queueBoundary) return TR("Az adásban lévő elem elé nem tehető sor.");
+        }
+        if (at < 0 && queueBoundary > firstMovable()) {
+            at = queueBoundary;
+            for (int i = rows_.size() - 1; i >= queueBoundary; --i)
+                if (!rows_[i].scheduled) { at = i + 1; break; }
         }
         appendItems(ids, at);
         what = ids.size() == 1 ? TR("beszúrva: %1").arg(db_->item(ids.first()).title) : TR("%1 elem beszúrva").arg(ids.size());
     } else if (op == QLatin1String("remove")) {
         Row *r = waitingRow(m.value("entry").toInt());
-        if (!r) return TR("Csak a még várakozó sor törölhető.");
+        if (!r || indexOfRow(r->id) < queueBoundary) return TR("Csak a még várakozó sor törölhető.");
         what = TR("törölve: %1").arg(r->item.title);
         const int id = r->id;
         if (r->state == Row::Cued && r->player >= 0) {
@@ -7546,6 +7624,11 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         refreshTable();
     } else {
         return TR("Ismeretlen művelet: %1").arg(op);
+    }
+    if (edit && !edit->commit()) {
+        edit.reset();
+        refreshPlaylistFromDb();
+        return TR("A lista módosítása nem menthető; a változások visszavonva.");
     }
     say(c && !c->user.isEmpty() ? TR("Távoli szerkesztés (%1) – %2").arg(c->user, what) : TR("Távoli szerkesztés – %1").arg(what), 6000);
     return {};
@@ -8029,14 +8112,24 @@ QVector<MainWindow::UndoRow> MainWindow::undoSnapshot() const
 void MainWindow::beginUndo(const QString &label)
 {
     if (undoBusy_++ > 0) return;
-    pendingUndo_ = UndoStep{label, undoSnapshot(), {}};
+    undoInsideMutation_ = db_->hasPlaylistMutation();
+    undoMutation_ = std::make_unique<Database::PlaylistMutation>(*db_, QStringLiteral("operator"), label,
+                                                                property("wmrnOperator").toString());
+    pendingUndo_ = undoInsideMutation_ ? UndoStep{} : UndoStep{label, undoSnapshot(), {}};
 }
 
 void MainWindow::endUndo()
 {
     if (--undoBusy_ > 0) return;
+    const bool saved = undoMutation_ && undoMutation_->commit();
+    undoMutation_.reset();
+    if (undoInsideMutation_) return; // Remote and generated scopes own their transaction and history.
+    if (!saved) {
+        refreshPlaylistFromDb();
+        sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
+        return;
+    }
     pendingUndo_.after = undoSnapshot();
-    recordOperatorPlaylistChange(pendingUndo_);
     auto same = [](const QVector<UndoRow> &a, const QVector<UndoRow> &b) {
         if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); ++i)
@@ -8048,30 +8141,6 @@ void MainWindow::endUndo()
     while (undo_.size() > 30) undo_.removeFirst();
     redo_.clear();
     updateUndoActions();
-}
-
-void MainWindow::recordOperatorPlaylistChange(const UndoStep &step)
-{
-    const auto group = [](const QVector<UndoRow> &rows) {
-        QHash<int, QVector<PlaylistVersionRow>> result;
-        for (const auto &row : rows)
-            result[row.playlistId] << PlaylistVersionRow{row.entryId, row.itemId, row.fixedStartS, row.groupId,
-                row.overlayOffsetMs, row.overlayDuckDb, row.scheduled, row.parked, row.overlay, row.linked, true,
-                row.groupName, row.note, row.trans.toString()};
-        return result;
-    };
-    const auto before = group(step.before), after = group(step.after);
-    QSet<int> hours;
-    for (int id : before.keys()) hours.insert(id);
-    for (int id : after.keys()) hours.insert(id);
-    for (int id : hours) {
-        if (before.value(id) == after.value(id)) continue;
-        bool ok = false;
-        const auto persisted = db_->playlistVersionRows(id, &ok);
-        if (ok && !db_->recordPlaylistChange(id, before.value(id), persisted, QStringLiteral("operator"),
-                                             step.label, property("wmrnOperator").toString()))
-            sayWarning(QStringLiteral("Playlist"), TR("A szerkesztés megtörtént, de a verzió mentése sikertelen."), 9000);
-    }
 }
 
 void MainWindow::updateUndoActions()
@@ -8090,9 +8159,15 @@ void MainWindow::undoPlaylist()
         return;
     }
     const UndoStep step = undo_.takeLast();
-    const auto previous = undoSnapshot();
-    applyUndo(step, true);
-    recordOperatorPlaylistChange({TR("Playlist-módosítás visszavonása"), previous, undoSnapshot()});
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("operator"), TR("Playlist-módosítás visszavonása"),
+                                          property("wmrnOperator").toString());
+    if (mutation.ready()) applyUndo(step, true);
+    if (!mutation.commit()) {
+        undo_.push_back(step);
+        refreshPlaylistFromDb();
+        sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
+        return;
+    }
     redo_.push_back(step);
     updateUndoActions();
     say(TR("Visszavonva: %1").arg(step.label));
@@ -8105,9 +8180,15 @@ void MainWindow::redoPlaylist()
         return;
     }
     const UndoStep step = redo_.takeLast();
-    const auto previous = undoSnapshot();
-    applyUndo(step, false);
-    recordOperatorPlaylistChange({TR("Playlist-módosítás újra végrehajtva"), previous, undoSnapshot()});
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("operator"), TR("Playlist-módosítás újra végrehajtva"),
+                                          property("wmrnOperator").toString());
+    if (mutation.ready()) applyUndo(step, false);
+    if (!mutation.commit()) {
+        redo_.push_back(step);
+        refreshPlaylistFromDb();
+        sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
+        return;
+    }
     undo_.push_back(step);
     updateUndoActions();
     say(TR("Újra végrehajtva: %1").arg(step.label));

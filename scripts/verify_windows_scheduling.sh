@@ -30,7 +30,7 @@ export QT_PLUGIN_PATH="$(cygpath -m "$QT_PLUGINS")"
 export QT_QPA_PLATFORM=offscreen
 
 ETER_NO_PACKAGE_INSTALL=1 ETER_SCHEDULING_TESTS=ON sh "$ROOT/scripts/build_windows.sh"
-ctest --test-dir "$ROOT/build/win" --output-on-failure -R '^schedule_(clock_qt|precision|timing|checkpoint_qt)_test$'
+ctest --test-dir "$ROOT/build/win" --output-on-failure -R '^schedule_(clock_qt|precision|timing|checkpoint_qt|broadcast)_test$'
 python3 "$ROOT/tests/playlist_recovery_sql.py"
 work="$(mktemp -d "$ROOT/build/win/eter-playout-fixture.XXXXXX")"
 trap 'rm -f "$work/archive.wav" "$work/marker.wav" "$work/protected-playout.sqlite" "$work/protected-playout.sqlite-wal" "$work/protected-playout.sqlite-shm" "$work/protected-playout.sqlite.lock" "$work/protected-playout.sqlite.playout-v1.json"; rmdir "$work" 2>/dev/null || :' EXIT

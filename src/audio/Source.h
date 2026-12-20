@@ -60,6 +60,7 @@ public:
     bool playing() const { return playing_.load(); }
     bool fading() const { return fadeTotal_.load() > 0 && fadeStops_.load(); }
     int64_t position() const;
+    int64_t renderedFrames() const { return renderedFrames_.load(std::memory_order_relaxed); }
     int64_t duration() const { return duration_.load(); }
     void setDuration(int64_t frames) { duration_.store(frames); }
 
@@ -100,6 +101,7 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<bool> finished_{false};
     std::atomic<int64_t> pos_{0};
+    std::atomic<int64_t> renderedFrames_{0};
     std::atomic<int64_t> duration_{0};
     std::atomic<float> gain_{1.f};
     std::atomic<float> duck_{1.f};

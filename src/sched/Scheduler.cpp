@@ -384,11 +384,10 @@ GenerateResult Scheduler::generate(const QDateTime &from, int hours, bool replac
     if (!from.isValid() || hours <= 0) return {};
     const QDateTime start = eter::timing::hourSlot(from);
     if (!start.isValid()) return {};
-    if (replace) db_->deleteSchedulerEntriesFrom(keyOf(start));
     QVector<QDateTime> list;
     const QDateTime elapsed = eter::timing::elapsedHour(from);
     for (int h = 0; h < hours; ++h) list << elapsed.addSecs(qint64(h) * 3600);
-    return generateHours(list, from, false);
+    return generateHours(list, from, replace);
 }
 
 GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTime &now, bool replace)
@@ -403,11 +402,9 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     hours.erase(std::unique(hours.begin(), hours.end()), hours.end());
     const QDateTime thisHour = eter::timing::hourSlot(now);
     hours.erase(std::remove_if(hours.begin(), hours.end(), [&](const QDateTime &h) { return !h.isValid() || h < thisHour; }), hours.end());
-    if (replace) {
-        db_->beginBatch();
-        for (const QDateTime &h : hours) db_->deleteSchedulerEntriesAt(keyOf(h));
-        db_->endBatch();
-    }
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("scheduler"),
+        replace ? TR("Ütemezett órák újragenerálása") : TR("Ütemezett órák létrehozása"));
+    if (!mutation.ready()) { result.storageFailed = true; return result; }
 
     Picker picker;
     picker.result = &result;
@@ -468,7 +465,6 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
 
     const qint64 nowSecs = now.toSecsSinceEpoch();
     QString pendingNote;                         // „Jegyzet” elem: a következő betett elem elé kerül felirat
-    db_->beginBatch();
     AdPlanner ads(db_);
     const AdSettings &adSet = ads.settings();
     const Item adIntro = adSet.introItem ? db_->item(adSet.introItem) : Item();
@@ -482,7 +478,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             continue;
         }
         const int playlist = db_->playlistFor(hour.date(), hour.time().hour());
-        if (db_->playlistGenerated(playlist)) {
+        const bool replaceHour = replace && hour > thisHour && db_->replaceablePlaylist(playlist);
+        if (db_->playlistGenerated(playlist) && !replaceHour) {
             // Egy már generált, de azóta teljesen kiürített (pl. Lista ürítése) jövőbeli óra újra elkészül, különben
             // a lista elfogyna. A folyó óra marad, ahogy hagyták (a lejátszott elemei a naplóba kerülhettek).
             if (hour <= thisHour || db_->playlistEntryCount(playlist) > 0) {
@@ -492,7 +489,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             ++result.refilled;
         }
         if (extHour) {
-            const int n = extOn ? ext_->importHour(hour, now) : -1;
+            const int n = extOn ? ext_->importHour(hour, now, replaceHour) : -1;
             if (n >= 0) {
                 ++result.hours;
                 ++result.external;
@@ -511,6 +508,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         }
         const QVector<ClockSlot> slots_ = db_->clockSlots(clockId);
         if (slots_.isEmpty()) continue;
+        if (replaceHour && !db_->deleteSchedulerEntriesAt(keyOf(hour))) continue;
 
         // Beszórás (az óraséma szabályai, az aktuális napra érvényesek) és súlyozott kategóriaválasztás.
         QVector<ClockInject> injects;
@@ -803,7 +801,10 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     }
     ads.commitRotation();
     result.adUnplaced = ads.unplaced();
-    db_->endBatch();
+    if (!mutation.commit()) {
+        result = {};
+        result.storageFailed = true;
+    }
     return result;
 }
 

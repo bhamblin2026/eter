@@ -285,8 +285,8 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
     if (allowRemove) {
         for (int i = at - 1; i >= 0 && removable.size() < 6; --i) {
             const Row &r = rows_[i];
-            if (r.state == Row::Playing || r.state == Row::Played) break;
-            if (r.state != Row::Pending && r.state != Row::Cued) continue;
+            if (r.state == Row::Playing || r.state == Row::Played || r.state == Row::Cued || r.player >= 0) break;
+            if (r.state != Row::Pending) continue;
             if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.item.kind != QLatin1String("music")
                 || scheduleProtectedItems_.contains(r.item.id)) continue;
             if (i + 1 < rows_.size() && rows_[i + 1].overlay) continue;
@@ -402,34 +402,49 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
 void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
 {
     // A kivett elemek nem törlődnek: „kihagyva” állapotú sorként a listában maradnak (szürkítve, nem számítanak az időbe).
+    const int anchor = indexOfRow(fixRowId);
+    if (anchor < 0 || rows_[anchor].state != Row::Pending || rows_[anchor].player >= 0) return;
+    for (int i = anchor; i < rows_.size(); ++i)
+        if (rows_[i].state == Row::Cued || rows_[i].player >= 0) return;
+    int first = firstMovable();
+    for (int i = first; i < anchor; ++i)
+        if (rows_[i].state == Row::Cued || rows_[i].player >= 0) first = i + 1;
+    for (int id : plan.remove) {
+        const int i = indexOfRow(id);
+        if (i < first || rows_[i].state != Row::Pending || rows_[i].player >= 0
+            || scheduleProtectedItems_.contains(rows_[i].item.id)) return;
+    }
     QSet<int> skipped;
-    db_->beginBatch();                  // egy tranzakció: egy lemezírás a sok kis módosítás helyett
+    Database::PlaylistMutation mutation(*db_, QStringLiteral("precision-fill"), TR("Óra időzítésének igazítása"),
+                                          property("wmrnOperator").toString());
+    if (!mutation.ready()) return;
     for (int id : plan.remove) {
         Row *r = nullptr;
         for (Row &x : rows_)
             if (x.id == id) { r = &x; break; }
-        if (!r || !r->live() || scheduleProtectedItems_.contains(r->item.id)) continue;
-        const int pl = r->player;
-        const bool cued = r->state == Row::Cued && pl >= 0;
+        if (!r) continue;
         r->state = Row::Skipped;
         r->player = -1;
         db_->setEntryStatus(r->id, "skipped");
-        if (cued) players_[pl]->eject();   // előbb a sor zárul, utána ürül a lejátszó
         skipped.insert(id);
     }
     if (!skipped.isEmpty()) {
         dropOrphanJingles(fixRowId, skipped);
         persistOrder();
     }
-    db_->endBatch();
-    if (!skipped.isEmpty()) {
-        reconcile();
-        refreshTable();
-    }
     QVector<int> ids;
     for (const Item &it : plan.add) ids << it.id;
     const int at = indexOfRow(fixRowId);
     if (!ids.isEmpty() && at >= 0) appendItems(ids, at, 0, {}, QStringLiteral("scheduler"));
+    if (!mutation.commit()) {
+        refreshPlaylistFromDb();
+        sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
+        return;
+    }
+    if (!skipped.isEmpty()) {
+        reconcile();
+        refreshTable();
+    }
 }
 
 // A kivett zenék körül maradt jinglik (sweeper, drop, ID, ráfektetés) se szóljanak egymás után: ami a kivett szám
@@ -442,7 +457,7 @@ void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
     auto isMusic = [](const Row &r) { return r.item.kind == QLatin1String("music"); };
     auto droppable = [&](const Row &r) {
         return r.item.kind == QLatin1String("jingle") && r.live() && r.groupId == 0 && !r.fixedAt.isValid() && r.timed == 0
-               && r.id != fixRowId && !scheduleProtectedItems_.contains(r.item.id);
+               && r.id != fixRowId && r.state == Row::Pending && r.player < 0 && !scheduleProtectedItems_.contains(r.item.id);
     };
     // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
     // kihagyottak átugorva).

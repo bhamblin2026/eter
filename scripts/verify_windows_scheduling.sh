@@ -6,9 +6,16 @@ if [ "${MSYSTEM:-}" != UCRT64 ]; then
     echo "Run this script from an MSYS2 UCRT64 shell." >&2
     exit 2
 fi
-for tool in cmake ninja ctest g++ git make nasm cygpath timeout python3; do
+for tool in cmake ninja ctest g++ git make nasm cygpath timeout python3 pacman zip; do
     if ! command -v "$tool" >/dev/null; then
         echo "Required UCRT64 tool missing: $tool (see scripts/build_windows.sh)." >&2
+        exit 2
+    fi
+done
+for package in lame mpg123 libvorbis libogg libsodium libmariadbclient; do
+    name="mingw-w64-ucrt-x86_64-$package"
+    if ! pacman -Q "$name" >/dev/null 2>&1; then
+        echo "Required UCRT64 package missing: $name. Approve and install prerequisites before retrying." >&2
         exit 2
     fi
 done
@@ -22,7 +29,7 @@ done
 export QT_PLUGIN_PATH="$(cygpath -m "$QT_PLUGINS")"
 export QT_QPA_PLATFORM=offscreen
 
-ETER_SCHEDULING_TESTS=ON sh "$ROOT/scripts/build_windows.sh"
+ETER_NO_PACKAGE_INSTALL=1 ETER_SCHEDULING_TESTS=ON sh "$ROOT/scripts/build_windows.sh"
 ctest --test-dir "$ROOT/build/win" --output-on-failure -R '^schedule_(clock_qt|precision|timing|checkpoint_qt)_test$'
 python3 "$ROOT/tests/playlist_recovery_sql.py"
 work="$(mktemp -d "$ROOT/build/win/eter-playout-fixture.XXXXXX")"

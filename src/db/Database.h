@@ -1,6 +1,7 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
 #include "PlaylistRepair.h"
+#include "PlaylistVersion.h"
 #include "sched/ScheduleTiming.h"
 
 #include <QDate>
@@ -300,7 +301,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 31;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 32;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
 
@@ -503,6 +504,20 @@ public:
     int openEntriesForItem(int itemId);          // hány playlist-sor vár még erre az elemre vagy szól éppen (nem lejátszott, nem kihagyott)
     void deleteDoneEntriesForItem(int itemId);   // az elem lejátszott és kihagyott sorai a playlistekből
     void saveOrder(const QVector<QPair<int, int>> &entryAndPlaylist);
+    int existingPlaylistForHour(int hourKey);
+    QVector<PlaylistVersionRow> playlistVersionRows(int playlist, bool *ok = nullptr);
+    QVector<PlaylistVersion> playlistVersions(int playlist);
+    PlaylistVersion playlistVersion(int playlist, const QString &id);
+    bool recordPlaylistChange(int playlist, const QVector<PlaylistVersionRow> &before,
+                              const QVector<PlaylistVersionRow> &after, const QString &source,
+                              const QString &description, const QString &author = {}, bool inTransaction = false);
+    bool pinPlaylistVersion(int playlist, const QString &id, bool pin);
+    RepairResult restorePlaylistVersion(int playlist, const QString &id, const QByteArray &revision,
+                                       const QString &author);
+    QVector<AsPlayedEvidence> reconciliationEvidence(int playlist);
+    void linkAsPlayedRecovery(int log, const QString &relationship);
+    RepairResult reconcileCompletedEntries(int playlist, const QVector<int> &entries,
+                                           const QByteArray &revision, const QString &author);
     QByteArray playlistRevision(int playlist);
     struct InterruptedQueue {
         int activeItem = 0;
@@ -516,7 +531,7 @@ public:
     bool hasInterruptedPlayout();
     bool reopenInterruptedEntry(int entry, int item, int playlist, const QByteArray &revision, qint64 lastPositionAt);
     RepairResult applyPlaylistRepair(const PlaylistRepair &repair);
-    RepairResult restorePlaylistRepair(int playlist, const QByteArray &revision);
+    RepairResult restorePlaylistRepair(int playlist, const QByteArray &revision, const QString &author = {});
     QVector<int> repairAddedEntries(int playlist);
     QVector<int> parkingRepairEntries(int playlist);
     bool applyParkingRepair(int playlist, const QByteArray &revision, const QVector<int> &entries,
@@ -572,6 +587,7 @@ signals:
 private:
     bool createSchema(QString *err);
     void housekeeping();
+    bool initPlaylistHistory(QString *err);
     QString path_;
     QVector<Item> itemsCache_;
     qint64 itemsCacheChanges_ = -1, itemsCacheVersion_ = -1;

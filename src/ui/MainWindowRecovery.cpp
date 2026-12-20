@@ -37,6 +37,7 @@ void MainWindow::addRecoveryMenu(QMenu *play)
     if (checkpointPath_.isEmpty()) return;
     auto *menu = play->addMenu(TR("Helyreállítás váratlan leállás után"));
     menu->addAction(TR("Helyreállítási vizsgálat és napló"), this, &MainWindow::showRecoveryAssessment);
+    menu->addAction(TR("Lejátszások egyeztetése…"), this, [this] { showRecoveryReconciliation(Scheduler::keyOf(eter::now())); });
     menu->addAction(TR("Vészhelyzeti lista jóváhagyása…"), this, [this] {
         if (presenterMode()) return;
         const auto lists = db_->savedPlaylists();
@@ -248,6 +249,8 @@ void MainWindow::startRecoveredPlayout(int index)
     setModeKind(recoveryMode_);
     recoveryHold_ = false;
     players_[index]->play();
+    if (const Row *row = rowById(players_[index]->rowId); row && row->logId)
+        db_->linkAsPlayedRecovery(row->logId, QStringLiteral("resume:%1").arg(recoveryIncident_.value("timestamp").toInteger()));
     writePlayoutCheckpoint(false);
     journalRecovery(recoveryPosition_ >= 0 ? QStringLiteral("confirmed seek") : QStringLiteral("verified next entry"),
                     players_[index]->isPlaying());

@@ -393,6 +393,20 @@ CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at);
 CREATE TABLE ad_schedule_hist (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, air_date TEXT NOT NULL, hour INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', status TEXT NOT NULL) STRICT;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
 
-PRAGMA user_version = 31;
+CREATE TABLE playlist_versions_v1 (
+    id TEXT PRIMARY KEY, playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    parent_id TEXT, created_at INTEGER NOT NULL, source TEXT NOT NULL, description TEXT NOT NULL,
+    operator TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+    snapshot BLOB NOT NULL, integrity BLOB NOT NULL
+) STRICT;
+CREATE INDEX idx_playlist_versions_v1 ON playlist_versions_v1(playlist_id, created_at);
+CREATE TABLE as_played_context_v1 (
+    log_id INTEGER PRIMARY KEY REFERENCES play_log(id) ON DELETE CASCADE,
+    entry_id INTEGER NOT NULL, item_id INTEGER NOT NULL, playlist_id INTEGER NOT NULL,
+    civil_date TEXT NOT NULL, civil_hour INTEGER NOT NULL, fixed_offset INTEGER,
+    version_id TEXT, recovery_action TEXT
+) STRICT;
+
+PRAGMA user_version = 32;
 
 COMMIT;

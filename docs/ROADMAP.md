@@ -6,9 +6,9 @@
 | --- | --- | --- |
 | 1. Intelligent scheduling foundation | IN PROGRESS | Effective durations, cue and segue estimates, protected programming, markers, conflicts, midnight and DST. Native playout verification remains open. |
 | 2. Advanced precision filling | IN PROGRESS | Bounded multi-recording filling, backtiming windows, tolerance and drift checks, shorter or longer substitutions with protected-marker guards. |
-| 3. Playlist diagnostics and recovery | IN PROGRESS | Preview snapshots, revision-checked combined transactions, parking/restoration, repair history and read-only preflight. Log locking and full version history remain open. |
-| 4. Broadcast reliability | IN PROGRESS | Crash checkpoints, recovery assessment and journal. Extend emergency programming, watchdogs, encoder/device recovery, silence/freeze detection and off-air confidence monitoring. |
-| 5. Primary/backup redundancy | NOT STARTED | Ownership, heartbeat, sync, controlled takeover and handback, maintenance, split-brain protection and standby health/readiness. |
+| 3. Playlist diagnostics and recovery | IN PROGRESS | Combined repairs, durable versions, retention/pinning, stale-safe restoration, and as-played reconciliation. Remote/generated edit coverage and full log locking remain open. |
+| 4. Broadcast reliability | IN PROGRESS | Crash checkpoints, preserved interrupted rows, durable local playback evidence, and operator-approved completed-event reconciliation. Native crash verification and encoder/device recovery remain open. |
+| 5. Primary/backup redundancy | IN PROGRESS | Portable ownership decisions and a gate against heartbeat-only takeover. Authenticated lease authority, output fencing and coordinated takeover/handback remain open. |
 | 6. Advanced programming | NOT STARTED | Hour clocks, weekly/daypart formats, weighted and equalized rotation, recording/personality/imaging separation, rolling logs, overrides, availability/expiration and program carts. |
 | 7. Native Éter interface and accessibility | IN PROGRESS | Preserve Éter's windows, appearance, menus and optional preferences. Extend keyboard and screen-reader support, high contrast, typography, countdowns and operator roles. |
 | 8. Professional carts and production | NOT STARTED | Broadcast cart numbers separate from archival accession IDs, multiple cuts, rotation/versioning, audition, non-destructive waveforms, segues, voice tracks, approvals, expiration, categories and production permissions. |

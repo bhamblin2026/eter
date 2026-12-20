@@ -630,7 +630,7 @@ int main(int argc, char **argv)
                 return;
             }
             if (!state.isEmpty()) BackupWindow::applyLiveState(*takenDb, state);
-            takenWindow = std::make_unique<MainWindow>(takenDb.get(), backend);
+            takenWindow = std::make_unique<MainWindow>(takenDb.get(), backend, nullptr, QString(), false);
             takenWindow->show();
             takenWindow->takeOver(entry, pos);
             takenWindow->watchOrigin(cfg.host, cfg.port, cfg.user, cfg.salt, cfg.key, relaunch);

@@ -103,7 +103,7 @@ int protectedPlayoutTest(const QString &phase, const QString &path)
     }
 
     theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance()));
-    MainWindow window(&db, QStringLiteral("null"), nullptr, checkpointPath);
+    MainWindow window(&db, QStringLiteral("null"), nullptr, checkpointPath, false);
     if (seed) {
         window.setMode(MainWindow::Auto);
         QTimer::singleShot(100, &window, [&window] { window.next(); });

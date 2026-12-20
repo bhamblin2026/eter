@@ -116,6 +116,10 @@ bool Database::open(const QString &path, QString *err)
     const int version = q.next() ? q.value(0).toInt() : 0;
     q.finish();
     int v = version;
+    if (v > kSchemaVersion) {
+        if (err) *err = TR("Az adatbázis sémája újabb ennél a verziónál.");
+        return false;
+    }
     if (v == 0) {
         if (!createSchema(err)) return false;
         q.exec(QStringLiteral("PRAGMA user_version = %1").arg(kSchemaVersion));   // a schema.sql mindig a legújabb
@@ -570,6 +574,7 @@ bool Database::open(const QString &path, QString *err)
         q.exec("PRAGMA foreign_keys = ON");
         v = 31;
     }
+    if (!initPlaylistHistory(err)) return false;
     housekeeping();
     return true;
 }
@@ -602,18 +607,31 @@ bool Database::createSchema(QString *err)
 
 void Database::housekeeping()
 {
-    // Előző futásból megmaradt, már nem várakozó sorok törlése; ami szólt, azt a napló őrzi.
-    QSqlQuery q;
-    q.exec("INSERT INTO ad_schedule_hist (campaign_id, item_id, air_date, hour, block, status) "
-           "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), pe.status FROM playlist_entries pe "
-           "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id WHERE pe.status <> 'pending'");
-    q.exec("DELETE FROM playlist_entries WHERE status <> 'pending'");
-    q.exec("DELETE FROM playlists WHERE id NOT IN (SELECT DISTINCT playlist_id FROM playlist_entries) "
-           "AND generated_at IS NULL");
-    q.exec("UPDATE play_log SET ended_at = started_at, end_reason = 'error' WHERE ended_at IS NULL");
-    // Lezárt számkérések egy hét után; a playlistből közben kikerült sorokra mutató kérés „kivéve” lesz.
-    q.exec(QStringLiteral("DELETE FROM web_requests WHERE status NOT IN ('pending','queued') AND updated_at < %1")
-               .arg(QDateTime::currentSecsSinceEpoch() - 7 * 86400));
+    QSqlDatabase db = QSqlDatabase::database();
+    if (!db.transaction()) return;
+    const QString interrupted = QStringLiteral(
+        "status='playing' AND EXISTS(SELECT 1 FROM play_log l WHERE l.entry_id=playlist_entries.id "
+        "AND l.item_id=playlist_entries.item_id AND l.ended_at IS NULL)");
+    QSqlQuery q(db);
+    // Keep the active hour, including completed neighbours, until checkpoint revision validation can compare it.
+    const QString interruptedHours = QStringLiteral("SELECT DISTINCT playlist_id FROM playlist_entries WHERE %1").arg(interrupted);
+    bool ok = q.exec(QStringLiteral("INSERT INTO ad_schedule_hist (campaign_id,item_id,air_date,hour,block,status) "
+        "SELECT a.campaign_id,pe.item_id,p.air_date,p.hour,COALESCE(pe.group_name,''),pe.status "
+        "FROM playlist_entries pe JOIN playlists p ON p.id=pe.playlist_id JOIN ad_entries a ON a.entry_id=pe.id "
+        "WHERE pe.status<>'pending' AND pe.playlist_id NOT IN (%1)").arg(interruptedHours));
+    ok = ok && q.exec(QStringLiteral("DELETE FROM playlist_entries WHERE status<>'pending' AND playlist_id NOT IN (%1)")
+                      .arg(interruptedHours));
+    const int days = std::clamp(setting("playlist_version_retention_days", "30").toInt(), 1, 365);
+    ok = ok && q.exec(QStringLiteral("DELETE FROM playlist_versions_v1 WHERE pinned=0 AND created_at<%1")
+        .arg(QDateTime::currentSecsSinceEpoch() - days * 86400LL));
+    ok = ok && q.exec("DELETE FROM playlists WHERE id NOT IN (SELECT DISTINCT playlist_id FROM playlist_entries) "
+                      "AND id NOT IN (SELECT DISTINCT playlist_id FROM playlist_versions_v1) AND generated_at IS NULL");
+    ok = ok && q.exec("UPDATE play_log SET ended_at=started_at,end_reason='error' WHERE ended_at IS NULL "
+                      "AND NOT EXISTS(SELECT 1 FROM playlist_entries e WHERE e.id=play_log.entry_id "
+                      "AND e.item_id=play_log.item_id AND e.status='playing')");
+    ok = ok && q.exec(QStringLiteral("DELETE FROM web_requests WHERE status NOT IN ('pending','queued') AND updated_at < %1")
+                      .arg(QDateTime::currentSecsSinceEpoch() - 7 * 86400));
+    if (!ok || !db.commit()) db.rollback();
 }
 
 // ---- Számkérések a weboldalról ----
@@ -1275,8 +1293,10 @@ Entry Database::addEntry(int playlistId, int itemId, const QString &source, int 
 {
     Entry e;
     QSqlQuery q;
-    q.prepare("INSERT INTO playlist_entries (playlist_id, position, item_id, source, fixed_start_s, group_id, group_name) VALUES "
-              "(?, (SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_entries WHERE playlist_id = ?), ?, ?, ?, ?, ?)");
+    q.prepare("INSERT INTO playlist_entries (id, playlist_id, position, item_id, source, fixed_start_s, group_id, group_name) "
+              "VALUES (MAX(COALESCE((SELECT MAX(id) FROM playlist_entries),0),"
+              "COALESCE((SELECT MAX(entry_id) FROM as_played_context_v1),0))+1,"
+              "?, (SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_entries WHERE playlist_id = ?), ?, ?, ?, ?, ?)");
     q.addBindValue(playlistId);
     q.addBindValue(playlistId);
     q.addBindValue(itemId);

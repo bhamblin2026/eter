@@ -1,5 +1,7 @@
 #include "sched/PrecisionFill.h"
 #include "sched/PlaylistDiagnostics.h"
+#include "sched/BroadcastOwnership.h"
+#include "sched/RecoveryReconciliation.h"
 #include "sched/PlayoutRecovery.h"
 
 #include <cassert>
@@ -173,6 +175,51 @@ int main()
                                           {true, true, true, true, true, true, true, true, true}));
     static_assert(encoderRecoveryAllowed(BroadcastPolicy::ConditionalAutomatic,
                                          {true, true, true, true, true, true, true, true, false}));
+
+    constexpr ReconciliationEvidence cleanCompletion{1, 0, 0, false, true, false, true, true, true, true, true};
+    static_assert(reconcileEvidence(cleanCompletion) == ReconciliationFinding::Completed);
+    static_assert(mayAcceptCompletion(cleanCompletion));
+    auto uncertain = cleanCompletion;
+    uncertain.durableIdentity = false;
+    assert(reconcileEvidence(uncertain) == ReconciliationFinding::Uncertain && !mayAcceptCompletion(uncertain));
+    uncertain = cleanCompletion;
+    uncertain.finished = 2;
+    assert(reconcileEvidence(uncertain) == ReconciliationFinding::Uncertain && !mayAcceptCompletion(uncertain));
+    uncertain = cleanCompletion;
+    uncertain.finished = 0;
+    assert(reconcileEvidence(uncertain) == ReconciliationFinding::Deferred);
+    uncertain.deferred = false;
+    assert(reconcileEvidence(uncertain) == ReconciliationFinding::Missed);
+    uncertain.open = 1;
+    assert(reconcileEvidence(uncertain) == ReconciliationFinding::Interrupted && !mayAcceptCompletion(uncertain));
+
+    using eter::OwnershipDecision;
+    using eter::TransferPhase;
+    const eter::OwnershipObservation primary{1, 1, 1, 8, 8, 10, 20, TransferPhase::Stable,
+        true, false, true, true, true, false, true};
+    assert(eter::decideOwnership(primary) == OwnershipDecision::Owner);
+    auto observed = primary;
+    observed.localNode = 2;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Standby);
+    observed.authorityReachable = false;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::MissingAuthority);
+    observed = primary;
+    observed.grantEpoch = 7;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Stale);
+    observed = primary;
+    observed.now = observed.validUntil;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Stale);
+    observed = primary;
+    observed.grantOwner = 2; // Conflicting duplicate of the last committed epoch.
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Conflict);
+    observed = primary;
+    observed.phase = TransferPhase::Takeover;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Transition);
+    observed.phase = TransferPhase::Handback;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Transition);
+    observed = primary;
+    observed.maintenance = true;
+    assert(eter::decideOwnership(observed) == OwnershipDecision::Maintenance);
 
     constexpr RecoveryEvidence recovered{true, true, true, true, true, true, 4000, 12345, 60000};
     static_assert(recoveryAction(recovered, RecoveryPolicy::Resume) == RecoveryAction::Resume);

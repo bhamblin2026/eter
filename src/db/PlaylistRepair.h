@@ -28,6 +28,7 @@ struct PlaylistRepair {
     QByteArray revision;
     QString id;
     QVector<PlaylistRepairWindow> windows;
+    QString author;
 };
 
 enum class RepairResult { Applied, InvalidProposal, Stale, AlreadyApplied, ActiveRepair, Ineligible, StorageFailure };

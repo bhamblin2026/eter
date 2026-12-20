@@ -59,7 +59,8 @@ class MainWindow : public QMainWindow {
 public:
     enum Mode { Assist, Auto };
 
-    MainWindow(Database *db, const QString &backendOverride = {}, QWidget *parent = nullptr, const QString &checkpointPath = {});
+    MainWindow(Database *db, const QString &backendOverride = {}, QWidget *parent = nullptr, const QString &checkpointPath = {},
+               bool allowEncoderAutostart = true);
     ~MainWindow() override;
 
     // A Beállítások ablak is ezeket használja.
@@ -274,6 +275,10 @@ private:
     void playlistContextMenu(const QPoint &pos);
     void previewHourCorrection(int hourKey);
     void restoreHourParking(int hourKey);
+    void showPlaylistVersions(int hourKey = 0);
+    void configurePlaylistVersionRetention();
+    int choosePlaylistHour(const QString &title);
+    void showRecoveryReconciliation(int hourKey = 0);
     void showBroadcastPreflight();
     qint64 lastToggleMs_ = 0;
     Row makeRow(const Entry &e) const;
@@ -546,6 +551,7 @@ private:
         ClockTrans trans;
         bool scheduled = false;
         bool parked = false;
+        bool linked = false;
     };
     struct UndoStep {
         QString label;
@@ -559,6 +565,7 @@ private:
     QVector<UndoRow> undoSnapshot() const;
     void beginUndo(const QString &label);
     void endUndo();
+    void recordOperatorPlaylistChange(const UndoStep &step);
     void applyUndo(const UndoStep &step, bool undo);
     void updateUndoActions();
     friend struct PlaylistUndo;

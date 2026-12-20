@@ -1,0 +1,286 @@
+#include "MainWindow.h"
+
+#include "i18n.h"
+#include "sched/RecoveryReconciliation.h"
+#include "sched/ScheduleClock.h"
+
+#include <QDateEdit>
+#include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+
+namespace {
+
+QString repairError(RepairResult result)
+{
+    switch (result) {
+    case RepairResult::Stale: return TR("A lista megváltozott; készíts új előnézetet.");
+    case RepairResult::Ineligible: return TR("A felvétel, a sor vagy a fix időpont már nem módosítható.");
+    case RepairResult::ActiveRepair: return TR("Ebben az órában már van visszaállítható javítás.");
+    case RepairResult::AlreadyApplied: return TR("A lejátszási lista már ebben az állapotban van.");
+    case RepairResult::InvalidProposal: return TR("A javítási javaslat érvénytelen.");
+    default: return TR("Az adatbázis nem mentette a javítást.");
+    }
+}
+
+QString reconciliationLabel(eter::timing::ReconciliationFinding finding)
+{
+    using F = eter::timing::ReconciliationFinding;
+    switch (finding) {
+    case F::Completed: return TR("Befejezett helyi lejátszás");
+    case F::Interrupted: return TR("Megszakított vagy nyitott lejátszás");
+    case F::Missed: return TR("Lejárt fix esemény, nincs igazolt lejátszás");
+    case F::Deferred: return TR("Halasztott fix esemény");
+    case F::Uncertain: return TR("Többszörös vagy ellentmondó lejátszási adat");
+    case F::Eligible: return TR("Lejátszható, várakozó felvétel");
+    case F::ApprovalRequired: return TR("Kezelői ellenőrzés szükséges");
+    }
+    return {};
+}
+
+} // namespace
+
+int MainWindow::choosePlaylistHour(const QString &title)
+{
+    QDialog prompt(this);
+    prompt.setWindowTitle(title);
+    auto *form = new QFormLayout(&prompt);
+    const auto now = eter::now();
+    auto *date = new QDateEdit(now.date(), &prompt);
+    date->setCalendarPopup(true);
+    auto *hour = new QSpinBox(&prompt);
+    hour->setRange(0, 23);
+    hour->setValue(now.time().hour());
+    form->addRow(TR("Dátum"), date);
+    form->addRow(TR("Óra"), hour);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &prompt);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &prompt, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &prompt, &QDialog::reject);
+    return prompt.exec() == QDialog::Accepted ? date->date().toString("yyyyMMdd").toInt() * 100 + hour->value() : 0;
+}
+
+void MainWindow::configurePlaylistVersionRetention()
+{
+    if (presenterMode()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(TR("Playlist-verziók megőrzése…"));
+    auto *form = new QFormLayout(&dialog);
+    auto *count = new QSpinBox(&dialog);
+    count->setRange(2, 64);
+    count->setValue(db_->setting("playlist_version_retention", "12").toInt());
+    auto *days = new QSpinBox(&dialog);
+    days->setRange(1, 365);
+    days->setValue(db_->setting("playlist_version_retention_days", "30").toInt());
+    form->addRow(TR("Nem védett verziók óránként"), count);
+    form->addRow(TR("Nem védett verziók megőrzése (nap)"), days);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || presenterMode()) return;
+    db_->setSetting("playlist_version_retention", QString::number(count->value()));
+    db_->setSetting("playlist_version_retention_days", QString::number(days->value()));
+}
+
+void MainWindow::showPlaylistVersions(int hourKey)
+{
+    const QString title = TR("Lejátszási lista verziói…");
+    if (!hourKey) hourKey = choosePlaylistHour(title);
+    if (!hourKey) return;
+    const int playlist = db_->existingPlaylistForHour(hourKey);
+    const auto versions = playlist ? db_->playlistVersions(playlist) : QVector<PlaylistVersion>{};
+    if (versions.isEmpty()) {
+        say(TR("Ehhez az órához nincs mentett verzió."), 6000);
+        return;
+    }
+    QStringList choices;
+    for (const auto &v : versions)
+        choices << QStringLiteral("%1%2 · %3 · %4").arg(v.pinned ? QStringLiteral("★ ") : QString(),
+            QDateTime::fromSecsSinceEpoch(v.timestamp).toString("yyyy-MM-dd HH:mm:ss"), v.description, v.id);
+    bool accepted = false;
+    const auto choice = QInputDialog::getItem(this, title, TR("Mentett verzió"), choices, 0, false, &accepted);
+    const auto index = choices.indexOf(choice);
+    if (!accepted || index < 0) return;
+    const auto wanted = db_->playlistVersion(playlist, versions[index].id);
+    const auto priorRevision = db_->playlistRevision(playlist);
+    bool ok = false;
+    const auto current = db_->playlistVersionRows(playlist, &ok);
+    const auto revision = db_->playlistRevision(playlist);
+    if (!wanted.valid || !ok || revision != priorRevision) {
+        sayWarning(QStringLiteral("Playlist"), TR("A verzió vagy az aktuális lista nem ellenőrizhető."), 9000);
+        return;
+    }
+
+    const auto compare = [this](const QVector<PlaylistVersionRow> &from, const QVector<PlaylistVersionRow> &to) {
+        QHash<int, int> beforeIndex, afterIndex;
+        for (int i = 0; i < from.size(); ++i) beforeIndex.insert(from[i].entry, i);
+        for (int i = 0; i < to.size(); ++i) afterIndex.insert(to[i].entry, i);
+        QStringList details;
+        for (const auto &row : from)
+            if (!afterIndex.contains(row.entry))
+                details << TR("Eltávolítás a sorból: %1").arg(db_->item(row.item).title);
+        for (int i = 0; i < to.size(); ++i) {
+            const auto &row = to[i];
+            const int before = beforeIndex.value(row.entry, -1);
+            if (before < 0) details << TR("Visszahelyezés: %1").arg(db_->item(row.item).title);
+            else if (before != i || row != from[before])
+                details << TR("Sorrend vagy beállítás változik: %1 (%2 → %3)").arg(db_->item(row.item).title).arg(before + 1).arg(i + 1);
+        }
+        return details;
+    };
+    const auto details = compare(current, wanted.rows);
+    const auto slot = eter::timing::storedHour(hourKey, eter::now().timeZone());
+    const auto uncommitted = [&] {
+        int first = int(rows_.size()), committed = -1;
+        for (int i = 0; i < rows_.size(); ++i) {
+            if (rows_[i].playlistKey >= hourKey) first = std::min(first, i);
+            if (rows_[i].state == Row::Playing || rows_[i].state == Row::Cued || rows_[i].player >= 0) committed = i;
+        }
+        return first > committed;
+    };
+
+    QMessageBox dialog(QMessageBox::Information, title,
+        TR("%1 · szülő: %2 · forrás: %3 · kezelő: %4\nAktuális lista → mentett verzió: %5 → %6 sor")
+            .arg(wanted.id, wanted.parent, wanted.source, wanted.author).arg(current.size()).arg(wanted.rows.size()),
+        QMessageBox::Close, this);
+    dialog.setTextFormat(Qt::PlainText);
+    if (!details.isEmpty()) dialog.setDetailedText(details.join(QLatin1Char('\n')));
+    QPushButton *pin = nullptr, *restore = nullptr;
+    auto *compareButton = versions.size() > 1
+        ? dialog.addButton(TR("Összevetés mentett verzióval…"), QMessageBox::ActionRole) : nullptr;
+    if (!presenterMode()) {
+        pin = dialog.addButton(wanted.pinned ? TR("Verzióvédelem feloldása") : TR("Verzió megőrzése"), QMessageBox::ActionRole);
+        if (!details.isEmpty() && revision.size() == 32 && slot > eter::now() && uncommitted())
+            restore = dialog.addButton(TR("Mentett verzió visszaállítása"), QMessageBox::ActionRole);
+    }
+    dialog.setDefaultButton(QMessageBox::Close);
+    dialog.exec();
+    if (compareButton && dialog.clickedButton() == compareButton) {
+        bool comparisonApproved = false;
+        const auto selected = QInputDialog::getItem(this, title, TR("Viszonyítási verzió"), choices,
+            index == 0 ? 1 : 0, false, &comparisonApproved);
+        const auto baselineIndex = choices.indexOf(selected);
+        if (comparisonApproved && baselineIndex >= 0) {
+            const auto baseline = db_->playlistVersion(playlist, versions[baselineIndex].id);
+            if (!baseline.valid) {
+                sayWarning(QStringLiteral("Playlist"), TR("A verzió vagy az aktuális lista nem ellenőrizhető."), 9000);
+                return;
+            }
+            const auto changes = compare(baseline.rows, wanted.rows);
+            QMessageBox difference(QMessageBox::Information, title,
+                QStringLiteral("%1 → %2").arg(baseline.id, wanted.id), QMessageBox::Close, this);
+            difference.setDetailedText(changes.isEmpty() ? TR("A két lista azonos.") : changes.join(QLatin1Char('\n')));
+            difference.exec();
+        }
+        return;
+    }
+    if (presenterMode()) return;
+    if (pin && dialog.clickedButton() == pin) {
+        if (!db_->pinPlaylistVersion(playlist, wanted.id, !wanted.pinned))
+            sayWarning(QStringLiteral("Playlist"), TR("A verzió nem jelölhető ki megőrzésre (óránként legfeljebb hat)."), 7000);
+    } else if (restore && dialog.clickedButton() == restore && slot > eter::now() && uncommitted()) {
+        const auto result = db_->restorePlaylistVersion(playlist, wanted.id, revision, property("wmrnOperator").toString());
+        if (result == RepairResult::Applied) refreshPlaylistFromDb();
+        else sayWarning(QStringLiteral("Playlist"), repairError(result), 9000);
+    }
+}
+
+void MainWindow::showRecoveryReconciliation(int hourKey)
+{
+    using namespace eter::timing;
+    const QString title = TR("Lejátszások egyeztetése…");
+    if (!hourKey) hourKey = choosePlaylistHour(title);
+    if (!hourKey) return;
+    const int playlist = db_->existingPlaylistForHour(hourKey);
+    if (!playlist) {
+        say(TR("Nincs lejátszási lista ehhez az órához."), 7000);
+        return;
+    }
+    const auto revision = db_->playlistRevision(playlist);
+    bool ok = false;
+    const auto scheduled = db_->playlistVersionRows(playlist, &ok);
+    const auto history = db_->reconciliationEvidence(playlist);
+    const auto versions = db_->playlistVersions(playlist);
+    bool completeEvidence = ok && history.size() <= 2048;
+    QString lastRepair;
+    for (const auto &version : versions)
+        if (version.source == QLatin1String("repair") || version.source == QLatin1String("repair-restore")) {
+            lastRepair = version.id;
+            break;
+        }
+
+    QVector<int> completions;
+    QSet<int> observed;
+    QStringList details;
+    const auto current = eter::now();
+    const auto hour = storedHour(hourKey, current.timeZone());
+    for (const auto &entry : scheduled) {
+        const Row *row = rowById(entry.entry);
+        const auto item = db_->item(entry.item);
+        const QFileInfo file(item.path);
+        bool mismatch = false, matched = false;
+        ReconciliationEvidence evidence;
+        evidence.pending = entry.pending;
+        evidence.committed = row && (row->state == Row::Playing || row->state == Row::Cued || row->player >= 0);
+        evidence.protectedRecording = scheduleProtectedItems_.contains(entry.item);
+        evidence.expiredFixed = entry.fixed >= 0 && hour.isValid() && hour.addSecs(entry.fixed) < current.addSecs(-120);
+        evidence.deferred = deferredFixedRows_.contains(entry.entry);
+        evidence.available = item.enabled && item.durationMs > 0 && file.isFile() && file.isReadable();
+        for (const auto &observation : history) {
+            if (observation.entry != entry.entry) continue;
+            observed.insert(entry.entry);
+            if (matched || observation.item != entry.item || observation.fixedOffset != entry.fixed) {
+                mismatch = true;
+                continue;
+            }
+            matched = true;
+            evidence.durableIdentity = observation.durable;
+            evidence.finished = observation.finished;
+            evidence.interrupted = observation.interrupted;
+            evidence.open = observation.open;
+        }
+        const auto finding = mismatch ? ReconciliationFinding::Uncertain : reconcileEvidence(evidence);
+        details << QStringLiteral("%1 · %2 · #%3").arg(reconciliationLabel(finding), item.title).arg(entry.entry);
+        if (completeEvidence && !mismatch && !entry.parked && row && mayAcceptCompletion(evidence)) completions << entry.entry;
+    }
+    for (const auto &event : history) {
+        if (observed.contains(event.entry)) continue;
+        ReconciliationEvidence evidence;
+        evidence.finished = event.finished;
+        evidence.interrupted = event.interrupted;
+        evidence.open = event.open;
+        evidence.durableIdentity = event.durable;
+        evidence.pending = false;
+        details << TR("%1 · #%2 · eltelt helyi idő %3 mp · %4")
+            .arg(reconciliationLabel(reconcileEvidence(evidence))).arg(event.entry).arg(event.playedSeconds).arg(event.mode);
+    }
+    const QString savedRevision = recoveryIncident_.value("revision").toString();
+    const QString savedCheckpoint = recoveryIncident_.value("checkpoint").toString();
+    QMessageBox dialog(QMessageBox::Information, title,
+        TR("Ellenőrzött befejezések: %1\nEllenőrzőpont: %2\nAktuális revízió: %3\nMentett revízió: %4\nUtolsó javítás: %5")
+            .arg(completions.size()).arg(savedCheckpoint, QString::fromLatin1(revision.toHex()), savedRevision, lastRepair),
+        QMessageBox::Close, this);
+    dialog.setTextFormat(Qt::PlainText);
+    if (!details.isEmpty()) dialog.setDetailedText(details.join(QLatin1Char('\n')));
+    QPushButton *apply = nullptr;
+    if (!presenterMode() && !completions.isEmpty() && completions.size() <= 128 && revision.size() == 32)
+        apply = dialog.addButton(TR("Igazolt befejezések elfogadása"), QMessageBox::ActionRole);
+    dialog.setDefaultButton(QMessageBox::Close);
+    dialog.exec();
+    if (!apply || dialog.clickedButton() != apply || presenterMode()) return;
+    for (int id : completions) {
+        const Row *row = rowById(id);
+        if (!row || row->state != Row::Pending || row->player >= 0 || row->parked) {
+            sayWarning(QStringLiteral("Playlist"), TR("A lista megváltozott; készíts új előnézetet."), 9000);
+            return;
+        }
+    }
+    const auto result = db_->reconcileCompletedEntries(playlist, completions, revision, property("wmrnOperator").toString());
+    if (result == RepairResult::Applied) refreshPlaylistFromDb();
+    else sayWarning(QStringLiteral("Playlist"), repairError(result), 9000);
+}

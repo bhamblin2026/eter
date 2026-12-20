@@ -1,4 +1,5 @@
 #include "Database.h"
+#include "i18n.h"
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -43,7 +44,13 @@ QByteArray Database::playlistRevision(int playlist)
         for (int col = 0; col < 36; ++col) stream << q.value(col);
         digest.addData(bytes);
     }
-    return count ? digest.result() : QByteArray{};
+    if (count) return digest.result();
+    q.finish();
+    q.prepare("SELECT 1 FROM playlists WHERE id=?");
+    q.addBindValue(playlist);
+    if (!q.exec() || !q.next()) return {};
+    digest.addData(QByteArrayLiteral("empty-playlist"));
+    return digest.result();
 }
 
 bool Database::hasInterruptedPlayout()
@@ -95,6 +102,9 @@ bool Database::applyParkingRepair(int playlist, const QByteArray &revision, cons
     const QString key = parkingKey(playlist);
     const auto current = QJsonDocument::fromJson(setting(key).toUtf8()).object();
     if (playlistRevision(playlist) != revision) return rollback();
+    bool versionOk = false;
+    const auto versionBefore = playlistVersionRows(playlist, &versionOk);
+    if (!versionOk) return rollback();
 
     const QJsonArray originalPositions = current.value("positions").toArray();
     if (restore) {
@@ -143,6 +153,10 @@ bool Database::applyParkingRepair(int playlist, const QByteArray &revision, cons
         q.addBindValue(key);
         q.addBindValue(QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Compact)));
     }
+    const auto versionAfter = playlistVersionRows(playlist, &versionOk);
+    if (!versionOk || !recordPlaylistChange(playlist, versionBefore, versionAfter,
+            restore ? QStringLiteral("parking-restore") : QStringLiteral("parking"),
+            restore ? TR("Parkolt elemek visszaállítása") : TR("Felvételek parkolása"), {}, true)) return rollback();
     if (!q.exec() || !connection.commit()) return rollback();
     return true;
 }
@@ -251,6 +265,9 @@ RepairResult Database::applyPlaylistRepair(const PlaylistRepair &repair)
     if (!setting(history).isEmpty()) return fail(RepairResult::AlreadyApplied);
     if (!setting(active).isEmpty()) return fail(RepairResult::ActiveRepair);
     if (playlistRevision(repair.playlist) != repair.revision) return fail(RepairResult::Stale);
+    bool versionOk = false;
+    const auto versionBefore = playlistVersionRows(repair.playlist, &versionOk);
+    if (!versionOk) return fail(RepairResult::StorageFailure);
 
     const QString protectedIds = QLatin1Char(',') + setting("schedule_protected_items") + QLatin1Char(',');
     const auto protectedItem = [&](int itemId) {
@@ -353,8 +370,11 @@ RepairResult Database::applyPlaylistRepair(const PlaylistRepair &repair)
     const QJsonObject record{{"version", 2}, {"proposal", repair.id}, {"playlist", repair.playlist},
         {"before", QString::fromLatin1(repair.revision.toHex())}, {"after", QString::fromLatin1(after.toHex())},
         {"entries", parkedIds}, {"positions", parkedLocations}, {"created", addedLocations},
-        {"category", repair.category}, {"appliedAt", QDateTime::currentSecsSinceEpoch()}};
-    if (!writeRepairRecord(connection, history, record) || !writeRepairRecord(connection, active, record)
+        {"category", repair.category}, {"operator", repair.author}, {"appliedAt", QDateTime::currentSecsSinceEpoch()}};
+    const auto versionAfter = playlistVersionRows(repair.playlist, &versionOk);
+    if (!versionOk || !recordPlaylistChange(repair.playlist, versionBefore, versionAfter, QStringLiteral("repair"),
+            TR("Playlist-javítás: %1").arg(repair.id), repair.author, true)
+        || !writeRepairRecord(connection, history, record) || !writeRepairRecord(connection, active, record)
         || !connection.commit()) return fail(RepairResult::StorageFailure);
     return RepairResult::Applied;
 }
@@ -368,13 +388,16 @@ QVector<int> Database::repairAddedEntries(int playlist)
     return ids;
 }
 
-RepairResult Database::restorePlaylistRepair(int playlist, const QByteArray &revision)
+RepairResult Database::restorePlaylistRepair(int playlist, const QByteArray &revision, const QString &author)
 {
     if (playlist <= 0 || revision.size() != 32) return RepairResult::InvalidProposal;
     QSqlDatabase connection = QSqlDatabase::database();
     if (!connection.transaction()) return RepairResult::StorageFailure;
     const auto fail = [&](RepairResult result) { connection.rollback(); return result; };
     if (playlistRevision(playlist) != revision) return fail(RepairResult::Stale);
+    bool versionOk = false;
+    const auto versionBefore = playlistVersionRows(playlist, &versionOk);
+    if (!versionOk) return fail(RepairResult::StorageFailure);
     const QString active = parkingKey(playlist);
     auto record = jsonRecord(*this, active);
     if (record.value("version").toInt() != 2) return fail(RepairResult::InvalidProposal);
@@ -419,6 +442,10 @@ RepairResult Database::restorePlaylistRepair(int playlist, const QByteArray &rev
     record.insert("restoredRevision", QString::fromLatin1(after.toHex()));
     q.prepare("DELETE FROM settings WHERE key = ?");
     q.addBindValue(active);
+    const auto versionAfter = playlistVersionRows(playlist, &versionOk);
+    if (!versionOk || !recordPlaylistChange(playlist, versionBefore, versionAfter, QStringLiteral("repair-restore"),
+            TR("Javítás visszaállítása: %1").arg(record.value("proposal").toString()), author, true))
+        return fail(RepairResult::StorageFailure);
     if (!writeRepairRecord(connection, repairHistoryKey(record.value("proposal").toString()), record)
         || !q.exec() || q.numRowsAffected() != 1 || !connection.commit())
         return fail(RepairResult::StorageFailure);

@@ -16,7 +16,7 @@ def prepared(source, function):
     ]
 
 
-revision_query, = prepared(RECOVERY_CODE, "Database::playlistRevision")
+revision_query, _ = prepared(RECOVERY_CODE, "Database::playlistRevision")
 reopen_entry, close_log = prepared(RECOVERY_CODE, "Database::reopenInterruptedEntry")
 park_entry, identity, delete_record, save_record = prepared(RECOVERY_CODE, "Database::applyParkingRepair")
 purge_history, purge_entries = prepared(DB_CODE, "Database::purgeSchedulerEntriesBefore")
@@ -165,3 +165,121 @@ assert snapshot(3) == combined_before
 assert combined(combined_before, "repair-good", edits)[0] == "duplicate"
 assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 print("SQLite stale checks, idempotency, combined insert/parking, rollback, restoration and interruption checks passed")
+
+# Version 32 migration, durable as-played linkage, version writes and transactional restore.
+import hashlib
+import json
+
+VERSION_CODE = (ROOT / "src/db/PlaylistVersions.cpp").read_text(encoding="utf-8")
+SCHEMA = (ROOT / "schema.sql").read_text(encoding="utf-8")
+legacy_sql = SCHEMA.split("CREATE TABLE playlist_versions_v1", 1)[0] + "PRAGMA user_version=31; COMMIT;"
+versioned = sqlite3.connect(":memory:")
+versioned.executescript(legacy_sql)
+versioned.execute("PRAGMA foreign_keys=ON")
+migration = VERSION_CODE.split("bool Database::initPlaylistHistory", 1)[1].split("\n}\n", 1)[0]
+migration_statements = [
+    "".join(re.findall(r'"([^"]*)"', statement))
+    for statement in re.findall(r'q\.exec\(((?:"[^"]*"\s*)+)\)', migration)
+]
+assert len(migration_statements) == 7, migration_statements
+for _ in range(2):
+    with versioned:
+        for statement in migration_statements:
+            versioned.execute(statement)
+assert versioned.execute("PRAGMA user_version").fetchone() == (32,)
+
+with versioned:
+    versioned.execute("INSERT INTO categories(id,kind,name) VALUES(1,'music','Fixture')")
+    versioned.executemany("INSERT INTO items(id,category_id,title,file_path,duration_ms) VALUES(?,1,'Test',?,60000)",
+                          [(1, "one.wav"), (2, "two.wav")])
+    versioned.execute("INSERT INTO playlists(id,air_date,hour) VALUES(1,'2026-11-01',1)")
+    versioned.executemany(
+        "INSERT INTO playlist_entries(id,playlist_id,item_id,position,status,fixed_start_s) VALUES (?,1,?,?,?,?)",
+        [(20, 1, 1, "playing", None), (21, 2, 2, "played", 3300), (22, 2, 3, "pending", 3400), (23, 1, 4, "pending", None)],
+    )
+    versioned.executemany(
+        "INSERT INTO play_log(started_at,ended_at,entry_id,item_id,kind,title,player,mode,end_reason) "
+        "VALUES (100,?,?,?,'music','Test',1,'auto',?)",
+        [(None, 20, 1, None), (160, 21, 2, "finished"), (160, 22, 2, "finished")],
+    )
+assert versioned.execute("SELECT entry_id,fixed_offset FROM as_played_context_v1 ORDER BY log_id").fetchall() == [
+    (20, None), (21, 3300), (22, 3400)
+]
+
+# Execute startup cleanup statements against the real open/completed fixture.
+housekeeping = DB_CODE.split("void Database::housekeeping()", 1)[1].split("\n}\n", 1)[0]
+interrupted_query = re.search(r'interrupted = QStringLiteral\((.*?)\);', housekeeping, re.S)[1]
+condition = "".join(re.findall(r'"([^"]*)"', interrupted_query))
+hours = re.search(r'interruptedHours = QStringLiteral\("([^"]+)"\)', housekeeping)[1].replace("%1", condition)
+delete_stmt = re.search(r'QStringLiteral\("(DELETE FROM playlist_entries [^"]+)"\)', housekeeping)[1].replace("%1", hours)
+close_stmt = re.search(r'q\.exec\(("UPDATE play_log .*?)\);', housekeeping, re.S)[1]
+close_stmt = "".join(re.findall(r'"([^"]*)"', close_stmt))
+with versioned:
+    versioned.execute(delete_stmt)
+    versioned.execute(close_stmt)
+assert versioned.execute("SELECT id,status FROM playlist_entries ORDER BY id").fetchall() == [
+    (20, "playing"), (21, "played"), (22, "pending"), (23, "pending")
+]
+assert versioned.execute("SELECT ended_at FROM play_log WHERE entry_id=20").fetchone() == (None,)
+with versioned:
+    versioned.execute("DELETE FROM playlist_entries WHERE id=21")
+evidence_sql, = prepared(VERSION_CODE, "Database::reconciliationEvidence")
+evidence = dict((r[0], r) for r in versioned.execute(evidence_sql, (1, 1)))
+assert evidence[20][6] == 1 and evidence[21][4] == 1 and evidence[21][3] == 3300 and evidence[22][12] == 1
+complete_row, link_repair = prepared(VERSION_CODE, "Database::reconcileCompletedEntries")
+with versioned:
+    assert versioned.execute(complete_row, (1, 22, 2, 3400)).rowcount == 1
+    assert versioned.execute(link_repair, ("reconcile:fixture", 1, 22, 2, 3400)).rowcount == 1
+    assert versioned.execute(complete_row, (1, 22, 2, 3400)).rowcount == 0
+    assert versioned.execute(complete_row, (1, 20, 1, -1)).rowcount == 0
+assert versioned.execute("SELECT recovery_action FROM as_played_context_v1 WHERE entry_id=22").fetchone() == ("reconcile:fixture",)
+
+latest_version, insert_version, prune_versions = prepared(VERSION_CODE, "Database::recordPlaylistChange")
+pin_version, = prepared(VERSION_CODE, "Database::pinPlaylistVersion")
+def seal(revision, parent, data):
+    meta = json.dumps([1, revision, parent or "", 123, "fixture", "Approved", ""], separators=(",", ":")).encode()
+    return hashlib.sha256(meta + data).digest()
+
+with versioned:
+    for i in range(7):
+        revision, parent = f"rev-{i}", f"rev-{i-1}" if i else None
+        data = f"[[{i}]]".encode()
+        versioned.execute(insert_version, (revision, 1, parent, 123, "fixture", "Approved", "", data, seal(revision, parent, data)))
+    assert versioned.execute(pin_version, (1, 1, "rev-0", 1, 1)).rowcount == 1
+    versioned.execute(prune_versions, (1, 2))
+assert versioned.execute("SELECT id FROM playlist_versions_v1 ORDER BY rowid").fetchall() == [("rev-0",), ("rev-5",), ("rev-6",)]
+r = versioned.execute("SELECT id,parent_id,snapshot,integrity FROM playlist_versions_v1 WHERE id='rev-6'").fetchone()
+assert seal(r[0], r[1], r[2]) == r[3] and seal(r[0], r[1], r[2] + b"x") != r[3]
+assert versioned.execute(latest_version, (1,)).fetchone()[0] == "rev-6"
+
+_, prior_log, remove, stage, move, insert = prepared(VERSION_CODE, "Database::restorePlaylistVersion")
+assert versioned.execute(prior_log, (1, 21, 2, 21, 2)).fetchone() == (1,)
+with versioned:
+    versioned.execute("INSERT INTO playlists(id,air_date,hour) VALUES(2,'2027-11-01',1)")
+    versioned.execute("INSERT INTO playlist_entries(id,playlist_id,item_id,position) VALUES(30,2,1,1),(31,2,2,2)")
+original_version = versioned.execute(revision_query, (2,)).fetchall()
+try:
+    with versioned:
+        assert versioned.execute(remove, (2, 30)).rowcount == 1
+        assert versioned.execute(stage, (2,)).rowcount == 1
+        assert versioned.execute(move, (1, 0, "", "", "manual", 2, 31)).rowcount == 1
+        versioned.execute(insert, (2, 2, 1, "manual", 0, "", ""))
+        versioned.execute(insert_version, ("interrupted-restore", 2, None, 123, "fixture", "Restore", "",
+                                          b"[]", hashlib.sha256(b"[]").digest()))
+        raise ValueError("interrupted restoration")
+except ValueError:
+    pass
+assert versioned.execute(revision_query, (2,)).fetchall() == original_version
+assert not versioned.execute("SELECT 1 FROM playlist_versions_v1 WHERE id='interrupted-restore'").fetchone()
+with versioned:
+    versioned.execute("UPDATE playlist_entries SET note='concurrent edit' WHERE id=31")
+assert versioned.execute(revision_query, (2,)).fetchall() != original_version
+with versioned:
+    versioned.execute("INSERT INTO playlist_entries(id,playlist_id,item_id,position) VALUES(99,2,2,3)")
+    versioned.execute("INSERT INTO play_log(started_at,ended_at,entry_id,item_id,kind,title,player,mode,end_reason) "
+                      "VALUES(200,230,99,2,'music','Test',1,'auto','finished')")
+    versioned.execute("DELETE FROM playlist_entries WHERE id=99")
+    added_id = versioned.execute(add_entry, (2, 2, 2, "manual", None, None, None)).lastrowid
+    assert added_id > 99
+assert versioned.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+print("SQLite version 32 migration, startup preservation, immutable as-played evidence, retention and restoration checks passed")

@@ -14,30 +14,41 @@ NAME="Eter-$VERSION-win64"
 DIST="$ROOT/build/$NAME"
 PREFIX="${MINGW_PREFIX:-/ucrt64}"
 
+install_packages()
+{
+    if [ "${ETER_NO_PACKAGE_INSTALL:-0}" = 1 ]; then
+        echo "Missing approved MSYS2 prerequisites: $*" >&2
+        echo "Install them explicitly before retrying the verification build." >&2
+        return 2
+    fi
+    pacman -S --needed --noconfirm "$@"
+}
+
+
 # Files dated in the future (unpacked from an archive made in another time zone, or a wrong system
 # clock) make ninja re-run CMake forever: "manifest 'build.ninja' still dirty after 100 tries".
 find "$ROOT" -path "$ROOT/build" -prune -o -type f -newermt "$(date '+%Y-%m-%d %H:%M:%S')" -exec touch {} +
 
 # The MP3 encoder for the program logger (added in 0.17): installed here if an older setup lacks it.
 if [ ! -f "$PREFIX/include/lame/lame.h" ]; then
-    pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-lame
+    install_packages mingw-w64-ucrt-x86_64-lame
 fi
 # The newer MSYS2 LAME package decodes with mpg123, so the static libmp3lame.a needs libmpg123.a as well.
 if [ ! -f "$PREFIX/lib/libmpg123.a" ] && [ ! -f "$PREFIX/lib/libmpg123.dll.a" ]; then
-    pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpg123
+    install_packages mingw-w64-ucrt-x86_64-mpg123
 fi
 # The Ogg Vorbis encoder for the stream encoders (added in 0.37): installed here if an older setup lacks it.
 if [ ! -f "$PREFIX/include/vorbis/vorbisenc.h" ] || [ ! -f "$PREFIX/lib/libvorbisenc.a" ]; then
-    pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-libvorbis mingw-w64-ucrt-x86_64-libogg
+    install_packages mingw-w64-ucrt-x86_64-libvorbis mingw-w64-ucrt-x86_64-libogg
 fi
 # libsodium for the remote control signatures (added in 0.44): installed here if an older setup lacks it.
 if [ ! -f "$PREFIX/include/sodium.h" ]; then
-    pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-libsodium
+    install_packages mingw-w64-ucrt-x86_64-libsodium
 fi
 # The MySQL / MariaDB client for the external SQL server (added in 0.33): Qt's qsqlmysql driver needs it.
 # Without it (e.g. no internet connection for pacman) the program is still built, only without the external SQL server.
 if [ ! -f "$PREFIX/bin/libmariadb.dll" ]; then
-    if ! pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-libmariadbclient; then
+    if ! install_packages mingw-w64-ucrt-x86_64-libmariadbclient; then
         echo
         echo "WARNING: mingw-w64-ucrt-x86_64-libmariadbclient could not be installed (no internet connection?)."
         echo "         Eter is built anyway, but the external SQL server (MySQL / MariaDB) will not be available."

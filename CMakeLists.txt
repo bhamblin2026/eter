@@ -55,7 +55,9 @@ add_executable(eter
     src/db/Database.cpp
     src/db/PlayoutCheckpoint.cpp
     src/db/PlaylistRecovery.cpp
+    src/db/PlaylistVersions.cpp
     src/ui/MainWindowRecovery.cpp
+    src/ui/MainWindowVersions.cpp
     src/ui/ProtectedPlayoutTest.cpp
     src/db/ServerSync.cpp
     src/ui/MainWindow.cpp

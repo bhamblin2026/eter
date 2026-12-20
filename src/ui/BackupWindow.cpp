@@ -1,3 +1,4 @@
+#include "sched/BroadcastOwnership.h"
 #include "BackupWindow.h"
 #include "Widgets.h"
 #include "db/Database.h"
@@ -323,11 +324,10 @@ void BackupWindow::refresh()
         text = TR("A fő playout (%1) szabályosan leállt – a tartalék nem veszi át magától az adást.").arg(cfg_.host);
         style = QStringLiteral("#2a2f38");
     } else if (everConnected_) {
-        const int left = cfg_.timeoutS - int(std::max<qint64>(0, age) / 1000);
-        text = cfg_.autoTakeover ? TR("NINCS JEL a fő playouttól (%1) %2 mp óta – átvétel %3 mp múlva.")
-                                       .arg(cfg_.host).arg(std::max<qint64>(0, age) / 1000).arg(std::max(0, left))
-                                 : TR("NINCS JEL a fő playouttól (%1) %2 mp óta – kézi átvétel: Átvétel most.")
-                                       .arg(cfg_.host).arg(std::max<qint64>(0, age) / 1000);
+        text = cfg_.autoTakeover
+            ? TR("NINCS JEL a fő playouthoz (%1). Az automatikus átvétel ellenőrzött adási jogosultságra vár.").arg(cfg_.host)
+            : TR("NINCS JEL a fő playouttól (%1) %2 mp óta – kézi átvétel: Átvétel most.")
+                .arg(cfg_.host).arg(std::max<qint64>(0, age) / 1000);
         style = QStringLiteral("#3a1d1f");
     } else {
         text = TR("Csatlakozás a fő playouthoz: %1:%2…").arg(cfg_.host).arg(cfg_.port);
@@ -371,6 +371,11 @@ void BackupWindow::check()
     // Átvétel: ha a fő géptől a megadott ideje nem jött jel (kapcsolat nélkül, vagy él a kapcsolat, de lefagyott).
     if (takenOver_ || !cfg_.autoTakeover || !everConnected_ || bye_ || !hasReplica()) return;
     if (stateAgeMs() < qint64(cfg_.timeoutS) * 1000) return;
+    // A peer timeout cannot grant access to the broadcast output. No fencing authority is connected here.
+    eter::OwnershipObservation ownership;
+    ownership.localNode = 2;
+    ownership.ready = hasReplica();
+    if (eter::decideOwnership(ownership) != eter::OwnershipDecision::Owner) return;
     // Csak akkor, ha a fő gépen szólt valami: ha ott épp csend volt (leállított adás), itt sem indul semmi.
     if (!playingEntry(nullptr)) {
         if (!silentNoted_) statusBar()->showMessage(TR("A fő playout nem érhető el, de nem is szólt rajta semmi – nincs automatikus átvétel."), 0);
@@ -384,8 +389,8 @@ void BackupWindow::takeOverNow(bool ask)
 {
     if (takenOver_ || !hasReplica()) return;
     if (ask) {
-        const QString q = online_ ? TR("A fő playout még elérhető, és ott is szólhat az adás. Biztosan átveszed?")
-                                  : TR("Átveszed az adást a fő playouttól?");
+        const QString q = online_ ? TR("A fő playout még elérhető. Ellenőrizted, hogy már nem sugároz, és átveheted a lejátszást?")
+                                  : TR("Ellenőrizted a fő playout kimenetét? Az átvétel után az enkódereket kézzel indítsd.");
         if (QMessageBox::question(this, TR("Átvétel"), q, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     }
     takenOver_ = true;

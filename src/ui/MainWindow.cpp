@@ -201,7 +201,8 @@ static void repolish(QWidget *w)
     w->style()->polish(w);
 }
 
-MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *parent, const QString &checkpointPath)
+MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *parent, const QString &checkpointPath,
+                       bool allowEncoderAutostart)
     : QMainWindow(parent), checkpointPath_(checkpointPath), db_(db), scheduler_(db), ext_(db)
 {
     setWindowTitle(TR("Éter"));
@@ -285,7 +286,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     // Ami az ütemezőtől egy már elmúlt órára maradt, az nem kerül adásba.
     const auto retained = preparePlayoutRecovery();
     db_->purgeSchedulerEntriesBefore(Scheduler::keyOf(eter::now()), retained);
-    if (!interruptedStartup_) QTimer::singleShot(1500, this, [this] { streams_->autoStart(); });
+    if (!interruptedStartup_ && allowEncoderAutostart) QTimer::singleShot(1500, this, [this] { streams_->autoStart(); });
     QTimer::singleShot(0, this, [this] {
         finishPlayoutRecovery();
         writePlayoutCheckpoint(false);
@@ -1582,6 +1583,8 @@ void MainWindow::buildMenus()
     autoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("mode"), autoAction_);
     play->addAction(TR("Adás előtti ellenőrzés…"), this, &MainWindow::showBroadcastPreflight);
+    play->addAction(TR("Lejátszási lista verziói…"), this, [this] { showPlaylistVersions(); });
+    play->addAction(TR("Playlist-verziók megőrzése…"), this, &MainWindow::configurePlaylistVersionRetention);
     addRecoveryMenu(play);
     play->addSeparator();
     bindShortcut(QStringLiteral("pfl"), play->addAction(TR("Előhallgatás indítása / leállítása"), this, &MainWindow::togglePfl));
@@ -4963,6 +4966,8 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
         QMenu menu(this);
         menu.addAction(TR("Óraigazítás előnézete…"), this, [this, key = vr.hourKey] { previewHourCorrection(key); });
         menu.addAction(TR("A parkolt elemek visszaállítása…"), this, [this, key = vr.hourKey] { restoreHourParking(key); });
+        menu.addAction(TR("Lejátszási lista verziói…"), this, [this, key = vr.hourKey] { showPlaylistVersions(key); });
+        menu.addAction(TR("Lejátszások egyeztetése…"), this, [this, key = vr.hourKey] { showRecoveryReconciliation(key); });
         menu.exec(table_->viewport()->mapToGlobal(pos));
         return;
     }
@@ -8015,6 +8020,7 @@ QVector<MainWindow::UndoRow> MainWindow::undoSnapshot() const
         u.trans = r.trans;
         u.scheduled = r.scheduled;
         u.parked = r.parked;
+        u.linked = r.timed || customFrom_.contains(r.id) || customPairs_.contains(r.id);
         out.push_back(u);
     }
     return out;
@@ -8030,6 +8036,7 @@ void MainWindow::endUndo()
 {
     if (--undoBusy_ > 0) return;
     pendingUndo_.after = undoSnapshot();
+    recordOperatorPlaylistChange(pendingUndo_);
     auto same = [](const QVector<UndoRow> &a, const QVector<UndoRow> &b) {
         if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); ++i)
@@ -8041,6 +8048,30 @@ void MainWindow::endUndo()
     while (undo_.size() > 30) undo_.removeFirst();
     redo_.clear();
     updateUndoActions();
+}
+
+void MainWindow::recordOperatorPlaylistChange(const UndoStep &step)
+{
+    const auto group = [](const QVector<UndoRow> &rows) {
+        QHash<int, QVector<PlaylistVersionRow>> result;
+        for (const auto &row : rows)
+            result[row.playlistId] << PlaylistVersionRow{row.entryId, row.itemId, row.fixedStartS, row.groupId,
+                row.overlayOffsetMs, row.overlayDuckDb, row.scheduled, row.parked, row.overlay, row.linked, true,
+                row.groupName, row.note, row.trans.toString()};
+        return result;
+    };
+    const auto before = group(step.before), after = group(step.after);
+    QSet<int> hours;
+    for (int id : before.keys()) hours.insert(id);
+    for (int id : after.keys()) hours.insert(id);
+    for (int id : hours) {
+        if (before.value(id) == after.value(id)) continue;
+        bool ok = false;
+        const auto persisted = db_->playlistVersionRows(id, &ok);
+        if (ok && !db_->recordPlaylistChange(id, before.value(id), persisted, QStringLiteral("operator"),
+                                             step.label, property("wmrnOperator").toString()))
+            sayWarning(QStringLiteral("Playlist"), TR("A szerkesztés megtörtént, de a verzió mentése sikertelen."), 9000);
+    }
 }
 
 void MainWindow::updateUndoActions()
@@ -8059,7 +8090,9 @@ void MainWindow::undoPlaylist()
         return;
     }
     const UndoStep step = undo_.takeLast();
+    const auto previous = undoSnapshot();
     applyUndo(step, true);
+    recordOperatorPlaylistChange({TR("Playlist-módosítás visszavonása"), previous, undoSnapshot()});
     redo_.push_back(step);
     updateUndoActions();
     say(TR("Visszavonva: %1").arg(step.label));
@@ -8072,7 +8105,9 @@ void MainWindow::redoPlaylist()
         return;
     }
     const UndoStep step = redo_.takeLast();
+    const auto previous = undoSnapshot();
     applyUndo(step, false);
+    recordOperatorPlaylistChange({TR("Playlist-módosítás újra végrehajtva"), previous, undoSnapshot()});
     undo_.push_back(step);
     updateUndoActions();
     say(TR("Újra végrehajtva: %1").arg(step.label));

@@ -1182,7 +1182,7 @@ void MainWindow::previewHourCorrection(int hourKey)
         sayWarning(QStringLiteral("Playlist"), TR("Megváltozott a lista, a hangfájl vagy az időzítés; készíts új előnézetet."), 9000);
         return;
     }
-    const auto result = db_->applyPlaylistRepair({original.playlist, categoryId, fresh.daypart, revision, proposalId, approved});
+    const auto result = db_->applyPlaylistRepair({original.playlist, categoryId, fresh.daypart, revision, proposalId, approved, property("wmrnOperator").toString()});
     if (result == RepairResult::Applied) refreshPlaylistFromDb();
     else sayWarning(QStringLiteral("Playlist"), repairResultText(result), 9000);
 }
@@ -1225,7 +1225,7 @@ void MainWindow::restoreHourParking(int hourKey)
         sayWarning(QStringLiteral("Playlist"), TR("A lista megváltozott; a visszaállítás megszakadt."), 9000);
         return;
     }
-    auto result = db_->restorePlaylistRepair(playlist, revision);
+    auto result = db_->restorePlaylistRepair(playlist, revision, property("wmrnOperator").toString());
     if (result == RepairResult::InvalidProposal && added.isEmpty() && !parked.isEmpty()) {
         result = db_->applyParkingRepair(playlist, revision, parked, {}, true) ? RepairResult::Applied : RepairResult::Stale;
     }

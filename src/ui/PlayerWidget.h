@@ -36,6 +36,7 @@ public:
 
     qint64 position() const { return src_->position(); }
     qint64 duration() const { return src_->duration(); }
+    bool seekConfirmed(qint64 frame) const { return src_->seekConfirmed(frame); }
     // Az a pont, ahol a következő elemnek indulnia kell; −1, amíg a hullámforma nincs kész.
     qint64 mixOutFrame() const { return mixOut_; }
     // „finished" = végigment, „mixed" = kiúsztatva ért véget

@@ -6,6 +6,8 @@
 #include "core/MusicKey.h"
 #include "sched/Scheduler.h"
 #include "sched/PrecisionFill.h"
+#include "sched/PlaylistDiagnostics.h"
+#include <QUuid>
 #include "sched/ScheduleClock.h"
 #include "Widgets.h"
 #include "i18n.h"
@@ -25,6 +27,7 @@
 #include <QSqlQuery>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
@@ -532,7 +535,7 @@ QString MainWindow::applyAdjustForTest()
 
 void MainWindow::autoAdjustFixes()
 {
-    if (mode_ != Auto) return;
+    if (mode_ != Auto || recoveryHold_) return;
     const QString how = db_->setting("fix_adjust", "manual");
     const bool gapFill = db_->setting("fix_gap_fill", "0") == QLatin1String("1");
     if (how == QLatin1String("manual") && !gapFill) return;
@@ -858,6 +861,21 @@ QString MainWindow::fixDebug() const
     return out.join(QStringLiteral(" | "));
 }
 
+namespace {
+QString playlistIssueText(eter::timing::PlaylistIssue issue)
+{
+    using eter::timing::PlaylistIssue;
+    switch (issue) {
+    case PlaylistIssue::MissingMedia: return TR("Hiányzó vagy olvashatatlan hangfájl");
+    case PlaylistIssue::Disabled: return TR("Letiltott felvétel");
+    case PlaylistIssue::InvalidDuration: return TR("Érvénytelen műsoridő");
+    case PlaylistIssue::PossibleRepeat: return TR("Lehetséges nem tervezett ismétlés");
+    case PlaylistIssue::CommittedRepeat: return TR("Ismétlés két fix időpontban");
+    }
+    return {};
+}
+} // namespace
+
 void MainWindow::previewHourCorrection(int hourKey)
 {
     QDialog options(this);
@@ -887,113 +905,257 @@ void MainWindow::previewHourCorrection(int hourKey)
     const QDateTime now = eter::now();
     const QDateTime slot = storedHour(hourKey, now.timeZone());
     if (!slot.isValid()) return;
-    CorrectionInput input;
-    input.boundary = slot.toMSecsSinceEpoch() + hourMs;
-    input.start = std::max<Milliseconds>(now.toMSecsSinceEpoch(), slot.toMSecsSinceEpoch());
-    input.tolerance = tolerance->value() * 1000;
-    input.maxImaging = imagingLimit->value();
-    input.separation = std::clamp<qint64>(db_->setting("title_separation_min", "240").toLongLong(), 0, 10080) * 60'000;
+    const auto hourEnd = slot.toMSecsSinceEpoch() + hourMs;
+    CorrectionInput settings;
+    settings.start = std::max<Milliseconds>(now.toMSecsSinceEpoch(), slot.toMSecsSinceEpoch());
+    settings.tolerance = tolerance->value() * 1000;
+    settings.maxImaging = imagingLimit->value();
+    settings.separation = std::clamp<qint64>(db_->setting("title_separation_min", "240").toLongLong(), 0, 10080) * 60'000;
     const int categoryId = categories->currentData().toInt();
-    input.allowFill = categoryId > 0;
-    QHash<int, QString> entryTitles, itemTitles;
-    QSet<int> parkableFiller;
+    settings.allowFill = categoryId > 0;
+
+    int first = -1, last = -1, playlist = 0;
+    QHash<int, QString> titles, itemTitles;
     QHash<int, std::vector<Milliseconds>> starts;
-    Milliseconds prefixDuration = 0;
-
-    const auto isImaging = [](const Row &row) { return row.item.kind == QLatin1String("jingle"); };
-    const auto countImaging = [&](int index, int step) {
-        int count = 0;
-        for (int i = index; i >= 0 && i < rows_.size(); i += step) {
-            const Row &row = rows_[i];
-            if (!(row.live() || row.state == Row::Playing) || overlayActive(i)) continue;
-            if (!isImaging(row)) break;
-            ++count;
-        }
-        return count;
-    };
-
-    int first = -1, last = -1, lastFixed = -1;
+    std::vector<DiagnosticRow> diagnostics;
     for (int i = 0; i < rows_.size(); ++i) {
         const Row &row = rows_[i];
-        if (row.live() || row.state == Row::Played || row.state == Row::Playing) {
-            const QDateTime at = row.startedAt.isValid() ? row.startedAt : plannedStart_.value(row.id);
-            if (at.isValid()) starts[row.item.id].push_back(at.toMSecsSinceEpoch());
-        }
-        if (row.playlistKey != hourKey || !row.live() || overlayActive(i)) continue;
+        const QDateTime at = row.startedAt.isValid() ? row.startedAt : plannedStart_.value(row.id);
+        if (at.isValid() && (row.live() || row.state == Row::Played || row.state == Row::Playing))
+            starts[row.item.id].push_back(at.toMSecsSinceEpoch());
+        if (row.playlistKey != hourKey) continue;
+        playlist = row.playlistId;
+        titles.insert(row.id, row.item.title);
+        const bool local = !row.item.path.contains(QLatin1String("://"));
+        const QFileInfo media(row.item.path);
+        diagnostics.push_back({row.id, row.item.id, row.item.durationMs, at.isValid() ? at.toMSecsSinceEpoch() : 0,
+            missingItems_.contains(row.item.id) || (local && (!media.isFile() || !media.isReadable())),
+            row.item.enabled, row.fixedAt.isValid(), row.parked});
+        if (!row.live() || overlayActive(i)) continue;
         if (first < 0) first = i;
         last = i;
-        if (row.fixedAt.isValid() || row.timed) lastFixed = i;
     }
-    if (first < 0 || slot.addMSecs(hourMs) <= now) {
+    if (!playlist) {
         say(TR("Nincs előnézhető sor ebben az órában."), 6000);
         return;
     }
-
-    input.imagingBefore = countImaging((lastFixed >= 0 ? lastFixed + 1 : first) - 1, -1);
-    input.imagingAfter = countImaging(last + 1, 1);
-    bool anchor = true;
-    for (int i = first; i <= last; ++i) {
-        const Row &row = rows_[i];
-        if (row.playlistKey != hourKey || !row.live() || overlayActive(i)) continue;
-        const Milliseconds duration = transAdvanceMs(i, rowAirMs(row));
-        const QDateTime planned = plannedStart_.value(row.id);
-        if (i <= lastFixed) {
-            prefixDuration += duration;
-            if (planned.isValid()) input.start = std::max(input.start, Milliseconds(planned.toMSecsSinceEpoch()) + duration);
-            continue;
-        }
-        if (anchor && planned.isValid()) input.start = std::max(input.start, Milliseconds(planned.toMSecsSinceEpoch()));
-        anchor = false;
-        const bool stableTransition = effTrans(row).isAuto() && !customFrom_.contains(row.id)
-            && !customPairs_.contains(row.id) && (i == 0 || !rows_[i - 1].overlay)
-            && (i + 1 == rows_.size() || !rows_[i + 1].overlay);
-        const bool categoryFiller = row.item.inCategory(categoryId);
-        const bool eligibleProgramming = isImaging(row) || row.item.kind == QLatin1String("music");
-        const bool movable = row.state == Row::Pending && row.scheduled && !row.groupId && !row.overlay && stableTransition
-            && (categoryFiller || eligibleProgramming);
-        if (categoryFiller) parkableFiller.insert(row.id);
-        input.rows.push_back({row.id, duration, isImaging(row), movable, categoryFiller,
-                              scheduleProtectedItems_.contains(row.item.id), row.fixedAt.isValid(), isImaging(row) ? 0 : 1});
-        entryTitles.insert(row.id, row.item.title);
-    }
-
-    if (categoryId > 0) {
-        const int part = Scheduler::daypartOf(slot.time().hour(), Scheduler::daypartStarts(db_));
-        for (const Item &item : db_->items()) {
-            if (!item.enabled || !item.inCategory(categoryId) || item.airMs() <= 0 || missingItems_.contains(item.id)
-                || scheduleProtectedItems_.contains(item.id) || item.path.contains(QLatin1String("://"))) continue;
-            const QFileInfo media(item.path);
-            if (!media.isFile() || !media.isReadable()) continue;
-            FillerCandidate candidate{item.id, item.airMs(), true, !item.dayparts || (item.dayparts & (1 << part)),
-                                      item.kind == QLatin1String("jingle"), false, int(item.categoryId == categoryId), starts.value(item.id)};
-            if (item.lastPlayedAt > 0) candidate.otherStarts.push_back(item.lastPlayedAt * 1000);
-            input.candidates.push_back(std::move(candidate));
-            itemTitles.insert(item.id, item.title);
-        }
-    }
-    const auto proposal = proposeCorrection(input);
+    const QByteArray revision = db_->playlistRevision(playlist);
+    const bool futureHour = hourEnd > now.toMSecsSinceEpoch();
+    const QString proposalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto sec = [](Milliseconds value) { return QString::number(value / 1000.0, 'f', 1); };
-    QStringList lines;
-    lines << TR("Sorban lévő műsor: %1 → %2 mp").arg(sec(prefixDuration + proposal.originalDuration),
-                                                      sec(prefixDuration + proposal.proposedDuration));
-    lines << TR("Eltérés az óra végén (pozitív = szabad idő): %1 → %2 mp")
-                 .arg(sec(proposal.originalDiscrepancy), sec(proposal.proposedDiscrepancy));
-    for (int id : proposal.addItems) lines << TR("Kitöltés az óra végén: %1").arg(itemTitles.value(id));
-    for (int id : proposal.parkEntries) {
-        const QString reason = parkableFiller.contains(id) ? TR("Parkolás, kitöltő elem: %1")
-                                                            : TR("Parkolás, mozgatható műsor: %1");
-        lines << reason.arg(entryTitles.value(id));
+    QStringList summary, before, after;
+    struct ParkingOption { QString label; QVector<int> entries; };
+    QVector<ParkingOption> parkingOptions;
+    QVector<int> parking;
+    bool hasAdditions = false;
+    summary << TR("Javaslat azonosítója: %1").arg(proposalId);
+
+    if (first >= 0 && futureHour) {
+        const auto isImaging = [](const Row &r) { return r.item.kind == QLatin1String("jingle"); };
+        const auto adjacentImaging = [&](int from, int step) {
+            int count = 0;
+            for (int i = from; i >= 0 && i < rows_.size(); i += step) {
+                const Row &r = rows_[i];
+                if (!(r.live() || r.state == Row::Playing) || overlayActive(i)) continue;
+                if (!isImaging(r)) break;
+                ++count;
+            }
+            return count;
+        };
+        if (categoryId > 0) {
+            const int part = Scheduler::daypartOf(slot.time().hour(), Scheduler::daypartStarts(db_));
+            for (const Item &item : db_->items()) {
+                if (!item.enabled || !item.inCategory(categoryId) || item.airMs() <= 0 || missingItems_.contains(item.id)
+                    || scheduleProtectedItems_.contains(item.id) || item.path.contains(QLatin1String("://"))) continue;
+                const QFileInfo media(item.path);
+                if (!media.isFile() || !media.isReadable()) continue;
+                FillerCandidate candidate{item.id, item.airMs(), true, !item.dayparts || (item.dayparts & (1 << part)),
+                    item.kind == QLatin1String("jingle"), false, int(item.categoryId == categoryId), starts.value(item.id)};
+                if (item.lastPlayedAt > 0) candidate.otherStarts.push_back(item.lastPlayedAt * 1000);
+                settings.candidates.push_back(std::move(candidate));
+                itemTitles.insert(item.id, item.title);
+            }
+        }
+
+        // Only the first window needs an independent anchor. Later windows inherit actual and proposed carryover.
+        QDateTime start = plannedStart_.value(rows_[first].id);
+        if (rows_[first].fixedAt.isValid()) {
+            for (const auto &fix : fixes_)
+                if (fix.rowId == rows_[first].id && fix.arrive.isValid()) { start = fix.arrive; break; }
+        }
+        if (start.isValid()) settings.start = std::max(settings.start, Milliseconds(start.toMSecsSinceEpoch()));
+
+        const auto candidates = std::move(settings.candidates);
+        struct Boundary { QString label; bool protectedConflict; };
+        std::vector<TimingWindowInput> windows;
+        std::vector<Boundary> boundaries;
+        CorrectionInput window = settings;
+        window.imagingBefore = adjacentImaging(first - 1, -1);
+        int previous = first - 1;
+        for (int i = first; i <= last; ++i) {
+            const Row &row = rows_[i];
+            if (!row.live() || overlayActive(i)) continue;
+            if (row.fixedAt.isValid()) {
+                window.boundary = row.fixedAt.toMSecsSinceEpoch();
+                window.imagingAfter = adjacentImaging(i, 1);
+                if (!effTrans(row).isAuto() || customPairs_.contains(row.id)
+                    || (previous >= first && (customFrom_.contains(rows_[previous].id) || !effTrans(rows_[previous]).isAuto())))
+                    window.allowFill = false;
+                const bool conflict = std::any_of(fixes_.cbegin(), fixes_.cend(), [&row](const FixInfo &f) {
+                    return f.rowId == row.id && (f.protectionConflict || f.fixedConflict);
+                });
+                const auto duration = transAdvanceMs(i, rowAirMs(row));
+                windows.push_back({std::move(window), duration, isImaging(row)});
+                const QString markerMode = row.timed == 2 || fixFades(row) ? QStringLiteral("HARD") : QStringLiteral("SOFT");
+                boundaries.push_back({row.fixedAt.toString("HH:mm:ss") + QStringLiteral(" · ") + markerMode
+                                      + QStringLiteral(" · ") + row.item.title, conflict});
+                window = settings;
+                window.start = 0;
+                window.imagingBefore = adjacentImaging(i, -1);
+                previous = i;
+                continue;
+            }
+            const bool stable = effTrans(row).isAuto() && !customFrom_.contains(row.id)
+                && !customPairs_.contains(row.id)
+                && (i == 0 || (!rows_[i - 1].overlay && effTrans(rows_[i - 1]).isAuto()))
+                && (i + 1 == rows_.size() || (!rows_[i + 1].overlay && effTrans(rows_[i + 1]).isAuto()));
+            const bool filler = row.item.inCategory(categoryId);
+            const bool movable = row.state == Row::Pending && row.scheduled && !row.groupId && !row.overlay
+                && !row.timed && stable && (filler || isImaging(row) || row.item.kind == QLatin1String("music"));
+            window.rows.push_back({row.id, transAdvanceMs(i, rowAirMs(row)), isImaging(row), movable, filler,
+                                   scheduleProtectedItems_.contains(row.item.id), false, isImaging(row) ? 0 : 1});
+            previous = i;
+        }
+        window.boundary = hourEnd;
+        window.imagingAfter = adjacentImaging(last + 1, 1);
+        if (previous >= first && (!effTrans(rows_[previous]).isAuto() || customFrom_.contains(rows_[previous].id)))
+            window.allowFill = false;
+        windows.push_back({std::move(window), 0});
+        boundaries.push_back({TR("Óra vége"), false});
+
+        // Bound the reusable planner's workload for malformed or extremely dense clocks.
+        if (windows.size() > 32) {
+            summary << TR("Túl sok fix időpont van az előnézethez.");
+        } else {
+            const auto plans = proposeWindows(windows, candidates);
+            for (std::size_t i = 0; i < plans.size(); ++i) {
+                const auto &result = plans[i];
+                const auto &plan = result.correction;
+                const auto &boundary = boundaries[i];
+                if (!plan.parkEntries.empty() && plan.addItems.empty() && result.originalStart == result.proposedStart) {
+                    ParkingOption option{boundary.label, {}};
+                    for (int id : plan.parkEntries) option.entries << id;
+                    parkingOptions << option;
+                }
+                summary << QString() << boundary.label
+                        << TR("Sorban lévő műsor: %1 → %2 mp").arg(sec(plan.originalDuration), sec(plan.proposedDuration))
+                        << TR("Eltérés (pozitív = szabad idő): %1 → %2 mp")
+                               .arg(sec(plan.originalDiscrepancy), sec(plan.proposedDiscrepancy));
+                if (boundary.protectedConflict || result.proposedBoundaryStart > windows[i].correction.boundary)
+                    summary << TR("Ütközés: a műsor folytatása késlelteti a következő időpontot.");
+                for (const CorrectionRow &row : windows[i].correction.rows) {
+                    before << titles.value(row.entryId);
+                    if (std::find(plan.parkEntries.begin(), plan.parkEntries.end(), row.entryId) != plan.parkEntries.end()) {
+                        parking << row.entryId;
+                        after << TR("Parkolás, mozgatható műsor: %1").arg(titles.value(row.entryId));
+                    } else {
+                        after << titles.value(row.entryId);
+                    }
+                }
+                for (int id : plan.addItems) {
+                    hasAdditions = true;
+                    after << TR("Kitöltés hozzáadása: %1").arg(itemTitles.value(id));
+                }
+                before << boundary.label;
+                after << boundary.label;
+                switch (plan.status) {
+                case CorrectionStatus::WithinTolerance: break;
+                case CorrectionStatus::BestEffort: summary << TR("A megengedett módosítások csökkentik az eltérést."); break;
+                case CorrectionStatus::NoEligibleChange: summary << TR("Az elérhető kitöltés és parkolás nem javít az eltérésen."); break;
+                case CorrectionStatus::SearchLimited: summary << TR("A korlátozott keresés nem talált tűrésen belüli javaslatot."); break;
+                }
+            }
+
+            if (hasAdditions) summary << TR("A kitöltés és a csere csak előnézetként érhető el.");
+        }
     }
-    if (lastFixed >= 0) lines << TR("A fix elemek és az előttük álló sorrend megmarad.");
-    if (proposal.proposedDiscrepancy < 0)
-        lines << TR("A következő óra becsült késése akár %1 mp.").arg(sec(-proposal.proposedDiscrepancy));
-    switch (proposal.status) {
-    case CorrectionStatus::WithinTolerance: lines << TR("Az eltérés a megadott tűrésen belül van."); break;
-    case CorrectionStatus::BestEffort: lines << TR("A megengedett módosítások csökkentik az eltérést."); break;
-    case CorrectionStatus::NoEligibleChange: lines << TR("Az elérhető kitöltés és parkolás nem javít az eltérésen."); break;
-    case CorrectionStatus::SearchLimited: lines << TR("A korlátozott keresés nem talált tűrésen belüli javaslatot."); break;
-    }
-    QMessageBox preview(QMessageBox::Information, TR("Óraigazítás előnézete…"), lines.join(QLatin1Char('\n')), QMessageBox::Ok, this);
+    QStringList issues;
+    for (const auto &finding : diagnosePlaylist(diagnostics, settings.separation))
+        issues << QStringLiteral("%1 · %2").arg(titles.value(finding.entryId), playlistIssueText(finding.issue));
+    if (!issues.isEmpty()) summary << TR("Diagnosztikai észrevételek: %1").arg(issues.size());
+    if (!hasAdditions && !parking.isEmpty() && (parkingOptions.size() > 1 || parkingOptions.isEmpty()))
+        parkingOptions.prepend(ParkingOption{TR("Teljes óra"), parking});
+    const bool canApply = !parkingOptions.isEmpty() && !revision.isEmpty() && db_->parkingRepairEntries(playlist).isEmpty();
+    QMessageBox preview(QMessageBox::Information, TR("Óraigazítás előnézete…"),
+                        summary.join(QLatin1Char('\n')), QMessageBox::Close, this);
     preview.setTextFormat(Qt::PlainText);
+    if (!before.isEmpty() || !issues.isEmpty()) {
+        QString detail = issues.join(QLatin1Char('\n'));
+        if (!before.isEmpty())
+            detail += QStringLiteral("\n\n") + TR("Eredeti sorrend") + QStringLiteral("\n") + before.join(QLatin1Char('\n'))
+                + QStringLiteral("\n\n") + TR("Javasolt sorrend") + QStringLiteral("\n") + after.join(QLatin1Char('\n'));
+        preview.setDetailedText(detail);
+    }
+    auto *accept = canApply ? preview.addButton(TR("Parkolás elfogadása"), QMessageBox::ActionRole) : nullptr;
     preview.exec();
+    if (!accept || preview.clickedButton() != accept) return;
+    int choice = 0;
+    if (parkingOptions.size() > 1) {
+        QStringList options;
+        for (int i = 0; i < parkingOptions.size(); ++i)
+            options << QStringLiteral("%1. %2").arg(i + 1).arg(parkingOptions[i].label);
+        bool accepted = false;
+        const auto selected = QInputDialog::getItem(this, TR("Parkolás elfogadása"), TR("Időablak"),
+                                                     options, 0, false, &accepted);
+        if (!accepted) return;
+        choice = options.indexOf(selected);
+        if (choice < 0) return;
+    }
+    const auto selectedParking = parkingOptions[choice].entries;
+
+    const auto unchanged = [&](int id) {
+        const Row *row = rowById(id);
+        return row && row->state == Row::Pending && !row->parked && row->player < 0 && !row->timed
+            && !row->fixedAt.isValid() && row->playlistId == playlist && !scheduleProtectedItems_.contains(row->item.id);
+    };
+    if (eter::now().toMSecsSinceEpoch() < hourEnd && std::all_of(selectedParking.cbegin(), selectedParking.cend(), unchanged)
+        && db_->applyParkingRepair(playlist, revision, selectedParking, proposalId + QLatin1Char('.') + QString::number(choice + 1))) {
+        refreshPlaylistFromDb();
+    } else {
+        sayWarning(QStringLiteral("Playlist"), TR("A lista megváltozott; készíts új előnézetet."), 9000);
+    }
+}
+
+void MainWindow::restoreHourParking(int hourKey)
+{
+    const auto end = eter::timing::storedHour(hourKey).addMSecs(eter::timing::hourMs);
+    if (!end.isValid() || end <= eter::now()) {
+        say(TR("Csak az aktuális vagy egy későbbi óra állítható vissza."), 6000);
+        return;
+    }
+    int playlist = 0;
+    for (const Row &row : rows_)
+        if (row.playlistKey == hourKey) { playlist = row.playlistId; break; }
+    const auto entries = playlist ? db_->parkingRepairEntries(playlist) : QVector<int>{};
+    if (entries.isEmpty()) {
+        say(TR("Ebben az órában nincs visszaállítható parkolási javítás."), 6000);
+        return;
+    }
+    const auto revision = db_->playlistRevision(playlist);
+    if (QMessageBox::question(this, TR("A parkolt elemek visszaállítása…"),
+        TR("Visszaállítod a %1 parkolt elemet az eredeti helyére?").arg(entries.size()),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    for (const int id : entries) {
+        const Row *row = rowById(id);
+        if (!row || row->state != Row::Pending || !row->parked || row->player >= 0 || !row->item.enabled
+            || missingItems_.contains(row->item.id) || !QFileInfo(row->item.path).isReadable()) {
+            sayWarning(QStringLiteral("Playlist"), TR("A lista megváltozott; a visszaállítás megszakadt."), 9000);
+            return;
+        }
+    }
+    if (end <= eter::now() || !db_->applyParkingRepair(playlist, revision, entries, {}, true)) {
+        sayWarning(QStringLiteral("Playlist"), TR("A lista megváltozott; a visszaállítás megszakadt."), 9000);
+        return;
+    }
+    refreshPlaylistFromDb();
 }

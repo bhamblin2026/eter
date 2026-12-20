@@ -5,6 +5,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QHash>
+#include <QSet>
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
@@ -439,7 +440,7 @@ public:
     void deleteSchedulerEntriesAt(int key);       // egy óra (ÉÉÉÉHHNNÓÓ) várakozó ütemezett sorai
     void deleteSchedulerEntriesFrom(int fromKey);
     // A megadott óra előtti, le nem játszott ütemezett sorok törlése.
-    void purgeSchedulerEntriesBefore(int beforeKey);
+    void purgeSchedulerEntriesBefore(int beforeKey, const QSet<int> &retained = {});
 
     // Ütemező: órasémák és heti rács
     QVector<Clock> clocks();
@@ -501,6 +502,12 @@ public:
     int openEntriesForItem(int itemId);          // hány playlist-sor vár még erre az elemre vagy szól éppen (nem lejátszott, nem kihagyott)
     void deleteDoneEntriesForItem(int itemId);   // az elem lejátszott és kihagyott sorai a playlistekből
     void saveOrder(const QVector<QPair<int, int>> &entryAndPlaylist);
+    QByteArray playlistRevision(int playlist);
+    bool hasInterruptedPlayout();
+    bool reopenInterruptedEntry(int entry, int item, int playlist, const QByteArray &revision, qint64 lastPositionAt);
+    QVector<int> parkingRepairEntries(int playlist);
+    bool applyParkingRepair(int playlist, const QByteArray &revision, const QVector<int> &entries,
+                            const QString &proposal, bool restore = false);
     QVector<Entry> pendingEntries();
     bool itemInPlaylist(int itemId);
 

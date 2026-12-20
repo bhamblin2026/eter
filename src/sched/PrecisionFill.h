@@ -57,6 +57,24 @@ struct CorrectionProposal {
     std::size_t visited = 0;
 };
 
+struct TimingWindowInput {
+    CorrectionInput correction;
+    // Length of the fixed recording that follows this window. The closing window uses zero.
+    Milliseconds commitment = 0;
+    bool commitmentImaging = false;
+};
+
+struct TimingWindowProposal {
+    CorrectionProposal correction;
+    Milliseconds originalStart;
+    Milliseconds proposedStart;
+    Milliseconds originalBoundaryStart;
+    Milliseconds proposedBoundaryStart;
+};
+
+std::vector<TimingWindowProposal> proposeWindows(const std::vector<TimingWindowInput> &windows,
+                                                const std::vector<FillerCandidate> &candidates = {});
+
 CorrectionProposal proposeCorrection(const CorrectionInput &input);
 
 } // namespace eter::timing

@@ -416,6 +416,8 @@ public:
     }
 };
 
+int protectedPlayoutTest(const QString &phase, const QString &path);
+
 int main(int argc, char **argv)
 {
     // Alapból X11 (Wayland alatt XWayland) – ott a rendszer rajzolja az ablakkeretet;
@@ -424,11 +426,14 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "xcb;wayland");
 #endif
     // Az önteszthez nem kell kijelző: felület nélküli alkalmazásként fut.
-    bool headless = false;
-    for (int i = 1; i < argc; ++i)
-        if (QByteArray(argv[i]).startsWith("--selftest")) headless = true;
+    bool headless = false, protectedTest = false;
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray arg(argv[i]);
+        if (arg.startsWith("--selftest")) headless = true;
+        if (arg == "--protected-playout-test" || arg.startsWith("--protected-playout-test=")) protectedTest = true;
+    }
     // A felület mérete (Beállítások → Megjelenés): a Qt méretezése az alkalmazás létrehozása előtt.
-    if (!headless && qEnvironmentVariableIsEmpty("QT_SCALE_FACTOR")) {
+    if (!headless && !protectedTest && qEnvironmentVariableIsEmpty("QT_SCALE_FACTOR")) {
         const int pct = QSettings(QSettings::NativeFormat, QSettings::UserScope, QStringLiteral("Eter"), QStringLiteral("Eter"))
                             .value(QStringLiteral("ui/scale"), 100).toInt();
         // 100 % alatt (1-nél kisebb szorzó) a Qt hibásan rajzol (elcsúszott, levágott elemek): ott nincs méretezés.
@@ -439,8 +444,17 @@ int main(int argc, char **argv)
                                                       : new EterApplication(argc, argv));
     QCoreApplication &app = *holder;
     elog::startupMark("a Qt indítása");
-    QApplication::setOrganizationName("Eter");
-    QApplication::setApplicationName("Eter");
+    QApplication::setOrganizationName(protectedTest ? QStringLiteral("Eter Development Tests") : QStringLiteral("Eter"));
+    QApplication::setApplicationName(protectedTest ? QStringLiteral("Protected Playout") : QStringLiteral("Eter"));
+    std::unique_ptr<QTemporaryDir> testSettings;
+    if (protectedTest) {
+        testSettings = std::make_unique<QTemporaryDir>();
+        if (!testSettings->isValid()) return 1;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings->path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, testSettings->path());
+        qputenv("ETER_ANALYZE", "0");
+    }
     if (!headless) QApplication::setApplicationDisplayName(QStringLiteral("Éter"));
     QApplication::setApplicationVersion(ETER_VERSION);
     if (!headless) QApplication::setDesktopFileName("eter");
@@ -481,6 +495,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("Éter – rádiós adáslebonyolító"));
     parser.addHelpOption();
     parser.addVersionOption();
+    QCommandLineOption protectedOpt("protected-playout-test", QStringLiteral("Isolated protected playout recovery fixture."), "phase");
     QCommandLineOption backendOpt("backend", QStringLiteral("Hangrendszer: pulseaudio, alsa, jack (Linux), wasapi, dsound (Windows) vagy null."), "név");
     QCommandLineOption selfTestOpt("selftest", QStringLiteral("Hangmotor önteszt a megadott hangfájllal."), "fájl");
     QCommandLineOption shotOpt("screenshot", QStringLiteral("Képernyőkép mentése és kilépés (fejlesztéshez)."), "png");
@@ -514,7 +529,7 @@ int main(int argc, char **argv)
     QCommandLineOption dbTestOpt("dbtest", QStringLiteral("Adatbázis export és import (fejlesztéshez)."));
     QCommandLineOption threeTestOpt("threetest", QStringLiteral("Három lejátszó: zene → jingle → zene, automatikus mix (fejlesztéshez)."));
     QCommandLineOption fakeTimeOpt("fake-time", QStringLiteral("A program órája ettől az időponttól indul (fejlesztéshez)."), "ÓÓ:pp:mm");
-    parser.addOptions({backendOpt, dbOpt, selfTestOpt, shotOpt, iconOpt, uiTestOpt, importTestOpt, schedTestOpt, fakeTimeOpt, mixTestOpt, recTestOpt, plTestOpt, cartTestOpt, editTestOpt, nextTestOpt, eventTestOpt, lookTestOpt, overlayTestOpt, editorOpt, serveTestOpt, countTestOpt, clickTestOpt, fileTestOpt, fixTestOpt, loggerTestOpt, bpmOpt, flowTestOpt, backupOpt, threeTestOpt, dbTestOpt, envTestOpt, freshTestOpt, fillTestOpt});
+    parser.addOptions({protectedOpt, backendOpt, dbOpt, selfTestOpt, shotOpt, iconOpt, uiTestOpt, importTestOpt, schedTestOpt, fakeTimeOpt, mixTestOpt, recTestOpt, plTestOpt, cartTestOpt, editTestOpt, nextTestOpt, eventTestOpt, lookTestOpt, overlayTestOpt, editorOpt, serveTestOpt, countTestOpt, clickTestOpt, fileTestOpt, fixTestOpt, loggerTestOpt, bpmOpt, flowTestOpt, backupOpt, threeTestOpt, dbTestOpt, envTestOpt, freshTestOpt, fillTestOpt});
     parser.addPositionalArgument("fájlok", QStringLiteral("Induláskor importálandó hangfájlok vagy mappák."), "[fájlok…]");
     parser.process(app);
 
@@ -534,6 +549,8 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+    if (parser.isSet(protectedOpt))
+        return headless ? 2 : protectedPlayoutTest(parser.value(protectedOpt), parser.value(dbOpt));
     if (parser.isSet(selfTestOpt))
         return selfTest(parser.value(selfTestOpt), parser.isSet(backendOpt) ? parser.value(backendOpt) : "null");
 
@@ -792,7 +809,8 @@ int main(int argc, char **argv)
     }
     if (qEnvironmentVariableIsSet("ETER_STRIP")) QSettings().setValue(QStringLiteral("ui/playerStrip"), qEnvironmentVariable("ETER_STRIP") != QLatin1String("0"));
     elog::startupMark("adatbázis megnyitása");
-    MainWindow window(&db, parser.value(backendOpt));
+    const QString checkpoint = sqlActive ? QString() : QFileInfo(dbPath).absoluteFilePath() + QStringLiteral(".playout-v1.json");
+    MainWindow window(&db, parser.value(backendOpt), nullptr, checkpoint);
     elog::startupMark("főablak összeállítása");
     ServerSync serverSync(dbPath);
     window.setServerSync(&serverSync);

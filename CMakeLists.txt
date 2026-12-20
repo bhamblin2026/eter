@@ -53,6 +53,10 @@ add_executable(eter
     src/ui/PlayerWidget.cpp
     src/ui/PlayerStrip.cpp
     src/db/Database.cpp
+    src/db/PlayoutCheckpoint.cpp
+    src/db/PlaylistRecovery.cpp
+    src/ui/MainWindowRecovery.cpp
+    src/ui/ProtectedPlayoutTest.cpp
     src/db/ServerSync.cpp
     src/ui/MainWindow.cpp
     src/ui/Library.cpp
@@ -217,9 +221,11 @@ if(ETER_SCHEDULING_TESTS)
     add_executable(schedule_timing_test tests/schedule_timing.cpp)
     add_executable(schedule_precision_test tests/schedule_precision.cpp src/sched/PrecisionFill.cpp)
     add_executable(schedule_clock_qt_test tests/schedule_clock_qt.cpp)
+    add_executable(schedule_checkpoint_qt_test tests/schedule_checkpoint_qt.cpp src/db/PlayoutCheckpoint.cpp)
     target_link_libraries(schedule_clock_qt_test PRIVATE Qt6::Core)
+    target_link_libraries(schedule_checkpoint_qt_test PRIVATE Qt6::Core)
     set_target_properties(schedule_timing_test schedule_precision_test PROPERTIES AUTOMOC OFF AUTORCC OFF)
-    foreach(test_target IN ITEMS schedule_timing_test schedule_precision_test schedule_clock_qt_test)
+    foreach(test_target IN ITEMS schedule_timing_test schedule_precision_test schedule_clock_qt_test schedule_checkpoint_qt_test)
         target_include_directories(${test_target} PRIVATE src)
         target_compile_options(${test_target} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
         add_test(NAME ${test_target} COMMAND ${test_target})

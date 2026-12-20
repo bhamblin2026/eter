@@ -1,4 +1,6 @@
 #include "sched/PrecisionFill.h"
+#include "sched/PlaylistDiagnostics.h"
+#include "sched/PlayoutRecovery.h"
 
 #include <cassert>
 #include <chrono>
@@ -112,10 +114,60 @@ int main()
     assert(plan.status == CorrectionStatus::SearchLimited && plan.visited <= 60'000);
     assert(std::set<int>(plan.addItems.begin(), plan.addItems.end()).size() == plan.addItems.size());
 
-    // Seven station days with mixed-length items and exact short-form filler. Each completed hour
+    CorrectionInput beforeMarker;
+    beforeMarker.start = 100'000;
+    beforeMarker.boundary = 160'000;
+    beforeMarker.rows = {{1, 40'000}};
+    CorrectionInput betweenMarkers;
+    betweenMarkers.boundary = 220'000;
+    betweenMarkers.rows = {{2, 50'000, false, true, true}, {3, 30'000, false, true, false, true}};
+    CorrectionInput afterMarker;
+    afterMarker.boundary = 320'000;
+    afterMarker.rows = {{4, 75'000, false, false, false, true}};
+    std::vector<TimingWindowInput> clock{{beforeMarker, 10'000}, {betweenMarkers, 5'000}, {afterMarker, 0}};
+    const std::vector<FillerCandidate> ids{{100, 20'000, true, true, false, false, 0, {}}};
+    const auto preview = proposeWindows(clock, ids);
+    assert(preview.size() == 3);
+    assert(preview[0].correction.addItems == std::vector<int>{100});
+    assert(preview[1].correction.parkEntries == std::vector<int>{2});
+    assert(preview[1].originalBoundaryStart == 250'000 && preview[1].proposedBoundaryStart == 220'000);
+    assert(preview[2].originalStart == 255'000 && preview[2].proposedStart == 225'000);
+    assert(preview[2].correction.addItems.empty()); // A filler selected earlier cannot repeat in this hour.
+
+    const auto findings = diagnosePlaylist({
+        {1, 40, 60'000, 100'000, false, true, true, false},
+        {2, 40, 60'000, 101'000, false, true, true, false},
+        {3, 40, 60'000, 102'000, false, true, false, false},
+        {4, 41, 0, 102'000, true, false, false, false},
+        {5, 40, 60'000, 103'000, false, true, false, true},
+    }, 10'000);
+    assert(findings.size() == 5 && findings[0].issue == PlaylistIssue::CommittedRepeat
+           && findings[1].issue == PlaylistIssue::PossibleRepeat);
+
+    constexpr RecoveryEvidence recovered{true, true, true, true, true, true, 4000, 12345, 60000};
+    static_assert(recoveryAction(recovered, RecoveryPolicy::Resume) == RecoveryAction::Resume);
+    static_assert(recoveryAction(recovered, RecoveryPolicy::Hold) == RecoveryAction::Hold);
+    auto changed = recovered;
+    changed.exactQueue = false;
+    assert(recoveryAction(changed, RecoveryPolicy::ResumeOrNext) == RecoveryAction::Next);
+    changed.validCheckpoint = false;
+    assert(recoveryAction(changed, RecoveryPolicy::ResumeOrNext) == RecoveryAction::Hold);
+    changed = recovered;
+    changed.sameMedia = false;
+    assert(recoveryAction(changed, RecoveryPolicy::Resume) == RecoveryAction::Hold);
+    changed = recovered;
+    changed.age = 24 * hourMs;
+    assert(recoveryAction(changed, RecoveryPolicy::ResumeOrNext) == RecoveryAction::Hold);
+    changed = recovered;
+    changed.position = changed.duration;
+    assert(recoveryAction(changed, RecoveryPolicy::Resume) == RecoveryAction::Hold);
+    changed.interrupted = false;
+    assert(recoveryAction(changed, RecoveryPolicy::Resume) == RecoveryAction::Normal);
+
+    // Thirty station days with mixed-length items and exact short-form filler. Each completed hour
     // becomes the next hour's input anchor, exposing cumulative error or accidental duplicate filler.
     auto cursor = utc(2027, 3, 11);
-    for (int h = 0; h < 7 * 24; ++h) {
+    for (int h = 0; h < 30 * 24; ++h) {
         CorrectionInput hourInput;
         hourInput.start = cursor;
         hourInput.boundary = utc(2027, 3, 11) + (h + 1) * hourMs;
@@ -129,6 +181,15 @@ int main()
         assert(result.proposedDiscrepancy == 0 && result.parkEntries.empty());
         cursor += result.proposedDuration;
         assert(cursor == hourInput.boundary);
+        if (h % 24 == 23) {
+            auto acrossMidnight = recovered;
+            acrossMidnight.age = cursor + 5000 - (cursor - 2000);
+            const int day = h / 24;
+            if (day % 3 == 1) acrossMidnight.sameMedia = false;
+            if (day % 3 == 2) acrossMidnight.exactQueue = false;
+            const auto action = recoveryAction(acrossMidnight, RecoveryPolicy::ResumeOrNext);
+            assert(action == (day % 3 == 0 ? RecoveryAction::Resume : RecoveryAction::Next));
+        }
     }
 
     std::cout << "Civil timing and precision correction checks passed\n";

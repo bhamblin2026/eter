@@ -155,4 +155,43 @@ CorrectionProposal proposeCorrection(const CorrectionInput &in)
     return best;
 }
 
+std::vector<TimingWindowProposal> proposeWindows(const std::vector<TimingWindowInput> &windows,
+                                                const std::vector<FillerCandidate> &candidates)
+{
+    std::vector<TimingWindowProposal> results;
+    std::unordered_set<int> reserved;
+    Milliseconds originalCursor = 0, proposedCursor = 0;
+    int precedingImaging = 0;
+    for (const auto &window : windows) {
+        auto input = window.correction;
+        if (input.allowFill && !candidates.empty()) input.candidates = candidates;
+        input.imagingBefore = std::max(input.imagingBefore, precedingImaging);
+        const auto originalStart = results.empty() ? input.start : std::max(input.start, originalCursor);
+        const auto proposedStart = results.empty() ? input.start : std::max(input.start, proposedCursor);
+        input.start = proposedStart;
+        for (auto &item : input.candidates)
+            if (reserved.contains(item.itemId)) item.categoryEligible = false;
+        auto plan = proposeCorrection(input);
+        for (const int id : plan.addItems) reserved.insert(id);
+        // Keep every commitment in the forecast. A late window never wins time by cutting program material.
+        const auto originalBoundary = std::max(input.boundary, originalStart + plan.originalDuration);
+        const auto proposedBoundary = std::max(input.boundary, proposedStart + plan.proposedDuration);
+        plan.originalDiscrepancy = input.boundary - originalStart - plan.originalDuration;
+        int suffix = input.imagingBefore;
+        for (const auto &row : input.rows)
+            if (std::find(plan.parkEntries.begin(), plan.parkEntries.end(), row.entryId) == plan.parkEntries.end())
+                suffix = row.imaging ? suffix + 1 : 0;
+        for (int id : plan.addItems) {
+            const auto item = std::find_if(input.candidates.begin(), input.candidates.end(),
+                                           [id](const FillerCandidate &c) { return c.itemId == id; });
+            suffix = item != input.candidates.end() && item->imaging ? suffix + 1 : 0;
+        }
+        precedingImaging = window.commitmentImaging ? suffix + 1 : 0;
+        results.push_back({std::move(plan), originalStart, proposedStart, originalBoundary, proposedBoundary});
+        originalCursor = originalBoundary + window.commitment;
+        proposedCursor = proposedBoundary + window.commitment;
+    }
+    return results;
+}
+
 } // namespace eter::timing

@@ -4,9 +4,9 @@
 
 | Milestone | Status | Scope |
 | --- | --- | --- |
-| 1. Scheduling foundation | IN PROGRESS | Civil time, protected carryover and fixed-event claims implemented. Portable timing and DST cases tested. Native playout, deferred-marker recovery and the Qt time-zone test remain open. |
-| 2. Precision filling and correction | IN PROGRESS | Bounded filler and parking previews implemented and tested portably for an editable hour tail. Native UI and transition-aware correction before fixed markers remain open. |
-| 3. Playlist diagnostics and recovery | NOT STARTED | Read-only diagnostics, stale-safe repair previews, transactional application, parking and restoration. |
+| 1. Scheduling foundation | IN PROGRESS | Civil slots, protected carryover, and transactional fixed-event claims implemented. Exact local resume and durable deferred markers implemented. Native playout and Qt tests remain open. |
+| 2. Precision filling and correction | IN PROGRESS | Bounded correction previews cover multiple fixed commitments and downstream carryover. A 30-day portable simulation passed. Native UI and exact transition recalculation remain open. |
+| 3. Playlist diagnostics and recovery | IN PROGRESS | Diagnostic snapshots, revision-checked parking, and restoration implemented. Disposable SQLite tests passed. Transactional additions and replacements remain open. |
 | 4. Broadcast reliability | NOT STARTED | Playback and encoder watchdogs, silence policy, recovery checkpoints, emergency continuity and backup verification. |
 | 5. Redundancy | NOT STARTED | Synchronization, ownership fencing, standby readiness, takeover and controlled handback. |
 | 6. Programming | NOT STARTED | Hour clocks, format planning, rotation, coordinated imaging, dayparts and optional archive station profile. |

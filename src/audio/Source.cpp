@@ -156,6 +156,7 @@ void Source::seek(int64_t frame)
     const int64_t dur = duration_.load();
     if (dur > 0) frame = std::min(frame, dur);
     frame = std::max<int64_t>(0, frame);
+    confirmedSeek_.store(-1);
     flushPending_.store(true);
     seekReq_.store(frame);
 }
@@ -261,11 +262,13 @@ void Source::decodeLoop()
                 pos_.store(s);
                 decodedEof_.store(false);
             }
-            dec_.seek(s);
+            const bool decoded = dec_.seek(s);
             // Ha közben újabb pozicionálás érkezett, azt a következő körben kezeljük.
             int64_t expected = s;
-            if (seekReq_.compare_exchange_strong(expected, -1))
+            if (seekReq_.compare_exchange_strong(expected, -1)) {
+                confirmedSeek_.store(decoded ? s : -1);
                 flushPending_.store(false);
+            }
             continue;
         }
 

@@ -48,6 +48,7 @@ public:
     void pause();
     void stop();                      // megáll és a kezdőpontra áll
     void seek(int64_t frame);
+    bool seekConfirmed(int64_t frame) const { return !flushPending_.load() && seekReq_.load() < 0 && confirmedSeek_.load() == frame; }
     void fadeOutAndStop(int ms, FadeCurve curve = FadeCurve::Quadratic);
     void setGain(float linear) { gain_.store(linear); }
     // Halkítás beszéd alatt (voice track): 1,0 = nincs; a váltás kb. 0,2 mp alatt, kattanás nélkül megy végbe.
@@ -94,6 +95,7 @@ private:
     std::atomic<bool> decodedEof_{false};
     std::atomic<bool> flushPending_{false};
     std::atomic<int64_t> seekReq_{-1};
+    std::atomic<int64_t> confirmedSeek_{-1};
 
     std::atomic<bool> playing_{false};
     std::atomic<bool> finished_{false};

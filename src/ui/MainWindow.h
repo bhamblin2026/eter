@@ -5,6 +5,7 @@
 #include "audio/SmartMix.h"
 #include "audio/Engine.h"
 #include "db/Database.h"
+#include "db/PlayoutCheckpoint.h"
 #include "sched/Scheduler.h"
 #include "sched/ExternalPlaylist.h"
 
@@ -22,6 +23,7 @@
 class QAction;
 class QComboBox;
 class QDialog;
+class QMenu;
 class QFrame;
 class QLabel;
 class QProgressBar;
@@ -57,7 +59,7 @@ class MainWindow : public QMainWindow {
 public:
     enum Mode { Assist, Auto };
 
-    MainWindow(Database *db, const QString &backendOverride = {}, QWidget *parent = nullptr);
+    MainWindow(Database *db, const QString &backendOverride = {}, QWidget *parent = nullptr, const QString &checkpointPath = {});
     ~MainWindow() override;
 
     // A Beállítások ablak is ezeket használja.
@@ -271,6 +273,7 @@ private:
     void ungroup(int first, int count);   // a sorok kikerülnek a blokkból (a playlistben maradnak)
     void playlistContextMenu(const QPoint &pos);
     void previewHourCorrection(int hourKey);
+    void restoreHourParking(int hourKey);
     qint64 lastToggleMs_ = 0;
     Row makeRow(const Entry &e) const;
     void syncRowsFromDb();
@@ -323,6 +326,19 @@ private:
     bool autoMixApplies(const Row *from, const Row *to) const;   // automatikus mix érvényes erre a párra
     QSet<int> mixOff_;                    // ezekből a sorokból a mentett mix most nem érvényes (automatikus mix)
     bool tooltipsOn_ = true;
+    static eter::QueueIdentity queueIdentity(const Row &row);
+    void addRecoveryMenu(QMenu *play);
+    QSet<int> preparePlayoutRecovery();
+    void finishPlayoutRecovery();
+    void confirmPlayoutRecovery(int player, qint64 frame, int attempts);
+    void startRecoveredPlayout(int player);
+    void writePlayoutCheckpoint(bool clean);
+    QString checkpointPath_;
+    QElapsedTimer checkpointClock_;
+    eter::PlayoutCheckpoint lastCheckpoint_;
+    bool interruptedStartup_ = false, recoveryHold_ = false, checkpointErrorReported_ = false;
+    int recoveryEntry_ = 0, recoveryMode_ = 0;
+    qint64 recoveryPosition_ = -1;
     QSet<int> deferredFixedRows_;         // Due commitments held behind protected programming.
     QSet<int> scheduleProtectedItems_;    // Recording IDs protected from scheduled skips and fixed-time cuts.
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától

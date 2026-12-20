@@ -201,8 +201,8 @@ static void repolish(QWidget *w)
     w->style()->polish(w);
 }
 
-MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *parent)
-    : QMainWindow(parent), db_(db), scheduler_(db), ext_(db)
+MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *parent, const QString &checkpointPath)
+    : QMainWindow(parent), checkpointPath_(checkpointPath), db_(db), scheduler_(db), ext_(db)
 {
     setWindowTitle(TR("Éter"));
     setWindowIcon(theme::appIcon());
@@ -273,7 +273,6 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     }
     // A „program indulásakor” bekapcsolt stream enkóderek – kicsit később, hogy a hang már menjen.
     updateStreamBadge();
-    QTimer::singleShot(1500, this, [this] { streams_->autoStart(); });
     // Az előző futás egy hangfájl dekódolása közben omlott össze: ezt a fájlt mostantól kihagyja.
     if (const QString bad = badfiles::takeNewlyAdded(); !bad.isEmpty())
         QTimer::singleShot(2500, this, [this, bad] {
@@ -284,7 +283,14 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
 
     // Az előző futásból megmaradt, még le nem játszott sorok
     // Ami az ütemezőtől egy már elmúlt órára maradt, az nem kerül adásba.
-    db_->purgeSchedulerEntriesBefore(Scheduler::keyOf(eter::now()));
+    const auto retained = preparePlayoutRecovery();
+    db_->purgeSchedulerEntriesBefore(Scheduler::keyOf(eter::now()), retained);
+    if (!interruptedStartup_) QTimer::singleShot(1500, this, [this] { streams_->autoStart(); });
+    QTimer::singleShot(0, this, [this] {
+        finishPlayoutRecovery();
+        writePlayoutCheckpoint(false);
+    });
+    checkpointClock_.start();
     for (const Entry &e : db_->pendingEntries()) rows_.push_back(makeRow(e));
     elog::startupMark("playlist betöltése");
 
@@ -384,6 +390,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
 MainWindow::~MainWindow()
 {
     timer_->stop();
+    writePlayoutCheckpoint(true);
     // Az elrendezés mentése (akkor is, ha a program nem az ablak bezárásával lép ki).
     if (docksReady_ && docking_) {
         QSettings().setValue("ui/dock/state", liveLayoutState());
@@ -892,7 +899,8 @@ QWidget *MainWindow::buildDeck()
             }
             if (Row *r = rowById(players_[i]->rowId)) {
                 // Az eleji csend levágása (Beállítások → Mix): a hullámkép elkészültével a kezdőpont az első hangra áll.
-                if (r->state == Row::Cued && !players_[i]->isPlaying() && players_[i]->position() <= players_[i]->cueFrame())
+                if (r->state == Row::Cued && !players_[i]->isPlaying() && players_[i]->position() <= players_[i]->cueFrame()
+                    && !(recoveryHold_ && recoveryEntry_ == r->id))
                     players_[i]->cueTo(startFrameFor(*r, i));
                 r->frames = total;
                 r->item.durationMs = total * 1000 / eter::kRate;
@@ -1565,6 +1573,7 @@ void MainWindow::buildMenus()
     autoAction_ = play->addAction(TR("Automata üzemmód"), this, [this](bool on) { setModeKind(on ? (semi_ ? 1 : 2) : 0); });
     autoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("mode"), autoAction_);
+    addRecoveryMenu(play);
     play->addSeparator();
     bindShortcut(QStringLiteral("pfl"), play->addAction(TR("Előhallgatás indítása / leállítása"), this, &MainWindow::togglePfl));
 
@@ -2040,8 +2049,9 @@ void MainWindow::tick()
         clockDivider_ = 0;
         updateClock();
         applySchedule();
+        if (!checkpointPath_.isEmpty() && checkpointClock_.hasExpired(5000)) writePlayoutCheckpoint(false);
         updateStartTimes();
-        autoGenerate();
+        if (!recoveryHold_) autoGenerate();
         runTimedEvents();
         autoAdjustFixes();
         followPlaying();
@@ -3125,6 +3135,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
 // futott), kimarad.
 void MainWindow::runTimedEvents()
 {
+    if (recoveryHold_) return;
     const QDateTime now = eter::now();
     constexpr int kLeadS = 5 * 60;
     for (const TimedEvent &e : QVector<TimedEvent>(events_)) {
@@ -3813,7 +3824,7 @@ void MainWindow::guardStall(float otherPeak)
         hadPlayback_ = true;
     }
     // Indítás után automata módban is ez indítja a lejátszást (szándékos: a gép újraindulása után megy tovább az adás).
-    if (mode_ != Auto || anyPlaying || held || stoppedByUser_ || vtPlaying_ || otherPeak > 0.003f || micOn_) {
+    if (mode_ != Auto || anyPlaying || held || recoveryHold_ || stoppedByUser_ || vtPlaying_ || otherPeak > 0.003f || micOn_) {
         stallSince_ = 0;
         return;
     }
@@ -4286,6 +4297,7 @@ void MainWindow::next()
         say(TR("Nincs készenlétben álló lejátszó."));
         return;
     }
+    recoveryHold_ = false;
     startStandby(onAir, fadeMs_);
 }
 
@@ -4345,6 +4357,7 @@ void MainWindow::stopAll()
     for (int v = 0; v < Engine::kOverlayVoices; ++v) endOverlay(v, "stopped");
     for (auto *p : players_) p->stop();
     if (cartPanel_) cartPanel_->stopAll();
+    writePlayoutCheckpoint(false);
 }
 
 void MainWindow::onPlayerFinished(int player)
@@ -4457,6 +4470,7 @@ void MainWindow::syncRowStates()
         changed = true;
         db_->setEntryStatus(row.id, s == Row::Playing ? "playing" : "pending");
         if (s == Row::Playing) {
+            recoveryHold_ = false;
             row.startedAt = eter::now().addMSecs(-p->position() * 1000 / eter::kRate);
             if (!row.logId)
                 row.logId = db_->logStart(row.item, row.id, row.player + 1, mode_ == Auto ? "auto" : "assist");
@@ -4939,6 +4953,7 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
     if (vr.kind == ViewRow::Hour) {
         QMenu menu(this);
         menu.addAction(TR("Óraigazítás előnézete…"), this, [this, key = vr.hourKey] { previewHourCorrection(key); });
+        menu.addAction(TR("A parkolt elemek visszaállítása…"), this, [this, key = vr.hourKey] { restoreHourParking(key); });
         menu.exec(table_->viewport()->mapToGlobal(pos));
         return;
     }
@@ -6826,7 +6841,7 @@ void MainWindow::refreshPlaylistFromDb()
 // Automata üzemmódban: fix időpontok betartása és az elmúlt óra maradékának elhagyása.
 void MainWindow::applySchedule()
 {
-    if (mode_ != Auto) return;
+    if (mode_ != Auto || recoveryHold_) return;
     const QDateTime now = eter::now();
     const int nowKey = Scheduler::keyOf(now);
     const int first = firstMovable();
@@ -6839,6 +6854,7 @@ void MainWindow::applySchedule()
 
     const int playing = onAirPlayer();
     const Row *air = playing >= 0 ? rowById(players_[playing]->rowId) : nullptr;
+    const auto deferredCount = deferredFixedRows_.size();
     bool delayedByProtection = blocksAutomaticSegue(air, nullptr);
     for (int i = first; i < rows_.size() && rows_[i].playlistKey <= nowKey; ++i) {
         const Row &row = rows_[i];
@@ -6847,6 +6863,8 @@ void MainWindow::applySchedule()
             deferredFixedRows_.insert(row.id);
         if (scheduleProtectedItems_.contains(row.item.id)) delayedByProtection = true;
     }
+
+    if (deferredFixedRows_.size() != deferredCount) writePlayoutCheckpoint(false);
 
     auto skip = [&](Row &row) {
         if (row.state == Row::Cued && row.player >= 0) players_[row.player]->eject();

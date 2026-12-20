@@ -3655,5 +3655,9 @@
  "Reklámblokk – %1. blokkhely": "Ad block – block slot %1",
  "A Reklám oldal blokkhelyének blokkja: a perce a Reklám oldalról jön (óránként más lehet), a kampányok a generáláskor töltődnek bele. Előtte és utána más elem is tehető (időjárás, beszélgetés). Üres blokk helyőrző feliratot kap, és nem szól; kampánnyal újragenerálva megtelik. Az időzítés (HARD / SOFT) elemenként állítható.": "The block of a block slot of the Ads page: its minute comes from the Ads page (it can differ by hour) and the campaigns are filled in when the hours are generated. Other items (weather, a chat) can go before and after it. An empty block gets a placeholder caption and does not air; regenerated with a campaign it fills up. The timing (HARD / SOFT) is set per item.",
  "REKLÁMBLOKK %1:%2 – üres (nincs kampány)": "AD BLOCK %1:%2 – empty (no campaign)",
- "blokk · vissza · %1": "block · back · %1"
+ "blokk · vissza · %1": "block · back · %1",
+ "Felvétel védelme az ütemezett kihagyástól és a fix időpont miatti vágástól": "Protect recording from automatic schedule skips and fixed-time cuts",
+ "Sorban: %1 mp · Becsült következő kezdés: %2 · Hátralévő idő: %3 mp · Túllógás: %4 mp": "Queued: %1 s · Projected next start: %2 · Time left: %3 s · Carryover: %4 s",
+ "Védett felvétel ütközik a fix kezdéssel": "Protected recording conflicts with fixed start",
+ "A fix időpont nem szakíthatja meg a védett felvételt. Ellenőrizd a lejátszási sorrendet.": "The marker cannot cut the protected recording. Review the playlist order."
 }

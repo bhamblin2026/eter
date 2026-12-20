@@ -7317,5 +7317,13 @@ const I18nPair kEnglish[] = {
      "AD BLOCK %1:%2 – empty (no campaign)"},
     {"blokk · vissza · %1",
      "block · back · %1"},
+    {"Felvétel védelme az ütemezett kihagyástól és a fix időpont miatti vágástól",
+     "Protect recording from automatic schedule skips and fixed-time cuts"},
+    {"Sorban: %1 mp · Becsült következő kezdés: %2 · Hátralévő idő: %3 mp · Túllógás: %4 mp",
+     "Queued: %1 s · Projected next start: %2 · Time left: %3 s · Carryover: %4 s"},
+    {"Védett felvétel ütközik a fix kezdéssel",
+     "Protected recording conflicts with fixed start"},
+    {"A fix időpont nem szakíthatja meg a védett felvételt. Ellenőrizd a lejátszási sorrendet.",
+     "The marker cannot cut the protected recording. Review the playlist order."},
 };
-const int kEnglishCount = 3657;
+const int kEnglishCount = 3661;

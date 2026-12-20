@@ -321,6 +321,7 @@ private:
     bool autoMixApplies(const Row *from, const Row *to) const;   // automatikus mix érvényes erre a párra
     QSet<int> mixOff_;                    // ezekből a sorokból a mentett mix most nem érvényes (automatikus mix)
     bool tooltipsOn_ = true;
+    QSet<int> scheduleProtectedItems_;    // Recording IDs protected from scheduled skips and fixed-time cuts.
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától
     bool holdAfter(int player) const;     // a lejátszó szóló eleme után megáll a lejátszás
     bool fixFades(const Row &r) const;
@@ -728,6 +729,7 @@ private:
     struct FixInfo {
         int rowId = 0;
         QDateTime fixedAt, arrive;                     // a fix időpont, és amikor a sor magától odaérne
+        bool protectionConflict = false;
         qint64 diffMs = 0;                             // > 0: ennyi hiányzik (csend lenne); < 0: ennyivel túllóg
     };
     QVector<FixInfo> fixes_;

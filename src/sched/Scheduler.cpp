@@ -430,22 +430,38 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         }
         if (it.lastPlayedAt > 0) picker.note(it, it.lastPlayedAt);
     }
-    // A már sorban álló elemek is számítanak az ismétlési szabálynál.
-    {
-        QHash<int, qint64> offset;               // óra → eddigi hossz
-        for (const Entry &e : db_->pendingEntries()) {
-            const QDate d = QDate::fromString(QString::number(e.playlistKey / 100), "yyyyMMdd");
-            const qint64 base = QDateTime(d, QTime(e.playlistKey % 100, 0)).toSecsSinceEpoch();
-            picker.note(e.item, base + offset[e.playlistKey] / 1000);
-            if (!e.overlay) offset[e.playlistKey] += e.item.airMs();   // a ráfektetett elem nem foglal időt
+    // Use the queued timeline for separation, including fixed starts and carryover.
+    const auto pending = db_->pendingEntries();
+    qint64 cursor = 0;
+    int previousKey = 0;
+    QDateTime queuedHour;
+    const bool hardByDefault = db_->setting("fixed_time_policy", "fade") == QLatin1String("fade");
+    for (const Entry &e : pending) {
+        if (e.parked) continue;
+        if (e.playlistKey != previousKey) {
+            const QDate date = QDate::fromString(QString::number(e.playlistKey / 100), "yyyyMMdd");
+            queuedHour = QDateTime(date, QTime(e.playlistKey % 100, 0));
+            previousKey = e.playlistKey;
+            cursor = std::max(cursor, queuedHour.toMSecsSinceEpoch());
         }
+        if (!queuedHour.isValid()) continue;
+        if (e.fixedStartS >= 0) {
+            const bool hard = e.trans.fixedMode == QLatin1String("hard")
+                || (e.trans.fixedMode.isEmpty() && hardByDefault);
+            const auto mode = hard ? eter::timing::MarkerMode::Preempt : eter::timing::MarkerMode::Wait;
+            cursor = eter::timing::marker(cursor, queuedHour.addSecs(e.fixedStartS).toMSecsSinceEpoch(), mode).start;
+        }
+        picker.note(e.item, cursor / 1000);
+        if (!e.overlay) cursor += e.item.airMs();
     }
     // A folyam szabályai a legutolsó, már sorban álló zenei elemtől folytatódnak.
     QHash<int, int> indexOf;
     for (int i = 0; i < picker.all.size(); ++i) indexOf.insert(picker.all[i].id, i);
-    for (const Entry &e : db_->pendingEntries())
+    for (const Entry &e : pending) {
+        if (e.parked) continue;
         if (indexOf.contains(e.item.id)) picker.follow(picker.all[indexOf.value(e.item.id)], e.overlay);
         else if (!e.overlay && e.item.kind != QLatin1String("music")) picker.prev = nullptr;
+    }
 
     const qint64 nowSecs = now.toSecsSinceEpoch();
     QString pendingNote;                         // „Jegyzet” elem: a következő betett elem elé kerül felirat

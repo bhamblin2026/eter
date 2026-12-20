@@ -1,5 +1,7 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
+#include "sched/ScheduleTiming.h"
+
 #include <QDate>
 #include <QDateTime>
 #include <QHash>
@@ -84,7 +86,11 @@ struct Item {
     qint64 disabledAt = 0;          // unix mp
     ClockTrans trans;               // kilépés a következő elemre (például a következő szám intrójára); auto = a kategória szerint
     // Ennyi ideig tölti ki az adást: a mix pontig, ennek híján a teljes hossz egy becsült átfedéssel.
-    qint64 airMs() const { return mixOutMs > 0 ? mixOutMs : std::max<qint64>(0, durationMs - (durationMs > 30000 ? 3000 : 0)); }
+    eter::timing::RecordingTiming timing(bool estimateOverlap = true) const
+    {
+        return eter::timing::recording(durationMs, cueInMs, cueOutMs, mixOutMs, estimateOverlap);
+    }
+    qint64 airMs() const { return timing().advance; }
 };
 
 struct AnalysisJob {

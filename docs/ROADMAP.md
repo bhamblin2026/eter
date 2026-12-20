@@ -1,4 +1,22 @@
-# Éter – fejlesztési kérések (állapot: 2026-12-16, 0.99.2)
+# Éter roadmap
+
+## WMRN Broadcast Edition
+
+| Milestone | Status | Scope |
+| --- | --- | --- |
+| 1. Scheduling foundation | IN PROGRESS | Cue and overlap arithmetic unit tested. Hour forecasts and fixed-marker protection implemented. Native integration and DST verification pending. |
+| 2. Precision filling and correction | NOT STARTED | Extend existing bounded filler and adjustments with protected movement, separation and deterministic simulations. |
+| 3. Playlist diagnostics and recovery | NOT STARTED | Read-only diagnostics, stale-safe repair previews, transactional application, parking and restoration. |
+| 4. Broadcast reliability | NOT STARTED | Playback and encoder watchdogs, silence policy, recovery checkpoints, emergency continuity and backup verification. |
+| 5. Redundancy | NOT STARTED | Synchronization, ownership fencing, standby readiness, takeover and controlled handback. |
+| 6. Programming | NOT STARTED | Hour clocks, format planning, rotation, coordinated imaging, dayparts and optional archive station profile. |
+| 7. Control Room | IN PROGRESS | Fork includes a classic Control Room. Complete modular workspace, operational status, saved layouts and accessibility. |
+| 8. Production and console | NOT STARTED | Non-destructive editing, archival metadata, independent monitoring, routing and console buses. |
+| 9. Audio processing | NOT STARTED | Extend current dynamics, loudness, metering and archival processing profiles. |
+| 10. Remote management | NOT STARTED | Extend existing browser controls with engineering supervision, accounts, roles and audits. |
+| 11. Integration and distribution | NOT STARTED | Windows development packaging, resource profiling, migration checks and extended broadcast simulations. |
+
+## Éter – fejlesztési kérések (állapot: 2026-12-16, 0.99.2)
 
 A funkciólista a GitHub-beküldők kéréseiből. A teljes táblázat: `Éter_fejlesztési_kérések.xlsx` (a felhasználónál).
 A „#” a táblázat sorszáma. Méret/munka a Claude becslése (nap).

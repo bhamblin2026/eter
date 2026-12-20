@@ -1657,18 +1657,28 @@ void Database::deleteSchedulerEntriesAt(int key)
 
 void Database::purgeSchedulerEntriesBefore(int beforeKey)
 {
-    QSqlQuery q;
+    QSqlDatabase connection = QSqlDatabase::database();
+    if (!connection.transaction()) return;
+    QSqlQuery q(connection);
+    const QString protectedIds = QLatin1Char(',') + setting("schedule_protected_items") + QLatin1Char(',');
     // Az elmúlt, adásba nem ment reklámsorok az ütemezett riporthoz megmaradnak („missed”).
     q.prepare(QStringLiteral("INSERT INTO ad_schedule_hist (campaign_id, item_id, air_date, hour, block, status) "
                              "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), 'missed' FROM playlist_entries pe "
                              "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id "
-                             "WHERE pe.source = 'scheduler' AND pe.status = 'pending' AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) < ?"));
+                             "WHERE pe.source = 'scheduler' AND pe.status = 'pending' AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) < ? "
+                             "AND instr(?, ',' || pe.item_id || ',') = 0"));
     q.addBindValue(beforeKey);
-    run(q);
+    q.addBindValue(protectedIds);
+    if (!run(q)) {
+        connection.rollback();
+        return;
+    }
     q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
-                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 < ?)").arg(kKeyExpr));
+                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 < ?) "
+                             "AND instr(?, ',' || item_id || ',') = 0").arg(kKeyExpr));
     q.addBindValue(beforeKey);
-    run(q);
+    q.addBindValue(protectedIds);
+    if (!run(q) || !connection.commit()) connection.rollback();
 }
 
 void Database::setEntryStatus(int entryId, const QString &status)

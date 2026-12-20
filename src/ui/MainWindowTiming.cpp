@@ -40,7 +40,7 @@ QString mmssText(qint64 ms)
 qint64 MainWindow::rowAirMs(const Row &r)
 {
     // Ugyanígy számol a kezdési idők becslése is: a mix pontig, ennek híján a teljes hossz.
-    return r.item.mixOutMs > 0 ? r.item.mixOutMs : r.frames * 1000 / eter::kRate;
+    return r.item.airMs();
 }
 
 const MainWindow::FixInfo *MainWindow::nextFix() const
@@ -58,12 +58,16 @@ void MainWindow::updateFixBar()
         fixBar_->hide();
         return;
     }
-    const bool fade = db_->setting("fixed_time_policy", "fade") == QLatin1String("fade");
+    const bool fade = row->timed == 2 || fixFades(*row);
     // Egyetlen, fix magasságú sor: „Következő fix 08:00:00 eltérés 0:44 túl · 08:30:00 eltérés 2:00 alatt”.
     // A cím és a részletek a súgó-szövegben vannak, hogy a hosszú cím ne méretezze át a playlistet.
     auto part = [&](const FixInfo &fx, bool &ok, QString &color) {
         QString t = QStringLiteral("<b>%1</b> ").arg(fx.fixedAt.toString("HH:mm:ss"));
-        ok = std::llabs(fx.diffMs) < 5000;
+        ok = !fx.protectionConflict && std::llabs(fx.diffMs) < 5000;
+        if (fx.protectionConflict) {
+            color = QStringLiteral("#3a1d1f");
+            return t + TR("Védett felvétel ütközik a fix kezdéssel");
+        }
         if (ok) t += TR("<span style=\"color:#7ee2a8\"><b>pontos</b></span>");
         else if (fx.diffMs > 0) {
             t += TR("eltérés <span style=\"color:#ffb4ae\"><b>%1 alatt</b></span>").arg(mmssText(fx.diffMs));
@@ -80,7 +84,9 @@ void MainWindow::updateFixBar()
     QString text = TR("Következő fix") + QLatin1Char(' ') + part(*f, ok, color);
     action = !ok;
     QString tip = QStringLiteral("%1 · %2").arg(f->fixedAt.toString("HH:mm:ss"), row->item.title);
-    if (!ok) {
+    if (f->protectionConflict) {
+        tip += QLatin1Char('\n') + TR("A fix időpont nem szakíthatja meg a védett felvételt. Ellenőrizd a lejátszási sorrendet.");
+    } else if (!ok) {
         if (f->diffMs > 0) tip += QLatin1Char('\n') + (mode_ == Auto ? TR("Előtte csend lenne.") : TR("Előtte elfogy a műsor."));
         else tip += QLatin1Char('\n') + (fade ? TR("Az előtte szóló elem ki lesz úsztatva.") : TR("A fix elem ennyit késik."));
     }
@@ -263,7 +269,8 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
             const Row &r = rows_[i];
             if (r.state == Row::Playing || r.state == Row::Played) break;
             if (r.state != Row::Pending && r.state != Row::Cued) continue;
-            if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.item.kind != QLatin1String("music")) continue;
+            if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.item.kind != QLatin1String("music")
+                || scheduleProtectedItems_.contains(r.item.id)) continue;
             if (i + 1 < rows_.size() && rows_[i + 1].overlay) continue;
             if (i > 0 && rows_[i - 1].overlay) continue;
             const QDateTime start = plannedStart_.value(r.id);
@@ -377,27 +384,27 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
 void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
 {
     // A kivett elemek nem törlődnek: „kihagyva” állapotú sorként a listában maradnak (szürkítve, nem számítanak az időbe).
-    bool skippedAny = false;
+    QSet<int> skipped;
     db_->beginBatch();                  // egy tranzakció: egy lemezírás a sok kis módosítás helyett
     for (int id : plan.remove) {
         Row *r = nullptr;
         for (Row &x : rows_)
             if (x.id == id) { r = &x; break; }
-        if (!r || (r->state != Row::Pending && r->state != Row::Cued)) continue;
+        if (!r || !r->live() || scheduleProtectedItems_.contains(r->item.id)) continue;
         const int pl = r->player;
         const bool cued = r->state == Row::Cued && pl >= 0;
         r->state = Row::Skipped;
         r->player = -1;
         db_->setEntryStatus(r->id, "skipped");
         if (cued) players_[pl]->eject();   // előbb a sor zárul, utána ürül a lejátszó
-        skippedAny = true;
+        skipped.insert(id);
     }
-    if (skippedAny) {
-        dropOrphanJingles(fixRowId, QSet<int>(plan.remove.begin(), plan.remove.end()));
+    if (!skipped.isEmpty()) {
+        dropOrphanJingles(fixRowId, skipped);
         persistOrder();
     }
     db_->endBatch();
-    if (skippedAny) {
+    if (!skipped.isEmpty()) {
         reconcile();
         refreshTable();
     }
@@ -417,7 +424,7 @@ void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
     auto isMusic = [](const Row &r) { return r.item.kind == QLatin1String("music"); };
     auto droppable = [&](const Row &r) {
         return r.item.kind == QLatin1String("jingle") && r.live() && r.groupId == 0 && !r.fixedAt.isValid() && r.timed == 0
-               && r.id != fixRowId;
+               && r.id != fixRowId && !scheduleProtectedItems_.contains(r.item.id);
     };
     // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
     // kihagyottak átugorva).
@@ -520,8 +527,9 @@ void MainWindow::autoAdjustFixes()
     // Egymás után álló fix elemek közt (például negyedóránként egy azonosító) a következő fix pont előtti hiány már akkor
     // látszik, amikor az előző fix elem még csak vár: ezt is előre tölti, hogy a fix elem lejátszása után ne maradjon csend.
     for (const FixInfo &g : fixes_) {
-        if (g.diffMs > 0 && eter::now().secsTo(g.arrive) < 180 && !adjustAcceptable(g.diffMs)) { f = &g; break; }
+        if (!g.protectionConflict && g.diffMs > 0 && eter::now().secsTo(g.arrive) < 180 && !adjustAcceptable(g.diffMs)) { f = &g; break; }
     }
+    if (f->protectionConflict) return;
     const qint64 secs = eter::now().secsTo(f->fixedAt);
     // Elég közel, hogy a becslés pontos legyen, de legyen idő. Kivétel: ha a lista hamarabb elfogy (a fix pont előtt
     // csend lenne, és a szóló elemek nem érnek el odáig), akkor már most kitölt, nem várja ki a 30 percet.
@@ -666,7 +674,7 @@ QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) con
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
         const QDateTime start = plannedStart_.value(r.id);
         if (!start.isValid() || start < limit) break;    // innen visszafelé már mind elfér a fix pont előtt
-        out.prepend(r.id);
+        if (!scheduleProtectedItems_.contains(r.item.id)) out.prepend(r.id);
     }
     return out;
 }
@@ -707,6 +715,8 @@ void MainWindow::openFixDialog()
     info->setText(TR("<b>%1</b> – %2: a playlist magától <b>%3</b>-kor érne ide, azaz %4.")
                       .arg(f.fixedAt.toString("HH:mm:ss"), fixRow->item.title.toHtmlEscaped(), f.arrive.toString("HH:mm:ss"),
                            diffText(f.diffMs)));
+    if (f.protectionConflict)
+        info->setText(info->text() + QStringLiteral("<br>") + TR("Védett felvétel ütközik a fix kezdéssel"));
     v->addWidget(info);
     auto *catRow = new QHBoxLayout;
     auto *cat = new QComboBox;

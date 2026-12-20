@@ -1,5 +1,6 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
+#include <QMutex>
 #include "db/ServerSync.h"
 
 #include <QDate>
@@ -37,11 +38,14 @@ struct ClockTrans {
     int align = 0;
     double duckDb = -6;
     QString fixedMode;              // fix időpontú elemnél: "" = az általános szabály, "hard" = az időben kiúsztat, "soft" = megvárja a szólót
+    int softWindowMin = -1;         // soft fix pontnál az ablak (± perc); −1 = az általános beállítás (Ütemező → Soft ablak)
     bool isAuto() const { return in == QLatin1String("auto") && out == QLatin1String("auto"); }
     QString toString() const
     {
         if (isAuto() && fixedMode.isEmpty()) return QStringLiteral("");
-        return QStringLiteral("%1:%2:%3:%4:%5").arg(in, out).arg(align).arg(duckDb).arg(fixedMode);
+        QString s = QStringLiteral("%1:%2:%3:%4:%5").arg(in, out).arg(align).arg(duckDb).arg(fixedMode);
+        if (fixedMode == QLatin1String("soft") && softWindowMin >= 0) s += QStringLiteral(":%1").arg(softWindowMin);
+        return s;
     }
     static ClockTrans fromString(const QString &s)
     {
@@ -54,6 +58,7 @@ struct ClockTrans {
         if (p.size() >= 3) t.align = p[2].toInt();
         if (p.size() >= 4) t.duckDb = std::clamp(p[3].toDouble(), -30.0, 0.0);
         if (p.size() >= 5 && (p[4] == QLatin1String("hard") || p[4] == QLatin1String("soft"))) t.fixedMode = p[4];
+        if (p.size() >= 6 && t.fixedMode == QLatin1String("soft") && !p[5].isEmpty()) t.softWindowMin = std::clamp(p[5].toInt(), 0, 10);
         return t;
     }
 };
@@ -330,7 +335,8 @@ public:
     void serverHousekeeping() { housekeeping(); }   // szerver mód: csak az író gép futtatja, a zár megszerzése után
     void bumpExternalVersion() { ++externalVersion_; itemsCacheChanges_ = -1; catPathsValid_ = false; }   // külső változás: a hangtár-gyorsítótár érvénytelen
 
-    QString setting(const QString &key, const QString &fallback = {});
+    QString setting(const QString &key, const QString &fallback = {});   // legfeljebb 5 mp-ig a memóriából
+    void clearSettingsCache();
     void setSetting(const QString &key, const QString &value);
 
     // Kategóriák
@@ -373,7 +379,8 @@ public:
     static QVector<Item> loadAllItems(class QSqlDatabase db, const QHash<int, QString> &paths, bool *ok);
     QHash<int, QString> categoryPathsCopy();
     QVector<Item> refreshCachedCategoryNames();
-    void setItemsCache(const QVector<Item> &items, qint64 writeStamp, qint64 logMax);
+    void setItemsCache(const QVector<Item> &items, qint64 writeStamp, qint64 logMax, const QString &modStamp = QString());
+    QString serverModStamp();       // a szerver ideje (NOW(6)) a trigger nélküli változáskövetéshez; üres, ha nem kell
     qint64 changeLogMax();          // a változásnapló utolsó sora (szerver mód, triggerekkel; különben 0)
     void updateCachedItem(const Item &fresh);
     void notifyItemsUpdated(const QVector<Item> &items) { emit itemsUpdated(items); }
@@ -619,6 +626,12 @@ private:
     void ensureServerExtras();
     QString changeTracking_;
     qint64 ownSeen_ = 0;            // a változásnaplóból eddig behúzott saját írások
+    struct CachedSetting { bool found = false; QString value; qint64 at = 0; };
+    QHash<QString, CachedSetting> settingsCache_;
+    QMutex settingsMx_;
+    QString ownModSeen_;            // trigger nélküli módban: a szerver ideje (eter_mod) a legutóbbi betöltéskor / behúzáskor
+    int modColumns_ = -1;           // trigger nélküli mód: van-e eter_mod az items és az item_categories táblán (−1: még nem néztük)
+    bool catchUpByModStamp();
     bool catchUpOwnItemWrites();
     bool server_ = false;
     qint64 externalVersion_ = 0;

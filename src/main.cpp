@@ -2,6 +2,7 @@
 #include "sched/Scheduler.h"
 #include "ui/LibraryTree.h"
 #include "core/CrashReport.h"
+#include "core/Diag.h"
 #include "core/VolumeEnvelope.h"
 #include "audio/Engine.h"
 #include "db/Database.h"
@@ -903,7 +904,12 @@ int main(int argc, char **argv)
     if (sqlActive) serverSync.start();
     if (serverMode) window.startServerMode(serverWriter);
     window.show();
-    QTimer::singleShot(0, &window, [] { elog::startupDone(); });
+    QTimer::singleShot(0, &window, [] {
+        elog::startupDone();
+        // Diagnosztika (őrszem, mérések): az indulás után, hogy a hosszú indulási lépések ne számítsanak fagyásnak.
+        diag::start();
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] { diag::stop(); });
+    });
     if (qEnvironmentVariableIsSet("ETER_DIAG")) {
         // Hibakereséshez: a képernyő, a méretezés és a betűk adatai, majd a főbb elemek helye (a terminálba).
         QTimer::singleShot(3000, &window, [&window] {
@@ -4362,6 +4368,16 @@ int main(int argc, char **argv)
             QApplication::exit(0);
         });
     }
+    if (qEnvironmentVariableIsSet("ETER_DIAGREPORT_SHOT")) {
+        QTimer::singleShot(3000, &window, [&window] {
+            QTimer::singleShot(1200, &window, [] {
+                for (QWidget *w : QApplication::topLevelWidgets())
+                    if (w->isVisible() && qobject_cast<QDialog *>(w)) w->grab().save(qEnvironmentVariable("ETER_DIAGREPORT_SHOT"));
+                QApplication::exit(0);
+            });
+            showDiagReport(&window, &window);
+        });
+    }
     if (qEnvironmentVariableIsSet("ETER_SETTINGS_SHOT")) {
         // Fejlesztéshez: a Beállítások ablak egy lapja képként (ETER_SHOT_TAB: a lap neve).
         QTimer::singleShot(3000, &window, [&window] {
@@ -5978,6 +5994,41 @@ int main(int argc, char **argv)
             });
         });
     }
+    if (qEnvironmentVariableIsSet("ETER_DIAG_TEST")) {
+        // Fejlesztéshez: a diagnosztika próbája (fagyás a fő szálon, lassú lekérdezés, késve induló elem, hibajelentés).
+        QTimer::singleShot(3000, &window, [&db] {
+            std::printf("%s\n", qPrintable(diag::selfTest()));
+            DbQuery q;
+            q.exec(QStringLiteral("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000000) SELECT COUNT(*) FROM c"));
+            diag::itemStarted(QStringLiteral("Teszt – Késő dal"), 4200, 0);
+            diag::itemStarted(QStringLiteral("Hírek"), 0, 25000);
+            for (int i = 0; i < 5; ++i) diag::audioUnderrun();
+            diag::audioDeviceEvent(1);
+            diag::netTimed(QStringLiteral("Weboldal · sync"), 4500, true);
+            Q_UNUSED(db);
+        });
+        QTimer::singleShot(qEnvironmentVariableIntValue("ETER_DIAG_EXIT") > 0 ? qEnvironmentVariableIntValue("ETER_DIAG_EXIT") : 7000, &window, [] {
+            diag::ReportOptions o;
+            o.days = 1;
+            o.extraSummary = QStringLiteral("(teszt)");
+            QString err;
+            const QString zip = qEnvironmentVariable("ETER_DIAG_TEST");
+            std::printf("jelentés: %d %s\n", int(diag::writeReport(zip, o, &err)), qPrintable(err));
+            for (const diag::ReportPart &p : diag::reportParts(o)) std::printf("  %s %lld\n", qPrintable(p.name), (long long)p.bytes);
+            std::fflush(stdout);
+            QApplication::exit(0);
+        });
+    }
+    if (qEnvironmentVariableIsSet("ETER_FIXAUTO_TEST")) {
+        QTimer::singleShot(3000, &window, [&window] {
+            std::printf("%s\n", qPrintable(window.fixAutoTestReport()));
+            bool midi = false;
+            for (const MidiControl::Action &a : MidiControl::actions()) midi = midi || a.id == QLatin1String("fix_auto");
+            std::printf("MIDI-művelet: %d, gyorsbillentyű: %s\n", int(midi), qPrintable(Shortcuts::def(QStringLiteral("fix_auto")).label));
+            std::fflush(stdout);
+            QApplication::exit(0);
+        });
+    }
     if (qEnvironmentVariableIsSet("ETER_ADEXP_TEST")) {
         QTimer::singleShot(4000, &window, [&window, &db] {
             AdCampaign c;
@@ -6046,6 +6097,16 @@ int main(int argc, char **argv)
                     QApplication::processEvents();
                     std::printf("ütemező látható=%d %dx%d\n", sp->isVisible(), sp->width(), sp->height());
                     sp->grab().save(dir + QStringLiteral("/scheduler-page.png"));
+                    // A szabályok ablaka (Fix időpontok, Soft fix pontok).
+                    if (auto *body = sp->findChild<QWidget *>(QStringLiteral("rulesBody"))) {
+                        QWidget *dlg = body->window();
+                        dlg->resize(960, 900);
+                        dlg->show();
+                        QApplication::processEvents();
+                        body->resize(920, body->sizeHint().height());
+                        body->grab().save(dir + QStringLiteral("/rules.png"));
+                        dlg->hide();
+                    }
                 }
                 window.grab().save(dir + QStringLiteral("/scheduler.png"));
                 std::fflush(stdout);
@@ -7747,7 +7808,19 @@ int main(int argc, char **argv)
         const QDateTime at = now.addSecs(qEnvironmentVariableIntValue("ETER_FIX_AT"));
         int key = 0;
         const int pl = db.playlistFor(at.date(), at.time().hour(), &key);
-        db.addEntry(pl, newsId, "manual", at.time().minute() * 60 + at.time().second());
+        const Entry newsEntry = db.addEntry(pl, newsId, "manual", at.time().minute() * 60 + at.time().second());
+        // ETER_FIX_SOFT: a fix pont SOFT (értéke a szlot saját ablaka percben, „gen”: az általános); ETER_SOFT_WIN: az
+        // általános ablak, ETER_SOFT_HOW: none / shorten / hard; ETER_FIX_MASTER=0: a főkapcsoló kikapcsolva.
+        if (qEnvironmentVariableIsSet("ETER_FIX_SOFT")) {
+            ClockTrans tr;
+            tr.fixedMode = QStringLiteral("soft");
+            const QString v = qEnvironmentVariable("ETER_FIX_SOFT");
+            tr.softWindowMin = v == QLatin1String("gen") ? -1 : v.toInt();
+            db.setEntryTrans(newsEntry.id, tr);
+        }
+        if (qEnvironmentVariableIsSet("ETER_SOFT_WIN")) db.setSetting("soft_window_min", qEnvironmentVariable("ETER_SOFT_WIN"));
+        if (qEnvironmentVariableIsSet("ETER_SOFT_HOW")) db.setSetting("soft_adjust", qEnvironmentVariable("ETER_SOFT_HOW"));
+        if (qEnvironmentVariableIsSet("ETER_FIX_MASTER")) db.setSetting("fix_auto_enabled", qEnvironmentVariable("ETER_FIX_MASTER"));
         emit window.schedulerPage()->generated({});
         // ETER_FIX_TAIL: minden szám még egyszer a fix pont után (mintha 24 órára előre le lenne generálva a lista).
         if (qEnvironmentVariableIsSet("ETER_FIX_TAIL")) window.appendItems(songs, -1, 0, {}, QStringLiteral("scheduler"));
@@ -7825,7 +7898,9 @@ int main(int argc, char **argv)
             });
             t->start(8000);
         } else {
-            QTimer::singleShot(5000, [] { QApplication::exit(0); });
+            const int exitMs = qEnvironmentVariableIntValue("ETER_FIX_EXIT") > 0 ? qEnvironmentVariableIntValue("ETER_FIX_EXIT") : 5000;
+            if (exitMs > 5000) QTimer::singleShot(exitMs - 300, &window, [report] { report("a végén"); });
+            QTimer::singleShot(exitMs, [] { QApplication::exit(0); });
         }
     }
     if (parser.isSet(fileTestOpt)) {

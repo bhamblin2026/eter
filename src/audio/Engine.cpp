@@ -1,3 +1,5 @@
+#include "core/Diag.h"
+#include <chrono>
 #define MA_NO_DECODING
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
@@ -38,6 +40,8 @@ struct Engine::OutDev {
     ma_device dev;
     Engine::Impl *impl = nullptr;
     bool open = false;
+    int64_t lastCbNs = 0;               // a diagnosztikának: az előző kimeneti ciklus ideje (csak a hangszál írja)
+    std::atomic<bool> closing{false};   // a program maga zárja be (a leállás ilyenkor nem hiba)
     std::atomic<Source *> slots[Engine::ChannelCount];
     std::atomic<int> toneLeft{0};
     double tonePhase = 0.0;
@@ -71,10 +75,32 @@ static bool isProgramChannel(int c)
            || (c >= Engine::Cart1 && c <= Engine::CartLast);
 }
 
+// A kimeneti eszköz eseményei a diagnosztikának (leállt, átirányult, megszakadt, folytatódott).
+static void deviceNotification(const ma_device_notification *n)
+{
+    auto *o = n->pDevice ? static_cast<Engine::OutDev *>(n->pDevice->pUserData) : nullptr;
+    if (o && o->closing.load()) return;
+    switch (n->type) {
+    case ma_device_notification_type_stopped: diag::audioDeviceEvent(0); break;
+    case ma_device_notification_type_rerouted: diag::audioDeviceEvent(1); break;
+    case ma_device_notification_type_interruption_began: diag::audioDeviceEvent(2); break;
+    case ma_device_notification_type_interruption_ended: diag::audioDeviceEvent(3); break;
+    default: break;
+    }
+}
+
 static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 frames)
 {
     auto *o = static_cast<Engine::OutDev *>(dev->pUserData);
     float *out = static_cast<float *>(output);   // a miniaudio előre kinullázza
+    {
+        // Késő kimeneti ciklus: a rendszer a szokásos időköz többszöröse után hívta a kimenetet (hallható akadás lehet).
+        const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const int64_t periodNs = int64_t(frames) * 1000000000LL / kRate;
+        if (o->lastCbNs && nowNs - o->lastCbNs > std::max<int64_t>(4 * periodNs, 40000000LL) && nowNs - o->lastCbNs < 5000000000LL)
+            diag::audioLateCycle();
+        o->lastCbNs = nowNs;
+    }
     // Előbb az adás csatornái, hogy a rögzítés ne tartalmazza az előhallgatást (ha ugyanazon a kimeneten szól).
     bool any = false;
     for (int c = 0; c < Engine::ChannelCount; ++c) {
@@ -467,6 +493,7 @@ void Engine::shutdown()
         if (kv.second->open) ma_device_uninit(&kv.second->dev);
     inputs_.clear();
     for (auto &kv : outs_) {
+        kv.second->closing.store(true);
         if (kv.second->open) ma_device_uninit(&kv.second->dev);
     }
     outs_.clear();
@@ -509,6 +536,7 @@ void Engine::releaseDevice(const std::string &key, Channel ch)
     if (it == outs_.end()) return;
     it->second->slots[ch].store(nullptr, std::memory_order_release);
     if (it->second->empty()) {
+        it->second->closing.store(true);
         if (it->second->open) ma_device_uninit(&it->second->dev);   // megvárja a futó visszahívást
         outs_.erase(it);
     }
@@ -587,6 +615,7 @@ bool Engine::setRouteOne(Channel ch, const std::string &deviceName, std::string 
         cfg.sampleRate = kRate;
         cfg.periodSizeInMilliseconds = 10;
         cfg.dataCallback = dataCallback;
+        cfg.notificationCallback = deviceNotification;
         cfg.pUserData = dev.get();
         ma_result r = ma_device_init(&impl_->ctx, &cfg, &dev->dev);
         if (r == MA_SUCCESS) {
@@ -594,6 +623,7 @@ bool Engine::setRouteOne(Channel ch, const std::string &deviceName, std::string 
             r = ma_device_start(&dev->dev);
         }
         if (r != MA_SUCCESS) {
+            dev->closing.store(true);
             if (dev->open) ma_device_uninit(&dev->dev);
             if (err) *err = i18n::textStd("A kimenet nem nyitható meg: ") + ma_result_description(r);
             return false;

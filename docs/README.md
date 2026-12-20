@@ -5,6 +5,7 @@ Start with the guide that matches what you want to do:
 ## Using Éter
 
 - [Install Éter and get started](../README.md#install) — downloads, platform requirements, first-run settings, and backups.
+- [Diagnostics and error reports](diagnostics.md) — what the diagnostic log records (freezes, slow SQL, audio stutter, memory) and how to create an error report.
 - [System requirements](SYSTEM-REQUIREMENTS.md) — the minimum for Linux, Windows and macOS, and for an external MariaDB / MySQL server.
 - [Remote playlist editing](remote-editing.md) — connect an editor computer to the studio playout.
 - [Backup playout](backup-playout.md) — prepare a second computer to take over if the main playout fails.

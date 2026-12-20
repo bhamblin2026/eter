@@ -142,12 +142,13 @@ void MainWindow::reloadItemsInBackground()
     const QHash<int, QString> paths = db_->categoryPathsCopy();
     const qint64 stamp = dialect::itemWriteCount();
     const qint64 logMax = db_->changeLogMax();
+    const QString modStamp = db_->serverModStamp();   // trigger nélkül: a betöltés kezdete (a később írt elemek így behúzhatók)
     const sqlsrv::Config cfg = db_->serverConfig();
     sqlsrv::prepareTls(cfg);
     QPointer<MainWindow> self(this);
     QElapsedTimer *clock = new QElapsedTimer;
     clock->start();
-    QThread *th = QThread::create([self, paths, stamp, logMax, cfg, clock] {
+    QThread *th = QThread::create([self, paths, stamp, logMax, modStamp, cfg, clock] {
         const QString name = QStringLiteral("eter_itemload_%1").arg(quintptr(QThread::currentThreadId()));
         bool ok = false;
         QVector<Item> items;
@@ -156,7 +157,7 @@ void MainWindow::reloadItemsInBackground()
             QSqlDatabase::database(name, false).close();
         }
         QSqlDatabase::removeDatabase(name);
-        QMetaObject::invokeMethod(qApp, [self, items, ok, stamp, logMax, clock] {
+        QMetaObject::invokeMethod(qApp, [self, items, ok, stamp, logMax, modStamp, clock] {
             const qint64 loadMs = clock->elapsed();
             delete clock;
             if (!self) return;
@@ -168,7 +169,7 @@ void MainWindow::reloadItemsInBackground()
             if (ok) {
                 QElapsedTimer ui;
                 ui.start();
-                self->db_->setItemsCache(items, stamp, logMax);
+                self->db_->setItemsCache(items, stamp, logMax, modStamp);
                 if (cats) self->db_->refreshCachedCategoryNames();
                 if (!again.isEmpty()) self->db_->applyExternalItems(again);
                 self->db_->notifyItemsChanged();

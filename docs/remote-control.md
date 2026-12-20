@@ -103,6 +103,7 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | `undo`   | playlist | –                                                                        |
 | `next`   | live     | –                                                                        |
 | `auto`   | live     | `on`: true/false                                                         |
+| `fixauto`| live     | `on`: true/false (the persistent *Auto timing* switch for fixed points)   |
 | `cart`   | live     | `wall`: cartwall id; `slot`: 0–255                                       |
 | `stop`   | stop     | –  (the studio hears a signal and has 5 s to cancel it)                  |
 
@@ -148,7 +149,7 @@ settings (421, against DNS rebinding), or when it has an `Origin` other than `ht
 - *Disable all remote control now*: a button there, a *Tools* menu item and a keyboard shortcut (Ctrl+Shift+F12 by
   default); the server stops at once.
 - Status bar: how many devices are active, the last remote command, and the *Remote live* switch. Live commands
-  (`next`, `auto`, `cart`, `stop`) work only while it is on; it is off after every start of Éter.
+  (`next`, `auto`, `fixauto`, `cart`, `stop`) work only while it is on; it is off after every start of Éter.
 - A remote `stop` plays a signal and shows a 5-second countdown with *Cancel* before it acts.
 - Every remote command and every refusal goes into the error log (area *Távoli vezérlés*), and the settings page shows
   the last 50.

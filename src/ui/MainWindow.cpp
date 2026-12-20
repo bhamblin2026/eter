@@ -36,6 +36,9 @@
 #include "SettingsDialog.h"
 #include "InfoWindow.h"
 #include "core/ErrorLog.h"
+#include "core/Diag.h"
+#include "ui/SettingsDialog.h"
+#include <QSqlQuery>
 #include <QUrl>
 #include <QDesktopServices>
 #include "midi/MidiControl.h"
@@ -235,6 +238,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     elog::startupMark("felület (hangtár betöltése)");
     buildMenus();
     setupControlShortcuts();
+    syncFixAutoUi();
     connect(&Shortcuts::instance(), &Shortcuts::changed, this, &MainWindow::applyShortcuts);
     applyShortcuts();
     if (cleanUiSetting()) setCleanUi(true, false);
@@ -727,6 +731,7 @@ void MainWindow::buildUi()
     connect(library_, &LibraryPanel::viewRequested, this, [this](int v) { showRight(v); });
     schedPage_ = new SchedulerPage(db_, &scheduler_);
     connect(schedPage_, &SchedulerPage::message, this, [this](const QString &m) { say(m, 8000); });
+    connect(schedPage_, &SchedulerPage::fixAutoToggled, this, [this](bool on) { setFixAutoEnabled(on, TR("Ütemező beállítások")); });
     connect(schedPage_, &SchedulerPage::generated, this, [this](const GenerateResult &) {
         syncRowsFromDb();
         reconcile();
@@ -1313,6 +1318,16 @@ QWidget *MainWindow::buildPlaylistPanel()
         connect(refresh, &QPushButton::clicked, this, [this] { refreshPlaylistFromDb(); });
         h->addWidget(refresh);
     }
+    {
+        // A fix pontok automatikus igazításának főkapcsolója (tartós; a menüben, MIDI-ről és távolról is).
+        fixAutoBtn_ = mk(QString(), TR("A fix pontok automatikus igazítása (kitöltés, rövidítés, csere). Kikapcsolva a program semmit nem "
+                                       "szúr be és nem vesz ki, csak jelzi az eltérést. Tartós: kikapcsolva marad, amíg vissza nem kapcsolják."));
+        fixAutoBtn_->setObjectName("fixAutoButton");
+        fixAutoBtn_->setCheckable(true);
+        fixAutoBtn_->setAccessibleName(TR("Automatikus igazítás"));
+        connect(fixAutoBtn_, &QPushButton::toggled, this, [this](bool on) { setFixAutoEnabled(on, TR("playlist gomb")); });
+        h->addWidget(fixAutoBtn_);
+    }
     h->addWidget(home);
     h->addWidget(vtBtn);
     h->addWidget(plBtn);
@@ -1346,8 +1361,14 @@ QWidget *MainWindow::buildPlaylistPanel()
     fixBtn_ = new QPushButton(TR("Igazítás…"));
     fixBtn_->setFocusPolicy(Qt::NoFocus);
     fixBtn_->setToolTip(TR("Kitöltés vagy rövidítés, hogy a fix idejű elem pontosan induljon"));
+    fixOnBtn_ = new QPushButton(TR("Bekapcsolás"));
+    fixOnBtn_->setFocusPolicy(Qt::NoFocus);
+    fixOnBtn_->setToolTip(TR("Az automatikus igazítás visszakapcsolása"));
+    fixOnBtn_->hide();
+    connect(fixOnBtn_, &QPushButton::clicked, this, [this] { setFixAutoEnabled(true, TR("jelzősáv")); });
     fb->addWidget(fixText_, 1);
     fb->addWidget(fixBtn_, 0, Qt::AlignVCenter);
+    fb->addWidget(fixOnBtn_, 0, Qt::AlignVCenter);
     // A sáv olyan magas, hogy a szokásos méretű gomb (28 px + keret) elférjen benne, és ne lógjon ki alul.
     fixBar_->setFixedHeight(std::max(36, fixBtn_->sizeHint().height() + 6));
     fixBar_->hide();
@@ -1618,6 +1639,9 @@ void MainWindow::buildMenus()
     autoAction_ = play->addAction(TR("Automata üzemmód"), this, [this](bool on) { setModeKind(on ? (semi_ ? 1 : 2) : 0); });
     autoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("mode"), autoAction_);
+    fixAutoAction_ = play->addAction(TR("Fix pontok automatikus igazítása"), this, [this](bool on) { setFixAutoEnabled(on, TR("menü")); });
+    fixAutoAction_->setCheckable(true);
+    bindShortcut(QStringLiteral("fix_auto"), fixAutoAction_);
     play->addSeparator();
     bindShortcut(QStringLiteral("pfl"), play->addAction(TR("Előhallgatás indítása / leállítása"), this, &MainWindow::togglePfl));
 
@@ -1721,6 +1745,7 @@ void MainWindow::buildMenus()
             say(TR("A kihagyott fájlok listája törölve: a program újra megpróbálja őket."), 8000);
         }
     });
+    help->addAction(TR("Hibajelentés készítése…"), this, [this] { showDiagReport(this, this); });
     help->addAction(TR("Hibanapló mappája…"), this, [this] {
         // A program mappájában (logs/), napi szövegfájlokban: hibák, figyelmeztetések, váratlan kilépés.
         const QString dir = elog::directory();
@@ -1728,6 +1753,31 @@ void MainWindow::buildMenus()
             QMessageBox::information(this, TR("Hibanapló"), TR("A hibanapló mappája: %1").arg(QDir::toNativeSeparators(dir)));
     });
     help->addAction(TR("Névjegy"), this, &MainWindow::about);
+}
+
+QString MainWindow::diagSummary()
+{
+    QStringList l;
+    l << TR("Üzemmód: %1").arg(mode_ == Auto ? TR("automata") : TR("asszisztált"));
+    l << TR("Hangrendszer: %1").arg(QString::fromStdString(engine_.backendName()));
+    const char *names[] = {"A", "B", "C"};
+    const eter::Engine::Channel chans[] = {eter::Engine::Player1, eter::Engine::Player2, eter::Engine::Player3};
+    for (int i = 0; i < 3; ++i) {
+        const auto ch = chans[i];
+        const QString r = QString::fromStdString(engine_.route(ch));
+        l << TR("%1 lejátszó kimenete: %2").arg(QLatin1String(names[i]), r.isEmpty() ? TR("alapértelmezett") : r);
+    }
+    if (db_) {
+        if (db_->isServer()) {
+            QSqlQuery q;
+            const QString ver = q.exec(QStringLiteral("SELECT VERSION()")) && q.next() ? q.value(0).toString() : QStringLiteral("?");
+            l << TR("Adatbázis: külső szerver (%1), változásfigyelés: %2").arg(ver, db_->changeTracking());
+        } else {
+            l << TR("Adatbázis: helyi SQLite, %1 MB").arg(QFileInfo(db_->path()).size() >> 20);
+        }
+        l << TR("Hangtár: %1 elem · playlist: %2 sor").arg(db_->itemCount()).arg(rows_.size());
+    }
+    return l.join(QLatin1Char('\n'));
 }
 
 void MainWindow::setModeKind(int kind)
@@ -2091,6 +2141,11 @@ void MainWindow::tick()
         autoGenerate();
         runTimedEvents();
         expireLateAds();
+        // A főkapcsolót másik gép (szerver mód) vagy a távvezérlő is átállíthatta: tíz másodpercenként egyeztet.
+        if (fixAutoBtn_ && ++fixSyncTick_ % 10 == 0 && fixAutoBtn_->isChecked() != fixAutoEnabled()) {
+            syncFixAutoUi();
+            updateFixBar();
+        }
         autoAdjustFixes();
         followPlaying();
         table_->viewport()->update();                       // haladási sávok, hátralévő idők
@@ -2359,6 +2414,59 @@ bool MainWindow::fixFades(const Row &r) const
     if (r.trans.fixedMode == QLatin1String("hard")) return true;
     if (r.trans.fixedMode == QLatin1String("soft")) return false;
     return db_->setting("fixed_time_policy", "fade") == QLatin1String("fade");
+}
+
+bool MainWindow::isSoftFix(const Row &r) const
+{
+    return r.fixedAt.isValid() && r.timed != 2 && r.trans.fixedMode == QLatin1String("soft");
+}
+
+qint64 MainWindow::softWindowMs(const Row &r) const
+{
+    if (!isSoftFix(r)) return 0;
+    if (r.trans.softWindowMin >= 0) return qint64(r.trans.softWindowMin) * 60000;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (softWindowGen_ < 0 || nowMs - softWindowAt_ > 5000) {       // az általános érték: nem minden sornál az adatbázisból
+        softWindowGen_ = std::clamp(db_->setting(QStringLiteral("soft_window_min"), QStringLiteral("2")).toInt(), 0, 10);
+        softWindowAt_ = nowMs;
+    }
+    return qint64(softWindowGen_) * 60000;
+}
+
+bool MainWindow::fixAutoEnabled() const
+{
+    return db_->setting(QStringLiteral("fix_auto_enabled"), QStringLiteral("1")) != QLatin1String("0");
+}
+
+// Tartós: az adatbázisba kerül (szerver módban minden gép ugyanazt látja), és a naplóba, hogy ki és honnan kapcsolta.
+void MainWindow::setFixAutoEnabled(bool on, const QString &source)
+{
+    if (on != fixAutoEnabled()) {
+        db_->setSetting(QStringLiteral("fix_auto_enabled"), on ? QStringLiteral("1") : QStringLiteral("0"));
+        elog::info(QStringLiteral("Pontos idő"), on ? TR("A fix pontok automatikus igazítása bekapcsolva (%1).").arg(source)
+                                                    : TR("A fix pontok automatikus igazítása kikapcsolva (%1).").arg(source));
+        say(on ? TR("Automatikus igazítás: BE") : TR("Automatikus igazítás: KI – a program csak jelzi a fix pontok eltérését."), 6000);
+        autoFixed_.clear();
+    }
+    syncFixAutoUi();
+    updateFixBar();
+}
+
+void MainWindow::syncFixAutoUi()
+{
+    const bool on = fixAutoEnabled();
+    if (fixAutoAction_) {
+        const QSignalBlocker b(fixAutoAction_);
+        fixAutoAction_->setChecked(on);
+    }
+    if (fixAutoBtn_) {
+        const QSignalBlocker b(fixAutoBtn_);
+        fixAutoBtn_->setChecked(on);
+        fixAutoBtn_->setText(on ? TR("● Auto igazítás: BE") : TR("○ Auto igazítás: KI"));
+        theme::rawCss(fixAutoBtn_);
+        fixAutoBtn_->setStyleSheet(on ? QStringLiteral("QPushButton { color: #9ff0c0; border: 1px solid #2f9e5b; background: #173826; padding: 0 8px; }")
+                                      : QStringLiteral("QPushButton { color: #ffb3a5; border: 1px solid #e0533b; background: #3d1a14; padding: 0 8px; font-weight: 600; }"));
+    }
 }
 
 bool MainWindow::holdAfter(int player) const { return player >= 0 && !(mode_ == Auto && !semi_) && stopAfter_.contains(players_[player]->rowId); }
@@ -3189,12 +3297,16 @@ void MainWindow::expireLateAds()
     QSet<int> startedGroups;
     for (const Row &r : rows_)
         if (r.groupId && (r.state == Row::Playing || r.state == Row::Played)) startedGroups.insert(r.groupId);
+    // Soft blokknál a határ az ablak végétől számít (addig a blokk szabályosan késhet).
+    QHash<int, qint64> softExtra;
+    for (const Row &r : rows_)
+        if (r.groupId && isSoftFix(r)) softExtra.insert(r.groupId, softWindowMs(r) / 1000);
     QVector<int> expired;
     QSet<int> groups;
     for (const Row &r : rows_) {
         if (!r.live() || r.state == Row::Playing) continue;
         const qint64 due = adDue_.value(r.id, 0);
-        if (due <= 0 || now <= due + limit) continue;
+        if (due <= 0 || now <= due + limit + softExtra.value(r.groupId, 0)) continue;
         if (r.groupId && startedGroups.contains(r.groupId)) continue;   // a blokk már szól: a spotjai végigmennek
         expired << r.id;
         if (r.groupId) groups.insert(r.groupId);
@@ -4436,7 +4548,10 @@ bool MainWindow::standbyIsEarlyFixed()
     const int p = standbyPlayer();
     if (p < 0) return false;
     const Row *row = rowById(players_[p]->rowId);
-    return row && row->fixedAt.isValid() && row->fixedAt > eter::now().addSecs(kFixedEarlyS);
+    if (!row || !row->fixedAt.isValid()) return false;
+    // A soft pont az ablaka elejétől indulhat (ha az nagyobb a szokásos néhány másodpercnél).
+    const qint64 earlyMs = std::max<qint64>(qint64(kFixedEarlyS) * 1000, softWindowMs(*row));
+    return row->fixedAt > eter::now().addMSecs(earlyMs);
 }
 
 // Fix elem előtt: ha a készenlétben álló elem csak néhány másodpercig szólhatna, mielőtt a fix elem kiúsztatja
@@ -4597,8 +4712,17 @@ void MainWindow::syncRowStates()
         db_->setEntryStatus(row.id, s == Row::Playing ? "playing" : "pending");
         if (s == Row::Playing) {
             row.startedAt = eter::now().addMSecs(-p->position() * 1000 / eter::kRate);
-            if (!row.logId)
+            if (!row.logId) {
                 row.logId = db_->logStart(row.item, row.id, row.player + 1, mode_ == Auto ? "auto" : "assist");
+                // Diagnosztika: automata módban a tervezetthez (fix elemnél a fix időponthoz) képest mennyit késett.
+                if (mode_ == Auto) {
+                    const QDateTime planned = plannedStart_.value(row.id);
+                    const qint64 fixDev = row.fixedAt.isValid() && row.timed != 2 ? row.fixedAt.msecsTo(row.startedAt) : 0;
+                    const qint64 late = planned.isValid() ? planned.msecsTo(row.startedAt) : 0;
+                    const QString title = row.item.artist.isEmpty() ? row.item.title : row.item.artist + QStringLiteral(" – ") + row.item.title;
+                    diag::itemStarted(title, late, fixDev);
+                }
+            }
         } else if (p->position() == p->cueFrame()) {
             // Megállították és az elejére állt: ez a lejátszás lezárult.
             db_->logEnd(row.logId, "stopped");
@@ -6227,11 +6351,14 @@ void MainWindow::updateStartTimes()
                 f.fixedAt = row.fixedAt;
                 f.arrive = t;
                 f.diffMs = t.msecsTo(row.fixedAt);
+                f.softMs = softWindowMs(row);
+                f.soft = isSoftFix(row);
                 fixes << f;
             }
-            // Automata üzemmódban a fix idejű elem a saját időpontjában indul.
+            // Automata üzemmódban a fix idejű elem a saját időpontjában indul; a soft pont az ablaka elejétől már
+            // indulhat (amikor az előtte szóló elem véget ér).
             if (mode_ == Auto && row.fixedAt.isValid() && row.fixedAt > now)
-                t = fixFades(row) ? row.fixedAt : std::max(t, row.fixedAt);
+                t = fixFades(row) ? row.fixedAt : std::max(t, row.fixedAt.addMSecs(-std::max<qint64>(softWindowMs(row), 0)));
             text = t.toString("HH:mm:ss");
             at[r] = t;
             plannedStart_.insert(row.id, t);
@@ -6408,6 +6535,8 @@ void MainWindow::runControl(const QString &id)
         if (i >= 0 && i < kPlayers && players_[i]->isPlaying()) players_[i]->fadeOut(fadeMs_);
     } else if (id == QLatin1String("mic")) {
         toggleMic();
+    } else if (id == QLatin1String("fix_auto")) {
+        setFixAutoEnabled(!fixAutoEnabled(), TR("MIDI / gyorsbillentyű"));
     } else if (id == QLatin1String("view_library") || id == QLatin1String("view_played") || id == QLatin1String("view_cart")) {
         const int view = id == QLatin1String("view_library") ? 0 : id == QLatin1String("view_played") ? 1 : 2;
         showRight(view);

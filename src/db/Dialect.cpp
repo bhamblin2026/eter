@@ -1,3 +1,5 @@
+#include "core/Diag.h"
+#include <QElapsedTimer>
 #include "Dialect.h"
 
 #include <QFile>
@@ -290,7 +292,35 @@ bool DbQuery::prepare(const QString &sql)
     return prepared_;
 }
 
+// A diagnosztika méri a lekérdezések idejét (a lassúakat naplózza), és osztályozza a zárolási hibákat.
 bool DbQuery::exec(const QString &sql)
+{
+    QElapsedTimer t;
+    t.start();
+    const bool ok = execText(sql);
+    timed(t.elapsed(), ok, sql);
+    return ok;
+}
+
+bool DbQuery::exec()
+{
+    QElapsedTimer t;
+    t.start();
+    const bool ok = execPrepared();
+    timed(t.elapsed(), ok, sql_.isEmpty() ? lastQuery() : sql_);
+    return ok;
+}
+
+void DbQuery::timed(qint64 ms, bool ok, const QString &sql)
+{
+    diag::sqlTimed(sql, ms);
+    if (!ok) {
+        const QSqlError e = lastError();
+        if (e.isValid()) diag::sqlFailed(sql, e.nativeErrorCode(), e.databaseText());
+    }
+}
+
+bool DbQuery::execText(const QString &sql)
 {
     if (!dialect::isServer()) return QSqlQuery::exec(sql);
     const bool w = isWrite(sql);
@@ -315,7 +345,7 @@ bool DbQuery::exec(const QString &sql)
     return ok;
 }
 
-bool DbQuery::exec()
+bool DbQuery::execPrepared()
 {
     if (!dialect::isServer()) {
         binds_.clear();

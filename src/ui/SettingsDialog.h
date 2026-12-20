@@ -22,7 +22,8 @@ private:
     void addRemoteControlPage(class QVBoxLayout *root);   // Távoli vezérlés (SettingsRemoteControl.cpp)
     void addPresenterPage(class QVBoxLayout *root, class Database *db);   // Műsorvezetői nézet (SettingsPresenter.cpp)
     void addShortcutsPage(class QVBoxLayout *root);   // Gyorsbillentyűk (SettingsShortcuts.cpp)
-    void addMicPage(class QVBoxLayout *root);        // Mikrofon (ON AIR)   // Külső playlistek (SettingsExternal.cpp)
+    void addMicPage(class QVBoxLayout *root);
+    void addDiagPage(class QVBoxLayout *root);       // Diagnosztika (SettingsDiag.cpp)        // Mikrofon (ON AIR)   // Külső playlistek (SettingsExternal.cpp)
 
     MainWindow *main_;
     QComboBox *backend_;
@@ -35,3 +36,6 @@ private:
     QLabel *count_;
     QLabel *remoteState_ = nullptr;
 };
+
+// Hibajelentés készítése (.zip a naplókkal; SettingsDiag.cpp). A Beállítások → Diagnosztika lapról és a Súgó menüből.
+void showDiagReport(QWidget *parent, MainWindow *mw);

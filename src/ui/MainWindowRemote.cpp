@@ -150,6 +150,7 @@ QJsonObject MainWindow::remoteControlState()
     QJsonObject st;
     st.insert("station", QSysInfo::machineHostName());
     st.insert("auto", mode_ == Auto);
+    st.insert("fixAuto", fixAutoEnabled());
     int firstLive = 0;
     while (firstLive < rows_.size()
            && (rows_[firstLive].state == Row::Played || rows_[firstLive].state == Row::Skipped || rows_[firstLive].state == Row::Failed))
@@ -286,6 +287,11 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         setMode(on ? Auto : Assist);
         return Result{true, on ? TR("automata be") : TR("automata ki"), {}};
     }
+    if (cmd == QLatin1String("fixauto")) {
+        const bool on = args.value("on").toBool();
+        setFixAutoEnabled(on, TR("távvezérlés: %1").arg(dev.name));
+        return Result{true, on ? TR("automatikus igazítás be") : TR("automatikus igazítás ki"), {}};
+    }
     if (cmd == QLatin1String("cart")) {
         const int wall = args.value("wall").toInt(), slot = args.value("slot").toInt();
         bool found = false;
@@ -320,4 +326,27 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         return Result{true, TR("megállítás 5 mp múlva (a stúdióban visszavonható)"), {}};
     }
     return Result{false, TR("ismeretlen parancs"), {}};
+}
+
+QString MainWindow::fixAutoTestReport()
+{
+    QStringList out;
+    auto state = [&](const char *what) {
+        out << QStringLiteral("%1: be=%2 gomb=%3 menü=%4 távoli=%5").arg(QString::fromUtf8(what)).arg(fixAutoEnabled())
+                   .arg(fixAutoBtn_ ? fixAutoBtn_->text() : QStringLiteral("-")).arg(fixAutoAction_ && fixAutoAction_->isChecked())
+                   .arg(remoteControlState().value("fixAuto").toBool());
+    };
+    state("kezdetben");
+    if (fixAutoBtn_) fixAutoBtn_->click();
+    state("gomb után");
+    runControl(QStringLiteral("fix_auto"));
+    state("MIDI után");
+    remotectl::Device dev;
+    dev.name = QStringLiteral("Teszt telefon");
+    const remotectl::Result r = remoteExecute(dev, QStringLiteral("fixauto"), QJsonObject{{"on", false}});
+    out << QStringLiteral("távoli parancs: %1 %2").arg(r.ok).arg(r.msg);
+    state("távoli KI után");
+    if (fixAutoAction_) fixAutoAction_->trigger();
+    state("menü után");
+    return out.join(QLatin1Char('\n'));
 }

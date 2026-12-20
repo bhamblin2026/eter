@@ -24,6 +24,7 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("stop_all"), play, TR("Mindent megállít"), QStringLiteral("Ctrl+."), 0},
         {QStringLiteral("mode"), play, TR("Automata / asszisztált üzemmód"), QStringLiteral("F9"), 0},
         {QStringLiteral("pfl"), play, TR("Előhallgatás indítása / leállítása"), QStringLiteral("Ctrl+P"), 0},
+        {QStringLiteral("fix_auto"), play, TR("Fix pontok automatikus igazítása: be / ki"), QString(), 0},
         {QStringLiteral("play_a"), play, TR("A lejátszó: indítás / leállítás"), QString(), 0},
         {QStringLiteral("play_b"), play, TR("B lejátszó: indítás / leállítás"), QString(), 0},
         {QStringLiteral("play_c"), play, TR("C lejátszó: indítás / leállítás"), QString(), 0},

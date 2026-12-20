@@ -35,8 +35,8 @@
     library: 'HANGTÁR', search: 'Keresés a hangtárban', searching: 'Keresés…', noHit: 'Nincs találat', addEnd: '+ Végére',
     cartwall: 'CARTWALL', played: 'lement', playing: 'ADÁSBAN', cued: 'kész', skipped: 'kihagyva', fixed: 'fix',
     rights: { view: 'Nézés', playlist: 'Playlist', live: 'Élő vezérlés', stop: 'Megállítás' },
-    remaining: 'HÁTRA', mode: 'ÜZEMMÓD', modeAuto: 'Automata', modeAssist: 'Asszisztált',
-    cmdNames: { next: 'Következő', auto: 'Automata', stop: 'Megállítás', cart: 'Cartwall', add: 'Hozzáadás', move: 'Áthelyezés', remove: 'Törlés', undo: 'Visszavonás', search: 'Keresés' },
+    remaining: 'HÁTRA', mode: 'ÜZEMMÓD', modeAuto: 'Automata', modeAssist: 'Asszisztált', fixAuto: 'AUTO IGAZÍTÁS', fixOn: 'Be', fixOff: 'Ki',
+    cmdNames: { next: 'Következő', auto: 'Automata', fixauto: 'Auto igazítás', stop: 'Megállítás', cart: 'Cartwall', add: 'Hozzáadás', move: 'Áthelyezés', remove: 'Törlés', undo: 'Visszavonás', search: 'Keresés' },
   };
   const EN = Object.assign({}, HU, {
     title: 'Éter remote control',
@@ -67,8 +67,8 @@
     library: 'LIBRARY', search: 'Search the library', searching: 'Searching…', noHit: 'No results', addEnd: '+ To the end',
     cartwall: 'CARTWALL', played: 'played', playing: 'ON AIR', cued: 'ready', skipped: 'skipped', fixed: 'fixed',
     rights: { view: 'View', playlist: 'Playlist', live: 'Live control', stop: 'Stop' },
-    remaining: 'REMAINING', mode: 'MODE', modeAuto: 'Automatic', modeAssist: 'Assisted',
-    cmdNames: { next: 'Next', auto: 'Auto', stop: 'Stop', cart: 'Cartwall', add: 'Add', move: 'Move', remove: 'Remove', undo: 'Undo', search: 'Search' },
+    remaining: 'REMAINING', mode: 'MODE', modeAuto: 'Automatic', modeAssist: 'Assisted', fixAuto: 'AUTO TIMING', fixOn: 'On', fixOff: 'Off',
+    cmdNames: { next: 'Next', auto: 'Auto', fixauto: 'Auto timing', stop: 'Stop', cart: 'Cartwall', add: 'Add', move: 'Move', remove: 'Remove', undo: 'Undo', search: 'Search' },
   });
   const DE = Object.assign({}, EN, {
     title: 'Éter Fernsteuerung',
@@ -99,8 +99,8 @@
     library: 'BIBLIOTHEK', search: 'In der Bibliothek suchen', searching: 'Suche…', noHit: 'Keine Treffer', addEnd: '+ Ans Ende',
     cartwall: 'CARTWALL', played: 'gespielt', playing: 'ON AIR', cued: 'bereit', skipped: 'übersprungen', fixed: 'fest',
     rights: { view: 'Ansehen', playlist: 'Playlist', live: 'Live-Steuerung', stop: 'Stopp' },
-    remaining: 'VERBLEIBEND', mode: 'MODUS', modeAuto: 'Automatik', modeAssist: 'Assistiert',
-    cmdNames: { next: 'Weiter', auto: 'Automatik', stop: 'Stopp', cart: 'Cartwall', add: 'Hinzufügen', move: 'Verschieben', remove: 'Entfernen', undo: 'Rückgängig', search: 'Suche' },
+    remaining: 'VERBLEIBEND', mode: 'MODUS', modeAuto: 'Automatik', modeAssist: 'Assistiert', fixAuto: 'AUTO-ANPASSUNG', fixOn: 'An', fixOff: 'Aus',
+    cmdNames: { next: 'Weiter', auto: 'Automatik', fixauto: 'Auto-Anpassung', stop: 'Stopp', cart: 'Cartwall', add: 'Hinzufügen', move: 'Verschieben', remove: 'Entfernen', undo: 'Rückgängig', search: 'Suche' },
   });
   const NL = Object.assign({}, EN, {
     title: 'Éter bediening op afstand',
@@ -131,8 +131,8 @@
     library: 'BIBLIOTHEEK', search: 'Zoeken in de bibliotheek', searching: 'Zoeken…', noHit: 'Geen resultaten', addEnd: '+ Naar het einde',
     cartwall: 'CARTWALL', played: 'gespeeld', playing: 'ON AIR', cued: 'klaar', skipped: 'overgeslagen', fixed: 'vast',
     rights: { view: 'Bekijken', playlist: 'Playlist', live: 'Livebesturing', stop: 'Stop' },
-    remaining: 'RESTEREND', mode: 'MODUS', modeAuto: 'Automaat', modeAssist: 'Geassisteerd',
-    cmdNames: { next: 'Volgende', auto: 'Automaat', stop: 'Stop', cart: 'Cartwall', add: 'Toevoegen', move: 'Verplaatsen', remove: 'Verwijderen', undo: 'Ongedaan maken', search: 'Zoeken' },
+    remaining: 'RESTEREND', mode: 'MODUS', modeAuto: 'Automaat', modeAssist: 'Geassisteerd', fixAuto: 'AUTO-AANPASSING', fixOn: 'Aan', fixOff: 'Uit',
+    cmdNames: { next: 'Volgende', auto: 'Automaat', fixauto: 'Auto-aanpassing', stop: 'Stop', cart: 'Cartwall', add: 'Toevoegen', move: 'Verplaatsen', remove: 'Verwijderen', undo: 'Ongedaan maken', search: 'Zoeken' },
   });
   const LANGS = { hu: HU, en: EN, de: DE, nl: NL };
   const langCode = (navigator.language || '').toLowerCase().slice(0, 2);
@@ -435,7 +435,7 @@
     const common = [fresh(), S.locked, [...rights()].join(), !!st2.live];
     const now = st2.now ? Object.assign({}, st2.now, { posMs: 0 }) : null;
     const nextTitles = (st2.playlist || []).filter((x) => x.st === 'pending' || x.st === 'cued').slice(0, 2).map((x) => x.title);
-    memo('now', [common, now, st2.auto, S.confirmStop, nextTitles], renderNow);
+    memo('now', [common, now, st2.auto, st2.fixAuto, S.confirmStop, nextTitles], renderNow);
     if (!S.drag) memo('pl', [common, st2.playlist, [...S.sel]], renderPlaylist);
     memo('cmds', S.pending.map((p) => [p.seq, p.st, p.msg]), renderCmds);
     memo('res', [common, S.searchId, st2.search && st2.search[S.dev.id]], renderResults);
@@ -487,6 +487,11 @@
       button(L.stop, 'danger', 'stop', true, () => { S.confirmStop = true; render(); }),
       el('span', { class: 'cap', text: L.mode }),
       el('div', { class: 'seg' }, modeBtn(true, L.modeAuto), modeBtn(false, L.modeAssist))];
+    // The fixed-point auto timing master switch (persistent; the same as the button in the studio).
+    if (st.fixAuto !== undefined) {
+      const fixBtn = (on, text) => button(text, on === !!st.fixAuto ? 'on' : '', 'live', true, () => { if (on !== !!st.fixAuto) send('fixauto', { on }); });
+      side.push(el('span', { class: 'cap', text: L.fixAuto }), el('div', { class: 'seg' }, fixBtn(true, L.fixOn), fixBtn(false, L.fixOff)));
+    }
     const kids = [el('div', { class: 'now-main' }, ...main), el('div', { class: 'now-side' }, ...side)];
     if (S.confirmStop) {
       kids.push(el('div', { class: 'confirm', role: 'alertdialog' }, el('span', { class: 'grow', text: L.stopAsk }),

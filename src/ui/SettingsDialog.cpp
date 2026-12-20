@@ -3674,6 +3674,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     });
 
     addRemoteControlPage(newPage(TR("Távoli vezérlés (böngésző)")));
+    addDiagPage(newPage(TR("Diagnosztika")));
 
     auto *bottom = new QHBoxLayout;
     count_ = new QLabel;

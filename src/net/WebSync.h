@@ -99,6 +99,10 @@ private:
     QString catalogRev_;
     QSet<int> catalogIds_;
     bool catalogDirty_ = true;
+    bool catalogBuilding_ = false;       // háttérszálon épül
+    QString catalogSentRev_;             // a legutóbb sikeresen elküldött katalógus
+    qint64 catalogSentAt_ = 0;
+    bool catalogRefusedLogged_ = false;
     bool sendCatalog_ = false;
     int failures_ = 0;
     QString redirectBase_;               // ahová a weboldal átirányított (amíg a beállítás nem változik)

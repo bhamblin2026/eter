@@ -1,3 +1,4 @@
+#include "core/Diag.h"
 #include "Source.h"
 
 #include <algorithm>
@@ -318,11 +319,18 @@ void Source::mixInto(float *out, int frames)
     if (!playing_.load(std::memory_order_relaxed) || flushPending_.load(std::memory_order_relaxed))
         return;
     std::unique_lock<std::mutex> lk(ringMtx_, std::try_to_lock);
-    if (!lk.owns_lock()) return;
+    // Akadás a diagnosztikának: szól, a fájl még nem ért véget, mégsem volt elég adat (vagy a puffer épp foglalt). Az
+    // indulás első fél másodpercét nem számoljuk (ott a puffer még töltődhet).
+    const bool counts = !feed_ && pos_.load(std::memory_order_relaxed) > kRate / 2 && !decodedEof_.load(std::memory_order_relaxed);
+    if (!lk.owns_lock()) {
+        if (counts) diag::audioUnderrun();
+        return;
+    }
 
     const int64_t r = rd_.load();
     const int64_t avail = wr_.load() - r;
     const int n = static_cast<int>(std::min<int64_t>(frames, avail));
+    if (n < frames && counts) diag::audioUnderrun();
 
     const float gain = gain_.load(std::memory_order_relaxed);
     const int64_t fadeTotal = fadeTotal_.load(std::memory_order_relaxed);

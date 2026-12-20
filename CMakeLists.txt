@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.109.1 LANGUAGES C CXX)
+project(eter VERSION 0.111.1 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -122,6 +122,7 @@ add_executable(eter
     src/ui/MixdownPage.cpp
     src/audio/Mixdown.cpp
     src/core/CrashReport.cpp
+    src/core/Diag.cpp
     src/core/ErrorLog.cpp
     src/core/BadFiles.cpp
     src/ui/MainWindowFiles.cpp
@@ -145,6 +146,7 @@ add_executable(eter
     src/ui/StreamPage.cpp
     src/ui/SettingsExternal.cpp
     src/ui/SettingsWebhooks.cpp
+    src/ui/SettingsDiag.cpp
     src/ui/NotesPanel.cpp
     src/ui/DockPanels.cpp
     src/ui/MainWindowDocks.cpp
@@ -185,7 +187,7 @@ if(WIN32)
     target_compile_definitions(eter PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     configure_file(packaging/eter.rc.in "${CMAKE_BINARY_DIR}/eter.rc" @ONLY)
     target_sources(eter PRIVATE "${CMAKE_BINARY_DIR}/eter.rc")
-    target_link_libraries(eter PRIVATE bcrypt ole32 winmm)   # a statikus FFmpeg és a miniaudio rendszerkönyvtárai
+    target_link_libraries(eter PRIVATE bcrypt ole32 winmm psapi)   # a statikus FFmpeg és a miniaudio rendszerkönyvtárai
     # Az MSYS2 újabb LAME csomagja a beépített MP3 dekódolója helyett az mpg123-at használja: a statikus libmp3lame.a
     # mellé ez is kell (különben „undefined reference to mpg123_init”). Statikusan, ha van; különben a DLL-je.
     find_library(MPG123_LIBRARY NAMES libmpg123.a mpg123)

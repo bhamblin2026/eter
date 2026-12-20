@@ -60,7 +60,8 @@ int rightFor(const QString &cmd)
     if (cmd == QLatin1String("search")) return View;
     if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
         return Playlist;
-    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("cart")) return Live;
+    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto"))
+        return Live;
     if (cmd == QLatin1String("stop")) return Stop;
     return 0;
 }
@@ -107,7 +108,7 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         ok = keys({"rows"}) && rows(a.value("rows"));
     } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop")) {
         ok = a.isEmpty();
-    } else if (cmd == QLatin1String("auto")) {
+    } else if (cmd == QLatin1String("auto") || cmd == QLatin1String("fixauto")) {
         ok = keys({"on"}) && a.value("on").isBool();
     } else if (cmd == QLatin1String("cart")) {
         ok = keys({"wall", "slot"}) && isInt(a.value("wall"), 1, INT_MAX) && isInt(a.value("slot"), 0, 255);

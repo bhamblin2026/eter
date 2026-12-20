@@ -38,6 +38,7 @@ QVector<MidiControl::Action> MidiControl::actions()
     a << Action{QStringLiteral("next"), TR("Következő (jobb Ctrl)"), Button}
       << Action{QStringLiteral("stop_all"), TR("Stop: mindhárom lejátszó"), Button}
       << Action{QStringLiteral("mic"), TR("Mikrofon (ON AIR): be / ki"), Button}
+      << Action{QStringLiteral("fix_auto"), TR("Fix pontok automatikus igazítása: be / ki"), Button}
       // A mikrofon fadere: felhúzva bekapcsol az ON AIR, lehúzva kikapcsol (mint a keverőpultok fader-indítása).
       << Action{QStringLiteral("fstart_mic"), TR("Mikrofon (ON AIR): fader (felhúzva be, lehúzva ki)"), FaderStart};
     for (int i = 0; i < 3; ++i) {

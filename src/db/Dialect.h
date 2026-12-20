@@ -68,6 +68,11 @@ public:
     }
     bool exec(const QString &sql);
     bool exec();
+private:
+    bool execText(const QString &sql);
+    bool execPrepared();
+    void timed(qint64 ms, bool ok, const QString &sql);
+public:
 
 private:
     QString sql_;               // az utolsó prepare() szövege (SQLite-alakban)

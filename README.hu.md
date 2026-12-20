@@ -132,6 +132,11 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Adásnapló** CSV-exporttal.
 - **Hibanapló:** minden hiba és figyelmeztetés (váratlan kilépés, összeomlás, felület, adatbázis, hang, stream, weboldal,
   SQL szerver, MIDI, …) napi szövegfájlokban a program mappájában (`logs/`); *Súgó → Hibanapló mappája…*.
+  **Diagnosztika** (*Beállítások → Diagnosztika*): egy őrszem rögzíti a felület fagyásait a fő szál hívási láncával
+  (Windowson memóriaképpel), továbbá a lassú SQL-lekérdezéseket, a hang akadásait és az eszközváltásokat, a késve induló
+  elemeket, a memória növekedését és a weboldal lassú válaszait. A *Súgó → Hibajelentés készítése…* egy .zip-et ment a
+  naplókkal és egy rendszerösszegzéssel, jelszavak és címek nélkül. Részletek: [docs/diagnostics.md](docs/diagnostics.md)
+  (angolul).
 
 | Színsémák és témaszerkesztő | Az automatikus mix előnézete |
 |---|---|
@@ -149,7 +154,11 @@ tartalék playout egyetlen asztali alkalmazásban.
   több heti rács kézi vagy időszak szerinti váltással, előadó- (az „A and B” két előadó) és számismétlési szabályok, automatikus előre generálás. Az elemeknek energiája (1–5), tempója (a hangból
   becsülve vagy kopogtatva), hangneme és napszakai lehetnek; a szabályok szétválasztják a lassú számokat, korlátozzák
   az energiaugrást és a tempóváltást, és egy séma-hely energiasávot is kérhet. A kitöltés a következő fix pont közelében
-  ér véget (az utolsó 1–3 számot együtt választja ki).
+  ér véget (az utolsó 1–3 számot együtt választja ki). A **SOFT** fix pontoknak (például reklám :20-kor és :40-kor)
+  ablakuk van (alapból ± 2 perc, szlotonként is): ezen belül a program semmit nem tesz be és nem vesz ki, a blokk
+  kicsit korábban is indulhat; azon túl csak egy ütemezett zenét hagy ki. Az **Auto igazítás** tartós főkapcsolóval
+  (playlist fejléce, *Lejátszás* menü, MIDI, böngészős távvezérlő) minden automatikus igazítás kikapcsolható: ilyenkor
+  csak jelzi az eltérést.
 - **Hangnem és harmonikus keverés**: a hangtárban Hangnem oszlop van, Camelot (8A) vagy hagyományos (Am) jelöléssel
   (Beállítások → Elemzés). A hangnem a fájl címkéjéből (TKEY, INITIALKEY), az elemszerkesztőből (kézzel vagy
   *Becslés*), vagy a **háttérelemzésből** jön: ez a legkisebb prioritással végignézi a zenéket, és kitölti a hiányzó

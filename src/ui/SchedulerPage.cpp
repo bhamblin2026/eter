@@ -976,7 +976,15 @@ QWidget *SchedulerPage::buildClockPanel()
     slotFixMode_->addItem(TR("SOFT: megvárja a szólót"), QStringLiteral("soft"));
     slotFixMode_->setToolTip(TR("HARD fix idő (például az óra eleje): pontosan az időben indul, a szóló elem kiúszik. SOFT fix idő (például "
                                 "a félóra): megvárja, amíg a szóló elem véget ér, és csak utána indul."));
-    row2->addWidget(group({slotFixed_, slotTime_, slotFixMode_}));
+    slotSoftWin_ = new QComboBox;
+    slotSoftWin_->setObjectName("slotSoftWindow");
+    slotSoftWin_->setAccessibleName(TR("Soft ablak"));
+    slotSoftWin_->addItem(TR("ablak: mint az általános"), -1);
+    for (int m = 0; m <= 10; ++m) slotSoftWin_->addItem(TR("ablak: ± %1 perc").arg(m), m);
+    slotSoftWin_->setToolTip(TR("SOFT fix pontnál: ennyivel érkezhet korábban vagy később a lista, és ezen belül a program nem szúr be és "
+                                "nem vesz ki semmit; a pont az ablak elejétől már indulhat. „Mint az általános”: Ütemező → "
+                                "Szabályok → Soft fix pontok."));
+    row2->addWidget(group({slotFixed_, slotTime_, slotFixMode_, slotSoftWin_}));
     // Energiasáv: csak ilyen energiájú elem kerülhet ide (az ismeretlen energiájú is).
     slotEnergyLabel_ = new QLabel(TR("Energia"));
     slotEnergyMin_ = new QComboBox;
@@ -1362,6 +1370,50 @@ QWidget *SchedulerPage::buildClockPanel()
         connect(over, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("fix_gap_over_s", QString::number(v)); });
     }
 
+    {
+        // Főkapcsoló: kikapcsolva semmit nem szúr be és nem vesz ki (a hard és a soft pontoknál sem), csak jelez.
+        auto *fixAuto = new QCheckBox(TR("bekapcsolva"));
+        fixAuto->setObjectName("fixAutoSetting");
+        fixAuto->setChecked(db_->setting("fix_auto_enabled", "1") != QLatin1String("0"));
+        fixAuto->setToolTip(TR("A fix pontok automatikus igazításának főkapcsolója (kitöltés, rövidítés, csere; a hard és a soft "
+                               "pontoknál is). Kikapcsolva a program semmit nem szúr be és nem vesz ki, csak jelzi az eltérést. "
+                               "Tartós: kikapcsolva marad, amíg vissza nem kapcsolják. Ugyanez a playlist fejlécében, a "
+                               "Lejátszás menüben, MIDI-ről és a böngészős távvezérlőből."));
+        row(gFix, TR("Automatikus igazítás"), fixAuto, TR("főkapcsoló; kikapcsolva csak jelzi az eltérést"));
+        connect(fixAuto, &QCheckBox::toggled, this, [this](bool on) { emit fixAutoToggled(on); });
+    }
+
+    // --- Soft fix pontok
+    QGridLayout *gSoft = section(TR("Soft fix pontok"),
+                                 TR("Az óra SOFT-ra állított fix pontjai (például reklámblokk :20-kor és :40-kor) nem vágják el a szóló "
+                                    "számot, és nem kell pontosan érkezniük. Az ablakon belül a program nem nyúl a listához: a blokk "
+                                    "az előtte szóló elem végén indul, akár korábban is."));
+    {
+        auto *win = new QSpinBox;
+        win->setObjectName("softWindow");
+        win->setRange(0, 10);
+        win->setPrefix(QStringLiteral("± "));
+        win->setSuffix(TR(" perc"));
+        win->setMinimumWidth(110);
+        win->setValue(std::clamp(db_->setting("soft_window_min", "2").toInt(), 0, 10));
+        win->setToolTip(TR("Ennyivel érkezhet korábban vagy később a lista a soft fix ponthoz: ezen belül nincs kitöltés, rövidítés "
+                           "vagy csere, és a pont az ablak elejétől már indulhat. Az óra szlotja felülírhatja."));
+        row(gSoft, TR("Soft ablak"), win, TR("ezen belül nem igazít; az óra szlotja felülírhatja"));
+        connect(win, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("soft_window_min", QString::number(v)); });
+        auto *how = new QComboBox;
+        how->setObjectName("softAdjust");
+        how->addItem(TR("nincs igazítás"), "none");
+        how->addItem(TR("csak rövidítés"), "shorten");
+        how->addItem(TR("mint a hard pontok"), "hard");
+        how->setCurrentIndex(std::max(0, how->findData(db_->setting("soft_adjust", "shorten"))));
+        how->setToolTip(TR("Ha a lista az ablakon túl késne: „csak rövidítés” – azt az egy ütemezett zenét veszi ki, amely nélkül a "
+                           "legközelebb ér a célhoz (kézzel betett elemhez nem nyúl, számot nem tesz be); „mint a hard pontok” – a "
+                           "„Fix pontok igazítása” beállítás szerint; „nincs igazítás” – csak jelzi. Ha az ablakon túl korán érne "
+                           "oda (csend lenne), a „Hiány esetén egy dallal kitölti” dönt."));
+        row(gSoft, TR("Ablakon kívül"), how, TR("ha az ablakon túl késne"));
+        connect(how, &QComboBox::activated, this, [this, how] { db_->setSetting("soft_adjust", how->currentData().toString()); });
+    }
+
     // --- Generálás és sweeper
     QGridLayout *gGen = section(TR("Generálás és sweeper"), QString());
     autoGen_ = new QCheckBox(TR("bekapcsolva"));
@@ -1494,6 +1546,7 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(slotCount_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     connect(slotFixed_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotFixMode_, &QComboBox::activated, this, &SchedulerPage::applySlot);
+    connect(slotSoftWin_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotUpToFit_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotOwnOnly_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotAdBlock_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
@@ -1812,6 +1865,8 @@ void SchedulerPage::showSlot()
     slotTime_->setTime(QTime(0, off / 60, off % 60));
     slotFixMode_->setCurrentIndex(std::max(0, slotFixMode_->findData(s.trans.fixedMode)));
     slotFixMode_->setVisible(s.type == "ads" || (s.type != "fill" && s.type != "note" && s.fixedOffsetS >= 0));
+    slotSoftWin_->setCurrentIndex(std::max(0, slotSoftWin_->findData(s.trans.softWindowMin)));
+    slotSoftWin_->setVisible(!slotFixMode_->isHidden() && s.trans.fixedMode == QLatin1String("soft"));
     slotItemLabel_->setText(s.label.isEmpty() ? TR("(nincs kiválasztva)") : s.label);
     slotEnergyMin_->setCurrentIndex(std::max(0, slotEnergyMin_->findData(s.energyMin)));
     slotEnergyMax_->setCurrentIndex(std::max(0, slotEnergyMax_->findData(s.energyMax)));
@@ -1915,6 +1970,7 @@ void SchedulerPage::applySlot()
         s.trans.in = QStringLiteral("auto");
         s.trans.out = QStringLiteral("auto");
         s.trans.fixedMode = slotFixMode_->currentData().toString();
+        s.trans.softWindowMin = s.trans.fixedMode == QLatin1String("soft") ? slotSoftWin_->currentData().toInt() : -1;
         db_->updateSlot(s);
         reloadSlots(s.id);
         return;
@@ -1940,7 +1996,9 @@ void SchedulerPage::applySlot()
     const QTime t = slotTime_->time();
     s.fixedOffsetS = s.type != "fill" && slotFixed_->isChecked() ? t.minute() * 60 + t.second() : -1;
     s.trans.fixedMode = s.fixedOffsetS >= 0 ? slotFixMode_->currentData().toString() : QString();
+    s.trans.softWindowMin = s.trans.fixedMode == QLatin1String("soft") ? slotSoftWin_->currentData().toInt() : -1;
     slotFixMode_->setVisible(s.fixedOffsetS >= 0 && s.type != "note");
+    slotSoftWin_->setVisible(!slotFixMode_->isHidden() && s.trans.fixedMode == QLatin1String("soft"));
     syncSlotGroups({slotFixMode_});
     db_->updateSlot(s);
     reloadSlots(s.id);
@@ -2134,6 +2192,15 @@ void SchedulerPage::refreshFixSettings()
 {
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
     if (auto *gap = findChild<QCheckBox *>("gapFill")) gap->setChecked(db_->setting("fix_gap_fill", "0") == QLatin1String("1"));
+    if (auto *fa = findChild<QCheckBox *>("fixAutoSetting")) {
+        const QSignalBlocker b(fa);
+        fa->setChecked(db_->setting("fix_auto_enabled", "1") != QLatin1String("0"));
+    }
+    if (auto *w = findChild<QSpinBox *>("softWindow")) {
+        const QSignalBlocker b(w);
+        w->setValue(std::clamp(db_->setting("soft_window_min", "2").toInt(), 0, 10));
+    }
+    if (auto *c = findChild<QComboBox *>("softAdjust")) c->setCurrentIndex(std::max(0, c->findData(db_->setting("soft_adjust", "shorten"))));
 }
 
 // A kijelölt nyílás kategóriái százalékokkal.

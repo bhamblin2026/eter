@@ -178,7 +178,11 @@ for Icecast and a backup playout in one desktop application.
 - **On time**: before every fixed-time item (the news at the top of the hour, say) the playlist shows how much is
   missing or over, and suggests a fix: tracks to add, or scheduler-placed tracks to drop or swap for better fitting ones,
   so the fixed item arrives within a few seconds (a small overrun is faded out rather than leaving silence). In
-  automatic mode it can do this by itself, up to 30 minutes ahead.
+  automatic mode it can do this by itself, up to 30 minutes ahead. **SOFT** fixed points (an ad break at :20 and :40,
+  say) have a window (± 2 minutes by default, per clock slot if needed): inside it nothing is added or dropped and the
+  block may start a little early; beyond it only one scheduled song is dropped. A persistent **Auto timing** on/off
+  switch (playlist header, *Play* menu, MIDI, browser remote) turns all automatic timing off: the difference is then
+  only shown.
 - **Missing files** are found in the background: rows whose file cannot be reached turn red well before they would go on
   air, and the whole library can be checked as well.
 - **Program logger**: what goes on air is recorded into hourly MP3 files, old ones are deleted after a set time.
@@ -194,6 +198,10 @@ for Icecast and a backup playout in one desktop application.
 - **Play log** with CSV export.
 - **Error log:** every error and warning (unexpected exit, crash, interface, database, audio, stream, website, SQL
   server, MIDI, …) in daily text files in the program folder (`logs/`); *Help → Error log folder…*.
+  **Diagnostics** (*Settings → Diagnostics*): a watchdog records interface freezes with the main thread's call stack (and a
+  memory dump on Windows), plus slow SQL queries, audio stutter and device changes, late items, memory growth and slow
+  website responses. *Help → Create error report…* saves a `.zip` with the logs and a system summary, without passwords
+  or addresses. Details: [docs/diagnostics.md](docs/diagnostics.md).
 
 | Colour schemes and the theme editor | Preview of the automatic mix |
 |---|---|

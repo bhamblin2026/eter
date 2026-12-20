@@ -30,6 +30,7 @@ public:
 signals:
     void generated(const GenerateResult &result);
     void message(const QString &text);
+    void fixAutoToggled(bool on);             // a fix pontok automatikus igazításának főkapcsolója
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
@@ -90,6 +91,7 @@ private:
     QCheckBox *slotFixed_;
     QTimeEdit *slotTime_;
     QComboBox *slotFixMode_;
+    QComboBox *slotSoftWin_ = nullptr;   // SOFT szlotnál a saját ablak (± perc), vagy az általános
     QLabel *slotHint_;
     QLabel *slotAdLabel_ = nullptr;                 // „Reklámblokk” elem: a blokkhely sorszáma és a visszaidőzítés
     QSpinBox *slotAdBlock_ = nullptr;

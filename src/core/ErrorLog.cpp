@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "core/ErrorLog.h"
 #include <chrono>
 #include <thread>
@@ -10,6 +11,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QSettings>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFile>
@@ -200,13 +202,35 @@ void checkPreviousRuns()
     }
 }
 
+// Megőrzés (Beállítások → Diagnosztika): napra és a mappa méretére (a memóriaképekkel együtt). A mai napló marad.
 void removeOldLogs()
 {
+    const QSettings st;
+    const int keepDays = std::clamp(st.value("diag/keepDays", 30).toInt(), 1, 3650);
+    const qint64 maxBytes = qint64(std::clamp(st.value("diag/maxMB", 200).toInt(), 10, 100000)) << 20;
     const QDir d(g_dir);
-    const QDate limit = QDate::currentDate().addDays(-30);
+    const QDate limit = QDate::currentDate().addDays(-keepDays);
+    QFileInfoList all;
     for (const QFileInfo &fi : d.entryInfoList({QStringLiteral("eter-*.txt")}, QDir::Files)) {
         const QDate day = QDate::fromString(fi.completeBaseName().mid(5), Qt::ISODate);
         if (day.isValid() && day < limit) QFile::remove(fi.absoluteFilePath());
+        else all << fi;
+    }
+    const QDir dumps(d.filePath(QStringLiteral("dumps")));
+    QFileInfoList dmp = dumps.entryInfoList({QStringLiteral("*.dmp")}, QDir::Files, QDir::Time);   // a legújabb elöl
+    for (int i = 0; i < dmp.size(); ++i)
+        if (i >= 5 || dmp[i].lastModified().date() < limit) QFile::remove(dmp[i].absoluteFilePath());
+    dmp = dumps.entryInfoList({QStringLiteral("*.dmp")}, QDir::Files, QDir::Time);
+    all += dmp;
+    std::sort(all.begin(), all.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
+    qint64 total = 0;
+    for (const QFileInfo &fi : all) total += fi.size();
+    const QString today = QStringLiteral("eter-%1.txt").arg(QDate::currentDate().toString(Qt::ISODate));
+    for (const QFileInfo &fi : all) {
+        if (total <= maxBytes) break;
+        if (fi.fileName() == today) continue;
+        total -= fi.size();
+        QFile::remove(fi.absoluteFilePath());
     }
 }
 

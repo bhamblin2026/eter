@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.109.1",
- "name": "Éter 0.109.1",
+ "tag_name": "v0.111.1",
+ "name": "Éter 0.111.1",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-18T21:55:15Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.109.1",
- "body": "### Fixed\n- **External server too old.** With MariaDB 10.1 (the Ubuntu 18.04 package) the program stopped with a raw SQL syntax\n  error at the first table (`… near 'STORED' …`). Éter now checks the server version right after connecting – in server\n  mode and in the SQL server settings (connection test) – and says what is wrong and what to do: *\"The server is too\n  old: MariaDB 10.1.48. Éter's external server mode needs MariaDB 10.5 or newer, or MySQL 8.0.13 or newer. Upgrade the\n  server, or run a newer one next to it (for example in Docker); until then you can keep working with the local\n  database.\"* Nothing is created on such a server.\n- If creating the schema is interrupted for any reason, the tables already created are removed again, so after fixing\n  the cause the next attempt starts from an empty database and no manual clean-up is needed. A leftover of such an\n  earlier attempt (only Éter's own tables, all empty) is also cleaned up automatically at the next start. A database\n  that holds anything else is still never touched.\n\n### Added\n- **System requirements** for Linux, Windows and macOS and for an external SQL server: `docs/SYSTEM-REQUIREMENTS.md`,\n  with a short summary in the README. The minimum server is MariaDB 10.5 or MySQL 8.0.13.",
+ "published_at": "2026-12-19T17:12:34Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.111.1",
+ "body": "### Fixed\n- **Server mode: the window froze for minutes (and the next track started late) when Éter adjusted the timing to a\n  fixed point.** The search for the best fill/shorten/swap tries up to several hundred thousand combinations, and for\n  each one it read two settings (`fill_tolerance_s`, `fixed_time_policy`) from the database. With the local SQLite this\n  costs microseconds; with an external MariaDB/MySQL server every read is a network round trip, so one adjustment could\n  issue over a million queries (about 700 per second were seen on the server) and block the main thread for 10–30\n  minutes – and it ran again after the next track change. Now settings are read from memory for at most 5 seconds\n  (changes made on this machine apply at once, changes from other machines and external tools within 5 seconds; if\n  the server is unreachable, the last value is kept), and the search reads them once. This also removes the\n  per-row, per-second reads of the fixed-time policy in server mode.",
  "assets": []
 }

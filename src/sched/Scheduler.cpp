@@ -566,7 +566,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         QVector<int> slotEntries;                // a folyó hely bekerült elemei (az átmenet beállításához)
         // mode: 0 = a Reklám oldal beállítása szerint (HARD, ha be van kapcsolva), 1 = hard, 2 = soft;
         // startSec: a blokk kezdete az órán belül (−1: a blokkhely perce).
-        auto addAdBlock = [&](const AdBlockPlan &b, int mode = 0, int startSec = -1) {
+        auto addAdBlock = [&](const AdBlockPlan &b, int mode = 0, int startSec = -1, int softWindowMin = -1) {
             const int gid = db_->nextGroupId();
             const QString gname = TR("REKLÁMBLOKK %1:%2").arg(hour.time().hour()).arg(b.minute, 2, 10, QLatin1Char('0'));
             bool first = true;
@@ -584,6 +584,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 if (e.id && fix) {
                     ClockTrans tr;
                     tr.fixedMode = hard ? QStringLiteral("hard") : QStringLiteral("soft");
+                    if (!hard) tr.softWindowMin = softWindowMin;      // a szlot saját soft ablaka
                     db_->setEntryTrans(e.id, tr);
                 }
                 first = false;
@@ -711,7 +712,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 t = std::max(t, startMs);
                 pendingSweeper = 0;
                 const int mode = slot.trans.fixedMode == QLatin1String("hard") ? 1 : slot.trans.fixedMode == QLatin1String("soft") ? 2 : 0;
-                addAdBlock(b, mode, int(startMs / 1000));
+                addAdBlock(b, mode, int(startMs / 1000), slot.trans.softWindowMin);
                 continue;
             }
 

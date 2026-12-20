@@ -56,6 +56,8 @@ void MainWindow::setupUiCustom()
     if (plClear_) tag(plClear_, "playlist.clear", TR("Lista ürítése"), gp, SimpleHidden | Textual);
     if (plMore_) tag(plMore_, "playlist.more", TR("⋯ (további műveletek)"), gp);
     if (fixBtn_) tag(fixBtn_, "playlist.fix", TR("Igazítás…"), gp, Textual);
+    if (fixAutoBtn_) tag(fixAutoBtn_, "playlist.fixauto", TR("„Auto igazítás” kapcsoló"), gp, SimpleHidden);
+    if (fixBar_) tag(fixBar_, "playlist.fixbar", TR("Fix pont jelzősáv"), gp);
     // Állapotsor
     tag(statusBar(), "status.bar", TR("Az egész állapotsor"), gs);
     if (dbStatus_) tag(dbStatus_, "status.db", TR("Adatbázis"), gs);

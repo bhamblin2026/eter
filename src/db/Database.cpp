@@ -1,3 +1,4 @@
+#include <QMutex>
 #include "i18n.h"
 #include "core/ErrorLog.h"
 #include "Database.h"
@@ -112,6 +113,7 @@ Database::~Database()
 
 bool Database::open(const QString &path, QString *err)
 {
+    clearSettingsCache();
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE");
     db.setDatabaseName(path);
@@ -626,6 +628,7 @@ bool Database::open(const QString &path, QString *err)
 
 bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
 {
+    clearSettingsCache();
     const QString e = sqlsrv::openServer(cfg, QSqlDatabase::defaultConnection, true, 10);
     if (!e.isEmpty()) {
         if (err) *err = e;
@@ -1002,14 +1005,41 @@ void Database::setSetting(const QString &key, const QString &value)
     // A null QString NULL-ként kötődik, a value oszlop pedig NOT NULL: üres szövegként mentjük.
     q.addBindValue(value.isNull() ? QStringLiteral("") : value);
     run(q);
+    QMutexLocker lock(&settingsMx_);
+    settingsCache_.insert(key, {true, value.isNull() ? QStringLiteral("") : value, QDateTime::currentMSecsSinceEpoch()});
 }
 
+// A beállítások rövid ideig a memóriából jönnek. Sok számítás (például a fix pontok igazítása, amely több ezer
+// lehetőséget próbál végig, vagy a playlist minden sora másodpercenként) ugyanazt a beállítást olvassa; külső szerveren
+// minden olvasás egy hálózati oda-vissza út volt, így egy igazítás percekig megállíthatta a felületet. Más gépek és
+// külső programok változtatásai legfeljebb 5 mp múlva látszanak. Ha a szerver nem érhető el, a legutóbbi érték marad.
 QString Database::setting(const QString &key, const QString &fallback)
 {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&settingsMx_);
+        const auto it = settingsCache_.constFind(key);
+        if (it != settingsCache_.constEnd() && now - it->at < 5000) return it->found ? it->value : fallback;
+    }
     DbQuery q;
     q.prepare("SELECT value FROM settings WHERE key = ?");
     q.addBindValue(key);
-    return run(q) && q.next() ? q.value(0).toString() : fallback;
+    if (!run(q)) {
+        QMutexLocker lock(&settingsMx_);
+        const auto it = settingsCache_.constFind(key);
+        return it != settingsCache_.constEnd() && it->found ? it->value : fallback;
+    }
+    const bool found = q.next();
+    const QString value = found ? q.value(0).toString() : QString();
+    QMutexLocker lock(&settingsMx_);
+    settingsCache_.insert(key, {found, value, now});
+    return found ? value : fallback;
+}
+
+void Database::clearSettingsCache()
+{
+    QMutexLocker lock(&settingsMx_);
+    settingsCache_.clear();
 }
 
 // ------------------------------------------------------------- kategóriák
@@ -1385,7 +1415,10 @@ QVector<Item> Database::items()
     if (changes >= 0 && version >= 0 && changes == itemsCacheChanges_ && version == itemsCacheVersion_) return itemsCache_;
     // Szerver kapcsolat nélkül: a legutóbb betöltött hangtár marad (nem ürül ki a lista).
     if (server_ && dialect::offline()) return itemsCache_;
-    if (server_) ownSeen_ = changeLogMax();
+    if (server_) {
+        ownSeen_ = changeLogMax();
+        ownModSeen_ = serverModStamp();
+    }
     QVector<Item> out;
     DbQuery q(kItemSelect);
     if (server_ && !q.isActive()) return itemsCache_;
@@ -1406,6 +1439,7 @@ QVector<Item> Database::items()
     itemsCache_ = out;
     itemsCacheChanges_ = changes;
     itemsCacheVersion_ = version;
+    if (qEnvironmentVariableIsSet("ETER_ITEMS_TRACE")) std::fprintf(stderr, "TELJES ÚJRATÖLTÉS a fő szálon: %lld elem\n", (long long)out.size());
     return out;
 }
 
@@ -1530,7 +1564,8 @@ qint64 Database::changeLogMax()
 // A saját (ezen a gépen végzett) hangtár-írások behúzása a gyorsítótárba a változásnaplóból: csak az érintett elemek.
 bool Database::catchUpOwnItemWrites()
 {
-    if (changeTracking_ != QLatin1String("triggers") || ownSeen_ <= 0) return false;
+    if (changeTracking_ != QLatin1String("triggers")) return catchUpByModStamp();
+    if (ownSeen_ <= 0) return false;
     const qint64 maxId = changeLogMax();
     if (maxId <= 0) return false;
     QSqlQuery q;
@@ -1556,15 +1591,57 @@ bool Database::catchUpOwnItemWrites()
     return true;
 }
 
+// Trigger nélküli mód (nincs TRIGGER jog): a saját hangtár-írások az eter_mod időbélyeg szerint, a teljes újratöltés
+// helyett. A törlés a sorok számából látszik; ha az nem egyezik, marad a teljes újratöltés.
+QString Database::serverModStamp()
+{
+    if (!server_ || changeTracking_ == QLatin1String("triggers")) return QString();
+    if (modColumns_ < 0) {
+        QSqlQuery c;
+        modColumns_ = c.exec(QStringLiteral("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
+                                            "AND table_name IN ('items', 'item_categories') AND column_name = 'eter_mod'"))
+                              && c.next() && c.value(0).toInt() == 2
+                          ? 1
+                          : 0;
+    }
+    if (modColumns_ != 1) return QString();
+    QSqlQuery q;
+    return q.exec(QStringLiteral("SELECT CAST(NOW(6) AS CHAR)")) && q.next() ? q.value(0).toString() : QString();
+}
+
+bool Database::catchUpByModStamp()
+{
+    if (ownModSeen_.isEmpty() || itemsCache_.isEmpty()) return false;
+    const QString stamp = serverModStamp();
+    if (stamp.isEmpty()) return false;
+    QSqlQuery q;
+    q.setForwardOnly(true);
+    // Két másodperc ráhagyás: a később lezáruló tranzakciók sorai is meglegyenek.
+    q.prepare(QStringLiteral("SELECT id FROM items WHERE eter_mod >= ? - INTERVAL 2 SECOND "
+                             "UNION SELECT item_id FROM item_categories WHERE eter_mod >= ? - INTERVAL 2 SECOND LIMIT 20001"));
+    q.addBindValue(ownModSeen_);
+    q.addBindValue(ownModSeen_);
+    if (!q.exec()) return false;
+    QSet<int> ids;
+    while (q.next()) ids.insert(q.value(0).toInt());
+    if (ids.size() > 20000) return false;
+    if (!ids.isEmpty() && applyExternalItems(ids).full) return false;
+    QSqlQuery n;
+    if (!n.exec(QStringLiteral("SELECT COUNT(*) FROM items")) || !n.next() || n.value(0).toLongLong() != itemsCache_.size()) return false;
+    ownModSeen_ = stamp;
+    return true;
+}
+
 QHash<int, QString> Database::categoryPathsCopy()
 {
     ensureCatPaths();
     return catPath_;
 }
 
-void Database::setItemsCache(const QVector<Item> &items, qint64 writeStamp, qint64 logMax)
+void Database::setItemsCache(const QVector<Item> &items, qint64 writeStamp, qint64 logMax, const QString &modStamp)
 {
     ownSeen_ = logMax;
+    ownModSeen_ = modStamp;
     itemsCache_ = items;
     itemsCacheChanges_ = writeStamp;
     itemsCacheVersion_ = externalVersion_;
@@ -2546,10 +2623,22 @@ int Database::logStart(const Item &item, int entryId, int player, const QString 
         a.addBindValue(entryId);
         run(a);
     }
+    // Szerver módban a hangtár-gyorsítótárban is átírjuk (ha az addig naprakész volt): így a saját írás miatt a
+    // következő items() hívás nem olvassa újra a hangtárat (nagy hangtárnál, trigger nélkül ez minden szám után a
+    // teljes, több százezer elemes újratöltés volt a fő szálon).
+    const bool cacheCurrent = server_ && itemsCacheChanges_ >= 0 && itemsCacheChanges_ == dialect::itemWriteCount();
     q.prepare("UPDATE items SET last_played_at = ?, play_count = play_count + 1 WHERE id = ?");
     q.addBindValue(now);
     q.addBindValue(item.id);
-    run(q);
+    if (run(q) && cacheCurrent) {
+        for (Item &it : itemsCache_)
+            if (it.id == item.id) {
+                it.lastPlayedAt = now;
+                ++it.playCount;
+                break;
+            }
+        itemsCacheChanges_ = dialect::itemWriteCount();
+    }
     // Nem itemsChanged: az a teljes hangtárat újratöltetné (nagy hangtárnál minden elem indulásakor másodpercekre
     // megállítva a felületet, és vele a mix pontokat). A lejátszás csak a „Legutóbb adásban” adatot érinti.
     emit itemPlayed(item.id, now);

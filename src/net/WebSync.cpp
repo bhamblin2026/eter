@@ -1,4 +1,6 @@
 #include "core/ErrorLog.h"
+#include "core/Diag.h"
+#include <QElapsedTimer>
 #include <QSysInfo>
 #include <QUuid>
 #include "WebSync.h"
@@ -16,6 +18,9 @@
 #include <QNetworkRequest>
 #include <QSettings>
 #include <QSslSocket>
+#include <QCoreApplication>
+#include <QPointer>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QLocale>
@@ -94,8 +99,10 @@ WebSync::WebSync(Database *db, QObject *parent)
     soon_->setSingleShot(true);
     soon_->setInterval(400);
     connect(soon_, &QTimer::timeout, this, &WebSync::tick);
+    // A katalógus (azonosító, cím, előadó) csak a hangtár változásakor épül újra. A lejátszás nem változtat rajta:
+    // korábban minden szám után a teljes hangtáron végigment a fő szálon (nagy hangtárnál ez másodperceket jelentett).
     connect(db_, &Database::itemsChanged, this, [this] { catalogDirty_ = true; });
-    connect(db_, &Database::itemPlayed, this, [this] { catalogDirty_ = true; });
+    connect(db_, &Database::itemsUpdated, this, [this] { catalogDirty_ = true; });
     status_ = TR("kikapcsolva");
 }
 
@@ -186,25 +193,47 @@ void WebSync::setStatus(bool ok, const QString &text)
     emit statusChanged();
 }
 
+// A katalógus háttérszálon épül (nagy hangtárnál több százezer elem); a fő szál csak az eredményt veszi át. Dalkérések
+// nélkül nem kell.
 void WebSync::buildCatalog()
 {
+    if (!cfg_.requests) {
+        catalogDirty_ = true;          // ha később bekapcsolják, akkor épül
+        return;
+    }
+    if (catalogBuilding_) return;      // a futó építés után újra (catalogDirty_ marad)
     catalogDirty_ = false;
+    catalogBuilding_ = true;
     QSet<int> cats;
     if (!cfg_.allMusic)
         for (int c : cfg_.categories) cats.unite(db_->categoryBranch(c));   // az alkategóriákkal együtt
-    QJsonArray items;
-    catalogIds_.clear();
-    for (const Item &it : db_->items()) {
-        if (cfg_.allMusic ? !isMusic(it.kind)
-                          : !cats.contains(it.categoryId)
-                                && std::none_of(it.extraCategories.begin(), it.extraCategories.end(), [&](int c) { return cats.contains(c); }))
-            continue;
-        if (it.title.isEmpty() && it.artist.isEmpty()) continue;
-        items.append(QJsonArray{it.id, it.title, it.artist});
-        catalogIds_.insert(it.id);
-    }
-    catalog_ = QJsonDocument(items).toJson(QJsonDocument::Compact);
-    catalogRev_ = QString::fromLatin1(QCryptographicHash::hash(catalog_, QCryptographicHash::Sha1).toHex().left(16));
+    const QVector<Item> all = db_->items();      // megosztott másolat: a szál nem másolja le
+    const bool allMusic = cfg_.allMusic;
+    QPointer<WebSync> self(this);
+    QThread *th = QThread::create([self, all, cats, allMusic] {
+        QJsonArray items;
+        QSet<int> ids;
+        for (const Item &it : all) {
+            if (allMusic ? !isMusic(it.kind)
+                         : !cats.contains(it.categoryId)
+                               && std::none_of(it.extraCategories.begin(), it.extraCategories.end(), [&](int c) { return cats.contains(c); }))
+                continue;
+            if (it.title.isEmpty() && it.artist.isEmpty()) continue;
+            items.append(QJsonArray{it.id, it.title, it.artist});
+            ids.insert(it.id);
+        }
+        QByteArray json = QJsonDocument(items).toJson(QJsonDocument::Compact);
+        QString rev = QString::fromLatin1(QCryptographicHash::hash(json, QCryptographicHash::Sha1).toHex().left(16));
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, json, rev, ids] {
+            if (!self) return;
+            self->catalogBuilding_ = false;
+            self->catalog_ = json;
+            self->catalogRev_ = rev;
+            self->catalogIds_ = ids;
+        });
+    });
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    th->start(QThread::LowPriority);
 }
 
 static QJsonObject trackJson(const WebSync::Track &t)
@@ -236,7 +265,7 @@ void WebSync::tick()
     if (catalogDirty_) buildCatalog();
     const qint64 nowS = QDateTime::currentSecsSinceEpoch();
     if (nowS - topBuiltAt_ >= 300) buildTop();
-    if (sendCatalog_) {
+    if (sendCatalog_ && !catalogBuilding_ && !catalogRev_.isEmpty()) {
         const QByteArray body = "{\"rev\":\"" + catalogRev_.toLatin1() + "\",\"items\":" + catalog_ + "}";
         post(QStringLiteral("catalog"), body);
         return;
@@ -296,7 +325,13 @@ void WebSync::post(const QString &path, const QByteArray &body, bool retry)
     req.setRawHeader("X-Eter-Time", time);
     req.setRawHeader("X-Eter-Signature", sig);
     busy_ = net_->post(req, body);
-    connect(busy_, &QNetworkReply::finished, this, [this, reply = busy_, path] { finished(reply, path); });
+    QElapsedTimer *clock = new QElapsedTimer;
+    clock->start();
+    connect(busy_, &QNetworkReply::finished, this, [this, reply = busy_, path, clock] {
+        diag::netTimed(TR("Weboldal · %1").arg(path), clock->elapsed(), reply->error() == QNetworkReply::NoError);
+        delete clock;
+        finished(reply, path);
+    });
 }
 
 void WebSync::finished(QNetworkReply *reply, const QString &path)
@@ -371,6 +406,8 @@ void WebSync::finished(QNetworkReply *reply, const QString &path)
     lastOk_ = QDateTime::currentDateTime();
     if (path == QLatin1String("catalog")) {
         sendCatalog_ = false;
+        catalogSentRev_ = catalogRev_;
+        catalogSentAt_ = QDateTime::currentSecsSinceEpoch();
         setStatus(true, TR("kapcsolódva · %1 kérhető szám elküldve").arg(o.value("count").toInt()));
         soon_->start();
         return;
@@ -384,8 +421,23 @@ void WebSync::finished(QNetworkReply *reply, const QString &path)
         if (acks_.value(it.key()) == it.value()) acks_.remove(it.key());
     sentAcks_.clear();
     if (cfg_.requests && o.value("need_catalog").toBool()) {
-        sendCatalog_ = true;
-        soon_->start();
+        // Ha az oldal ugyanazt a katalógust rögtön újra kéri, nem tudta eltárolni (például túl nagy a PHP feltöltési
+        // korlátjához): ilyenkor legfeljebb tízpercenként küldjük újra, hogy ne terhelje folyamatosan a gépet és a hálózatot.
+        const qint64 nowS = QDateTime::currentSecsSinceEpoch();
+        if (catalogSentRev_ == catalogRev_ && nowS - catalogSentAt_ < 600) {
+            if (!catalogRefusedLogged_) {
+                catalogRefusedLogged_ = true;
+                elog::writeKeyed(elog::Warning, QStringLiteral("Weboldal"),
+                                 TR("A weboldal az elküldött dalkérés-katalógust (%1 szám) nem tárolta el, és újra kéri. Lehet, hogy "
+                                    "túl nagy a PHP feltöltési korlátjához (post_max_size, upload_max_filesize); tízpercenként "
+                                    "próbálkozik újra.").arg(catalogIds_.size()),
+                                 QStringLiteral("web:catalog"), 60 * 60000);
+            }
+        } else {
+            catalogRefusedLogged_ = false;
+            sendCatalog_ = true;
+            soon_->start();
+        }
     }
     QVector<Incoming> in;
     for (const QJsonValue &v : o.value("requests").toArray()) {

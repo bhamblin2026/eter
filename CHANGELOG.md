@@ -1,5 +1,83 @@
 # Changelog
 
+## 0.111.1
+
+### Fixed
+- **Server mode: the window froze for minutes (and the next track started late) when Éter adjusted the timing to a
+  fixed point.** The search for the best fill/shorten/swap tries up to several hundred thousand combinations, and for
+  each one it read two settings (`fill_tolerance_s`, `fixed_time_policy`) from the database. With the local SQLite this
+  costs microseconds; with an external MariaDB/MySQL server every read is a network round trip, so one adjustment could
+  issue over a million queries (about 700 per second were seen on the server) and block the main thread for 10–30
+  minutes – and it ran again after the next track change. Now settings are read from memory for at most 5 seconds
+  (changes made on this machine apply at once, changes from other machines and external tools within 5 seconds; if
+  the server is unreachable, the last value is kept), and the search reads them once. This also removes the
+  per-row, per-second reads of the fixed-time policy in server mode.
+
+## 0.111.0
+
+### Added
+- **Diagnostics** (*Settings → Diagnostics*), on top of the existing error log. Two levels (Default: only events above
+  the thresholds; Detailed: the measurements every minute too), each category can be switched off, every threshold can
+  be set. See [docs/diagnostics.md](docs/diagnostics.md).
+  - **Interface:** a watchdog on the main thread. If the window does not respond for longer than 1 s, the log gets how
+    long it was stuck and the main thread's call stack at that moment. After 15 s an entry is written immediately (so it
+    survives ending the program in Task Manager), and on Windows a memory dump is saved to `logs/dumps/`.
+  - **SQL:** slow queries (over 300 ms; on the main thread over 100 ms) with their time and the beginning of the
+    statement; lock wait timeouts, deadlocks and connection loss during a query are named as such.
+  - **Playback:** audio stutter summed up per minute (not enough audio data; late output cycle), the output device
+    stopping, being rerouted or interrupted, an item starting late in automatic mode, a fixed-time item starting far
+    from its time.
+  - **Memory:** every minute memory, threads, open files / handles and CPU; warnings for high memory use, memory that
+    keeps growing for hours, and low disk space.
+  - **Network:** slow website responses.
+  - Log retention: 30 days and 200 MB by default (both can be set); the last five memory dumps are kept.
+- **Error report** (*Help → Create error report…*): a `.zip` with the logs of the chosen period, a system summary
+  (version, OS, memory, displays, audio outputs, database mode and server version, library size), the settings without
+  passwords, keys and addresses (these are masked in the logs as well), crash notes and optionally the memory dumps.
+  Nothing is sent automatically.
+
+## 0.110.1
+
+### Fixed
+- **Server mode without the TRIGGER privilege: the window froze after every track with a large library.** Every played
+  track updates its play count in `items`. Without triggers (no TRIGGER privilege, or binary logging forbids them) Éter
+  could not take over its own write cheaply, so the next look at the library re-read the whole library (hundreds of
+  thousands of items) on the main thread – the window froze and the next item could start late, while the playing one
+  kept sounding. Now the play count is updated in memory as well, and Éter's other own library writes are taken over by
+  the server-maintained `eter_mod` time stamp (only the changed items are re-read; a full reload remains only if the
+  row count does not match). Tested on MariaDB with 50 000 items: in the same test the old code reloaded the whole
+  library 7 times on the main thread, the new one only once at start-up. Changes written by external tools are still
+  taken over.
+- **Website connection: the song request catalogue is no longer rebuilt after every track.** It was rebuilt on the main
+  thread from the whole library after every played song, although playing changes nothing in it (id, title, artist).
+  Now it is rebuilt only when the library changes, only if song requests are on, and on a background thread.
+- If the website keeps asking for the same catalogue again (it could not store it, e.g. because it is larger than the
+  PHP upload limit), Éter re-sends it at most every ten minutes instead of every few seconds, and writes a warning to
+  the error log.
+
+## 0.110.0
+
+### Added
+- **Soft fixed points with a window.** Fixed points set to SOFT in a clock (an ad break at :20 and :40, say) no longer
+  have to arrive exactly. *Scheduler → Rules → Soft fixed points → Soft window* (± 0–10 minutes, default ± 2; a clock
+  slot can set its own): inside the window nothing is inserted, dropped or swapped, and the soft point may start as
+  soon as the item before it ends, up to the start of the window (before, a soft point never started early, so the
+  gap before it was filled with songs or fillers). *Outside the window*: **shorten only** (default) drops the one
+  scheduled song that brings the playlist closest to the target (songs added by hand are left alone, nothing is
+  inserted), **like hard points** follows the *Fixed points* setting, **no adjusting** only shows it. If the playlist
+  would arrive earlier than the window (silence), the *Fill a gap with one song* setting decides, filling only up to
+  the start of the window. Hard fixed points work as before.
+- **Auto timing on/off** – a persistent master switch for all automatic fixed-point timing (fill, shorten, swap; hard
+  and soft). When off, nothing is inserted or removed and the playlist bar only shows the difference (with a *Turn on*
+  button). It stays off until someone turns it back on, is stored in the database (in server mode every machine sees
+  the same) and every change is logged with where it came from. Available in the playlist header (*● Auto timing:
+  ON / ○ OFF*, can be hidden in *Customise interface*), *Play → Automatic timing for fixed points*, *Scheduler →
+  Rules*, as a keyboard shortcut and MIDI action (*Automatic timing for fixed points: on / off*), and in the browser
+  remote (*Auto timing: On / Off*, needs the *Live* right).
+- The fixed-point bar shows soft points and whether they are inside their window; the bar itself can now be hidden in
+  *Customise interface*.
+- The late-commercial limit (0.109.0) counts from the end of the window for a soft ad break.
+
 ## 0.109.1
 
 ### Fixed

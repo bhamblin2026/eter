@@ -325,6 +325,24 @@ private:
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától
     bool holdAfter(int player) const;     // a lejátszó szóló eleme után megáll a lejátszás
     bool fixFades(const Row &r) const;
+    // Soft fix pont (az óra szlotja SOFT-ra állítva): nem vágja el a szólót, és ± ablakon belül érkezhet. Az ablakon
+    // belül nincs kitöltés, rövidítés vagy csere, és a pont az ablak elejétől már indulhat (korábban is).
+    bool isSoftFix(const Row &r) const;
+    qint64 softWindowMs(const Row &r) const;
+    mutable int softWindowGen_ = -1;
+    mutable qint64 softWindowAt_ = 0;
+public:
+    // A fix pontok automatikus igazításának főkapcsolója (tartós, az adatbázisban: szerver módban minden gépen ugyanaz).
+    bool fixAutoEnabled() const;
+    void setFixAutoEnabled(bool on, const QString &source);
+    QString fixAutoTestReport();
+    QString diagSummary();                // a hibajelentés összegzéséhez: hang, adatbázis, üzemmód          // fejlesztéshez: a főkapcsoló minden útvonala (ETER_FIXAUTO_TEST)
+private:
+    QPushButton *fixAutoBtn_ = nullptr;
+    QPushButton *fixOnBtn_ = nullptr;
+    QAction *fixAutoAction_ = nullptr;
+    int fixSyncTick_ = 0;
+    void syncFixAutoUi();
     void toggleStopAfter(int rowId);
     void saveStopAfter();
     bool canStopAfter(int index) const;
@@ -765,6 +783,9 @@ private:
         int rowId = 0;
         QDateTime fixedAt, arrive;                     // a fix időpont, és amikor a sor magától odaérne
         qint64 diffMs = 0;                             // > 0: ennyi hiányzik (csend lenne); < 0: ennyivel túllóg
+        qint64 softMs = 0;                             // soft pontnál az ablak (± ms), különben 0
+        bool soft = false;                             // soft fix pont (az ablaka 0 is lehet)
+        bool inWindow() const { return soft && softMs > 0 && std::llabs(diffMs) <= softMs; }
     };
     QVector<FixInfo> fixes_;
     // Túllógásnál: a fix pont előtti, még el nem indult sorok közül azok, amelyek a fix időpontig már nem férnek el
@@ -803,6 +824,10 @@ public:
         bool changes() const { return !remove.isEmpty() || !add.isEmpty(); }
     };
     AdjustPlan planAdjust(int fixRowId, qint64 diffMs, int categoryId, bool allowRemove, const QSet<int> &avoidItems = {}) const;
+    // Soft pont az ablakán túl késve: egyetlen ütemezett zene kivétele, amely nélkül a legközelebb ér a célhoz.
+    AdjustPlan planSoftShorten(int fixRowId, qint64 diffMs, qint64 windowMs) const;
+    QVector<int> removableBeforeFix(int fixIndex) const;   // a kivehető (ütemezett, még messze lévő) zenei sorok
+    QString softAdjustReportForTest();
     qint64 adjustCost(qint64 diffMs) const;
     // A fix pont körüli zenei szomszédok: az előtte álló zenei sorok indexei (az első aktívtól), és az utána következő
     // első zenei sor indexe (−1, ha nincs). A ráfektetett elemek nem számítanak.

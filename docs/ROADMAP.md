@@ -4,17 +4,22 @@
 
 | Milestone | Status | Scope |
 | --- | --- | --- |
-| 1. Scheduling foundation | IN PROGRESS | Civil slots, protected carryover, and transactional fixed-event claims implemented. Exact local resume and durable deferred markers implemented. Native playout and Qt tests remain open. |
-| 2. Precision filling and correction | IN PROGRESS | Bounded correction previews cover multiple fixed commitments and downstream carryover. A 30-day portable simulation passed. Native UI and exact transition recalculation remain open. |
-| 3. Playlist diagnostics and recovery | IN PROGRESS | Diagnostic snapshots, revision-checked parking, and restoration implemented. Disposable SQLite tests passed. Transactional additions and replacements remain open. |
-| 4. Broadcast reliability | NOT STARTED | Playback and encoder watchdogs, silence policy, recovery checkpoints, emergency continuity and backup verification. |
-| 5. Redundancy | NOT STARTED | Synchronization, ownership fencing, standby readiness, takeover and controlled handback. |
-| 6. Programming | NOT STARTED | Hour clocks, format planning, rotation, coordinated imaging, dayparts and optional archive station profile. |
-| 7. Control Room | IN PROGRESS | Fork includes a classic Control Room. Complete modular workspace, operational status, saved layouts and accessibility. |
-| 8. Production and console | NOT STARTED | Non-destructive editing, archival metadata, independent monitoring, routing and console buses. |
-| 9. Audio processing | NOT STARTED | Extend current dynamics, loudness, metering and archival processing profiles. |
-| 10. Remote management | NOT STARTED | Extend existing browser controls with engineering supervision, accounts, roles and audits. |
-| 11. Integration and distribution | NOT STARTED | Windows development packaging, resource profiling, migration checks and extended broadcast simulations. |
+| 1. Intelligent scheduling foundation | IN PROGRESS | Effective durations, cue and segue estimates, protected programming, markers, conflicts, midnight and DST. Native playout verification remains open. |
+| 2. Advanced precision filling | IN PROGRESS | Bounded multi-recording filling, backtiming windows, tolerance and drift checks, shorter or longer substitutions with protected-marker guards. |
+| 3. Playlist diagnostics and recovery | IN PROGRESS | Preview snapshots, revision-checked combined transactions, parking/restoration, repair history and read-only preflight. Log locking and full version history remain open. |
+| 4. Broadcast reliability | IN PROGRESS | Crash checkpoints, recovery assessment and journal. Extend emergency programming, watchdogs, encoder/device recovery, silence/freeze detection and off-air confidence monitoring. |
+| 5. Primary/backup redundancy | NOT STARTED | Ownership, heartbeat, sync, controlled takeover and handback, maintenance, split-brain protection and standby health/readiness. |
+| 6. Advanced programming | NOT STARTED | Hour clocks, weekly/daypart formats, weighted and equalized rotation, recording/personality/imaging separation, rolling logs, overrides, availability/expiration and program carts. |
+| 7. Native Éter interface and accessibility | IN PROGRESS | Preserve Éter's windows, appearance, menus and optional preferences. Extend keyboard and screen-reader support, high contrast, typography, countdowns and operator roles. |
+| 8. Professional carts and production | NOT STARTED | Broadcast cart numbers separate from archival accession IDs, multiple cuts, rotation/versioning, audition, non-destructive waveforms, segues, voice tracks, approvals, expiration, categories and production permissions. |
+| 9. Audio processing and virtual console | NOT STARTED | PGM/AUD/AUX/CUE and isolated preview, microphones, routing, mix-minus, monitoring, devices, non-destructive loudness, EQ, dynamics and historical profiles. |
+| 10. Digital reel-to-reel and continuous airchecks | NOT STARTED | Continuous/scheduled/event/input capture, hourly segmentation, file naming, metadata, integrity, extraction, retention, protected masters, storage/alerts and capture history. |
+| 11. Broadcast macros and hardware | NOT STARTED | Allowlisted scheduled, event, key, cart and remote actions with permissions. GPIO, MIDI/surfaces, tally, mic status, mute, console and emergency actions. |
+| 12. Distribution and automatic ingestion | NOT STARTED | Approved incremental/resumable sync, integrity and deduplication, metadata and playlists, monitored import, classification, format/availability, approvals and external programs. |
+| 13. Remote studio and mobile production | NOT STARTED | Authenticated remote control, voice tracks, three-item segue preview, contributors/approvals, mobile recording/submission, browser production, logs and read-only monitoring. |
+| 14. Metadata and broadcast reconciliation | NOT STARTED | Technical/public titles, program/imaging metadata, website/AzuraCast/API, as-played reporting, completions/misses, audits/incidents and periodic statistics. Distinguish schedule, playout, transmission and verified reception. |
+| 15. Historical broadcast preservation | NOT STARTED | Accession, original air dates/stations, provenance, masters, rights/eligibility, anniversary and original-air-time schedules, decade/personality, advisories and liners, reconstruction, availability, unplayed/exposure balancing and registry. Optional station configuration. |
+| 16. Service architecture and distribution | NOT STARTED | Incremental playout/UI/scheduling/encoding/recording/monitoring/remote boundaries. Profile and test reliability, preserve ownership and low latency, then verify Windows portable/independent distribution, configuration, signing and rollback. |
 
 ## Éter – fejlesztési kérések (állapot: 2026-12-16, 0.99.2)
 

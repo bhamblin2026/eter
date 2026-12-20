@@ -48,18 +48,8 @@ CorrectionProposal proposeCorrection(const CorrectionInput &in)
         if (in.allowFill && candidate.itemId > 0 && candidate.duration > 0 && candidate.categoryEligible
             && candidate.daypartEligible && !candidate.protectedRecording) candidates.push_back(&candidate);
     }
-    const auto need = std::max<Milliseconds>(0, best.originalDiscrepancy);
-    std::stable_sort(candidates.begin(), candidates.end(), [&](const auto *a, const auto *b) {
-        return std::tuple{std::abs(a->duration - need), -std::int64_t(a->priority), a->itemId}
-             < std::tuple{std::abs(b->duration - need), -std::int64_t(b->priority), b->itemId};
-    });
-    std::unordered_set<int> seen;
-    candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const auto *candidate) {
-        return !seen.insert(candidate->itemId).second;
-    }), candidates.end());
-
     std::vector<std::size_t> movable;
-    if (best.originalDiscrepancy < 0) {
+    if (best.originalDiscrepancy < 0 || (in.allowLongerReplacement && !candidates.empty())) {
         for (std::size_t i = 0; i < in.rows.size(); ++i) {
             const auto &row = in.rows[i];
             if (row.movable && !row.fixed && !row.protectedRecording && row.duration > 0) movable.push_back(i);
@@ -70,6 +60,23 @@ CorrectionProposal proposeCorrection(const CorrectionInput &in)
                  < std::tuple{!y.filler, y.priority, std::abs(y.duration + best.originalDiscrepancy), b};
         });
     }
+    const auto need = std::max<Milliseconds>(0, best.originalDiscrepancy);
+    const auto candidateError = [&](Milliseconds duration) {
+        auto error = std::abs(duration - need);
+        for (std::size_t n = 0; n < std::min(movable.size(), maxMovable); ++n) {
+            const auto replacement = best.originalDiscrepancy + in.rows[movable[n]].duration;
+            if (replacement > 0) error = std::min(error, std::abs(duration - replacement));
+        }
+        return error;
+    };
+    std::stable_sort(candidates.begin(), candidates.end(), [&](const auto *a, const auto *b) {
+        return std::tuple{candidateError(a->duration), -std::int64_t(a->priority), a->itemId}
+             < std::tuple{candidateError(b->duration), -std::int64_t(b->priority), b->itemId};
+    });
+    std::unordered_set<int> seen;
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const auto *candidate) {
+        return !seen.insert(candidate->itemId).second;
+    }), candidates.end());
 
     const bool narrowed = candidates.size() > maxCandidates || movable.size() > maxMovable;
     if (candidates.size() > maxCandidates) candidates.resize(maxCandidates);
@@ -116,7 +123,8 @@ CorrectionProposal proposeCorrection(const CorrectionInput &in)
             ++best.visited;
             const auto diff = in.boundary - in.start - duration;
             const Score score{std::abs(diff), parkIds.size() + additions.size(), programmingParked, parkPriority, -priority};
-            if (imagingRun + in.imagingAfter <= imagingLimit &&
+            if ((!in.preserveDeadline || diff >= std::min<Milliseconds>(0, best.originalDiscrepancy)) &&
+                imagingRun + in.imagingAfter <= imagingLimit &&
                 (score.values() < bestScore.values()
                  || (score.values() == bestScore.values() &&
                      std::tie(parkIds, additions) < std::tie(best.parkEntries, best.addItems)))) {

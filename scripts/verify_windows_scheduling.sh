@@ -1,12 +1,12 @@
 #!/bin/sh
-# Run in an isolated MSYS2 UCRT64 development environment with the packages in build_windows.sh.
+# Run in an isolated MSYS2 UCRT64 development environment with the packages in build_windows.sh and MSYS2 python.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "${MSYSTEM:-}" != UCRT64 ]; then
     echo "Run this script from an MSYS2 UCRT64 shell." >&2
     exit 2
 fi
-for tool in cmake ninja ctest g++ git make nasm cygpath timeout; do
+for tool in cmake ninja ctest g++ git make nasm cygpath timeout python3; do
     if ! command -v "$tool" >/dev/null; then
         echo "Required UCRT64 tool missing: $tool (see scripts/build_windows.sh)." >&2
         exit 2
@@ -24,6 +24,7 @@ export QT_QPA_PLATFORM=offscreen
 
 ETER_SCHEDULING_TESTS=ON sh "$ROOT/scripts/build_windows.sh"
 ctest --test-dir "$ROOT/build/win" --output-on-failure -R '^schedule_(clock_qt|precision|timing|checkpoint_qt)_test$'
+python3 "$ROOT/tests/playlist_recovery_sql.py"
 work="$(mktemp -d "$ROOT/build/win/eter-playout-fixture.XXXXXX")"
 trap 'rm -f "$work/archive.wav" "$work/marker.wav" "$work/protected-playout.sqlite" "$work/protected-playout.sqlite-wal" "$work/protected-playout.sqlite-shm" "$work/protected-playout.sqlite.lock" "$work/protected-playout.sqlite.playout-v1.json"; rmdir "$work" 2>/dev/null || :' EXIT
 db="$(cygpath -m "$work/protected-playout.sqlite")"

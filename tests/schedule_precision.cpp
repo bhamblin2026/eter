@@ -144,6 +144,36 @@ int main()
     assert(findings.size() == 5 && findings[0].issue == PlaylistIssue::CommittedRepeat
            && findings[1].issue == PlaylistIssue::PossibleRepeat);
 
+    CorrectionInput substitution;
+    substitution.boundary = 10'000;
+    substitution.allowLongerReplacement = true;
+    substitution.rows = {{1, 6000, false, true, true}};
+    substitution.candidates = {{99, 10'000, true, true, false, false, 0, {}}};
+    auto substitute = proposeCorrection(substitution);
+    assert(substitute.parkEntries == std::vector<int>{1} && substitute.addItems == std::vector<int>{99});
+    substitution.rows[0].protectedRecording = true;
+    assert(proposeCorrection(substitution).parkEntries.empty());
+    substitution.preserveDeadline = true;
+    substitution.candidates[0].duration = 4500;
+    assert(proposeCorrection(substitution).addItems.empty());
+
+    const auto preflight = preflightPlaylist({{1, 1, 5000, 1000, false, true, true, false,
+                                               6000, 0, 5000, true, true}}, 1000, 10000, 0);
+    assert(preflight.size() == 3);
+    assert(severity(preflight[0].issue) == FindingSeverity::Blocking);
+    assert(preflight[1].issue == PlaylistIssue::ProtectedConflict);
+    assert(preflight[2].issue == PlaylistIssue::ProgrammingGap);
+    static_assert(classifyRecovery({false, true, false, false}) == RecoveryClass::SafeQueue);
+    static_assert(classifyRecovery({false, true, true, true}) == RecoveryClass::Reconcile);
+    static_assert(classifyRecovery({false, false, false, true}) == RecoveryClass::EmergencyAvailable);
+    static_assert(classifyRecovery({false, false, false, false}) == RecoveryClass::Manual);
+    static_assert(!encoderRecoveryAllowed(BroadcastPolicy::ConditionalAutomatic,
+                                          {true, true, false, true, true, true, true, true, false}));
+    static_assert(!encoderRecoveryAllowed(BroadcastPolicy::Standby,
+                                          {true, true, true, true, true, true, true, true, true}));
+    static_assert(encoderRecoveryAllowed(BroadcastPolicy::ConditionalAutomatic,
+                                         {true, true, true, true, true, true, true, true, false}));
+
     constexpr RecoveryEvidence recovered{true, true, true, true, true, true, 4000, 12345, 60000};
     static_assert(recoveryAction(recovered, RecoveryPolicy::Resume) == RecoveryAction::Resume);
     static_assert(recoveryAction(recovered, RecoveryPolicy::Hold) == RecoveryAction::Hold);

@@ -1,5 +1,8 @@
 # Éter development
 
+- WMRN engineering directive v3.0 is active. Keep updated native Éter layout, Qt widgets, menus, themes, shortcuts, preferences and accessibility. Extend workflows through native controls and optional settings. Keep station branding optional and avoid replica interfaces.
+- Use the upstream review and rollback procedure in [docs/DEVELOPMENT_STATE.md](docs/DEVELOPMENT_STATE.md). Keep the configured fork remote and review upstream changes in isolation.
+
 - Read [docs/DEVELOPMENT_STATE.md](docs/DEVELOPMENT_STATE.md) and the WMRN section of [docs/ROADMAP.md](docs/ROADMAP.md) before exploring. Preserve existing upstream workflows and the fork's WMRN changes.
 - Work in the verified WMRN fork on a dedicated development branch. Check Git status first and preserve existing edits. Keep work local unless separately authorized to publish or deploy.
 - Finish one coherent milestone at a time. Use targeted reads, reuse existing code and build caches, and run the relevant regression checks. Use C++20 and Qt6, follow adjoining code conventions, and regenerate translations from the catalogs.

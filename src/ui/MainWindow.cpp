@@ -1569,10 +1569,19 @@ void MainWindow::buildMenus()
     // felirat mutatja); más billentyűre állítva a menüpont gyorsbillentyűje.
     bindShortcut(QStringLiteral("next"), play->addAction(TR("Következő"), this, &MainWindow::next));
     bindShortcut(QStringLiteral("stop_all"), play->addAction(TR("Mindent megállít"), this, &MainWindow::stopAll));
+    play->addAction(TR("Adásban lévő elem kiúsztatása"), this, [this] {
+        if (presenterMode()) return;
+        if (const int player = onAirPlayer(); player >= 0) players_[player]->fadeOut(fadeMs_);
+    });
+    play->addAction(TR("Adásban lévő elem megállítása"), this, [this] {
+        if (presenterMode()) return;
+        if (const int player = onAirPlayer(); player >= 0) players_[player]->stop();
+    });
     play->addSeparator();
     autoAction_ = play->addAction(TR("Automata üzemmód"), this, [this](bool on) { setModeKind(on ? (semi_ ? 1 : 2) : 0); });
     autoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("mode"), autoAction_);
+    play->addAction(TR("Adás előtti ellenőrzés…"), this, &MainWindow::showBroadcastPreflight);
     addRecoveryMenu(play);
     play->addSeparator();
     bindShortcut(QStringLiteral("pfl"), play->addAction(TR("Előhallgatás indítása / leállítása"), this, &MainWindow::togglePfl));
@@ -4967,6 +4976,25 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
     } else {
         for (int i = 0; i < activePlayers_; ++i)
             menu.addAction(TR("Betöltés a(z) %1 lejátszóba").arg(playerLetter(i)), this, [this, i] { loadRowInto(selectedRowId(), i); });
+        const Row &selected = rows_[vr.row];
+        if (!presenterMode() && selected.state == Row::Cued && selected.player >= 0) {
+            const auto operate = [this, id = selected.id](bool start) {
+                const Row *row = rowById(id);
+                if (presenterMode() || !row || row->state != Row::Cued || row->player < 0 || row->player >= kPlayers) return;
+                const int deck = row->player;
+                if (players_[deck]->rowId != id || !players_[deck]->isLoaded() || players_[deck]->isPlaying()) return;
+                if (start) {
+                    if (deck == standbyPlayer()) next();
+                } else {
+                    markEjected(deck);
+                    players_[deck]->eject();
+                    onPlayerEjected(deck);
+                }
+            };
+            menu.addAction(TR("Készenléti elem indítása"), this, [operate] { operate(true); })
+                ->setEnabled(selected.player == standbyPlayer());
+            menu.addAction(TR("Készenléti elem kiadása"), this, [operate] { operate(false); });
+        }
         menu.addAction(TR("Elem szerkesztése…"), this, [this, id = rows_[vr.row].item.id] { openItemEditor(id); });
         const int itemId = rows_[vr.row].item.id;
         QAction *protect = menu.addAction(TR("Felvétel védelme az ütemezett kihagyástól és a fix időpont miatti vágástól"));

@@ -7,6 +7,39 @@ namespace eter::timing {
 enum class RecoveryPolicy { Hold, Resume, ResumeOrNext };
 enum class RecoveryAction { Normal, Hold, Resume, Next };
 
+enum class RecoveryClass { ExactResume, SafeQueue, Reconcile, EmergencyAvailable, Manual };
+enum class BroadcastPolicy { Manual, PlaybackOnly, Standby, ConditionalAutomatic, ApprovedEmergency };
+
+struct RecoveryAssessment {
+    bool exactPosition = false;
+    bool verifiedNext = false;
+    bool unresolvedCommitments = false;
+    bool approvedEmergency = false;
+};
+
+constexpr RecoveryClass classifyRecovery(const RecoveryAssessment &state)
+{
+    if (state.exactPosition) return RecoveryClass::ExactResume;
+    if (state.unresolvedCommitments) return RecoveryClass::Reconcile;
+    if (state.verifiedNext) return RecoveryClass::SafeQueue;
+    if (state.approvedEmergency) return RecoveryClass::EmergencyAvailable;
+    return RecoveryClass::Manual;
+}
+
+struct BroadcastReadiness {
+    bool configured = false, authorized = false, ownsBroadcast = false, playbackValidated = false;
+    bool audioHealthy = false, encoderAvailable = false, noConflictingBroadcast = false;
+    bool coordinationVerified = false, approvedEmergency = false;
+};
+
+constexpr bool encoderRecoveryAllowed(BroadcastPolicy policy, const BroadcastReadiness &state)
+{
+    const bool permitted = policy == BroadcastPolicy::ConditionalAutomatic
+        || (policy == BroadcastPolicy::ApprovedEmergency && state.approvedEmergency);
+    return permitted && state.configured && state.authorized && state.ownsBroadcast && state.playbackValidated
+        && state.audioHealthy && state.encoderAvailable && state.noConflictingBroadcast && state.coordinationVerified;
+}
+
 struct RecoveryEvidence {
     bool interrupted = false;
     bool validCheckpoint = false;

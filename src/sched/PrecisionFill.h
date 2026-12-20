@@ -42,6 +42,8 @@ struct CorrectionInput {
     std::vector<CorrectionRow> rows;
     std::vector<FillerCandidate> candidates;
     bool allowFill = true;
+    bool allowLongerReplacement = false;
+    bool preserveDeadline = false;
 };
 
 enum class CorrectionStatus { WithinTolerance, BestEffort, NoEligibleChange, SearchLimited };

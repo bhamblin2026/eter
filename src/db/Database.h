@@ -1,5 +1,6 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
+#include "PlaylistRepair.h"
 #include "sched/ScheduleTiming.h"
 
 #include <QDate>
@@ -503,8 +504,20 @@ public:
     void deleteDoneEntriesForItem(int itemId);   // az elem lejátszott és kihagyott sorai a playlistekből
     void saveOrder(const QVector<QPair<int, int>> &entryAndPlaylist);
     QByteArray playlistRevision(int playlist);
+    struct InterruptedQueue {
+        int activeItem = 0;
+        int nextEntry = 0;
+        int playlist = 0;
+        int hourKey = 0;
+        bool ambiguous = false;
+    };
+    InterruptedQueue assessInterruptedQueue();
+    void appendRecoveryIncident(QJsonObject incident);
     bool hasInterruptedPlayout();
     bool reopenInterruptedEntry(int entry, int item, int playlist, const QByteArray &revision, qint64 lastPositionAt);
+    RepairResult applyPlaylistRepair(const PlaylistRepair &repair);
+    RepairResult restorePlaylistRepair(int playlist, const QByteArray &revision);
+    QVector<int> repairAddedEntries(int playlist);
     QVector<int> parkingRepairEntries(int playlist);
     bool applyParkingRepair(int playlist, const QByteArray &revision, const QVector<int> &entries,
                             const QString &proposal, bool restore = false);

@@ -8,6 +8,10 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QFileInfo>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QMessageBox>
+#include "sched/ScheduleClock.h"
 #include <QMenu>
 #include <QTimer>
 #include <algorithm>
@@ -32,12 +36,29 @@ void MainWindow::addRecoveryMenu(QMenu *play)
 {
     if (checkpointPath_.isEmpty()) return;
     auto *menu = play->addMenu(TR("Helyreállítás váratlan leállás után"));
+    menu->addAction(TR("Helyreállítási vizsgálat és napló"), this, &MainWindow::showRecoveryAssessment);
+    menu->addAction(TR("Vészhelyzeti lista jóváhagyása…"), this, [this] {
+        if (presenterMode()) return;
+        const auto lists = db_->savedPlaylists();
+        QStringList labels{TR("Nincs jóváhagyott lista")};
+        for (const auto &list : lists) labels << QStringLiteral("%1 · %2").arg(list.id).arg(list.name);
+        bool accepted = false;
+        const auto choice = QInputDialog::getItem(this, TR("Vészhelyzeti lista jóváhagyása…"),
+            TR("Mentett lejátszási lista"), labels, 0, false, &accepted);
+        const auto index = labels.indexOf(choice);
+        if (accepted && index >= 0)
+            db_->setSetting("recovery_emergency_playlist", QString::number(index ? lists[index - 1].id : 0));
+    });
+    menu->addSeparator();
     auto *group = new QActionGroup(menu);
     const QString current = db_->setting("playout_recovery_policy", "hold");
     const QList<QPair<QString, QString>> options{
         {TR("Kézi indításra vár"), QStringLiteral("hold")},
         {TR("Folytatás ellenőrzött pozícióról"), QStringLiteral("resume")},
         {TR("Folytatás vagy az ellenőrzött következő elem"), QStringLiteral("next")},
+        {TR("Tartalék: lejátszás és enkóderek várakoznak"), QStringLiteral("standby")},
+        {TR("Feltételes automatikus helyreállítás: tulajdonosi ellenőrzés szükséges"), QStringLiteral("conditional")},
+        {TR("Jóváhagyott vészhelyzeti lista: kezelői ellenőrzés szükséges"), QStringLiteral("emergency")},
     };
     for (const auto &[label, key] : options) {
         auto *action = menu->addAction(label);
@@ -55,7 +76,27 @@ QSet<int> MainWindow::preparePlayoutRecovery()
     const auto saved = eter::PlayoutCheckpoint::read(checkpointPath_);
     interruptedStartup_ = saved.interrupted || (!saved.valid && db_->hasInterruptedPlayout());
     recoveryHold_ = interruptedStartup_;
-    if (!saved.valid) return retained;
+    if (interruptedStartup_) {
+        recoveryIncident_ = {{"timestamp", QDateTime::currentSecsSinceEpoch()}, {"reason", QStringLiteral("unexpected-stop")},
+            {"previousMode", saved.mode}, {"checkpoint", saved.valid ? QStringLiteral("parsed")
+                : QFileInfo::exists(checkpointPath_) ? QStringLiteral("unreadable") : QStringLiteral("missing")},
+            {"policy", db_->setting("playout_recovery_policy", "hold")}, {"ownership", QStringLiteral("unverified")},
+            {"encoder", QStringLiteral("autostart suppressed")}, {"entry", saved.active.entry},
+            {"positionMs", saved.active.entry ? saved.position : -1},
+            {"revision", QString::fromLatin1(saved.revision.toHex())}};
+    }
+    if (!saved.valid) {
+        if (interruptedStartup_) {
+            const auto history = db_->assessInterruptedQueue();
+            // Keep unresolved pending markers visible to the operator. Completed rows are excluded by pendingEntries().
+            if (history.playlist > 0)
+                for (const Entry &entry : db_->pendingEntries())
+                    if (entry.playlistId == history.playlist && entry.fixedStartS >= 0 && !entry.parked)
+                        retained.insert(entry.id);
+            assessInterruptedPlayout(false, false);
+        }
+        return retained;
+    }
 
     const auto pending = db_->pendingEntries();
     QHash<int, eter::QueueIdentity> markers;
@@ -87,8 +128,6 @@ QSet<int> MainWindow::preparePlayoutRecovery()
     const QString key = db_->setting("playout_recovery_policy", "hold");
     const auto policy = key == QLatin1String("resume") ? RecoveryPolicy::Resume
         : key == QLatin1String("next") ? RecoveryPolicy::ResumeOrNext : RecoveryPolicy::Hold;
-    if (policy == RecoveryPolicy::Hold) return retained;
-
     const Item item = db_->item(saved.active.item);
     const QFileInfo media(item.path);
     const bool sameMedia = item.id && item.enabled && item.path == saved.mediaPath
@@ -101,8 +140,15 @@ QSet<int> MainWindow::preparePlayoutRecovery()
     const RecoveryEvidence evidence{true, true, saved.mode == 1 || saved.mode == 2,
         exactQueue, sameMedia, exactNext, age,
         saved.position, item.durationMs};
+    const auto potential = recoveryAction(evidence, RecoveryPolicy::ResumeOrNext);
+    if (!saved.active.entry) recoveryIncident_.insert("checkpoint", QStringLiteral("incomplete"));
+    else if (!exactQueue) recoveryIncident_.insert("checkpoint", QStringLiteral("stale revision"));
+    else if (!sameMedia) recoveryIncident_.insert("checkpoint", QStringLiteral("media unavailable or changed"));
+    assessInterruptedPlayout(potential == RecoveryAction::Resume, potential == RecoveryAction::Next);
     const auto action = recoveryAction(evidence, policy);
-    if (action == RecoveryAction::Hold) return retained;
+    if (action == RecoveryAction::Hold || (action == RecoveryAction::Next
+        && recoveryIncident_.value("classification").toString() != QLatin1String("SAFE QUEUE RESUME AVAILABLE")))
+        return retained;
 
     // Consume the automatic attempt before touching the transport or reopening a playing row.
     eter::PlayoutCheckpoint claimed;
@@ -130,6 +176,7 @@ void MainWindow::finishPlayoutRecovery()
 {
     if (!interruptedStartup_) return;
     const auto hold = [this] {
+        journalRecovery(QStringLiteral("operator hold"), false);
         sayWarning(QStringLiteral("Lejátszás"), TR("Váratlan leállás után kézi indítás szükséges."), 15000);
     };
     Row *row = rowById(recoveryEntry_);
@@ -192,6 +239,7 @@ void MainWindow::confirmPlayoutRecovery(int index, qint64 frame, int attempts)
         return;
     }
     player->cueTo(startFrameFor(*row, index));
+    journalRecovery(QStringLiteral("seek verification failed"), false);
     sayWarning(QStringLiteral("Lejátszás"), TR("A mentett pozíció nem érhető el; kézi indítás szükséges."), 15000);
 }
 
@@ -201,7 +249,75 @@ void MainWindow::startRecoveredPlayout(int index)
     recoveryHold_ = false;
     players_[index]->play();
     writePlayoutCheckpoint(false);
+    journalRecovery(recoveryPosition_ >= 0 ? QStringLiteral("confirmed seek") : QStringLiteral("verified next entry"),
+                    players_[index]->isPlaying());
     say(TR("A lejátszás helyreállt. Az enkóderek kézzel indíthatók."), 15000);
+}
+
+void MainWindow::assessInterruptedPlayout(bool exactPosition, bool verifiedNext)
+{
+    using namespace eter::timing;
+    const auto history = db_->assessInterruptedQueue();
+    const auto pending = db_->pendingEntries();
+    bool unresolved = history.ambiguous || !deferredFixedRows_.isEmpty()
+        || scheduleProtectedItems_.contains(history.activeItem);
+    const int hour = Scheduler::keyOf(eter::now());
+    bool historyNext = false;
+    for (const Entry &entry : pending) {
+        if (entry.parked) continue;
+        if (entry.fixedStartS >= 0 && entry.playlistKey <= hour) unresolved = true;
+        if (entry.id != history.nextEntry) continue;
+        const QFileInfo file(entry.item.path);
+        historyNext = entry.playlistKey == hour && entry.item.enabled && entry.item.airMs() > 0
+            && !entry.item.path.contains(QLatin1String("://")) && file.isReadable() && file.isFile()
+            && !previouslyFailed(file);
+    }
+    const int emergency = db_->setting("recovery_emergency_playlist").toInt();
+    const auto items = emergency > 0 ? db_->savedPlaylistItems(emergency) : QVector<Item>{};
+    const bool emergencyReady = !items.isEmpty() && std::all_of(items.cbegin(), items.cend(), [](const Item &item) {
+        const QFileInfo file(item.path);
+        return item.enabled && item.airMs() > 0 && !item.path.contains(QLatin1String("://"))
+            && file.isFile() && file.isReadable() && !previouslyFailed(file);
+    });
+    const auto classification = classifyRecovery({exactPosition, verifiedNext || historyNext, unresolved, emergencyReady});
+    QString name;
+    switch (classification) {
+    case RecoveryClass::ExactResume: name = QStringLiteral("EXACT RESUME AVAILABLE"); break;
+    case RecoveryClass::SafeQueue: name = QStringLiteral("SAFE QUEUE RESUME AVAILABLE"); break;
+    case RecoveryClass::Reconcile: name = QStringLiteral("RECONCILIATION REQUIRED"); break;
+    case RecoveryClass::EmergencyAvailable: name = QStringLiteral("EMERGENCY PLAYLIST AVAILABLE"); break;
+    case RecoveryClass::Manual: name = QStringLiteral("MANUAL INTERVENTION REQUIRED"); break;
+    }
+    recoveryIncident_.insert("classification", name);
+    recoveryIncident_.insert("suggestedEntry", historyNext && !unresolved ? history.nextEntry : 0);
+    recoveryIncident_.insert("deferredMarkers", qint64(deferredFixedRows_.size()));
+    recoveryIncident_.insert("emergencyApprovedAndReadable", emergencyReady);
+    if (recoveryIncident_.value("revision").toString().isEmpty() && history.playlist)
+        recoveryIncident_.insert("revision", QString::fromLatin1(db_->playlistRevision(history.playlist).toHex()));
+}
+
+void MainWindow::journalRecovery(const QString &action, bool verified)
+{
+    if (!interruptedStartup_ || recoveryJournaled_) return;
+    recoveryJournaled_ = true;
+    recoveryIncident_.insert("action", action);
+    recoveryIncident_.insert("verification", verified ? QStringLiteral("local playback started") : QStringLiteral("playback unverified"));
+    recoveryIncident_.insert("operatorIntervention", !verified);
+    db_->appendRecoveryIncident(recoveryIncident_);
+}
+
+void MainWindow::showRecoveryAssessment()
+{
+    if (presenterMode()) return;
+    const auto timeline = QJsonDocument::fromJson(db_->setting("playout_recovery_journal_v1").toUtf8());
+    QMessageBox dialog(QMessageBox::Information, TR("Helyreállítási vizsgálat és napló"),
+        interruptedStartup_ ? recoveryIncident_.value("classification").toString()
+                            : TR("Ebben a munkamenetben nincs helyreállítási esemény."), QMessageBox::Close, this);
+    dialog.setTextFormat(Qt::PlainText);
+    if (const Row *candidate = rowById(recoveryIncident_.value("suggestedEntry").toInt()); candidate && candidate->live())
+        dialog.setInformativeText(TR("Ellenőrzött következő elem: %1").arg(candidate->item.title));
+    if (timeline.isArray()) dialog.setDetailedText(QString::fromUtf8(timeline.toJson(QJsonDocument::Indented)));
+    dialog.exec();
 }
 
 void MainWindow::writePlayoutCheckpoint(bool clean)

@@ -274,6 +274,7 @@ private:
     void playlistContextMenu(const QPoint &pos);
     void previewHourCorrection(int hourKey);
     void restoreHourParking(int hourKey);
+    void showBroadcastPreflight();
     qint64 lastToggleMs_ = 0;
     Row makeRow(const Entry &e) const;
     void syncRowsFromDb();
@@ -328,6 +329,11 @@ private:
     bool tooltipsOn_ = true;
     static eter::QueueIdentity queueIdentity(const Row &row);
     void addRecoveryMenu(QMenu *play);
+    void assessInterruptedPlayout(bool exactPosition, bool verifiedNext);
+    void showRecoveryAssessment();
+    void journalRecovery(const QString &action, bool verified);
+    QJsonObject recoveryIncident_;
+    bool recoveryJournaled_ = false;
     QSet<int> preparePlayoutRecovery();
     void finishPlayoutRecovery();
     void confirmPlayoutRecovery(int player, qint64 frame, int attempts);

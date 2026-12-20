@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -8,6 +9,19 @@ namespace eter::timing {
 
 using Milliseconds = std::int64_t;
 inline constexpr Milliseconds hourMs = 3'600'000;
+
+// A civil time can map to two instants (fall back) or none (spring forward).
+// The station's civil schedule runs once at the first occurrence.
+template <typename OffsetAt>
+constexpr std::optional<Milliseconds> firstCivilInstant(Milliseconds wall, OffsetAt offsetAt)
+{
+    std::optional<Milliseconds> first;
+    for (const auto sample : std::array{wall - 24 * hourMs, wall, wall + 24 * hourMs}) {
+        const auto instant = wall - offsetAt(sample);
+        if (instant + offsetAt(instant) == wall && (!first || instant < *first)) first = instant;
+    }
+    return first;
+}
 
 struct RecordingTiming {
     Milliseconds advance;  // Time from the cue to the next start.
@@ -33,18 +47,23 @@ struct MarkerTiming {
     Milliseconds start;
     Milliseconds drift; // Positive means early, negative means late.
     bool protectionConflict;
+    bool fixedConflict;
 };
 
 constexpr MarkerTiming marker(Milliseconds arrival, Milliseconds target, MarkerMode mode,
-                              std::optional<Milliseconds> protectedUntil = {})
+                              std::optional<Milliseconds> protectedUntil = {},
+                              std::optional<Milliseconds> fixedUntil = {})
 {
     const bool conflict = mode == MarkerMode::Preempt && protectedUntil && *protectedUntil > target;
+    const bool fixedConflict = mode == MarkerMode::Preempt && fixedUntil && *fixedUntil > target;
     auto start = arrival;
     if (mode == MarkerMode::Preempt)
-        start = conflict ? std::max(arrival, *protectedUntil) : target;
-    else if (mode == MarkerMode::Wait)
+        start = conflict || fixedConflict ? arrival : target;
+    if (conflict) start = std::max(start, *protectedUntil);
+    if (fixedConflict) start = std::max(start, *fixedUntil);
+    if (mode == MarkerMode::Wait)
         start = std::max(arrival, target);
-    return {start, target - arrival, conflict};
+    return {start, target - arrival, conflict, fixedConflict};
 }
 
 struct HourTiming {

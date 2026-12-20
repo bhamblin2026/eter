@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSqlDatabase>
+#include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
@@ -1411,6 +1412,41 @@ void Database::markEventFired(int id, qint64 occurrence, bool disable)
     q.addBindValue(id);
     run(q);
     emit timedEventsChanged();
+}
+
+QVector<Entry> Database::queueFixedEvent(const TimedEvent &event, const QDateTime &at,
+                                         const QVector<int> &items, int groupId, const QString &label)
+{
+    if (items.isEmpty() || !at.isValid()) return {};
+    QSqlDatabase connection = QSqlDatabase::database();
+    if (!connection.transaction()) return {};
+    const auto rollback = [&]() -> QVector<Entry> { connection.rollback(); return {}; };
+    QSqlQuery q(connection);
+    q.prepare("UPDATE timed_events SET last_fired_at = ?, enabled = ? WHERE id = ? "
+              "AND enabled = 1 AND COALESCE(last_fired_at, 0) < ?");
+    q.addBindValue(at.toSecsSinceEpoch());
+    q.addBindValue(event.date.isValid() ? 0 : 1);
+    q.addBindValue(event.id);
+    q.addBindValue(at.toSecsSinceEpoch());
+    if (!run(q) || q.numRowsAffected() != 1) return rollback();
+
+    const int playlist = playlistFor(at.date(), at.time().hour());
+    const int offset = at.time().minute() * 60 + at.time().second();
+    const int mode = event.action == QLatin1String("start") ? 2 : 1;
+    QJsonObject timed = QJsonDocument::fromJson(setting("timed_entries", "{}").toUtf8()).object();
+    QVector<Entry> added;
+    for (const int itemId : items) {
+        Entry entry = addEntry(playlist, itemId, QStringLiteral("manual"), added.isEmpty() ? offset : -1, groupId, label);
+        if (!entry.id || !entry.item.id || !entry.playlistKey) return rollback();
+        timed.insert(QString::number(entry.id), mode);
+        added.push_back(std::move(entry));
+    }
+    q.prepare("INSERT INTO settings (key, value) VALUES ('timed_entries', ?) "
+              "ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    q.addBindValue(QString::fromUtf8(QJsonDocument(timed).toJson(QJsonDocument::Compact)));
+    if (!run(q) || !connection.commit()) return rollback();
+    emit timedEventsChanged();
+    return added;
 }
 
 // ---------------------------------------------------------------- cartwall

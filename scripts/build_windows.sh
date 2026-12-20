@@ -58,7 +58,8 @@ if [ ! -f "$ROOT/third_party/ffmpeg/lib/libavformat.a" ] || [ "$(cat "$FFMPEG_ST
     sh "$ROOT/scripts/build_ffmpeg.sh"
 fi
 
-cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DETER_SCHEDULING_TESTS="${ETER_SCHEDULING_TESTS:-OFF}"
 cmake --build "$BUILD"
 
 rm -rf "$DIST" "$ROOT/build/$NAME.zip"

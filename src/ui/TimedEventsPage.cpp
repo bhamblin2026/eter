@@ -1,3 +1,4 @@
+#include "sched/ScheduleClock.h"
 #include "TimedEventsPage.h"
 #include "Widgets.h"
 #include "i18n.h"
@@ -55,13 +56,13 @@ QDateTime TimedEventsPage::nextOccurrence(const TimedEvent &e, const QDateTime &
 {
     const QTime t = QTime(0, 0).addSecs(e.timeS);
     if (e.date.isValid()) {
-        const QDateTime at(e.date, t);
+        const QDateTime at = eter::timing::civilInstant(e.date, t, after.timeZone());
         return at > after ? at : QDateTime();
     }
     for (int i = 0; i < 8; ++i) {
         const QDate d = after.date().addDays(i);
         if (!(e.weekdays & (1 << (d.dayOfWeek() - 1)))) continue;
-        const QDateTime at(d, t);
+        const QDateTime at = eter::timing::civilInstant(d, t, after.timeZone());
         if (at > after) return at;
     }
     return {};
@@ -463,7 +464,7 @@ void TimedEventsPage::save()
     e.action = action_->currentData().toString();
     e.enabled = enabled_->isChecked();
     const QDateTime now = eter::now();
-    if (once_->isChecked() && QDateTime(e.date, t) <= now) {
+    if (once_->isChecked() && eter::timing::civilInstant(e.date, t, now.timeZone()) <= now) {
         emit message(TR("Ez az időpont már elmúlt; adj meg egy későbbit."));
         return;
     }

@@ -1,3 +1,4 @@
+#include "sched/ScheduleClock.h"
 #include "i18n.h"
 #include "MainWindow.h"
 #include "Shortcuts.h"
@@ -1976,18 +1977,15 @@ void MainWindow::tick()
             const qint64 reach = p->duration() > eter::kRate ? std::min(mix, p->duration() - eter::kRate / 10) : mix;
             const Row *air = rowById(p->rowId);
             const Row *next = standby >= 0 ? rowById(players_[standby]->rowId) : nullptr;
-            const bool protectedOnAir = air && scheduleProtectedItems_.contains(air->item.id);
-            const bool protectFromFixed = protectedOnAir && next && next->fixedAt.isValid();
-            if (!protectFromFixed && mix >= 0 && p->position() >= reach && standby >= 0
-                && !standbyIsEarlyFixed() && !holdAfter(onAir)) {
-                // Ha a következő csak pár másodpercig szólna a fix elem előtt, kimarad, és a fix elem indul korábban.
+            if (!blocksAutomaticSegue(air, next) && mix >= 0 && p->position() >= reach
+                && standby >= 0 && !standbyIsEarlyFixed() && !holdAfter(onAir)) {
                 const bool dropped = dropShortBeforeFixed();
                 if (!dropped || (standbyPlayer() >= 0 && !standbyIsEarlyFixed())) {
+                    const int cued = standbyPlayer();
+                    const Row *out = rowById(p->rowId);
+                    const Row *in = cued >= 0 ? rowById(players_[cued]->rowId) : nullptr;
                     const qint64 leftMs = std::max<qint64>(0, p->duration() - p->position()) * 1000 / eter::kRate;
-                    // A short lead-in may have been skipped, exposing a fixed event as the new standby.
-                    const int newStandby = standbyPlayer();
-                    const Row *newNext = newStandby >= 0 ? rowById(players_[newStandby]->rowId) : nullptr;
-                    if (!newNext || !newNext->fixedAt.isValid() || !protectedOnAir)
+                    if (!blocksAutomaticSegue(out, in))
                         startStandby(onAir, static_cast<int>(std::clamp<qint64>(leftMs, 50, fadeMs_)));
                 }
             }
@@ -1999,7 +1997,7 @@ void MainWindow::tick()
         if (onAir >= 0 && standby >= 0 && pendingStartRowId_ < 0) {
             PlayerWidget *p = players_[onAir];
             const Row *in = rowById(players_[standby]->rowId);
-            if (in && !in->fixedAt.isValid() && customPairs_.value(in->id, -1) == p->rowId && !holdAfter(onAir)) {
+            if (in && !in->fixedAt.isValid() && !blocksAutomaticSegue(rowById(p->rowId), in) && customPairs_.value(in->id, -1) == p->rowId && !holdAfter(onAir)) {
                 const qint64 mix = planFor(onAir, standby).mixOutFrames;
                 const qint64 reach = p->duration() > eter::kRate ? std::min(mix, p->duration() - eter::kRate / 10) : mix;
                 if (mix >= 0 && p->position() >= reach) {
@@ -2313,6 +2311,13 @@ bool MainWindow::fixFades(const Row &r) const
     if (r.trans.fixedMode == QLatin1String("hard")) return true;
     if (r.trans.fixedMode == QLatin1String("soft")) return false;
     return db_->setting("fixed_time_policy", "fade") == QLatin1String("fade");
+}
+
+bool MainWindow::blocksAutomaticSegue(const Row *air, const Row *next) const
+{
+    return air && (scheduleProtectedItems_.contains(air->item.id) ||
+                   (next && next->fixedAt.isValid() && air->fixedAt.isValid()
+                    && air->fixedAt >= next->fixedAt.addSecs(-1)));
 }
 
 bool MainWindow::holdAfter(int player) const { return player >= 0 && !(mode_ == Auto && !semi_) && stopAfter_.contains(players_[player]->rowId); }
@@ -3130,9 +3135,8 @@ void MainWindow::runTimedEvents()
         if (at > now.addSecs(ahead ? kLeadS : 0)) continue;
         const qint64 occ = at.toSecsSinceEpoch();
         if (e.lastFiredAt >= occ) continue;
-        db_->markEventFired(e.id, occ, e.date.isValid());     // egyszeri esemény után kikapcsol
-        events_ = db_->timedEvents();
         fireTimedEvent(e, at);
+        events_ = db_->timedEvents();
     }
     const int onAir = onAirPlayer();
     const Row *air = onAir >= 0 ? rowById(players_[onAir]->rowId) : nullptr;
@@ -3196,10 +3200,12 @@ void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
         groupId = db_->nextGroupId();
     }
     if (ids.isEmpty()) {
+        db_->markEventFired(e.id, at.toSecsSinceEpoch(), e.date.isValid());
         sayWarning(QStringLiteral("Időzítés"), TR("Időzítés: „%1” üres vagy már nincs meg, kimaradt.").arg(name), 10000);
         return;
     }
     if (e.action == QLatin1String("end")) {
+        db_->markEventFired(e.id, at.toSecsSinceEpoch(), e.date.isValid());
         appendItems(ids, -1, groupId, name);
         say(TR("Időzítés: „%1” a playlist végére került.").arg(name), 8000);
         return;
@@ -3212,6 +3218,10 @@ void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
     for (int i = firstMovable(); i < rows_.size(); ++i) {
         const Row &r = rows_[i];
         if (r.overlay) continue;
+        if (r.timed && r.fixedAt == at) {
+            while (r.groupId && i + 1 < rows_.size() && rows_[i + 1].groupId == r.groupId) ++i;
+            continue;
+        }
         const QDateTime planned = plannedStart_.value(r.id);
         if ((r.fixedAt.isValid() && r.fixedAt >= at.addSecs(-1)) || (planned.isValid() && planned >= at)) {
             index = i;
@@ -3220,23 +3230,13 @@ void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
     }
     while (index > firstMovable() && index < rows_.size() && rows_[index].groupId && rows_[index - 1].groupId == rows_[index].groupId)
         --index;
-    // Ugyanaz az esemény ugyanarra az időre már bent van (például kézzel visszahúzva): nem kerül be még egyszer.
-    for (const Row &r : std::as_const(rows_))
-        if (r.timed && r.fixedAt == at && r.item.id == ids.first() && (r.state == Row::Pending || r.state == Row::Cued)) return;
-    int key = 0;
-    const int playlist = db_->playlistFor(at.date(), at.time().hour(), &key);
-    const int offset = at.time().minute() * 60 + at.time().second();
+    const QVector<Entry> added = db_->queueFixedEvent(e, at, ids, groupId, groupId ? name : QString());
+    if (added.isEmpty()) return;
     const int mode = e.action == QLatin1String("start") ? 2 : 1;
-    int added = 0;
-    for (int i = 0; i < ids.size(); ++i) {
-        const Entry en = db_->addEntry(playlist, ids[i], QStringLiteral("manual"), i == 0 ? offset : -1, groupId, groupId ? name : QString());
-        if (!en.id) continue;
-        timedEntries_.insert(en.id, mode);
-        rows_.insert(index + added, makeRow(en));
-        ++added;
+    for (const Entry &entry : added) {
+        timedEntries_.insert(entry.id, mode);
+        rows_.insert(index++, makeRow(entry));
     }
-    if (!added) return;
-    saveTimedEntries();
     persistOrder();
     reconcile();
     refreshTable();
@@ -3398,8 +3398,10 @@ void MainWindow::startStandby(int fadeOutPlayer, int fadeMs)
     const bool hasOut = fadeOutPlayer >= 0 && fadeOutPlayer != standby;
     const MixPlan plan = planFor(hasOut ? fadeOutPlayer : -1, standby);
     PlayerWidget *in = players_[standby];
-    if (plan.cueInFrames >= 0 && plan.cueInFrames != in->cueFrame()) in->cueTo(plan.cueInFrames);
-    if (plan.fadeInMs > 0) in->playMixed(plan.fadeInMs, plan.startLevelDb);
+    const Row *incoming = rowById(in->rowId);
+    const bool protectedStart = incoming && scheduleProtectedItems_.contains(incoming->item.id);
+    if (!protectedStart && plan.cueInFrames >= 0 && plan.cueInFrames != in->cueFrame()) in->cueTo(plan.cueInFrames);
+    if (!protectedStart && plan.fadeInMs > 0) in->playMixed(plan.fadeInMs, plan.startLevelDb);
     else in->play();
     if (!hasOut) return;
     // Voice track, ha az átmenethez tartozik, és még nem indult el a mix pont előtt.
@@ -3789,7 +3791,8 @@ void MainWindow::guardDeadAir(const float *playerPeak, float otherPeak)
     if (!deadSince_) deadSince_ = now;
     if (now - deadSince_ < deadAirMs_) return;
     deadSince_ = 0;
-    if (standbyPlayer() < 0 || standbyIsEarlyFixed() || holdAfter(onAir)) return;
+    if (standbyPlayer() < 0 || standbyIsEarlyFixed() || holdAfter(onAir)
+        || blocksAutomaticSegue(rowById(players_[onAir]->rowId), rowById(players_[standbyPlayer()]->rowId))) return;
     sayError(QStringLiteral("Lejátszás"), TR("Csend az adásban (%1 mp): indul a következő elem.").arg(deadAirMs_ / 1000.0, 0, 'f', 1), 8000);
     startStandby(onAir, 200);
 }
@@ -3902,7 +3905,7 @@ void MainWindow::applyMixIn(MixPlan &plan, int outPlayer, int inPlayer)
     if (outPlayer < 0 || inPlayer < 0 || plan.mixOutFrames <= 0 || planTransition_.toEntryId) return;
     if (players_[outPlayer]->isStream() || players_[inPlayer]->isStream()) return;
     const Row *outRow = rowById(players_[outPlayer]->rowId), *inRow = rowById(players_[inPlayer]->rowId);
-    if (!outRow || !inRow || inRow->item.mixInMs <= 0) return;
+    if (!outRow || !inRow || inRow->item.mixInMs <= 0 || scheduleProtectedItems_.contains(inRow->item.id)) return;
     const ClockTrans outTrans = effTrans(*outRow), inTrans = effTrans(*inRow);
     if (outTrans.out == QLatin1String("after") || inTrans.in == QLatin1String("after") || inTrans.in == QLatin1String("cut")) return;
     const qint64 cue = plan.cueInFrames >= 0 ? plan.cueInFrames : players_[inPlayer]->cueFrame();
@@ -4271,6 +4274,7 @@ void MainWindow::onMixSaved(const QVector<int> &itemIds)
 qint64 MainWindow::startFrameFor(const Row &row, int player) const
 {
     if (row.item.cueInMs > 0) return row.item.cueInMs * eter::kRate / 1000;
+    if (scheduleProtectedItems_.contains(row.item.id)) return 0;
     if (player < 0 || players_[player]->isStream() || db_->setting("auto_trim_lead", "1") != QLatin1String("1")) return 0;
     return std::max<qint64>(0, players_[player]->leadInFrame());
 }
@@ -4932,7 +4936,13 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
         menu.exec(table_->viewport()->mapToGlobal(pos));
         return;
     }
-    if (vr.kind == ViewRow::Hour || vr.kind == ViewRow::Wave) return;
+    if (vr.kind == ViewRow::Hour) {
+        QMenu menu(this);
+        menu.addAction(TR("Óraigazítás előnézete…"), this, [this, key = vr.hourKey] { previewHourCorrection(key); });
+        menu.exec(table_->viewport()->mapToGlobal(pos));
+        return;
+    }
+    if (vr.kind == ViewRow::Wave) return;
     QMenu menu(this);
     if (vr.kind == ViewRow::Header) {
         const int g = rows_[vr.first].groupId;
@@ -6147,6 +6157,8 @@ void MainWindow::refreshTable()
 qint64 MainWindow::transAdvanceMs(int r, qint64 baseMs) const
 {
     const Row &row = rows_[r];
+    if (scheduleProtectedItems_.contains(row.item.id))
+        return eter::timing::recording(row.item.durationMs, row.item.cueInMs, 0, 0, false).duration;
     int n = r + 1;
     while (n < rows_.size() && (rows_[n].overlay || !rows_[n].live())) ++n;
     if (n >= rows_.size()) return baseMs;
@@ -6172,17 +6184,23 @@ qint64 MainWindow::transAdvanceMs(int r, qint64 baseMs) const
 void MainWindow::updateStartTimes()
 {
     const QDateTime now = eter::now();
-    QDateTime base, protectedUntil;
+    QDateTime base, protectedUntil, precedingFixedAt, precedingFixedEnd;
     for (const Row &row : rows_) {
         if (row.state != Row::Playing || row.player < 0) continue;
         PlayerWidget *p = players_[row.player];
         if (leaving(row.player)) continue;        // a kiúszó elem már nem számít
         // Ahol a következő indulni fog: a mix pont, ha ismert, különben a szám vége.
         const qint64 planned = planFor(row.player, standbyPlayer()).mixOutFrames;
-        const qint64 end = planned >= 0 ? planned : p->duration();
+        const int standby = standbyPlayer();
+        const Row *next = standby >= 0 ? rowById(players_[standby]->rowId) : nullptr;
+        const qint64 end = planned >= 0 && !blocksAutomaticSegue(&row, next) ? planned : p->duration();
         const qint64 left = std::max<qint64>(0, end - p->position());
         const QDateTime t = now.addMSecs(left * 1000 / eter::kRate);
         if (!base.isValid() || t > base) base = t;
+        if (row.fixedAt.isValid()) {
+            precedingFixedAt = row.fixedAt;
+            precedingFixedEnd = now.addMSecs(std::max<qint64>(0, p->duration() - p->position()) * 1000 / eter::kRate);
+        }
         if (scheduleProtectedItems_.contains(row.item.id)) {
             const QDateTime until = now.addMSecs(std::max<qint64>(0, p->duration() - p->position()) * 1000 / eter::kRate);
             if (!protectedUntil.isValid() || until > protectedUntil) protectedUntil = until;
@@ -6225,22 +6243,32 @@ void MainWindow::updateStartTimes()
                 const auto mode = mode_ == Auto
                     ? (row.timed == 2 || fixFades(row) ? MarkerMode::Preempt : MarkerMode::Wait)
                     : MarkerMode::Observe;
+                const auto epoch = [](const QDateTime &date) -> std::optional<eter::timing::Milliseconds> {
+                    if (!date.isValid()) return std::nullopt;
+                    return date.toMSecsSinceEpoch();
+                };
+                const bool sharedCommitment = precedingFixedAt.isValid() && precedingFixedAt >= row.fixedAt.addSecs(-1);
                 const auto result = eter::timing::marker(t.toMSecsSinceEpoch(), row.fixedAt.toMSecsSinceEpoch(), mode,
-                    protectedUntil.isValid() ? std::optional<eter::timing::Milliseconds>(protectedUntil.toMSecsSinceEpoch())
-                                             : std::nullopt);
-                if (row.fixedAt > now || (result.protectionConflict && protectedUntil > now)) {
-                    fixes << FixInfo{row.id, row.fixedAt, t, result.protectionConflict, result.drift};
+                    epoch(protectedUntil), sharedCommitment ? epoch(precedingFixedEnd) : std::nullopt);
+                if (row.fixedAt > now || (result.protectionConflict && protectedUntil > now)
+                    || (result.fixedConflict && precedingFixedEnd > now)) {
+                    fixes << FixInfo{row.id, row.fixedAt, t, result.protectionConflict, result.fixedConflict, result.drift};
                     t = t.addMSecs(result.start - t.toMSecsSinceEpoch());
                 }
             }
             text = t.toString("HH:mm:ss");
             at[r] = t;
             plannedStart_.insert(row.id, t);
+            const qint64 advance = transAdvanceMs(r, rowAirMs(row));
+            if (row.fixedAt.isValid()) {
+                precedingFixedAt = row.fixedAt;
+                precedingFixedEnd = t.addMSecs(
+                    eter::timing::recording(row.item.durationMs, row.item.cueInMs, 0, 0, false).duration);
+            }
             if (scheduleProtectedItems_.contains(row.item.id)) {
-                const QDateTime until = t.addMSecs(row.item.timing().duration);
+                const QDateTime until = t.addMSecs(advance);
                 if (!protectedUntil.isValid() || until > protectedUntil) protectedUntil = until;
             }
-            const qint64 advance = transAdvanceMs(r, rowAirMs(row));
             t = t.addMSecs(advance);
             auto &hour = hours[row.playlistKey];
             hour.queuedMs += advance;
@@ -6267,8 +6295,7 @@ void MainWindow::updateStartTimes()
         if (view_[v].kind == ViewRow::Hour) {
             const int key = view_[v].hourKey;
             const auto forecast = hours.constFind(key);
-            const QDate date = QDate::fromString(QString::number(key / 100), "yyyyMMdd");
-            const QDateTime hourStart(date, QTime(key % 100, 0));
+            const QDateTime hourStart = eter::timing::storedHour(key, now.timeZone());
             QString tip;
             if (forecast != hours.cend() && hourStart.isValid()) {
                 const auto timing = eter::timing::hour(hourStart.toMSecsSinceEpoch() + eter::timing::hourMs,
@@ -6757,8 +6784,7 @@ MainWindow::Row MainWindow::makeRow(const Entry &e) const
     row.trans = e.trans;
     row.parked = e.parked;
     if (e.fixedStartS >= 0) {
-        const QDate d = QDate::fromString(QString::number(e.playlistKey / 100), "yyyyMMdd");
-        row.fixedAt = QDateTime(d, QTime(e.playlistKey % 100, 0)).addSecs(e.fixedStartS);
+        row.fixedAt = eter::timing::storedHour(e.playlistKey).addSecs(e.fixedStartS);
     }
     return row;
 }
@@ -6805,6 +6831,22 @@ void MainWindow::applySchedule()
     const int nowKey = Scheduler::keyOf(now);
     const int first = firstMovable();
     bool changed = false;
+    for (auto it = deferredFixedRows_.begin(); it != deferredFixedRows_.end();) {
+        const Row *row = rowById(*it);
+        if (!row || !row->live()) it = deferredFixedRows_.erase(it);
+        else ++it;
+    }
+
+    const int playing = onAirPlayer();
+    const Row *air = playing >= 0 ? rowById(players_[playing]->rowId) : nullptr;
+    bool delayedByProtection = blocksAutomaticSegue(air, nullptr);
+    for (int i = first; i < rows_.size() && rows_[i].playlistKey <= nowKey; ++i) {
+        const Row &row = rows_[i];
+        if (!row.live()) continue;
+        if (delayedByProtection && row.fixedAt.isValid() && row.fixedAt <= now)
+            deferredFixedRows_.insert(row.id);
+        if (scheduleProtectedItems_.contains(row.item.id)) delayedByProtection = true;
+    }
 
     auto skip = [&](Row &row) {
         if (row.state == Row::Cued && row.player >= 0) players_[row.player]->eject();
@@ -6834,8 +6876,12 @@ void MainWindow::applySchedule()
     int fixedIndex = -1;
     for (int i = first; i < rows_.size(); ++i) {
         const Row &r = rows_[i];
-        if (r.fixedAt.isValid() && r.fixedAt <= now && r.fixedAt.secsTo(now) < 120) { fixedIndex = i; break; }
-        if (r.live() && scheduleProtectedItems_.contains(r.item.id)) break;
+        if (!r.live()) continue;
+        if (r.fixedAt.isValid()) {
+            if (r.fixedAt <= now && r.fixedAt.secsTo(now) < 120 && (r.timed == 2 || fixFades(r))) fixedIndex = i;
+            break;
+        }
+        if (scheduleProtectedItems_.contains(r.item.id)) break;
     }
     int fixedId = -1;
     if (fixedIndex >= 0) {
@@ -6852,20 +6898,18 @@ void MainWindow::applySchedule()
         return !r.scheduled && !r.overlay && r.fixedAt.isValid() && r.fixedAt.secsTo(now) > 600 && Scheduler::keyOf(r.fixedAt) < nowKey;
     };
     bool currentHourReady = false;
+
+    auto expires = [&](const Row &row) {
+        return row.live() && (row.scheduled || staleFixed(row)) && row.id != fixedId
+            && !scheduleProtectedItems_.contains(row.item.id)
+            && !deferredFixedRows_.contains(row.id);
+    };
     for (int i = first; i < rows_.size(); ++i)
         if (rows_[i].scheduled && rows_[i].playlistKey == nowKey) { currentHourReady = true; break; }
     if (currentHourReady) {
         int end = firstMovable();
-        bool any = false;
-        while (end < rows_.size() && rows_[end].playlistKey < nowKey) {
-            const Row &row = rows_[end];
-            any = any || ((row.scheduled || staleFixed(row)) && row.id != fixedId
-                          && !scheduleProtectedItems_.contains(row.item.id));
-            ++end;
-        }
-        if (any) regroup(end, -1, [&](const Row &r) {
-            return (r.scheduled || staleFixed(r)) && r.id != fixedId && !scheduleProtectedItems_.contains(r.item.id);
-        });
+        while (end < rows_.size() && rows_[end].playlistKey < nowKey) ++end;
+        if (std::any_of(rows_.cbegin() + first, rows_.cbegin() + end, expires)) regroup(end, -1, expires);
     }
 
     if (changed) {
@@ -6884,8 +6928,7 @@ void MainWindow::applySchedule()
         bool fade = fixed && (fixed->timed == 2 || fixFades(*fixed));
         if (fade && onAir >= 0)
             if (const Row *air = rowById(players_[onAir]->rowId))
-                if (scheduleProtectedItems_.contains(air->item.id)
-                    || (air->fixedAt.isValid() && air->fixedAt >= fixed->fixedAt.addSecs(-1))) fade = false;
+                if (blocksAutomaticSegue(air, fixed)) fade = false;
         if (fade && fixed->state == Row::Cued && onAir >= 0 && standbyPlayer() == fixed->player)
             startStandby(onAir, fixed->trans.in == QLatin1String("cut") ? 500 : fadeMs_);
     }
@@ -6938,7 +6981,7 @@ void MainWindow::autoGenerate()
     int topUp = 0;
     if (topUpBlockedHour_ != hourKey) {
         const qint64 need = qint64(hours) * 3600 * 1000;
-        QDateTime next = QDateTime(now.date(), QTime(now.time().hour(), 0)).addSecs(qint64(hours) * 3600);
+        QDateTime next = eter::timing::elapsedHour(now).addSecs(qint64(hours) * 3600);
         for (int round = 0; round < 3; ++round) {
             qint64 remain = 0;
             int lastKey = 0;
@@ -6948,8 +6991,8 @@ void MainWindow::autoGenerate()
             }
             if (remain >= need) break;
             if (lastKey) {
-                const QDate d = QDate::fromString(QString::number(lastKey / 100), "yyyyMMdd");
-                const QDateTime after = QDateTime(d, QTime(lastKey % 100, 0)).addSecs(3600);
+                QDateTime after = eter::timing::storedHour(lastKey, now.timeZone()).addSecs(3600);
+                while (after.isValid() && Scheduler::keyOf(after) <= lastKey) after = after.addSecs(3600);
                 if (after > next) next = after;
             }
             // Annyi még el nem készült óra, amennyi a hiányzó időhöz kell; a séma nélküli és a már kész (például
@@ -7707,7 +7750,8 @@ void MainWindow::updateCountdown()
     if (outFade_[onAir].rowId >= 0 && outFade_[onAir].rowId == p->rowId) end = std::min(end, outFade_[onAir].endFrame);
     if (mode_ == Auto) {
         const int standby = standbyPlayer();
-        if (standby >= 0 && !standbyIsEarlyFixed()) {
+        if (standby >= 0 && !standbyIsEarlyFixed()
+            && !blocksAutomaticSegue(rowById(p->rowId), rowById(players_[standby]->rowId))) {
             const qint64 mix = planFor(onAir, standby).mixOutFrames;
             if (mix > 0) end = std::min(end, mix);
         }
@@ -7916,8 +7960,7 @@ QVector<MainWindow::UndoRow> MainWindow::undoSnapshot() const
         u.groupId = r.groupId;
         u.groupName = r.groupName;
         if (r.fixedAt.isValid()) {
-            const QDate d = QDate::fromString(QString::number(r.playlistKey / 100), "yyyyMMdd");
-            u.fixedStartS = int(QDateTime(d, QTime(r.playlistKey % 100, 0)).secsTo(r.fixedAt));
+            u.fixedStartS = QTime(r.playlistKey % 100, 0).secsTo(r.fixedAt.time());
         }
         u.overlay = r.overlay;
         u.overlayOffsetMs = r.overlayOffsetMs;

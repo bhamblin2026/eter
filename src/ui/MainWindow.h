@@ -249,6 +249,7 @@ private:
         bool parked = false;              // kihagyva, de a helyén marad: nem szól, nem számít az időbe (Pending marad)
         bool live() const { return (state == Pending || state == Cued) && !parked; }
     };
+    bool blocksAutomaticSegue(const Row *air, const Row *next) const;
     // A táblázat egy sora: playlist-sor, vagy egy blokk fejléce (row < 0; first/count: a blokk sorai).
     // Item: playlist-sor (row); Header: blokk fejléce (first, count); Hour: óraelválasztó (first: az óra első sora);
     // Wave: a fölötte lévő sor (row) lenyitott mini mix editora; Note: felirat az alatta lévő sor (first) előtt.
@@ -269,6 +270,7 @@ private:
     void moveBlock(int first, int count, int to);
     void ungroup(int first, int count);   // a sorok kikerülnek a blokkból (a playlistben maradnak)
     void playlistContextMenu(const QPoint &pos);
+    void previewHourCorrection(int hourKey);
     qint64 lastToggleMs_ = 0;
     Row makeRow(const Entry &e) const;
     void syncRowsFromDb();
@@ -321,6 +323,7 @@ private:
     bool autoMixApplies(const Row *from, const Row *to) const;   // automatikus mix érvényes erre a párra
     QSet<int> mixOff_;                    // ezekből a sorokból a mentett mix most nem érvényes (automatikus mix)
     bool tooltipsOn_ = true;
+    QSet<int> deferredFixedRows_;         // Due commitments held behind protected programming.
     QSet<int> scheduleProtectedItems_;    // Recording IDs protected from scheduled skips and fixed-time cuts.
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától
     bool holdAfter(int player) const;     // a lejátszó szóló eleme után megáll a lejátszás
@@ -730,6 +733,7 @@ private:
         int rowId = 0;
         QDateTime fixedAt, arrive;                     // a fix időpont, és amikor a sor magától odaérne
         bool protectionConflict = false;
+        bool fixedConflict = false;
         qint64 diffMs = 0;                             // > 0: ennyi hiányzik (csend lenne); < 0: ennyivel túllóg
     };
     QVector<FixInfo> fixes_;

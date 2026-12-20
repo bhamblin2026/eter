@@ -1,3 +1,4 @@
+#include "ScheduleClock.h"
 #include "sched/ExternalPlaylist.h"
 
 #include "audio/Decoder.h"
@@ -473,7 +474,8 @@ QVector<int> ExternalPlaylists::hourSlice(const ExtFile &f, int hour, QVector<Re
 int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now)
 {
     if (!enabled()) return -1;
-    const QDateTime hour(hourIn.date(), QTime(hourIn.time().hour(), 0));
+    const QDateTime hour = eter::timing::hourSlot(hourIn);
+    if (!hour.isValid()) return -1;
     const QVector<ExtFile> files = scan();
     const ExtFile *f = fileFor(hour, files);
     if (!f) return -1;
@@ -483,7 +485,8 @@ int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now)
 int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, const QDateTime &now)
 {
     const ExtFile *f = &file;
-    const QDateTime hour(hourIn.date(), QTime(hourIn.time().hour(), 0));
+    const QDateTime hour = eter::timing::hourSlot(hourIn);
+    if (!hour.isValid()) return -1;
     const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + hour.time().hour();
     ExtReport rep;
     rep.file = f->name;
@@ -556,12 +559,13 @@ int ExternalPlaylists::refresh(const QDateTime &now, int aheadHours)
     if (!enabled()) return 0;
     const QVector<ExtFile> files = scan();
     QHash<QString, QString> recs = records();
-    const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+    const QDateTime thisHour = eter::timing::hourSlot(now);
     const int extClock = clockId(db_);
     const bool reload = db_->setting("ext_reload", "1") == "1";
     int changed = 0;
     for (int i = 1; i <= std::max(1, aheadHours); ++i) {
-        const QDateTime hour = thisHour.addSecs(qint64(i) * 3600);
+        const QDateTime hour = eter::timing::hourSlot(eter::timing::elapsedHour(now).addSecs(qint64(i) * 3600));
+        if (!hour.isValid() || hour <= thisHour) continue;
         const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + hour.time().hour();
         const ExtFile *f = fileFor(hour, files);
         if (!f || hour.addSecs(-300) <= now) continue;   // az óra küszöbén már nem cseréli (készenlétben lehet)
@@ -624,12 +628,12 @@ int ExternalPlaylists::importFile(const QString &path, const QDateTime &now, QSt
         }
         if (known ? total > kHourMs * 3 / 2 : p.lines.size() > 40) f.target.hour = -1;
     }
-    const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+    const QDateTime thisHour = eter::timing::hourSlot(now);
     int hours = 0;
     for (int h = 0; h < 24; ++h) {
         if (f.target.hour >= 0 && h != f.target.hour) continue;
-        const QDateTime hour(f.target.date, QTime(h, 0));
-        if (hour < thisHour) continue;
+        const QDateTime hour = eter::timing::civilInstant(f.target.date, QTime(h, 0), now.timeZone());
+        if (!hour.isValid() || hour < thisHour) continue;
         const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + h;
         db_->deleteSchedulerEntriesAt(key);
         if (importFrom(f, hour, now) >= 0) ++hours;

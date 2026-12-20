@@ -1,3 +1,4 @@
+#include "sched/ScheduleClock.h"
 #include "i18n.h"
 #include "Widgets.h"
 #include "SchedulerPage.h"
@@ -509,7 +510,7 @@ void SchedulerPage::generateNow()
     const int hours = std::clamp(db_->setting("generate_ahead_hours", "24").toInt(), 1, 168);
     const QDateTime from = eter::now();
     const GenerateResult r = scheduler_->generate(from, hours, true);
-    reportGenerated(r, Scheduler::keyOf(QDateTime(from.date(), QTime(from.time().hour(), 0))));
+    reportGenerated(r, Scheduler::keyOf(eter::timing::hourSlot(from)));
 }
 
 void SchedulerPage::generateDialog()
@@ -628,15 +629,15 @@ void SchedulerPage::generateDialog()
     // A kiválasztott órák (a már elmúltak nélkül).
     auto selected = [=] {
         QVector<QDateTime> out;
-        const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+        const QDateTime thisHour = eter::timing::hourSlot(now);
         int a = fromHour->value(), b = toHour->value();
         for (QDate d = fromDay->date(); d <= toDay->date(); d = d.addDays(1)) {
             if (!weekdays[d.dayOfWeek() - 1]->isChecked()) continue;
             // Ha a „-tól” nagyobb, mint a „-ig”, éjfélen átnyúló sáv (például 22–02).
             for (int k = 0; k < 24; ++k) {
                 const bool in = a <= b ? (k >= a && k <= b) : (k >= a || k <= b);
-                const QDateTime t(d, QTime(k, 0));
-                if (in && t >= thisHour) out << t;
+                const QDateTime t = eter::timing::civilInstant(d, QTime(k, 0), now.timeZone());
+                if (in && t.isValid() && t >= thisHour) out << t;
             }
         }
         return out;

@@ -5,6 +5,8 @@
 #include "core/ArtistSplit.h"
 #include "core/MusicKey.h"
 #include "sched/Scheduler.h"
+#include "sched/PrecisionFill.h"
+#include "sched/ScheduleClock.h"
 #include "Widgets.h"
 #include "i18n.h"
 #include "Theme.h"
@@ -15,6 +17,11 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QDialogButtonBox>
+#include <QMessageBox>
+#include <QSpinBox>
 #include <QSqlQuery>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -63,10 +70,14 @@ void MainWindow::updateFixBar()
     // A cím és a részletek a súgó-szövegben vannak, hogy a hosszú cím ne méretezze át a playlistet.
     auto part = [&](const FixInfo &fx, bool &ok, QString &color) {
         QString t = QStringLiteral("<b>%1</b> ").arg(fx.fixedAt.toString("HH:mm:ss"));
-        ok = !fx.protectionConflict && std::llabs(fx.diffMs) < 5000;
+        ok = !fx.protectionConflict && !fx.fixedConflict && std::llabs(fx.diffMs) < 5000;
         if (fx.protectionConflict) {
             color = QStringLiteral("#3a1d1f");
             return t + TR("Védett felvétel ütközik a fix kezdéssel");
+        }
+        if (fx.fixedConflict) {
+            color = QStringLiteral("#3a1d1f");
+            return t + TR("A fix kezdések ütköznek");
         }
         if (ok) t += TR("<span style=\"color:#7ee2a8\"><b>pontos</b></span>");
         else if (fx.diffMs > 0) {
@@ -86,6 +97,8 @@ void MainWindow::updateFixBar()
     QString tip = QStringLiteral("%1 · %2").arg(f->fixedAt.toString("HH:mm:ss"), row->item.title);
     if (f->protectionConflict) {
         tip += QLatin1Char('\n') + TR("A fix időpont nem szakíthatja meg a védett felvételt. Ellenőrizd a lejátszási sorrendet.");
+    } else if (f->fixedConflict) {
+        tip += QLatin1Char('\n') + TR("Az előző fix elem befejezése után indul.");
     } else if (!ok) {
         if (f->diffMs > 0) tip += QLatin1Char('\n') + (mode_ == Auto ? TR("Előtte csend lenne.") : TR("Előtte elfogy a műsor."));
         else tip += QLatin1Char('\n') + (fade ? TR("Az előtte szóló elem ki lesz úsztatva.") : TR("A fix elem ennyit késik."));
@@ -199,7 +212,8 @@ QVector<Item> MainWindow::fillPool(int fixRowId, int categoryId, const QSet<int>
         struct Cand { Item item; qint64 nearest; };
         QVector<Cand> all;
         for (const Item &it : const_cast<Database *>(db_)->items()) {
-            if (!it.inCategory(categoryId) || !it.enabled || it.airMs() <= 0 || missingItems_.contains(it.id) || avoidItems.contains(it.id)) continue;
+            if (!it.inCategory(categoryId) || !it.enabled || it.airMs() <= 0 || missingItems_.contains(it.id)
+                || avoidItems.contains(it.id) || scheduleProtectedItems_.contains(it.id)) continue;
             if (const qint64 t = removedByHand_.value(it.id); t && QDateTime::currentMSecsSinceEpoch() - t < 2 * 3600 * 1000LL) continue;
             if (const QStringList names = artists::split(it.artist, seps, groups);
                 std::any_of(names.begin(), names.end(), [&](const QString &a) { return nearArtists.contains(a); }))
@@ -527,9 +541,9 @@ void MainWindow::autoAdjustFixes()
     // Egymás után álló fix elemek közt (például negyedóránként egy azonosító) a következő fix pont előtti hiány már akkor
     // látszik, amikor az előző fix elem még csak vár: ezt is előre tölti, hogy a fix elem lejátszása után ne maradjon csend.
     for (const FixInfo &g : fixes_) {
-        if (!g.protectionConflict && g.diffMs > 0 && eter::now().secsTo(g.arrive) < 180 && !adjustAcceptable(g.diffMs)) { f = &g; break; }
+        if (!g.protectionConflict && !g.fixedConflict && g.diffMs > 0 && eter::now().secsTo(g.arrive) < 180 && !adjustAcceptable(g.diffMs)) { f = &g; break; }
     }
-    if (f->protectionConflict) return;
+    if (f->protectionConflict || f->fixedConflict) return;
     const qint64 secs = eter::now().secsTo(f->fixedAt);
     // Elég közel, hogy a becslés pontos legyen, de legyen idő. Kivétel: ha a lista hamarabb elfogy (a fix pont előtt
     // csend lenne, és a szóló elemek nem érnek el odáig), akkor már most kitölt, nem várja ki a 30 percet.
@@ -842,4 +856,144 @@ QString MainWindow::fixDebug() const
                                                                   mmssText(f.diffMs));
     }
     return out.join(QStringLiteral(" | "));
+}
+
+void MainWindow::previewHourCorrection(int hourKey)
+{
+    QDialog options(this);
+    options.setWindowTitle(TR("Óraigazítás előnézete…"));
+    auto *form = new QFormLayout(&options);
+    auto *categories = new QComboBox;
+    categories->addItem(TR("Kitöltés nélkül"), 0);
+    for (const Category &category : db_->itemCategories()) categories->addItem(category.name, category.id);
+    categories->setCurrentIndex(std::max(0, categories->findData(db_->setting("fix_fill_category").toInt())));
+    form->addRow(TR("Kitöltő kategória"), categories);
+    auto *tolerance = new QSpinBox;
+    tolerance->setRange(0, 300);
+    tolerance->setValue(2);
+    form->addRow(TR("Tűrés (mp)"), tolerance);
+    auto *imagingLimit = new QSpinBox;
+    imagingLimit->setRange(0, 10);
+    imagingLimit->setValue(2);
+    form->addRow(TR("Egymást követő szignálok felső határa"), imagingLimit);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &options, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &options, &QDialog::reject);
+    if (options.exec() != QDialog::Accepted) return;
+
+    updateStartTimes();
+    using namespace eter::timing;
+    const QDateTime now = eter::now();
+    const QDateTime slot = storedHour(hourKey, now.timeZone());
+    if (!slot.isValid()) return;
+    CorrectionInput input;
+    input.boundary = slot.toMSecsSinceEpoch() + hourMs;
+    input.start = std::max<Milliseconds>(now.toMSecsSinceEpoch(), slot.toMSecsSinceEpoch());
+    input.tolerance = tolerance->value() * 1000;
+    input.maxImaging = imagingLimit->value();
+    input.separation = std::clamp<qint64>(db_->setting("title_separation_min", "240").toLongLong(), 0, 10080) * 60'000;
+    const int categoryId = categories->currentData().toInt();
+    input.allowFill = categoryId > 0;
+    QHash<int, QString> entryTitles, itemTitles;
+    QSet<int> parkableFiller;
+    QHash<int, std::vector<Milliseconds>> starts;
+    Milliseconds prefixDuration = 0;
+
+    const auto isImaging = [](const Row &row) { return row.item.kind == QLatin1String("jingle"); };
+    const auto countImaging = [&](int index, int step) {
+        int count = 0;
+        for (int i = index; i >= 0 && i < rows_.size(); i += step) {
+            const Row &row = rows_[i];
+            if (!(row.live() || row.state == Row::Playing) || overlayActive(i)) continue;
+            if (!isImaging(row)) break;
+            ++count;
+        }
+        return count;
+    };
+
+    int first = -1, last = -1, lastFixed = -1;
+    for (int i = 0; i < rows_.size(); ++i) {
+        const Row &row = rows_[i];
+        if (row.live() || row.state == Row::Played || row.state == Row::Playing) {
+            const QDateTime at = row.startedAt.isValid() ? row.startedAt : plannedStart_.value(row.id);
+            if (at.isValid()) starts[row.item.id].push_back(at.toMSecsSinceEpoch());
+        }
+        if (row.playlistKey != hourKey || !row.live() || overlayActive(i)) continue;
+        if (first < 0) first = i;
+        last = i;
+        if (row.fixedAt.isValid() || row.timed) lastFixed = i;
+    }
+    if (first < 0 || slot.addMSecs(hourMs) <= now) {
+        say(TR("Nincs előnézhető sor ebben az órában."), 6000);
+        return;
+    }
+
+    input.imagingBefore = countImaging((lastFixed >= 0 ? lastFixed + 1 : first) - 1, -1);
+    input.imagingAfter = countImaging(last + 1, 1);
+    bool anchor = true;
+    for (int i = first; i <= last; ++i) {
+        const Row &row = rows_[i];
+        if (row.playlistKey != hourKey || !row.live() || overlayActive(i)) continue;
+        const Milliseconds duration = transAdvanceMs(i, rowAirMs(row));
+        const QDateTime planned = plannedStart_.value(row.id);
+        if (i <= lastFixed) {
+            prefixDuration += duration;
+            if (planned.isValid()) input.start = std::max(input.start, Milliseconds(planned.toMSecsSinceEpoch()) + duration);
+            continue;
+        }
+        if (anchor && planned.isValid()) input.start = std::max(input.start, Milliseconds(planned.toMSecsSinceEpoch()));
+        anchor = false;
+        const bool stableTransition = effTrans(row).isAuto() && !customFrom_.contains(row.id)
+            && !customPairs_.contains(row.id) && (i == 0 || !rows_[i - 1].overlay)
+            && (i + 1 == rows_.size() || !rows_[i + 1].overlay);
+        const bool categoryFiller = row.item.inCategory(categoryId);
+        const bool eligibleProgramming = isImaging(row) || row.item.kind == QLatin1String("music");
+        const bool movable = row.state == Row::Pending && row.scheduled && !row.groupId && !row.overlay && stableTransition
+            && (categoryFiller || eligibleProgramming);
+        if (categoryFiller) parkableFiller.insert(row.id);
+        input.rows.push_back({row.id, duration, isImaging(row), movable, categoryFiller,
+                              scheduleProtectedItems_.contains(row.item.id), row.fixedAt.isValid(), isImaging(row) ? 0 : 1});
+        entryTitles.insert(row.id, row.item.title);
+    }
+
+    if (categoryId > 0) {
+        const int part = Scheduler::daypartOf(slot.time().hour(), Scheduler::daypartStarts(db_));
+        for (const Item &item : db_->items()) {
+            if (!item.enabled || !item.inCategory(categoryId) || item.airMs() <= 0 || missingItems_.contains(item.id)
+                || scheduleProtectedItems_.contains(item.id) || item.path.contains(QLatin1String("://"))) continue;
+            const QFileInfo media(item.path);
+            if (!media.isFile() || !media.isReadable()) continue;
+            FillerCandidate candidate{item.id, item.airMs(), true, !item.dayparts || (item.dayparts & (1 << part)),
+                                      item.kind == QLatin1String("jingle"), false, int(item.categoryId == categoryId), starts.value(item.id)};
+            if (item.lastPlayedAt > 0) candidate.otherStarts.push_back(item.lastPlayedAt * 1000);
+            input.candidates.push_back(std::move(candidate));
+            itemTitles.insert(item.id, item.title);
+        }
+    }
+    const auto proposal = proposeCorrection(input);
+    const auto sec = [](Milliseconds value) { return QString::number(value / 1000.0, 'f', 1); };
+    QStringList lines;
+    lines << TR("Sorban lévő műsor: %1 → %2 mp").arg(sec(prefixDuration + proposal.originalDuration),
+                                                      sec(prefixDuration + proposal.proposedDuration));
+    lines << TR("Eltérés az óra végén (pozitív = szabad idő): %1 → %2 mp")
+                 .arg(sec(proposal.originalDiscrepancy), sec(proposal.proposedDiscrepancy));
+    for (int id : proposal.addItems) lines << TR("Kitöltés az óra végén: %1").arg(itemTitles.value(id));
+    for (int id : proposal.parkEntries) {
+        const QString reason = parkableFiller.contains(id) ? TR("Parkolás, kitöltő elem: %1")
+                                                            : TR("Parkolás, mozgatható műsor: %1");
+        lines << reason.arg(entryTitles.value(id));
+    }
+    if (lastFixed >= 0) lines << TR("A fix elemek és az előttük álló sorrend megmarad.");
+    if (proposal.proposedDiscrepancy < 0)
+        lines << TR("A következő óra becsült késése akár %1 mp.").arg(sec(-proposal.proposedDiscrepancy));
+    switch (proposal.status) {
+    case CorrectionStatus::WithinTolerance: lines << TR("Az eltérés a megadott tűrésen belül van."); break;
+    case CorrectionStatus::BestEffort: lines << TR("A megengedett módosítások csökkentik az eltérést."); break;
+    case CorrectionStatus::NoEligibleChange: lines << TR("Az elérhető kitöltés és parkolás nem javít az eltérésen."); break;
+    case CorrectionStatus::SearchLimited: lines << TR("A korlátozott keresés nem talált tűrésen belüli javaslatot."); break;
+    }
+    QMessageBox preview(QMessageBox::Information, TR("Óraigazítás előnézete…"), lines.join(QLatin1Char('\n')), QMessageBox::Ok, this);
+    preview.setTextFormat(Qt::PlainText);
+    preview.exec();
 }

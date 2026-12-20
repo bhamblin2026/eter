@@ -1,4 +1,5 @@
 #include "Scheduler.h"
+#include "ScheduleClock.h"
 #include "AdPlanner.h"
 #include "i18n.h"
 #include "sched/ExternalPlaylist.h"
@@ -380,10 +381,13 @@ bool Scheduler::sweeperFits(const Item &sweeper, const Item &next)
 GenerateResult Scheduler::generate(const QDateTime &from, int hours, bool replace)
 {
     if (!db_->hasWeekGrid() && !(ext_ && ext_->enabled())) return {};
-    const QDateTime start(from.date(), QTime(from.time().hour(), 0));
+    if (!from.isValid() || hours <= 0) return {};
+    const QDateTime start = eter::timing::hourSlot(from);
+    if (!start.isValid()) return {};
     if (replace) db_->deleteSchedulerEntriesFrom(keyOf(start));
     QVector<QDateTime> list;
-    for (int h = 0; h < hours; ++h) list << start.addSecs(qint64(h) * 3600);
+    const QDateTime elapsed = eter::timing::elapsedHour(from);
+    for (int h = 0; h < hours; ++h) list << elapsed.addSecs(qint64(h) * 3600);
     return generateHours(list, from, false);
 }
 
@@ -394,11 +398,11 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     const int extClock = ext_ ? ExternalPlaylists::clockId(db_) : 0;
     if (!db_->hasWeekGrid() && !extOn) return result;
     // Óra elejére kerekítve, időrendben, ismétlés és a már elmúlt órák nélkül.
-    for (QDateTime &h : hours) h = QDateTime(h.date(), QTime(h.time().hour(), 0));
+    for (QDateTime &h : hours) h = eter::timing::hourSlot(h);
     std::sort(hours.begin(), hours.end());
     hours.erase(std::unique(hours.begin(), hours.end()), hours.end());
-    const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
-    hours.erase(std::remove_if(hours.begin(), hours.end(), [&](const QDateTime &h) { return h < thisHour; }), hours.end());
+    const QDateTime thisHour = eter::timing::hourSlot(now);
+    hours.erase(std::remove_if(hours.begin(), hours.end(), [&](const QDateTime &h) { return !h.isValid() || h < thisHour; }), hours.end());
     if (replace) {
         db_->beginBatch();
         for (const QDateTime &h : hours) db_->deleteSchedulerEntriesAt(keyOf(h));
@@ -439,8 +443,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     for (const Entry &e : pending) {
         if (e.parked) continue;
         if (e.playlistKey != previousKey) {
-            const QDate date = QDate::fromString(QString::number(e.playlistKey / 100), "yyyyMMdd");
-            queuedHour = QDateTime(date, QTime(e.playlistKey % 100, 0));
+            queuedHour = eter::timing::storedHour(e.playlistKey, now.timeZone());
             previousKey = e.playlistKey;
             cursor = std::max(cursor, queuedHour.toMSecsSinceEpoch());
         }

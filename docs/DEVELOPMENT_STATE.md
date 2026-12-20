@@ -1,21 +1,23 @@
 # WMRN development checkpoint
 
-- Branch: `development/wmrn-broadcast-edition`. Fork: `bhamblin2026/eter`. Baseline: `f63878e` from `feature/wmrn-broadcast-workflow`, which contains the classic Control Room work.
-- Milestone 1, implemented: shared millisecond timing for cue points, mix points, and estimated overlaps. The Control Room reports queued time, projected next start, remaining time and carryover on hour separators. Rotation estimates account for fixed starts, carryover, and parked rows.
-- Use the playlist recording context menu to opt into protection from automatic schedule skips and fixed-time cuts. The Control Room flags protected overlaps with hard markers. Startup cleanup preserves these queued recordings. The setting uses existing SQLite storage without a migration.
-- Main code: `src/sched/ScheduleTiming.h`, `src/sched/Scheduler.cpp`, `src/db/Database.cpp`, and `src/ui/MainWindow{,Timing}.cpp`.
-- Verified: standalone C++20 timing test with warnings as errors, including a simulated day crossing midnight. Disposable SQLite schema checks covered protected and unprotected startup cleanup, exact ID matching, retry, rollback on a forced delete failure, and integrity. `git diff --check` passed.
-- Outstanding: full Qt build, native Windows playout and Control Room smoke tests. Cloud lacks CMake, Qt6 development files and the project's FFmpeg build. Daylight saving fall-back still has one database slot per date and local hour. Hour forecasts use estimated transitions. The protection option covers automatic queue cleanup, timing adjustments and fixed cuts. Ordinary segues, manual edits, and explicit schedule regeneration keep their existing behavior.
-- Next: finish Milestone 1 with native fixed-marker protection and DST transition verification, including a repeated-hour storage decision. Then extend the existing filler and correction logic in Milestone 2.
+- Branch: `development/wmrn-broadcast-edition` in `bhamblin2026/eter`. Previous checkpoint: `a20eb95`. This commit extends its timing foundation and starts Milestone 2.
+- Milestone 1: scheduler, imports, timed events, and Control Room resolve civil slots consistently. For America/New_York the first fall occurrence owns the slot. The spring gap generates no slot. The database retains one playlist per civil date and hour, so a separate second fall clock is unavailable. Existing stored recording cues remain available.
+- Protected recordings bypass automatic segues, leading-silence trimming and silence-triggered cuts. Soft markers preserve the preceding queue, and the Control Room warns about protected and simultaneous fixed commitments. Due commitments held behind protected programming remain queued across hour boundaries during the run.
+- Fixed timed events now commit the occurrence claim, queue entries and mode metadata in one SQLite transaction. A restart rebuilds starts from persisted pending entries. Resuming an interrupted recording at its previous position, persisting deferred scheduled markers across a crash, and making end-of-queue timed events transactional remain open.
+- Milestone 2: right-click a Control Room hour separator and choose **Preview hour correction**. Select a filler category, tolerance and maximum imaging run. The bounded planner previews eligible combinations, parking or replacement and the before/after discrepancy. It preserves fixed commitments and evaluates the editable tail after the last one. It makes no changes, uses estimated transitions and treats the primary filler category as higher priority than a secondary assignment.
+- Verified: C++20 timing and precision tests, a seven-day mixed-duration simulation, both New York DST fixtures against IANA data, and disposable SQLite checks of fixed-event claims, rollback, retry and integrity. Source reviewed with `git diff --check`. The Qt adapter test and application runtime remain unverified.
+- Build: Cloud still lacks CMake, Qt6 development files and the project FFmpeg build. The Windows test script reuses existing UCRT64 build dependencies and the project FFmpeg cache. No workflow ran and no application artifact was built.
+- Next: run the native Windows scheduling tests and an isolated protected-playout smoke test. Continue Milestone 2 with transition-aware corrections before fixed markers, then feed the preview into Milestone 3 snapshot and parking validation.
 
 ## Resume
 
 ```sh
 git switch development/wmrn-broadcast-edition
 git status -sb
-mkdir -p build
-c++ -std=c++20 -Wall -Wextra -Werror -pedantic -Isrc tests/schedule_timing.cpp -o build/schedule-timing
-./build/schedule-timing
+mkdir -p build/schedule-check
+c++ -std=c++20 -Isrc tests/schedule_timing.cpp -o build/schedule-check/timing
+c++ -std=c++20 -Isrc tests/schedule_precision.cpp src/sched/PrecisionFill.cpp -o build/schedule-check/precision
+build/schedule-check/timing && build/schedule-check/precision
 ```
 
-For the Windows build use `scripts/build_windows.sh` in the project's MSYS2 UCRT64 environment. Run `ETER_FIXCUT_TEST` and `ETER_ADJUST_TEST` with disposable configuration and synthetic media. Check protection in an isolated Control Room before treating the integration as verified.
+For native verification, install the packages listed in the header of `scripts/build_windows.sh` in an isolated MSYS2 UCRT64 development environment. Run `sh scripts/verify_windows_scheduling.sh`. Use a disposable Windows account or VM and database, a null audio backend, and synthetic media for the existing `ETER_FIXCUT_TEST` and `ETER_ADJUST_TEST` fixtures and the protected-playout smoke test.

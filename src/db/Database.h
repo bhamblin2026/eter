@@ -423,6 +423,8 @@ public:
     int saveTimedEvent(const TimedEvent &e);            // id == 0: új; visszaadja az azonosítót
     void deleteTimedEvent(int id);
     void markEventFired(int id, qint64 occurrence, bool disable);
+    QVector<Entry> queueFixedEvent(const TimedEvent &event, const QDateTime &at, const QVector<int> &items,
+                                   int groupId, const QString &label);
 
     // Mentett playlistek
     QVector<SavedPlaylist> savedPlaylists();

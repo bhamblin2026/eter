@@ -4,8 +4,8 @@
 
 | Milestone | Status | Scope |
 | --- | --- | --- |
-| 1. Scheduling foundation | IN PROGRESS | Cue and overlap arithmetic unit tested. Hour forecasts and fixed-marker protection implemented. Native integration and DST verification pending. |
-| 2. Precision filling and correction | NOT STARTED | Extend existing bounded filler and adjustments with protected movement, separation and deterministic simulations. |
+| 1. Scheduling foundation | IN PROGRESS | Civil time, protected carryover and fixed-event claims implemented. Portable timing and DST cases tested. Native playout, deferred-marker recovery and the Qt time-zone test remain open. |
+| 2. Precision filling and correction | IN PROGRESS | Bounded filler and parking previews implemented and tested portably for an editable hour tail. Native UI and transition-aware correction before fixed markers remain open. |
 | 3. Playlist diagnostics and recovery | NOT STARTED | Read-only diagnostics, stale-safe repair previews, transactional application, parking and restoration. |
 | 4. Broadcast reliability | NOT STARTED | Playback and encoder watchdogs, silence policy, recovery checkpoints, emergency continuity and backup verification. |
 | 5. Redundancy | NOT STARTED | Synchronization, ownership fencing, standby readiness, takeover and controlled handback. |

@@ -9,6 +9,8 @@
     <file alias="schema.sql">../schema.sql</file>
     <file>remote/app.js</file>
     <file>remote/connection.js</file>
+    <file>remote/studio.webmanifest</file>
+    <file alias="remote/studio-icon.png">../site/icon.png</file>
     <file>remote/app.css</file>
     <file>remote/eter-crypto.js</file>
   </qresource>

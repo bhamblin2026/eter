@@ -7,6 +7,8 @@
 #include "sched/Scheduler.h"
 #include "sched/PrecisionFill.h"
 #include "sched/PlaylistDiagnostics.h"
+#include "sched/PreflightHistory.h"
+#include <QJsonDocument>
 #include <QUuid>
 #include "sched/ScheduleClock.h"
 #include "Widgets.h"
@@ -33,6 +35,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -1248,6 +1251,204 @@ void MainWindow::restoreHourParking(int hourKey)
     else sayWarning(QStringLiteral("Playlist"), repairResultText(result), 9000);
 }
 
+namespace {
+
+QString preflightSeverity(eter::timing::FindingSeverity level)
+{
+    using eter::timing::FindingSeverity;
+    switch (level) {
+    case FindingSeverity::Information: return TR("Információ");
+    case FindingSeverity::Warning: return TR("Figyelmeztetés");
+    case FindingSeverity::Critical: return TR("Kritikus");
+    case FindingSeverity::Blocking: return TR("Blokkoló");
+    }
+    return {};
+}
+
+QString preflightAction(eter::timing::PlaylistIssue issue)
+{
+    using I = eter::timing::PlaylistIssue;
+    switch (issue) {
+    case I::MissingMedia: return TR("Ellenőrizd a hangfájl helyét.");
+    case I::Disabled: return TR("Ellenőrizd a felvétel engedélyezését.");
+    case I::InvalidDuration:
+    case I::InvalidCue: return TR("Ellenőrizd a felvétel hosszát és belépési pontjait.");
+    case I::MarkerConflict:
+    case I::ProtectedConflict: return TR("Tekintsd át a fix időpontot és a védett műsort.");
+    case I::ProgrammingGap: return TR("Tekintsd át az óra kitöltési javaslatát.");
+    default: return TR("Ellenőrizd az ismétlési szabályt.");
+    }
+}
+
+QString preflightDescription(const QJsonObject &o)
+{
+    return QStringList{o.value("severity").toString(), o.value("title").toString(),
+                       o.value("message").toString(), o.value("action").toString()}.filter(QRegularExpression(".+"))
+        .join(QStringLiteral(" · "));
+}
+
+} // namespace
+
+QJsonArray MainWindow::collectBroadcastPreflight(qint64 now, qint64 horizon, bool probeFiles, bool *complete)
+{
+    using namespace eter::timing;
+    const auto separation = std::clamp<qint64>(db_->setting("title_separation_min", "240").toLongLong(), 0, 10080) * 60'000;
+
+    std::vector<DiagnosticRow> diagnostics;
+    QHash<int, QJsonObject> context;
+    if (complete) *complete = true;
+    QHash<int, QPair<bool, bool>> conflicts;
+    for (const auto &fix : fixes_)
+        conflicts.insert(fix.rowId, {fix.fixedConflict || fix.diffMs < -5000, fix.protectionConflict});
+    for (int i = 0; i < rows_.size(); ++i) {
+        const Row &row = rows_[i];
+        const bool active = row.state == Row::Playing && row.player >= 0 && !leaving(row.player);
+        if (!row.live() && !(horizon && active)) continue;
+        const auto at = active ? eter::now() : plannedStart_.value(row.id, row.fixedAt);
+        if (horizon && at.isValid() && at.toMSecsSinceEpoch() >= horizon) continue;
+        if (diagnostics.size() >= 1500) {
+            if (complete) *complete = false;
+            break;
+        }
+        const QFileInfo file(row.item.path);
+        const bool local = !row.item.path.contains(QLatin1String("://"));
+        if (complete && local && !active && !row.item.path.isEmpty() &&
+            !preflightMediaChecked_.contains(row.item.path)) *complete = false;
+        const bool missing = row.item.path.isEmpty() || (local && (probeFiles ?
+            !file.isFile() || !file.isReadable() : missing_.contains(row.item.path)));
+        const auto flags = conflicts.value(row.id);
+        Milliseconds advance = overlayActive(i) ? 0 : transAdvanceMs(i, rowAirMs(row));
+        if (active)
+            advance = std::max<qint64>(0, players_[row.player]->duration() - players_[row.player]->position()) * 1000 / eter::kRate;
+        diagnostics.push_back({row.id, row.item.id, row.item.durationMs, at.isValid() ? at.toMSecsSinceEpoch() : 0,
+            missing,
+            row.item.enabled, row.fixedAt.isValid(), row.parked, row.item.cueInMs, row.item.cueOutMs,
+            advance, flags.first, flags.second});
+        context.insert(row.id, QJsonObject{{"entry", row.id}, {"item", row.item.id}, {"title", row.item.title},
+            {"hour", row.playlistKey}, {"at", at.isValid() ? at.toMSecsSinceEpoch() : 0}});
+        if (!horizon) break;
+    }
+
+    auto findings = preflightPlaylist(std::move(diagnostics), now, horizon, separation);
+    if (context.isEmpty() && !horizon) findings.push_back({0, PlaylistIssue::ProgrammingGap});
+    QJsonArray result;
+    for (const auto &finding : findings) {
+        auto item = context.value(finding.entryId);
+        if (!finding.entryId) {
+            const auto date = eter::now();
+            item.insert("hour", Scheduler::keyOf(eter::timing::hourSlot(date)));
+            item.insert("at", now);
+        }
+        const QString id = QStringLiteral("%1:%2:%3:%4").arg(item.value("hour").toInt()).arg(finding.entryId)
+            .arg(item.value("item").toInt()).arg(int(finding.issue));
+        item.insert("id", id);
+        item.insert("rank", int(severity(finding.issue)));
+        item.insert("severity", preflightSeverity(severity(finding.issue)));
+        item.insert("message", playlistIssueText(finding.issue));
+        item.insert("action", preflightAction(finding.issue));
+        result.append(item);
+    }
+    return result;
+}
+
+bool MainWindow::savePreflightJournal(const QJsonObject &journal)
+{
+    if (!db_->setSetting("preflight_journal_v1", QString::fromUtf8(QJsonDocument(journal).toJson(QJsonDocument::Compact))))
+        return false;
+    preflightJournal_ = journal;
+    return true;
+}
+
+void MainWindow::refreshBroadcastPreflight(bool force)
+{
+    if (presenterMode()) return;
+    const auto now = eter::now().toMSecsSinceEpoch();
+    const int minutes = std::clamp(db_->setting("preflight_window_minutes", "60").toInt(), 15, 1440);
+    const QString input = db_->playlistMutationStamp() + QLatin1Char(':') + QString::number(minutes);
+    if (!force && input == preflightInput_ && preflightScanAge_.isValid() && preflightScanAge_.elapsed() < 120000)
+        return;
+    if (!preflightScanAge_.isValid())
+        preflightJournal_ = QJsonDocument::fromJson(db_->setting("preflight_journal_v1").toUtf8()).object();
+    preflightScanAge_.restart();
+    preflightInput_ = input;
+    const qint64 until = now + minutes * 60000LL;
+    bool complete = false;
+    const auto observed = collectBroadcastPreflight(now, until, false, &complete);
+    if (!complete) return;
+
+    auto records = preflightJournal_.value("records").toObject();
+    auto readHistory = [](const QJsonObject &v) {
+        return eter::timing::PreflightHistory{v.value("first").toInteger(), v.value("last").toInteger(),
+            v.value("resolved").toInteger(), v.value("acknowledged").toInteger(), v.value("occurrences").toInt()};
+    };
+    auto writeHistory = [](QJsonObject &value, const eter::timing::PreflightHistory &h) {
+        value.insert("first", qint64(h.first));
+        value.insert("last", qint64(h.last));
+        value.insert("resolved", qint64(h.resolved));
+        value.insert("acknowledged", qint64(h.acknowledged));
+        value.insert("occurrences", h.occurrences);
+    };
+    QSet<QString> current;
+    for (const auto v : observed) {
+        auto item = v.toObject();
+        const QString id = item.value("id").toString();
+        current.insert(id);
+        auto h = readHistory(records.value(id).toObject());
+        h.observe(now);
+        writeHistory(item, h);
+        item.insert("visible", true);
+        records.insert(id, item);
+    }
+    for (const auto &id : records.keys()) {
+        if (current.contains(id)) continue;
+        auto item = records.value(id).toObject();
+        auto h = readHistory(item);
+        if (h.last < now - 7 * 86400000LL) {
+            records.remove(id);
+            continue;
+        }
+        const auto at = item.value("at").toInteger();
+        h.closeIfCovered(at >= now && at < until, now);
+        writeHistory(item, h);
+        item.insert("visible", false);
+        records.insert(id, item);
+    }
+    if (records.size() > 512) {
+        auto keys = records.keys();
+        std::stable_sort(keys.begin(), keys.end(), [&](const QString &a, const QString &b) {
+            const auto av = records.value(a).toObject(), bv = records.value(b).toObject();
+            return qMakePair(av.value("visible").toBool(), av.value("last").toInteger()) <
+                   qMakePair(bv.value("visible").toBool(), bv.value("last").toInteger());
+        });
+        for (int i = 0; i < keys.size() - 512; ++i) records.remove(keys[i]);
+    }
+    if (!savePreflightJournal(QJsonObject{{"scan", now}, {"minutes", minutes}, {"records", records},
+                                           {"count", current.size()}}))
+        preflightInput_.clear();
+}
+
+QJsonObject MainWindow::broadcastPreflightState() const
+{
+    const auto scan = preflightJournal_.value("scan").toInteger();
+    if (!scan || std::llabs(eter::now().toMSecsSinceEpoch() - scan) > 240000) return {};
+    QVector<QJsonObject> active;
+    const auto records = preflightJournal_.value("records").toObject();
+    for (const auto &value : records) {
+        const auto item = value.toObject();
+        if (item.value("visible").toBool()) active.append(item);
+    }
+    std::stable_sort(active.begin(), active.end(), [](const auto &a, const auto &b) {
+        return a.value("rank").toInt() > b.value("rank").toInt();
+    });
+    QJsonArray issues;
+    for (const auto &item : active) {
+        if (issues.size() >= 30) break;
+        issues.append(item);
+    }
+    return QJsonObject{{"scan", scan}, {"minutes", preflightJournal_.value("minutes")},
+                       {"count", preflightJournal_.value("count")}, {"issues", issues}};
+}
+
 void MainWindow::showBroadcastPreflight()
 {
     using namespace eter::timing;
@@ -1262,50 +1463,44 @@ void MainWindow::showBroadcastPreflight()
     updateStartTimes();
     const Milliseconds now = eter::now().toMSecsSinceEpoch();
     const Milliseconds horizon = ranges[index] ? now + ranges[index] : 0;
-    const auto separation = std::clamp<qint64>(db_->setting("title_separation_min", "240").toLongLong(), 0, 10080) * 60'000;
-
-    std::vector<DiagnosticRow> diagnostics;
-    QHash<int, QString> titles;
-    QHash<int, QPair<bool, bool>> conflicts;
-    for (const auto &fix : fixes_)
-        conflicts.insert(fix.rowId, {fix.fixedConflict || fix.diffMs < -5000, fix.protectionConflict});
-    for (int i = 0; i < rows_.size(); ++i) {
-        const Row &row = rows_[i];
-        const bool active = row.state == Row::Playing && row.player >= 0 && !leaving(row.player);
-        if (!row.live() && !(horizon && active)) continue;
-        const auto at = active ? eter::now() : plannedStart_.value(row.id, row.fixedAt);
-        if (horizon && at.isValid() && at.toMSecsSinceEpoch() >= horizon) continue;
-        const QFileInfo file(row.item.path);
-        const bool local = !row.item.path.contains(QLatin1String("://"));
-        const auto flags = conflicts.value(row.id);
-        Milliseconds advance = overlayActive(i) ? 0 : transAdvanceMs(i, rowAirMs(row));
-        if (active)
-            advance = std::max<qint64>(0, players_[row.player]->duration() - players_[row.player]->position()) * 1000 / eter::kRate;
-        diagnostics.push_back({row.id, row.item.id, row.item.durationMs, at.isValid() ? at.toMSecsSinceEpoch() : 0,
-            missingItems_.contains(row.item.id) || (local && (!file.isFile() || !file.isReadable())),
-            row.item.enabled, row.fixedAt.isValid(), row.parked, row.item.cueInMs, row.item.cueOutMs,
-            advance, flags.first, flags.second});
-        titles.insert(row.id, row.item.title);
-        if (!horizon) break;
-    }
-
-    auto findings = preflightPlaylist(std::move(diagnostics), now, horizon, separation);
-    if (titles.isEmpty() && !horizon) findings.push_back({0, PlaylistIssue::ProgrammingGap});
+    const auto findings = collectBroadcastPreflight(now, horizon, true);
     QStringList details;
-    for (const auto &finding : findings) {
-        QString level;
-        switch (severity(finding.issue)) {
-        case FindingSeverity::Information: level = TR("Információ"); break;
-        case FindingSeverity::Warning: level = TR("Figyelmeztetés"); break;
-        case FindingSeverity::Critical: level = TR("Kritikus"); break;
-        case FindingSeverity::Blocking: level = TR("Blokkoló"); break;
-        }
-        const auto title = titles.value(finding.entryId);
-        details << (title.isEmpty() ? QStringLiteral("%1 · %2").arg(level, playlistIssueText(finding.issue))
-                                  : QStringLiteral("%1 · %2 · %3").arg(level, title, playlistIssueText(finding.issue)));
-    }
+    for (const auto &finding : findings) details << preflightDescription(finding.toObject());
     QMessageBox dialog(QMessageBox::Information, TR("Adás előtti ellenőrzés…"),
         TR("Diagnosztikai észrevételek: %1").arg(details.size()), QMessageBox::Close, this);
+    dialog.setTextFormat(Qt::PlainText);
     if (!details.isEmpty()) dialog.setDetailedText(details.join(QLatin1Char('\n')));
+    auto *monitor = index >= 1 && index <= 4 ? dialog.addButton(TR("Időszak figyelése"), QMessageBox::ActionRole) : nullptr;
+    auto *acknowledge = dialog.addButton(TR("Hiba nyugtázása…"), QMessageBox::ActionRole);
     dialog.exec();
+    if (monitor && dialog.clickedButton() == monitor) {
+        if (db_->setSetting("preflight_window_minutes", QString::number(ranges[index] / 60000))) refreshBroadcastPreflight(true);
+    } else if (dialog.clickedButton() == acknowledge) {
+        refreshBroadcastPreflight(true);
+        if (broadcastPreflightState().isEmpty()) return;
+        QStringList choices, ids;
+        QVector<int> occurrences;
+        const auto current = preflightJournal_.value("records").toObject();
+        for (const auto &value : current) {
+            const auto item = value.toObject();
+            if (!item.value("visible").toBool() || item.value("acknowledged").toInteger()) continue;
+            const auto id = item.value("id").toString();
+            ids << id;
+            occurrences << item.value("occurrences").toInt();
+            choices << preflightDescription(item) + QStringLiteral(" [%1]").arg(id);
+        }
+        if (choices.isEmpty()) return;
+        const QString choice = QInputDialog::getItem(this, TR("Hiba nyugtázása…"), TR("Adás előtti ellenőrzés…"),
+            choices, 0, false, &accepted);
+        const int selected = choices.indexOf(choice);
+        if (!accepted || selected < 0) return;
+        auto journal = preflightJournal_;
+        auto records = journal.value("records").toObject();
+        auto item = records.value(ids[selected]).toObject();
+        if (!item.value("visible").toBool() || item.value("occurrences").toInt() != occurrences[selected]) return;
+        item.insert("acknowledged", eter::now().toMSecsSinceEpoch());
+        records.insert(ids[selected], item);
+        journal.insert("records", records);
+        savePreflightJournal(journal);
+    }
 }

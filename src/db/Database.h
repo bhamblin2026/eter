@@ -307,7 +307,7 @@ public:
     QString path() const { return path_; }
 
     QString setting(const QString &key, const QString &fallback = {});
-    void setSetting(const QString &key, const QString &value);
+    bool setSetting(const QString &key, const QString &value);
 
     // Kategóriák
     QVector<Category> categories();

@@ -11,6 +11,7 @@
 #include "db/Database.h"
 #include "net/RemoteControl.h"
 #include "stream/StreamManager.h"
+#include "sched/ScheduleClock.h"
 
 #include <QAction>
 #include <QApplication>
@@ -84,10 +85,13 @@ void MainWindow::setupRemoteControl()
 {
     remoteCtl_ = new RemoteControl(this);
     remoteCtl_->execute = [this](const remotectl::Device &d, const QString &cmd, const QJsonObject &args) {
-        if (cmd != QLatin1String("add") && cmd != QLatin1String("move") && cmd != QLatin1String("remove"))
+        if (cmd != QLatin1String("add") && cmd != QLatin1String("move") && cmd != QLatin1String("remove") &&
+            cmd != QLatin1String("park") && cmd != QLatin1String("restore"))
             return remoteExecute(d, cmd, args);
         const QString label = cmd == QLatin1String("add") ? TR("Távoli beszúrás") :
-            cmd == QLatin1String("move") ? TR("Távoli sorrendmódosítás") : TR("Távoli törlés");
+            cmd == QLatin1String("move") ? TR("Távoli sorrendmódosítás") :
+            cmd == QLatin1String("park") ? TR("Felvételek parkolása") :
+            cmd == QLatin1String("restore") ? TR("Parkolt elemek visszaállítása") : TR("Távoli törlés");
         beginUndo(label, d.id, d.name);
         const Result result = undoMutation_ && undoMutation_->ready() ? remoteExecute(d, cmd, args) : Result{};
         if (endUndo()) return result;
@@ -177,6 +181,56 @@ QJsonObject MainWindow::remoteControlState()
     QJsonObject st;
     st.insert("station", QSysInfo::machineHostName());
     st.insert("auto", mode_ == Auto);
+    const auto stationTime = eter::now();
+    st.insert("studioTime", stationTime.toMSecsSinceEpoch());
+    st.insert("studioOffset", stationTime.offsetFromUtc());
+    st.insert("sampleTs", QDateTime::currentMSecsSinceEpoch());
+    const auto variance = hourVarianceMs_.constFind(Scheduler::keyOf(eter::timing::hourSlot(stationTime)));
+    if (variance != hourVarianceMs_.cend()) st.insert("hourVarianceMs", *variance);
+    const int active = onAirPlayer();
+    const int standby = standbyPlayer();
+    st.insert("activeDeck", letter(active));
+    st.insert("standbyDeck", letter(standby));
+    const FixInfo *marker = nullptr;
+    for (const auto &fix : fixes_)
+        if (fix.fixedAt.isValid() && fix.fixedAt >= stationTime && (!marker || fix.fixedAt < marker->fixedAt))
+            marker = &fix;
+    if (marker) {
+        st.insert("markerAt", marker->fixedAt.toMSecsSinceEpoch());
+        st.insert("markerVarianceMs", marker->diffMs);
+    }
+    QJsonArray decks;
+    QJsonValue now;
+    for (int i = 0; i < kPlayers; ++i) {
+        const auto *player = players_[i];
+        QJsonObject deck{{"player", letter(i)}, {"playing", player->isPlaying()},
+                         {"loaded", player->isLoaded()}, {"id", player->rowId}};
+        if (const Row *row = rowById(player->rowId); row && player->isLoaded()) {
+            const qint64 cue = player->cueFrame();
+            const qint64 end = audibleEndFrame(i);
+            deck.insert("title", row->item.title);
+            deck.insert("artist", row->item.artist);
+            deck.insert("protected", scheduleProtectedItems_.contains(row->item.id));
+            deck.insert("cueMs", cue * 1000 / eter::kRate);
+            deck.insert("durMs", std::max<qint64>(0, end - cue) * 1000 / eter::kRate);
+            deck.insert("posMs", std::max<qint64>(0, player->position() - cue) * 1000 / eter::kRate);
+            deck.insert("fileDurMs", player->duration() * 1000 / eter::kRate);
+            if (player->mixOutFrame() > cue && mode_ == Auto && !customFrom_.contains(row->id) &&
+                !scheduleProtectedItems_.contains(row->item.id))
+                deck.insert("transitionMs", (player->mixOutFrame() - cue) * 1000 / eter::kRate);
+            if (player->isPlaying()) {
+                deck.insert("left", std::clamp(double(remoteDeckPeak_[i][0]), 0.0, 1.0));
+                deck.insert("right", std::clamp(double(remoteDeckPeak_[i][1]), 0.0, 1.0));
+            }
+            QJsonArray peaks;
+            for (const int amplitude : player->remotePeaks()) peaks.append(amplitude);
+            if (!peaks.isEmpty()) deck.insert("peaks", peaks);
+        }
+        if (i == active) now = deck;
+        decks.append(deck);
+    }
+    st.insert("decks", decks);
+    st.insert("now", now);
     int conflicts = 0;
     for (const auto &fix : fixes_)
         if (fix.protectionConflict || fix.fixedConflict) ++conflicts;
@@ -186,31 +240,28 @@ QJsonObject MainWindow::remoteControlState()
         engineering.insert("encodersConnected", streams_->onAirCount());
     }
     st.insert("engineering", engineering);
+    st.insert("preflight", broadcastPreflightState());
     int firstLive = 0;
     while (firstLive < rows_.size()
            && (rows_[firstLive].state == Row::Played || rows_[firstLive].state == Row::Skipped || rows_[firstLive].state == Row::Failed))
         ++firstLive;
     QJsonArray rows;
-    QJsonValue now;
     const int boundary = remoteQueueBoundary();
-    for (int i = std::max(0, firstLive - 3); i < rows_.size() && rows.size() < 60; ++i) {
+    for (int i = std::max(0, firstLive - 12); i < rows_.size() && rows.size() < 150; ++i) {
         const Row &r = rows_[i];
+        const bool protectedItem = scheduleProtectedItems_.contains(r.item.id);
         QJsonObject o{{"id", r.id}, {"start", i < startText_.size() ? startText_[i] : QString()},
-                      {"lenMs", double(r.frames * 1000 / eter::kRate)}, {"title", r.item.title}, {"artist", r.item.artist},
-                      {"cat", r.item.categoryName}, {"st", QLatin1String(r.parked ? "skipped" : names[r.state])}, {"player", letter(r.player)}};
-        o.insert("editable", i >= boundary && r.state == Row::Pending && r.player < 0 && !r.parked);
-        if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString("HH:mm"));
+                      {"hour", r.playlistKey}, {"lenMs", rowAirMs(r)}, {"title", r.item.title},
+                      {"artist", r.item.artist}, {"cat", r.item.categoryName}, {"color", r.item.color},
+                      {"st", QLatin1String(r.parked ? "skipped" : names[r.state])}, {"player", letter(r.player)},
+                      {"protected", protectedItem}, {"parked", r.parked}};
+        const bool mutableRow = i >= boundary && r.state == Row::Pending && r.player < 0 &&
+                                !protectedItem && !r.fixedAt.isValid() && !r.timed;
+        o.insert("editable", mutableRow && !r.parked);
+        o.insert("restorable", mutableRow && r.parked && r.item.enabled && !missingItems_.contains(r.item.id));
+        if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString("HH:mm:ss"));
         rows.append(o);
-        if (r.state == Row::Playing && r.player >= 0 && now.isNull() && !leaving(r.player)) {
-            const qint64 pos = players_[r.player]->position() * 1000 / eter::kRate;
-            const qint64 dur = players_[r.player]->duration() * 1000 / eter::kRate;
-            QJsonObject n{{"title", r.item.title}, {"artist", r.item.artist}, {"player", letter(r.player)},
-                          {"durMs", double(dur)}, {"posMs", double(pos)}};
-            if (r.item.mixOutMs > 0) n.insert("mixOutMs", double(std::max<qint64>(0, r.item.mixOutMs - pos)));
-            now = n;
-        }
     }
-    st.insert("now", now);
     st.insert("playlist", rows);
     // A cartwall ritkán változik: félpercenként olvassuk újra.
     if (!remoteCartsAge_.isValid() || remoteCartsAge_.elapsed() > 30000) {
@@ -245,10 +296,15 @@ QJsonObject MainWindow::remoteControlState()
 Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cmd, const QJsonObject &args)
 {
     const int boundary = remoteQueueBoundary();
-    auto movable = [this, boundary](int id) {
+    auto editable = [this, boundary](int id, bool parked) {
         const int index = indexOfRow(id);
-        return index >= boundary && rows_[index].state == Row::Pending && rows_[index].player < 0 && !rows_[index].parked;
+        if (index < boundary) return false;
+        const auto &row = rows_[index];
+        return row.state == Row::Pending && row.player < 0 && row.parked == parked &&
+               !row.fixedAt.isValid() && !row.timed && !scheduleProtectedItems_.contains(row.item.id) &&
+               (!parked || (row.item.enabled && !missingItems_.contains(row.item.id)));
     };
+    auto movable = [&](int id) { return editable(id, false); };
     auto rowIds = [&](const QJsonValue &v) {
         QVector<int> ids;
         for (const QJsonValue &x : v.toArray()) ids << x.toInt();
@@ -307,6 +363,14 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         reconcile();
         refreshTable();
         return Result{true, TR("%1 sor törölve").arg(ids.size()), {}};
+    }
+    if (cmd == QLatin1String("park") || cmd == QLatin1String("restore")) {
+        const auto ids = rowIds(args.value("rows"));
+        const bool restore = cmd == QLatin1String("restore");
+        if (std::any_of(ids.cbegin(), ids.cend(), [&](int id) { return !editable(id, restore); }))
+            return Result{false, TR("A felvétel, a sor vagy a fix időpont már nem módosítható."), {}};
+        parkRows(ids, !restore);
+        return Result{true, restore ? TR("Parkolt elemek visszaállítása") : TR("Felvételek parkolása"), {}};
     }
     if (cmd == QLatin1String("undo")) {
         if (undo_.isEmpty() || undo_.last().remoteDevice != dev.id ||

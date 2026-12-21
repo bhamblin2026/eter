@@ -253,6 +253,14 @@ void PlayerWidget::startScan(const QString &path)
             if (generation != scanGeneration_ || !src_->loaded()) return;
             profile_ = *profile;
             wave_->setPeaks(v);
+            remotePeaks_.clear();
+            constexpr int maxBins = 96;
+            const int bins = std::min(maxBins, int(v.size()));
+            for (int i = 0; i < bins; ++i) {
+                const auto begin = v.cbegin() + i * v.size() / bins;
+                const auto end = v.cbegin() + (i + 1) * v.size() / bins;
+                remotePeaks_.append(int(std::clamp(*std::max_element(begin, end), 0.f, 1.f) * 100));
+            }
             src_->setDuration(total);     // a teljes végigolvasás pontos hosszt ad
             // Automatikus mix pont: az utolsó hely, ahol a jel még a küszöb fölött van.
             mixOut_ = eter::autoMixOut(std::vector<float>(v.begin(), v.end()), total, autoMixDb);
@@ -319,6 +327,7 @@ static QString lineName(const QString &path)
 bool PlayerWidget::loadFile(const QString &path, QString *err)
 {
     cancelScan();
+    remotePeaks_.clear();
     mixOut_ = -1;
     leadIn_ = -1;
     profile_ = eter::MixProfile();
@@ -365,6 +374,7 @@ void PlayerWidget::eject()
     src_->unload();
     rowId = -1;
     heldByUser = false;
+    remotePeaks_.clear();
     mixOut_ = -1;
     leadIn_ = -1;
     profile_ = eter::MixProfile();

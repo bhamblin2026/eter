@@ -3,7 +3,7 @@
 // Runs against an intercepted local fixture. Every request outside the fixture is blocked.
 const assert = require('node:assert/strict');
 const { generateKeyPairSync, sign, verify } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { readFileSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
@@ -19,18 +19,20 @@ const { chromium } = require('playwright');
     page.setDefaultTimeout(9000);
     const errors = [], requests = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    let epoch = 'station-start', revision = 'queue-a', seq = 0, revoked = false;
+    let epoch = 'station-start', revision = 'queue-a', seq = 0, revoked = false, paused = false, seek = 33000;
+    let active = 1, changedLog = false;
     const assets = path.resolve(__dirname, '../resources/remote');
     await context.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       if (url.pathname === '/') {
         const scripts = url.searchParams.has('seed') ? '' :
-          '<script defer src="/eter-crypto.js"></script><script defer src="/connection.js"></script><script defer src="/app.js"></script>';
+          '<link rel="stylesheet" href="/app.css"><script defer src="/eter-crypto.js"></script><script defer src="/connection.js"></script><script defer src="/app.js"></script>';
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="app"></div>${scripts}` });
       }
       if (['/eter-crypto.js', '/connection.js', '/app.js'].includes(url.pathname))
         return route.fulfill({ contentType: 'text/javascript', body: readFileSync(path.join(assets, url.pathname.slice(1))) });
+      if (url.pathname === '/app.css') return route.fulfill({ contentType: 'text/css', body: readFileSync(path.join(assets, 'app.css')) });
       if (url.pathname === '/api/state') {
         if (revoked) return route.fulfill({ status: 403, json: { error: 'device' } });
         const headers = route.request().headers();
@@ -38,9 +40,35 @@ const { chromium } = require('playwright');
         assert.equal(Buffer.from(challenge, 'base64url').length, 16);
         assert(verify(null, Buffer.from(`ETR1 read\n${id}\n${headers['x-eter-ts']}\n${challenge}`),
           device.publicKey, Buffer.from(headers['x-eter-sig'], 'base64url')));
-        const payload = JSON.stringify({ v: 1, epoch, seq: ++seq, revision, challenge, ts: Date.now(), live: true,
-          devices: { [id]: { rights: ['view', 'live'] } }, engineering: { playing: true, encodersConnected: 1, encodersActive: 1 },
-          now: { title: 'Synthetic recording', durMs: 60000, posMs: 8000 } });
+        const now = Date.now();
+        const primary = { id: active, player: 'A', title: active === 1 ? 'Synthetic recording' : 'After the hour',
+          artist: 'Studio fixture', posMs: paused ? seek : 15000, durMs: 245000, cueMs: 500, fileDurMs: 246000,
+          playing: !paused, left: .63, right: .49, protected: true,
+          peaks: Array.from({ length: 96 }, (_, i) => 18 + (13 * i * i + 27 * i) % 78) };
+        const secondary = { id: 2, player: 'B', title: 'Nighttime relay', artist: 'Studio fixture', durMs: 211000,
+          posMs: 0, playing: false, transitionMs: 200000 };
+        const names = ['Nighttime relay', 'Studio identification', 'Acoustic archive', 'Regional forecast',
+          'Recorded interview', 'Instrumental break', 'Archive selection', 'Local bulletin'];
+        const playlist = Array.from({ length: 42 }, (_, i) => ({
+          id: i + 1, title: i === 0 ? 'Synthetic recording' : changedLog && i === 15 ? 'Updated title' : names[(i - 1) % names.length],
+          artist: i % 3 ? 'Studio fixture' : '', start: `${i < 12 ? '19' : '20'}:${String(i * 2 % 60).padStart(2, '0')}:00`,
+          hour: i < 12 ? 2026122019 : 2026122020, lenMs: i === 2 ? 24000 : 200000 + i * 375,
+          st: i === 0 ? 'playing' : i === 1 ? 'cued' : 'pending', editable: i > 2, player: i < 2 ? 'AB'[i] : '',
+          fixed: i === 2 ? '19:59:50' : '', protected: i === 0, color: i % 4 === 2 ? '#43bd82' : '#559be0',
+          cat: i % 4 === 2 ? 'Station IDs' : 'Archive',
+        }));
+        const payload = JSON.stringify({ v: 1, epoch, seq: ++seq, revision, challenge, ts: now, sampleTs: now,
+          studioTime: now, studioOffset: -18000, station: 'WMRN · Test studio', live: true, auto: true,
+          activeDeck: 'A', standbyDeck: 'B', decks: [primary, secondary], now: primary, playlist,
+          markerAt: now + 154000, markerVarianceMs: -13500, hourVarianceMs: 23300,
+          carts: [{ id: 1, name: 'Studio cartwall', cartSlots: ['Station ID', 'Archive disclaimer', 'Program opener',
+            'Program closer', 'Community promo', 'News intro', 'Weather intro', 'Station sweep'].map((label, s) =>
+            ({ label, s, color: s % 2 ? '#45d483' : '#e4aa34' })) }],
+          devices: { [id]: { rights: ['view', 'live', 'playlist'] } },
+          engineering: { playing: !paused, encodersConnected: 1, encodersActive: 1 },
+          preflight: { count: 1, minutes: 60, scan: now - 42000, issues: [{ severity: 'Critical', message: 'Marker conflict',
+            title: 'Studio identification', hour: 2026122020, action: 'Review the fixed marker.', acknowledged: now - 20000 }] },
+        });
         return route.fulfill({ json: { payload, sig: sign(null, Buffer.from('ETR1 state\n' + payload), station.privateKey).toString('base64url') } });
       }
       if (url.pathname === '/api/cmd') {
@@ -68,15 +96,54 @@ const { chromium } = require('playwright');
     await page.goto(origin);
     const enabled = page.locator('.nextbtn:enabled');
     await enabled.waitFor().catch(async (error) => { throw new Error((await page.locator('body').innerText()) + '\n' + errors.join('\n'), { cause: error }); });
+    await page.locator('#engineering summary').click();
     await page.getByText('Public reception', { exact: true }).waitFor();
+    await page.getByText('Critical · Marker conflict', { exact: true }).waitFor();
+    await page.locator('#engineering summary').click();
+    await page.waitForFunction(() => !!document.querySelector('.studio-clock time').dateTime);
+    assert.equal(await page.locator('.deck-track canvas').count(), 1);
+    for (const [name, width, height] of [['desktop', 1440, 930], ['tablet-portrait', 810, 1080],
+      ['tablet-landscape', 1080, 810], ['phone', 428, 926], ['phone-portrait', 414, 896], ['phone-landscape', 926, 428]]) {
+      await page.setViewportSize({ width, height });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow at ${width}`);
+      if (process.env.ETER_SCREENSHOTS && ['desktop', 'tablet-portrait', 'phone'].includes(name)) {
+        mkdirSync(process.env.ETER_SCREENSHOTS, { recursive: true });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: path.join(process.env.ETER_SCREENSHOTS, `remote-${name}.png`), fullPage: true });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 930 });
+    await page.getByRole('checkbox', { name: 'Follow playback' }).uncheck();
+    const list = page.locator('.pl');
+    const before = await list.evaluate((node) => { node.scrollTop = 480; return node.scrollTop; });
+    changedLog = true;
+    await page.getByText('Updated title', { exact: true }).waitFor({ state: 'attached' });
+    assert.equal(await list.evaluate((node) => node.scrollTop), before);
+    const row = page.locator('[data-row="16"]');
+    await row.focus();
+    await page.keyboard.press('Space');
+    await page.getByRole('button', { name: 'Park', exact: true }).waitFor();
+    assert.equal(requests.length, 0);
+    await page.keyboard.press('Escape');
+    paused = true;
+    const read = page.locator('.deck-A .deck-times .num').first();
+    await page.waitForFunction(() => document.querySelector('.deck-A .deck-times .num').textContent === '0:33');
+    await page.waitForTimeout(1100);
+    assert.equal(await read.textContent(), '0:33');
+    seek = 51000;
+    await page.waitForFunction(() => document.querySelector('.deck-A .deck-times .num').textContent === '0:51');
+    paused = false;
+    active = 3;
+    await page.locator('.deck-A .deck-title').getByText('After the hour').waitFor();
     await enabled.click();
-    await page.getByText('Outcome unknown', { exact: true }).waitFor();
+    await page.locator('.transport-notice').getByText('Outcome unknown', { exact: true }).waitFor();
     assert.equal(requests.length, 1);
     assert.equal(requests[0].cmd, 'next');
     assert.equal(requests[0].args._snapshot.revision, 'queue-a');
 
     await context.setOffline(true);
     await page.locator('.nextbtn:disabled').waitFor();
+    assert.equal(await page.locator('.deck-A .deck-times .num').first().textContent(), '—');
     epoch = 'station-restarted';
     seq = 0;
     revision = 'queue-b';
@@ -89,9 +156,9 @@ const { chromium } = require('playwright');
 
     revoked = true;
     await page.locator('.nextbtn:disabled').waitFor();
-    await page.getByText('Synthetic recording', { exact: true }).waitFor({ state: 'detached' });
+    await page.locator('.deck-A .deck-title').getByText('After the hour').waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
-    console.log('Chromium: signed sync, unknown outcome, offline recovery, restart, refresh and revocation passed');
+    console.log('Chromium: studio viewports, scroll, keyboard, pause, seek, transition, signed refresh, offline and revocation passed');
   } finally {
     await browser.close();
   }

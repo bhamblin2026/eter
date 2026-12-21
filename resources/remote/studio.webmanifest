@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "Éter Remote Studio",
+  "short_name": "Éter Studio",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#121418",
+  "theme_color": "#16181d",
+  "icons": [{ "src": "/studio-icon.png", "sizes": "128x128", "type": "image/png" }]
+}

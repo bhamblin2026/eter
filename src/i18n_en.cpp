@@ -7655,5 +7655,21 @@ const I18nPair kEnglish[] = {
      "Device revoked."},
     {"Az eszköz visszavonását nem sikerült menteni.",
      "Device revocation could not be saved."},
+    {"Ellenőrizd a hangfájl helyét.",
+     "Check the media file location."},
+    {"Ellenőrizd a felvétel engedélyezését.",
+     "Check whether this recording should be enabled."},
+    {"Ellenőrizd a felvétel hosszát és belépési pontjait.",
+     "Check the recording duration and cue points."},
+    {"Tekintsd át a fix időpontot és a védett műsort.",
+     "Review the fixed marker and protected programming."},
+    {"Tekintsd át az óra kitöltési javaslatát.",
+     "Review the hour-fill proposal."},
+    {"Ellenőrizd az ismétlési szabályt.",
+     "Review the repetition rule."},
+    {"Időszak figyelése",
+     "Monitor this window"},
+    {"Hiba nyugtázása…",
+     "Acknowledge issue…"},
 };
-const int kEnglishCount = 3826;
+const int kEnglishCount = 3834;

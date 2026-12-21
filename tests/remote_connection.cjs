@@ -100,3 +100,13 @@ test('blocked or revoked devices do not enter automatic retries', async () => {
   f.client.resume();
   assert.equal(f.reads.length, 1);
 });
+
+test('playback readings interpolate only fresh playing decks and clamp to the cue interval', () => {
+  const { reading } = require('../resources/remote/connection.js');
+  const deck = { durMs: 5000, posMs: 1200, playing: true, transitionMs: 4000 };
+  assert.deepEqual(reading(deck, 300, true), { elapsed: 1500, remaining: 3500, fraction: .3, transition: 2500 });
+  assert.equal(reading(deck, 10000, true).remaining, 0);
+  assert.equal(reading({ ...deck, playing: false }, 2000, true).elapsed, 1200);
+  assert.equal(reading({ ...deck, posMs: 3100 }, 0, true).elapsed, 3100);
+  assert.equal(reading(deck, 200, false), null);
+});

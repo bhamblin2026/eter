@@ -3,6 +3,7 @@
 #include "audio/Engine.h"
 
 #include <QFrame>
+#include <QVector>
 #include <atomic>
 #include <memory>
 #include <thread>
@@ -41,6 +42,7 @@ public:
     bool seekConfirmed(qint64 frame) const { return src_->seekConfirmed(frame); }
     // Az a pont, ahol a következő elemnek indulnia kell; −1, amíg a hullámforma nincs kész.
     qint64 mixOutFrame() const { return mixOut_; }
+    const QVector<int> &remotePeaks() const { return remotePeaks_; }
     // „finished" = végigment, „mixed" = kiúsztatva ért véget
     QString finishReason() const { return fadeRequested_ ? QStringLiteral("mixed") : QStringLiteral("finished"); }
 
@@ -100,6 +102,7 @@ private:
     eter::Engine *engine_;
     eter::Engine::Channel ch_;
     eter::Source *src_;
+    QVector<int> remotePeaks_;
 
     QLabel *pill_, *title_, *artist_, *remainCaption_, *remain_, *elapsed_;
     // Előadói adatok (TheAudioDB, Beállítások → Előadói adatok): fotó, tények, életrajz.

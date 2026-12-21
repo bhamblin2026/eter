@@ -285,7 +285,7 @@
 
   // ---- The control page ------------------------------------------------------------------------------------------
 
-  const S = { dev: null, ekey: null, state: null, gotAt: 0, phase: 'disconnected', error: '', cmdSeq: 0, sending: false,
+  const S = { dev: null, ekey: null, state: null, gotAt: 0, phase: 'disconnected', error: '', sampledAt: 0, follow: true, seenDeck: null, cmdSeq: 0, sending: false,
     pending: [], sel: new Set(), anchor: null, locked: false, confirmStop: false, searchId: '', searchQ: '', wall: null, drag: null };
   const ui = {};
   const connection = window.EterRemoteConnection.create(readState, stateChanged);
@@ -299,6 +299,22 @@
     engineering: 'Engineering', uptime: 'Application uptime', playback: 'Local playback', active: 'Playing', idle: 'Idle',
     encoders: 'Encoder connections', reception: 'Public reception', unverified: 'Unverified', conflicts: 'Upcoming marker conflicts',
     recovery: 'Recovery hold', yes: 'Active', no: 'Inactive', ownership: 'Broadcast ownership', unavailable: 'Unknown', retry: 'Retry connection', revoke: 'Revoke device',
+  };
+
+  const T = langCode === 'hu' ? {
+    studio: 'Adásvezérlés', log: 'Adásnapló', player: 'Lejátszó', standby: 'Készenlét', elapsed: 'ELTELT',
+    duration: 'HOSSZ', transition: 'Átmenet', marker: 'Fix esemény', variance: 'Időeltérés', protected: 'Védett',
+    signal: 'Sztereó lejátszószint', waveform: 'Hullámforma', current: 'Ugrás az aktuális sorra', hour: 'Óra kiválasztása',
+    follow: 'Lejátszás követése', park: 'Parkolás', restore: 'Visszaállítás', parked: 'Parkolva',
+    device: 'Eszköz', paused: 'Szünet', noSlot: 'Üres', timing: 'Óra eltérése', issue: 'Adás előtti ellenőrzés',
+    changed: 'A lejátszási lista megváltozott. Válaszd ki újra a sorokat.',
+  } : {
+    studio: 'Studio', log: 'Broadcast log', player: 'Player', standby: 'Standby', elapsed: 'ELAPSED',
+    duration: 'DURATION', transition: 'Transition', marker: 'Fixed event', variance: 'Timing variance', protected: 'Protected',
+    signal: 'Stereo deck levels', waveform: 'Waveform', current: 'Jump to current', hour: 'Jump to hour',
+    follow: 'Follow playback', park: 'Park', restore: 'Restore', parked: 'Parked',
+    device: 'Device', paused: 'Paused', noSlot: 'Empty', timing: 'Hour variance', issue: 'Preflight',
+    changed: 'The log changed. Select the rows again.',
   };
 
   async function start() {
@@ -344,19 +360,38 @@
     } });
     ui.clock = el('div', { class: 'warn', hidden: true });
     ui.lockNote = el('div', { class: 'warn', hidden: true, text: L.locked });
-    ui.now = el('section', { class: 'card now' });
-    ui.playlist = el('section', { class: 'card' });
+    ui.now = el('section', { id: 'studio', class: 'card now', 'aria-label': T.studio });
+    ui.transportNotice = el('div', { class: 'transport-notice', role: 'status', hidden: true });
+    ui.playlist = el('section', { id: 'broadcast-log', class: 'card' });
     ui.cmds = el('section', { class: 'card side' });
     ui.searchIn = el('input', { id: 'libsearch', type: 'search', autocomplete: 'off', placeholder: L.search, oninput: onSearch });
     ui.results = el('div', { class: 'results' });
     ui.lib = el('section', { class: 'card side' }, el('label', { class: 'cap', for: 'libsearch', text: L.library }), ui.searchIn, ui.results);
     ui.engineering = el('section', { class: 'card side', 'aria-label': W.engineering });
     ui.carts = el('section', { class: 'card side' });
+    const panels = [
+      ['cartwall', L.cartwall, ui.carts], ['library', L.library, ui.lib],
+      ['engineering', W.engineering, ui.engineering], ['commands', L.cmds, ui.cmds],
+    ];
+    ui.studioTime = el('time', { text: '—' });
+    ui.studioDate = el('span');
+    ui.nav = el('nav', { 'aria-label': T.studio },
+      el('a', { href: '#studio', text: T.studio }), el('a', { href: '#broadcast-log', text: T.log }),
+      ...panels.map(([id, label]) => el('a', { href: '#' + id, text: label, onclick: () => { document.getElementById(id).open = true; } })));
     app.replaceChildren(
-      el('header', {}, el('strong', { class: 'brand', text: 'Éter' }), ui.station = el('span', { class: 'station' }), el('span', { class: 'grow' }),
-        ui.conn, ui.sync, ui.retry, ui.devInfo, ui.lockBtn, ui.revoke, ui.forget),
-      ui.clock, ui.lockNote,
-      el('main', { class: 'grid' }, el('div', { class: 'col' }, ui.now, ui.playlist), el('aside', { class: 'col' }, ui.cmds, ui.lib, ui.carts, ui.engineering)));
+      el('header', { class: 'studio-header' }, el('strong', { class: 'brand', text: 'Éter' }),
+        ui.station = el('span', { class: 'station' }), ui.nav, el('span', { class: 'grow' }),
+        ui.conn, ui.retry,
+        el('details', { class: 'device-menu' }, el('summary', { text: T.device }),
+          el('div', { class: 'device-controls' }, ui.devInfo, ui.sync, ui.lockBtn, ui.revoke, ui.forget))),
+      ui.clock, ui.lockNote, ui.transportNotice,
+      el('main', { class: 'studio-layout' },
+        el('div', { class: 'studio-top' }, ui.now,
+          el('div', { class: 'studio-clock' }, ui.studioTime, ui.studioDate,
+            ui.studioTiming = el('div', { class: 'studio-timing' }))),
+        el('div', { class: 'studio-workspace' }, ui.playlist,
+          el('aside', { class: 'studio-tools' }, ...panels.map(([id, label, panel], i) =>
+            el('details', { id, open: i === 0 }, el('summary', { text: label }), panel))))));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Delete' && S.sel.size && document.activeElement && document.activeElement.closest('.pl')) removeSel();
       if (e.key === 'Escape') { S.sel.clear(); S.confirmStop = false; render(); }
@@ -382,13 +417,14 @@
     S.phase = phase;
     S.error = error ? error.message : '';
     if (phase === 'connected') {
+      if (S.state && S.state.epoch !== snapshot.epoch) S.sel.clear();
       if (S.state && (S.state.epoch !== snapshot.epoch || S.state.revision !== snapshot.revision)) {
         S.confirmStop = false;
         S.drag = null;
-        S.sel.clear();
       }
       S.state = snapshot;
       S.gotAt = receivedAt;
+      S.sampledAt = performance.now();
       applyAcks();
     } else {
       if (error && error.terminal) S.state = null;
@@ -456,7 +492,9 @@
 
   function removeSel() {
     const rows = [...S.sel];
-    if (rows.length) send('remove', { rows }, `${L.cmdNames.remove} (${rows.length})`);
+    if (S.selectedRevision !== S.state?.revision) return;
+    if (rows.length && rows.every((id) => S.state?.playlist?.find((x) => x.id === id)?.editable) &&
+        confirm(`${L.cmdNames.remove} (${rows.length})?`)) send('remove', { rows }, `${L.cmdNames.remove} (${rows.length})`);
     S.sel.clear();
   }
 
@@ -489,6 +527,10 @@
     ui.devInfo.textContent = `${S.dev.name}${r.length ? ' · ' + r.join(', ') : ''}`;
     ui.lockBtn.textContent = S.locked ? L.unlock : L.lock;
     ui.lockNote.hidden = !S.locked;
+    const recent = S.pending[0];
+    const notice = recent?.st === 'unknown' ? W.unknown : recent?.st === 'refused' ? L.refused + recent.msg : '';
+    ui.transportNotice.hidden = !notice;
+    ui.transportNotice.textContent = notice;
     const sk = Math.round(skew() / 1000);
     ui.clock.hidden = !(st && sk > 10);
     ui.clock.textContent = L.clock(sk);
@@ -496,14 +538,15 @@
     // swallow the click, and a drag would break.
     const st2 = S.state || {};
     const common = [fresh(), S.locked, S.sending, [...rights()].join(), !!st2.live];
-    const now = st2.now ? Object.assign({}, st2.now, { posMs: 0 }) : null;
+    const deckShape = (st2.decks || (st2.now ? [st2.now] : [])).map(({ posMs, left, right, ...deck }) => deck);
     const nextTitles = (st2.playlist || []).filter((x) => x.st === 'pending' || x.st === 'cued').slice(0, 2).map((x) => x.title);
-    memo('now', [common, now, st2.auto, S.confirmStop, nextTitles], renderNow);
-    if (!S.drag) memo('pl', [common, st2.playlist, [...S.sel]], renderPlaylist);
+    memo('now', [common, deckShape, st2.activeDeck, st2.standbyDeck, st2.auto, S.confirmStop, nextTitles], renderNow);
+    if (!S.drag) memo('pl', [common, st2.playlist, st2.now && st2.now.id, st2.revision, S.follow, [...S.sel]], renderPlaylist);
     memo('cmds', S.pending.map((p) => [p.seq, p.st, p.msg]), renderCmds);
     memo('res', [common, S.searchId, st2.search && st2.search[S.dev.id]], renderResults);
     memo('carts', [common, st2.carts, S.wall], renderCarts);
-    memo('eng', [fresh(), st2.engineering], renderEngineering);
+    memo('eng', [fresh(), st2.engineering, st2.preflight], renderEngineering);
+    tick();
   }
 
   const memos = {};
@@ -516,89 +559,161 @@
 
   function renderNow() {
     const st = S.state || {};
-    const n = st.now;
-    const main = [];
-    const nx = (st.playlist || []).filter((x) => x.st === 'pending' || x.st === 'cued').slice(0, 2);
-    if (n) {
-      // Mint a főablak Adásban sávja: lejátszó betűje, ADÁSBAN, cím és előadó, a hátralévő idő, a haladás a mix out jelével.
-      ui.count = el('span', { class: 'count' });
-      ui.bar = el('div', { class: 'bar' }, ui.fill = el('span'));
-      if (n.mixOutMs && n.durMs) {   // a mix out jele (CSSOM-mal: a CSP nem enged inline stílust)
-        const mark = el('i', { title: `${L.mixOut}: ${fmt(n.mixOutMs)}` });
-        mark.style.left = `${Math.min(100, (100 * (n.durMs - n.mixOutMs)) / n.durMs)}%`;
-        ui.bar.append(mark);
+    const decks = st.decks || (st.now ? [st.now] : []);
+    const byId = new Map(decks.map((d) => [d.player, d]));
+    const order = ['A', 'B'];
+    if (byId.get('C')?.loaded || st.activeDeck === 'C' || st.standbyDeck === 'C') order.push('C');
+    const nx = (st.playlist || []).find((x) => x.st === 'pending' || x.st === 'cued');
+    ui.decks = new Map();
+    const strip = el('div', { class: 'deck-strip' }, ...order.map((letter) => {
+      const d = byId.get(letter) || {};
+      const active = (st.activeDeck || st.now?.player) === letter;
+      const standby = st.standbyDeck === letter;
+      const label = active && fresh() && d.playing !== false ? L.onAir : standby ? T.standby : d.title ? T.paused : T.noSlot;
+      const deck = el('article', { class: `deck deck-${letter}${active ? ' active' : ''}` },
+        el('div', { class: 'deck-heading' }, el('strong', { text: `${T.player} ${letter}` }),
+          el('span', { class: 'deck-status', text: fresh() ? label : W.unavailable })));
+      const elapsed = el('span', { class: 'num' }), remaining = el('span', { class: 'num' }), duration = el('span', { class: 'num' });
+      const field = (label, value) => el('div', {}, el('span', { class: 'cap', text: label }), value);
+      const cursor = el('span', { class: 'wave-cursor' });
+      const track = el('div', { class: 'deck-track', role: 'progressbar', 'aria-label': `${T.player} ${letter}`, 'aria-valuemin': 0, 'aria-valuemax': 100 });
+      if (Array.isArray(d.peaks) && d.peaks.length && d.peaks.length <= 96) {
+        const canvas = el('canvas', { width: 384, height: 48, role: 'img', 'aria-label': T.waveform });
+        const ctx = canvas.getContext('2d');
+        const width = canvas.width / d.peaks.length;
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--p' + letter.toLowerCase()).trim();
+        d.peaks.forEach((peak, i) => {
+          const height = Math.max(1, Math.min(100, Math.max(0, peak)) * 0.48);
+          ctx.fillRect(i * width, (48 - height) / 2, Math.max(1, width - 1), height);
+        });
+        track.append(canvas);
       }
-      main.push(el('div', { class: 'row' }, n.player ? el('span', { class: `chip ${n.player}`, text: n.player }) : null,
-        el('span', { class: 'badge', text: L.onAir })));
-      main.push(el('div', { class: 'row end' }, el('div', { class: 'grow' }, el('div', { class: 'big', text: n.title || '' }),
-        el('div', { class: 'artist', text: n.artist || '' })),
-        el('div', { class: 'remain' }, el('span', { class: 'cap', text: L.remaining }), ui.count)), ui.bar);
-      const info = [];
-      if (n.mixOutMs) info.push(`${L.mixOut}: ${fmt(n.mixOutMs)}`);
-      if (nx.length) info.push(`${L.upNext}: ${nx.map((x) => x.title + (x.artist ? ' · ' + x.artist : '')).join(', ')}`);
-      main.push(el('div', { class: 'muted small', text: info.join('  ·  ') }));
-    } else {
-      ui.count = ui.fill = null;
-      main.push(el('div', { class: 'big muted', text: L.idle }));
-    }
-    if (!st.live && (can('live') || can('stop'))) main.push(el('div', { class: 'livehint', text: L.liveOffHint }));
-    // Jobbra: a nagy Következő (a következő elem nevével), Megállítás, és az üzemmód kapcsolója, mint az Adásvezérlésben.
-    const nextBtn = button('', 'primary nextbtn', 'live', true, () => send('next'));
-    nextBtn.replaceChildren(document.createTextNode('▶ ' + L.next));
-    if (nx.length) nextBtn.append(el('small', { text: nx[0].title || '' }));
-    const modeBtn = (on, text) => button(text, on === !!st.auto ? 'on' : '', 'live', true, () => { if (on !== !!st.auto) send('auto', { on }); });
-    const side = [nextBtn,
+      track.append(cursor);
+      const stereo = ['L', 'R'].map((channel) => el('meter', { min: 0, max: 1, 'aria-label': `${T.signal} ${channel}` }));
+      const levels = el('div', { class: 'stereo-meter' }, ...stereo, el('span', { class: 'meter-unknown', text: W.unavailable }));
+      const transition = el('span', { class: 'num muted' });
+      deck.append(el('strong', { class: 'deck-title', text: d.title || '—' }),
+        el('div', { class: 'deck-meta' }, el('span', { text: d.artist || '' }), d.protected ? el('span', { text: T.protected }) : null),
+        el('div', { class: 'deck-times' }, field(T.elapsed, elapsed), field(L.remaining, remaining), field(T.duration, duration)),
+        track, el('div', { class: 'deck-footer' }, levels, transition));
+      ui.decks.set(letter, { elapsed, remaining, duration, cursor, track, stereo, levels, transition });
+      return deck;
+    }));
+    const next = button('▶ ' + L.next, 'primary nextbtn', 'live', true, () => send('next'));
+    if (nx) next.append(el('small', { text: nx.title }));
+    const mode = (on, label) => button(label, on === !!st.auto ? 'on' : '', 'live', true, () => {
+      if (on !== !!st.auto) send('auto', { on });
+    });
+    const transport = el('div', { class: 'transport' }, next,
       button(L.stop, 'danger', 'stop', true, () => { S.confirmStop = true; render(); }),
-      el('span', { class: 'cap', text: L.mode }),
-      el('div', { class: 'seg' }, modeBtn(true, L.modeAuto), modeBtn(false, L.modeAssist))];
-    const kids = [el('div', { class: 'now-main' }, ...main), el('div', { class: 'now-side' }, ...side)];
-    if (S.confirmStop) {
-      kids.push(el('div', { class: 'confirm', role: 'alertdialog' }, el('span', { class: 'grow', text: L.stopAsk }),
-        el('button', { text: L.cancel, onclick: () => { S.confirmStop = false; render(); } }),
-        el('button', { class: 'danger-solid', text: L.stopYes, onclick: () => { S.confirmStop = false; send('stop'); } })));
-    }
+      el('div', { class: 'seg', 'aria-label': L.mode }, mode(false, L.modeAssist), mode(true, L.modeAuto)));
+    const kids = [strip, transport];
+    if (!st.live && (can('live') || can('stop'))) kids.push(el('div', { class: 'livehint', text: L.liveOff }));
+    if (S.confirmStop) kids.push(el('div', { class: 'confirm', role: 'alertdialog', 'aria-label': L.stop },
+      el('span', { class: 'grow', text: L.stopAsk }),
+      el('button', { text: L.cancel, onclick: () => { S.confirmStop = false; render(); } }),
+      el('button', { class: 'danger-solid', text: L.stopYes, onclick: () => { S.confirmStop = false; send('stop'); } })));
     ui.now.replaceChildren(...kids);
-    tick();
   }
 
   function tick() {
-    const n = S.state && S.state.now;
-    if (!n || !ui.count) return;
-    const pos = Math.min(n.durMs, n.posMs + (fresh() && S.state.playing !== false ? Date.now() - S.gotAt : 0));
-    ui.count.textContent = '-' + fmt(n.durMs - pos);
-    ui.fill.style.width = `${n.durMs ? Math.min(100, (100 * pos) / n.durMs) : 0}%`;
+    if (!ui.studioTime) return;
+    const s = S.state || {};
+    const valid = fresh();
+    const elapsed = Math.max(0, performance.now() - S.sampledAt);
+    const sampleAge = Math.min(500, Math.max(0, (s.ts || 0) - (s.sampleTs || s.ts || 0)));
+    const clockTime = Number.isFinite(s.studioTime) ? s.studioTime + elapsed + sampleAge : NaN;
+    if (valid && Number.isFinite(clockTime) && Number.isFinite(s.studioOffset)) {
+      const date = new Date(clockTime + s.studioOffset * 1000);
+      const time = date.toISOString();
+      ui.studioTime.textContent = time.slice(11, 19);
+      ui.studioTime.dateTime = new Date(clockTime).toISOString();
+      ui.studioDate.textContent = date.toLocaleDateString(navigator.language, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    } else {
+      ui.studioTime.textContent = '—';
+      ui.studioTime.removeAttribute('datetime');
+      ui.studioDate.textContent = W.unavailable;
+    }
+    const marker = valid && Number.isFinite(s.markerAt) && Number.isFinite(clockTime) ? fmt(s.markerAt - clockTime) : '—';
+    const variance = (ms) => valid && Number.isFinite(ms) ? `${ms < 0 ? '−' : '+'}${fmt(Math.abs(ms))}` : '—';
+    const e = valid && s.engineering;
+    const encoders = e && Number.isInteger(e.encodersConnected) ? `${e.encodersConnected} / ${e.encodersActive}` : '—';
+    ui.studioTiming.textContent = `${T.marker} ${marker} · ${T.variance} ${variance(s.markerVarianceMs)} · ${T.timing} ${variance(s.hourVarianceMs)} · ${W.encoders} ${encoders}`;
+    const decks = s.decks || (s.now ? [s.now] : []);
+    for (const [id, uiDeck] of ui.decks || []) {
+      const d = decks.find((deck) => deck.player === id);
+      const read = window.EterRemoteConnection.reading(d, elapsed + sampleAge, valid);
+      uiDeck.elapsed.textContent = read ? fmt(read.elapsed) : '—';
+      uiDeck.remaining.textContent = read ? fmt(read.remaining) : '—';
+      uiDeck.duration.textContent = read ? fmt(d.durMs) : '—';
+      uiDeck.cursor.style.left = read ? `${100 * ((d.fileDurMs > 0) ?
+        Math.min(1, ((d.cueMs || 0) + read.elapsed) / d.fileDurMs) : read.fraction)}%` : '0';
+      if (read) uiDeck.track.setAttribute('aria-valuenow', Math.round(read.fraction * 100));
+      else uiDeck.track.removeAttribute('aria-valuenow');
+      const signals = valid && d?.playing === true && Number.isFinite(d.left) && Number.isFinite(d.right);
+      uiDeck.levels.classList.toggle('measured', !!signals);
+      if (signals) [uiDeck.stereo[0].value, uiDeck.stereo[1].value] = [d.left, d.right];
+      uiDeck.transition.textContent = read && read.transition !== null ? `${T.transition} ${fmt(read.transition)}` : '';
+    }
   }
 
   function renderPlaylist() {
     const st = S.state || {};
     const rows = st.playlist || [];
     const pend = rows.filter((x) => x.st === 'pending' || x.st === 'cued');
-    const mutable = pend.filter((x) => x.editable);
+    const mutable = rows.filter((x) => x.editable || x.restorable);
+    const previous = ui.playlist.querySelector('.pl');
+    const scroll = previous ? previous.scrollTop : 0;
+    const focusRow = previous?.contains(document.activeElement) ? document.activeElement.dataset.row : '';
+    const selectedHour = ui.playlist.querySelector('select')?.value || '';
+    const activeId = st.now?.id;
     const editable = can('playlist') && !S.locked && !S.sending && fresh();
     for (const id of [...S.sel]) if (!mutable.some((x) => x.id === id)) S.sel.delete(id);
-    const head = el('div', { class: 'head' }, el('strong', { text: L.playlist }),
+    const head = el('div', { class: 'head' }, el('strong', { text: T.log }),
       el('span', { class: 'muted small', text: L.waiting(pend.length, fmt(pend.reduce((a, x) => a + (x.lenMs || 0), 0))) }),
-      el('span', { class: 'grow' }), el('span', { class: 'muted small', text: L.plHelp }));
+      el('span', { class: 'grow' }),
+      el('label', { class: 'follow' }, el('input', { type: 'checkbox', checked: S.follow, onchange: (e) => { S.follow = e.target.checked; S.seenDeck = null; render(); } }), T.follow),
+      el('button', { text: T.current, disabled: !activeId, onclick: () => jumpToRow(activeId) }),
+      el('select', { 'aria-label': T.hour, onchange: (e) => {
+        S.follow = false;
+        const heading = ui.playlist.querySelector(`[data-hour="${e.target.value}"]`);
+        if (heading) ui.playlist.querySelector('.pl').scrollTop = heading.offsetTop;
+        render();
+      } }, el('option', { value: '', text: T.hour }),
+      ...[...new Set(rows.map((x) => x.hour).filter(Number.isInteger))].map((key) =>
+        el('option', { value: key, selected: String(key) === selectedHour, text: hourLabel(key) }))));
     const parts = [head];
     if (S.sel.size) {
       const ids = [...S.sel];
-      parts.push(el('div', { class: 'selbar' }, el('strong', { text: L.selected(ids.length) }), el('span', { class: 'grow' }),
-        button(L.toNext, '', 'playlist', false, () => { send('move', { rows: ids, where: 'next' }, `${L.cmdNames.move} (${ids.length})`); S.sel.clear(); }),
-        button(L.toEnd, '', 'playlist', false, () => { send('move', { rows: ids, where: 'end' }, `${L.cmdNames.move} (${ids.length})`); S.sel.clear(); }),
-        button(L.remove, 'danger', 'playlist', false, removeSel),
-        el('button', { class: 'ghost', 'aria-label': 'Esc', text: '✕', onclick: () => { S.sel.clear(); render(); } })));
+      const current = S.selectedRevision === st.revision;
+      const canEdit = current && ids.every((id) => rows.find((x) => x.id === id)?.editable);
+      const canRestore = current && ids.every((id) => rows.find((x) => x.id === id)?.restorable);
+      parts.push(el('div', { class: 'selbar' }, el('strong', { text: current ? L.selected(ids.length) : T.changed }), el('span', { class: 'grow' }),
+        canEdit ? button(L.toNext, '', 'playlist', false, () => send('move', { rows: ids, where: 'next' })) : null,
+        canEdit ? button(L.toEnd, '', 'playlist', false, () => send('move', { rows: ids, where: 'end' })) : null,
+        canEdit ? button(T.park, '', 'playlist', false, () => send('park', { rows: ids }, T.park)) : null,
+        canRestore ? button(T.restore, '', 'playlist', false, () => send('restore', { rows: ids }, T.restore)) : null,
+        canEdit ? button(L.remove, 'danger', 'playlist', false, removeSel) : null,
+        el('button', { class: 'ghost', 'aria-label': L.cancel, text: '✕', onclick: () => { S.sel.clear(); render(); } })));
     }
-    const list = el('div', { class: 'pl', tabindex: '0' });
+    const list = el('div', { class: 'pl', tabindex: '0', 'aria-label': T.log });
     let hour = '';
     for (const x of rows) {
-      const h = (x.start || '').slice(0, 2);
-      if (h && h !== hour) { hour = h; list.append(el('div', { class: 'hour', text: `${h}:00 – ${String((+h + 1) % 24).padStart(2, '0')}:00` })); }
+      const h = Number.isInteger(x.hour) ? x.hour : null;
+      if (h && h !== hour) {
+        hour = h;
+        list.append(el('div', { class: 'hour', 'data-hour': h, text: hourLabel(h) }));
+      }
       const movable = x.editable;
-      const stText = x.st === 'playing' ? `${L.playing}${x.player ? ' · ' + x.player : ''}` : x.st === 'cued' ? `${L.cued}${x.player ? ' · ' + x.player : ''}`
+      const stText = x.parked ? T.parked : x.st === 'playing' ? `${L.playing}${x.player ? ' · ' + x.player : ''}` : x.st === 'cued' ? `${L.cued}${x.player ? ' · ' + x.player : ''}`
         : x.st === 'played' ? L.played : x.st === 'skipped' ? L.skipped : (x.fixed ? `${L.fixed} ${x.fixed}` : '');
-      const row = el('div', { class: `plrow ${x.st}${S.sel.has(x.id) ? ' sel' : ''}`, draggable: editable && movable ? 'true' : null,
-        onclick: (e) => { if (!editable || !movable) return; select(x.id, e, mutable); },
-        ondragstart: (e) => { S.drag = S.sel.has(x.id) ? [...S.sel] : [x.id]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); },
+      const row = el('div', { class: `plrow ${x.st}${S.sel.has(x.id) ? ' sel' : ''}`, 'data-row': x.id,
+        tabindex: editable && (movable || x.restorable) ? 0 : -1,
+        onkeydown: (e) => { if (editable && (movable || x.restorable) && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault(); select(x.id, e, mutable); } },
+        draggable: editable && movable ? 'true' : null,
+        onclick: (e) => { if (!editable || !(movable || x.restorable)) return; select(x.id, e, mutable); },
+        ondragstart: (e) => { S.drag = S.selectedRevision === st.revision && S.sel.has(x.id) ? [...S.sel] : [x.id]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); },
         ondragover: (e) => { if (S.drag && movable) { e.preventDefault(); row.classList.add('over'); } },
         ondragleave: () => row.classList.remove('over'),
         ondrop: (e) => { e.preventDefault(); row.classList.remove('over'); dropOn(x.id); } },
@@ -606,15 +721,36 @@
         el('span', { class: 'num', text: fmt(x.lenMs || 0) }),
         el('span', { class: 'two' }, el('span', { class: 'ttl', text: x.title || '' }), el('span', { class: 'art', text: x.artist || '' })),
         el('span', { class: 'muted small', text: x.cat || '' }),
-        el('span', { class: `st${(x.st === 'playing' || x.st === 'cued') && x.player ? ' ' + x.player : ''}`, text: stText }));
+        el('span', { class: `st${(x.st === 'playing' || x.st === 'cued') && x.player ? ' ' + x.player : ''}`, text: [stText, x.protected ? T.protected : '', x.fixed && !stText.includes(x.fixed) ? x.fixed : ''].filter(Boolean).join(' · ') }));
+      if (/^#[0-9a-f]{6}$/i.test(x.color || '')) row.querySelector('.dot').style.backgroundColor = x.color;
       list.append(row);
     }
     list.append(el('div', { class: 'dropend', ondragover: (e) => { if (S.drag) e.preventDefault(); }, ondrop: (e) => { e.preventDefault(); dropOn('end'); } }));
     parts.push(list);
     ui.playlist.replaceChildren(...parts);
+    list.scrollTop = scroll;
+    if (focusRow) list.querySelector(`[data-row="${focusRow}"]`)?.focus({ preventScroll: true });
+    if (S.follow && activeId && activeId !== S.seenDeck) jumpToRow(activeId);
+    S.seenDeck = S.follow ? activeId : null;
+  }
+
+  function hourLabel(key) {
+    const value = String(key);
+    return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)} · ${value.slice(8)}:00`;
+  }
+
+  function jumpToRow(id) {
+    if (!Number.isInteger(id)) return;
+    const target = ui.playlist.querySelector(`[data-row="${id}"]`);
+    if (target) ui.playlist.querySelector('.pl').scrollTop = target.offsetTop;
   }
 
   function select(id, e, pend) {
+    if (S.selectedRevision !== S.state?.revision) {
+      S.sel.clear();
+      S.anchor = null;
+      S.selectedRevision = S.state?.revision;
+    }
     if (e.shiftKey && S.anchor !== null) {
       const a = pend.findIndex((x) => x.id === S.anchor), b = pend.findIndex((x) => x.id === id);
       if (a >= 0 && b >= 0) { for (let i = Math.min(a, b); i <= Math.max(a, b); i++) S.sel.add(pend[i].id); }
@@ -683,8 +819,18 @@
       [W.recovery, e && typeof e.recoveryHold === 'boolean' ? (e.recoveryHold ? W.yes : W.no) : W.unavailable],
       [W.conflicts, e && Number.isInteger(e.markerConflicts) ? String(e.markerConflicts) : W.unavailable],
     ];
+    const preflight = fresh() && S.state?.preflight;
+    const checked = preflight && Number.isFinite(preflight.scan);
+    const stamp = checked ? new Date(preflight.scan + (S.state.studioOffset || 0) * 1000) : null;
+    const scan = checked ? `${stamp.toISOString().slice(0, 16).replace('T', ' ')} · ${preflight.minutes} min` : W.unavailable;
     ui.engineering.replaceChildren(el('span', { class: 'cap', text: W.engineering }),
-      ...lines.map(([label, value]) => el('div', { class: 'row' }, el('span', { class: 'grow', text: label }), el('span', { text: value }))));
+      ...lines.map(([label, value]) => el('div', { class: 'row' }, el('span', { class: 'grow', text: label }), el('span', { text: value }))),
+      el('h3', { text: `${T.issue} · ${checked ? preflight.count : W.unavailable}` }),
+      el('span', { class: 'muted small', text: scan }),
+      ...(checked ? preflight.issues.slice(0, 30).map((issue) =>
+        el('div', { class: 'preflight-issue' }, el('strong', { text: `${issue.severity} · ${issue.message}` }),
+          el('span', { text: [issue.hour ? hourLabel(issue.hour) : '', issue.title, issue.action].filter(Boolean).join(' · ') }),
+          issue.acknowledged ? el('small', { text: langCode === 'hu' ? 'Nyugtázva' : 'Acknowledged' }) : null)) : []));
   }
 
   // ---- Start -----------------------------------------------------------------------------------------------------

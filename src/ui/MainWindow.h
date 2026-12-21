@@ -265,6 +265,7 @@ private:
     };
     QVector<ViewRow> view_;
     QSet<int> expanded_;                  // a kinyitott blokkok
+    QHash<int, qint64> hourVarianceMs_;
     QVector<QString> startText_;          // a sorok „Kezdés" szövege
     void rebuildView();
     int insertIndexForView(int viewRow) const;
@@ -282,6 +283,14 @@ private:
     int choosePlaylistHour(const QString &title);
     void showRecoveryReconciliation(int hourKey = 0);
     void showBroadcastPreflight();
+    QJsonArray collectBroadcastPreflight(qint64 now, qint64 horizon, bool probeFiles, bool *complete = nullptr);
+    void refreshBroadcastPreflight(bool force = false);
+    QJsonObject broadcastPreflightState() const;
+    bool savePreflightJournal(const QJsonObject &journal);
+    QJsonObject preflightJournal_;
+    QSet<QString> preflightMediaChecked_;
+    QElapsedTimer preflightScanAge_;
+    QString preflightInput_;
     qint64 lastToggleMs_ = 0;
     Row makeRow(const Entry &e) const;
     void syncRowsFromDb();
@@ -523,6 +532,7 @@ private:
     QAction *remoteKill_ = nullptr;
     QString remoteLastCmd_;
     QJsonArray remoteCarts_;
+    float remoteDeckPeak_[kPlayers][2]{};
     QElapsedTimer remoteCartsAge_;
     QPointer<QDialog> remoteStop_;
 public:

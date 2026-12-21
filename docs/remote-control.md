@@ -1,6 +1,6 @@
 # Remote control from a browser – design and protocol
 
-Status: ETR1 envelope with challenge-bound snapshots (WMRN v3.1). This document describes the implementation (`src/net/RemoteControl.*`,
+Status: ETR1 envelope with challenge-bound snapshots (WMRN v3.1–v3.2). This document describes the implementation (`src/net/RemoteControl.*`,
 `src/ui/MainWindowRemote.cpp`, `resources/remote/`).
 
 ## Goals and threat model
@@ -100,6 +100,7 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | `add`    | playlist | `item`: library item id; `where`: `"end"` or `"next"`                   |
 | `move`   | playlist | `rows`: 1–50 playlist row ids; `where`: `"end"`, `"next"` or a row id    |
 | `remove` | playlist | `rows`: 1–50 playlist row ids                                            |
+| `park`, `restore` | playlist | `rows`: 1–50 eligible queued rows, with protected and fixed entries guarded |
 | `undo`   | playlist | The device’s latest edit, if still current and at the head of the native undo history |
 | `logout` | view     | Revoke this paired device on the station                                 |
 | `next`   | live     | –                                                                        |
@@ -123,7 +124,7 @@ The browser uses `GET /api/state` with `X-Eter-Dev`, `X-Eter-Ts`, `X-Eter-Sig` a
 
 The browser verifies the pinned signature, the current challenge and an increasing sequence within the server epoch before enabling controls. A new epoch starts with a full snapshot. Rights, search results and acknowledgements are scoped to the requesting device. A lost acknowledgement leaves the command’s outcome uncertain. The browser never queues commands for later execution. Paired devices can refresh the served page to use this handshake without re-pairing.
 
-The authenticated engineering view reports application uptime, local playback, encoder connection counts, recovery hold and marker conflicts. Connected encoders are technical evidence. Public reception and unverified ownership remain unknown. Keep Éter on an allowed private network. Where TLS is required, terminate it at an approved private gateway using trusted certificates and preserve the expected host and origin. Tailscale is optional. Existing pairing rights govern access.
+The authenticated engineering view reports application uptime, local playback, encoder connection counts, recovery hold and marker conflicts. The studio also exposes the native clock offset, deck cue timing, bounded waveform summaries from the existing peak cache, and stereo deck measurements from the native meter update. These fields carry no audio streams. The authenticated preflight view reads the station journal and permits no remote acknowledgement. Connected encoders are technical evidence. Public reception and unverified ownership remain unknown. Keep Éter on an allowed private network. Where TLS is required, terminate it at an approved private gateway using trusted certificates and preserve the expected host and origin. Tailscale is optional. Existing pairing rights govern access.
 
 ## HTTP
 
@@ -131,6 +132,7 @@ The authenticated engineering view reports application uptime, local playback, e
 |--------|--------------------|-------------------------------------------------------------|
 | GET    | `/`                | the page (strict Content-Security-Policy, no inline script)  |
 | GET    | `/app.js`, `/connection.js`, `/app.css`, `/eter-crypto.js` | the page's files, from Éter's resources |
+| GET    | `/studio.webmanifest`, `/studio-icon.png` | standalone app metadata and icon. Secure-context installation depends on browser support. No service worker is registered. |
 | POST   | `/api/pair`        | pairing (10 attempts per minute per address)                 |
 | GET    | `/api/pair-status` | pairing outcome, only for the pairing's own request          |
 | POST   | `/api/cmd`         | a signed command                                             |
@@ -138,7 +140,7 @@ The authenticated engineering view reports application uptime, local playback, e
 
 Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
 `X-Frame-Options: DENY`; the page also `Content-Security-Policy: default-src 'none'; script-src 'self';
-style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
+style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
 A request is refused when its `Host` is not an IP address, `localhost`, the computer's name or a name set in the
 settings (421, against DNS rebinding), or when it has an `Origin` other than `http://<Host>` (403).
 

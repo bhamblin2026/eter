@@ -372,6 +372,10 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     fileRecheckTimer_->start();
     reloadWatchedFolders();
     requestFileCheck();
+    auto *preflightTimer = new QTimer(this);
+    connect(preflightTimer, &QTimer::timeout, this, [this] { refreshBroadcastPreflight(); });
+    preflightTimer->start(30000);
+    QTimer::singleShot(0, this, [this] { refreshBroadcastPreflight(true); });
 
     logger_ = std::make_unique<ProgramLogger>();
     nowPlaying_ = new NowPlaying(this);
@@ -1964,6 +1968,8 @@ void MainWindow::tick()
     for (int i = 0; i < kPlayers; ++i) {
         float l = 0.f, r = 0.f;
         players_[i]->tick(&l, &r);
+        remoteDeckPeak_[i][0] = l;
+        remoteDeckPeak_[i][1] = r;
         playerPeak[i] = std::max(l, r);
         if (mixer_) {
             mixer_->feed(i, l, r);
@@ -6377,6 +6383,14 @@ void MainWindow::updateStartTimes()
         startText_[r] = text;
     }
     fixes_ = fixes;
+    hourVarianceMs_.clear();
+    for (auto forecast = hours.cbegin(); forecast != hours.cend(); ++forecast) {
+        const auto hourStart = eter::timing::storedHour(forecast.key(), now.timeZone());
+        if (!hourStart.isValid() || !forecast->end.isValid()) continue;
+        const auto timing = eter::timing::hour(hourStart.toMSecsSinceEpoch() + eter::timing::hourMs,
+                                               forecast->end.toMSecsSinceEpoch());
+        hourVarianceMs_.insert(forecast.key(), timing.carryover - timing.remaining);
+    }
     updateFixBar();
     for (int r : overlays) {
         int ai = -1, ci = -1;

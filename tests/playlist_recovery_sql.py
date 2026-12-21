@@ -363,3 +363,27 @@ with tempfile.TemporaryDirectory() as directory:
         competing.close()
         writer.close()
 print("SQLite report evidence, duplicate completion, durable outcomes, concurrent writes and interrupted revision rollback checks passed")
+
+# The bounded preflight journal uses the same atomic settings write as native acknowledgement.
+import json
+from tempfile import TemporaryDirectory
+
+(preflight_write,) = prepared(DB_CODE, "bool Database::setSetting(")
+with TemporaryDirectory() as folder:
+    db_path = Path(folder) / "preflight.sqlite"
+    fixture = sqlite3.connect(db_path)
+    fixture.executescript((ROOT / "schema.sql").read_text(encoding="utf8"))
+    key = "preflight_journal_v1"
+    issue = {"id": "2026122019:41:23:0", "first": 100, "last": 120, "occurrences": 1,
+             "resolved": 0, "acknowledged": 125, "visible": True}
+    with fixture:
+        fixture.execute(preflight_write, (key, json.dumps({"scan": 120, "records": {issue["id"]: issue}})))
+    fixture.close()
+    fixture = sqlite3.connect(db_path)
+    saved = json.loads(fixture.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0])
+    assert saved["records"][issue["id"]]["acknowledged"] == 125
+    fixture.execute(preflight_write, (key, "{}"))
+    fixture.rollback()
+    assert json.loads(fixture.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0]) == saved
+    fixture.close()
+print("Preflight acknowledgement persists across reopen and survives a rolled-back write.")

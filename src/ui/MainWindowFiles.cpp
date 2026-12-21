@@ -66,6 +66,8 @@ void MainWindow::requestFileCheck()
 
 void MainWindow::onFilesChecked(const QStringList &checked, const QSet<QString> &missing)
 {
+    const auto previousPreflightPaths = preflightMediaChecked_;
+    preflightMediaChecked_ = QSet<QString>(checked.cbegin(), checked.cend());
     const QSet<QString> before = missing_;
     for (const QString &p : checked) missing_.remove(p);
     missing_ |= missing;
@@ -94,6 +96,8 @@ void MainWindow::onFilesChecked(const QStringList &checked, const QSet<QString> 
         if (remote_ && remote_->clientCount()) remoteStateTimer_->start();
     }
     updateMissingUi();
+    if (missing_ != before || preflightMediaChecked_ != previousPreflightPaths)
+        refreshBroadcastPreflight(true);
 }
 
 void MainWindow::updateMissingUi()

@@ -1,4 +1,5 @@
 #include "net/RemoteSnapshotWindow.h"
+#include "sched/PreflightHistory.h"
 
 #include <cassert>
 
@@ -21,4 +22,16 @@ int main()
     assert(browser.contains(13, 1100));
     browser = {}; // Reconfigure, revoke, change permissions or toggle the local live gate.
     assert(!browser.contains(28, 1100));
+
+    eter::timing::PreflightHistory issue;
+    issue.observe(100);
+    issue.acknowledged = 120;
+    issue.observe(130);
+    assert(issue.first == 100 && issue.last == 130 && issue.occurrences == 1 && issue.acknowledged == 120);
+    issue.closeIfCovered(false, 160);
+    assert(!issue.resolved);
+    issue.closeIfCovered(true, 160);
+    assert(issue.resolved == 160);
+    issue.observe(180);
+    assert(issue.first == 100 && issue.last == 180 && issue.occurrences == 2 && !issue.resolved && !issue.acknowledged);
 }

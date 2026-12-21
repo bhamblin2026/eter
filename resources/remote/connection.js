@@ -92,6 +92,14 @@
     return { fresh, resume, suspend };
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = { create };
-  else root.EterRemoteConnection = { create };
+  function reading(deck, elapsedMs, fresh) {
+    if (!fresh || !deck || !Number.isFinite(deck.posMs) || !Number.isFinite(deck.durMs) || deck.durMs <= 0) return null;
+    const elapsed = Math.min(deck.durMs, Math.max(0, deck.posMs) + (deck.playing === true ? Math.max(0, elapsedMs) : 0));
+    return { elapsed, remaining: deck.durMs - elapsed, fraction: elapsed / deck.durMs,
+      transition: deck.playing === true && Number.isFinite(deck.transitionMs) ?
+        Math.max(0, deck.transitionMs - elapsed) : null };
+  }
+
+  if (typeof module === 'object' && module.exports) module.exports = { create, reading };
+  else root.EterRemoteConnection = { create, reading };
 })(globalThis);

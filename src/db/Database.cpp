@@ -714,14 +714,14 @@ void Database::setWebRequestStatus(int id, const QString &status, int entryId)
     q.exec();
 }
 
-void Database::setSetting(const QString &key, const QString &value)
+bool Database::setSetting(const QString &key, const QString &value)
 {
     QSqlQuery q;
     q.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     q.addBindValue(key);
     // A null QString NULL-ként kötődik, a value oszlop pedig NOT NULL: üres szövegként mentjük.
     q.addBindValue(value.isNull() ? QStringLiteral("") : value);
-    run(q);
+    return run(q);
 }
 
 QString Database::setting(const QString &key, const QString &fallback)

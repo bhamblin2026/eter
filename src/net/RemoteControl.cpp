@@ -60,7 +60,8 @@ QString keyPath()
 int rightFor(const QString &cmd)
 {
     if (cmd == QLatin1String("search") || cmd == QLatin1String("logout")) return View;
-    if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
+    if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo") ||
+        cmd == QLatin1String("park") || cmd == QLatin1String("restore"))
         return Playlist;
     if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("cart")) return Live;
     if (cmd == QLatin1String("stop")) return Stop;
@@ -108,7 +109,7 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         const QJsonValue w = a.value("where");
         ok = keys({"rows", "where"}) && rows(a.value("rows"))
              && (w == QLatin1String("end") || w == QLatin1String("next") || isInt(w, 1, INT_MAX));
-    } else if (cmd == QLatin1String("remove")) {
+    } else if (cmd == QLatin1String("remove") || cmd == QLatin1String("park") || cmd == QLatin1String("restore")) {
         ok = keys({"rows"}) && rows(a.value("rows"));
     } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop") || cmd == QLatin1String("logout")) {
         ok = a.isEmpty();
@@ -622,7 +623,7 @@ void RemoteControl::send(QTcpSocket *s, const Response &r)
            "Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n";
     if (r.html)
         out += "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-               "img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
+               "img-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
     out += "\r\n" + r.body;
     buffers_.remove(s);   // a további bájtok nem számítanak
     s->write(out);
@@ -652,15 +653,18 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
                     cssTag = "-" + QCryptographicHash::hash(styleFilter(f.readAll()), QCryptographicHash::Sha1).toHex().left(8);
             }
             r.body = "<!doctype html>\n<html lang=\"hu\">\n<head>\n<meta charset=\"utf-8\">\n"
-                     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+                     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n"
                      "<meta name=\"referrer\" content=\"no-referrer\">\n<title>\xC3\x89ter t\xC3\xA1vvez\xC3\xA9rl\xC3\xA9s</title>\n"
+                     "<link rel=\"manifest\" href=\"/studio.webmanifest\">\n"
                      "<link rel=\"stylesheet\" href=\"/app.css?v=" ETER_VERSION + cssTag + "\">\n"
                      "<script src=\"/eter-crypto.js?v=" ETER_VERSION "\" defer></script>\n"
-                     "<script src=\"/connection.js?v=" ETER_VERSION "\" defer></script>\n"
-                     "<script src=\"/app.js?v=" ETER_VERSION "\" defer></script>\n</head>\n<body>\n"
+                     "<script src=\"/connection.js?v=" ETER_VERSION "-studio32\" defer></script>\n"
+                     "<script src=\"/app.js?v=" ETER_VERSION "-studio32\" defer></script>\n</head>\n<body>\n"
                      "<div id=\"app\"><p class=\"boot\">Bet\xC3\xB6lt\xC3\xA9s\xE2\x80\xA6</p></div>\n</body>\n</html>\n";
             return r;
         }
+        if (rq.path == QLatin1String("/studio.webmanifest")) return file(":/remote/studio.webmanifest", "application/manifest+json");
+        if (rq.path == QLatin1String("/studio-icon.png")) return file(":/remote/studio-icon.png", "image/png");
         if (rq.path == QLatin1String("/connection.js")) return file(":/remote/connection.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/app.js")) return file(":/remote/app.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/eter-crypto.js")) return file(":/remote/eter-crypto.js", "text/javascript; charset=utf-8");

@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.111.1",
- "name": "Éter 0.111.1",
+ "tag_name": "v0.115.0",
+ "name": "Éter 0.115.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-19T17:12:34Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.111.1",
- "body": "### Fixed\n- **Server mode: the window froze for minutes (and the next track started late) when Éter adjusted the timing to a\n  fixed point.** The search for the best fill/shorten/swap tries up to several hundred thousand combinations, and for\n  each one it read two settings (`fill_tolerance_s`, `fixed_time_policy`) from the database. With the local SQLite this\n  costs microseconds; with an external MariaDB/MySQL server every read is a network round trip, so one adjustment could\n  issue over a million queries (about 700 per second were seen on the server) and block the main thread for 10–30\n  minutes – and it ran again after the next track change. Now settings are read from memory for at most 5 seconds\n  (changes made on this machine apply at once, changes from other machines and external tools within 5 seconds; if\n  the server is unreachable, the last value is kept), and the search reads them once. This also removes the\n  per-row, per-second reads of the fixed-time policy in server mode.",
+ "published_at": "2026-12-21T16:06:49Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.115.0",
+ "body": "",
  "assets": []
 }

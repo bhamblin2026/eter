@@ -1,5 +1,109 @@
 # Changelog
 
+## 0.115.0
+
+### Added
+- **Station identification** (*Settings → Station and system*): the station name or call letters in the Clock panel,
+  next to the clock on a wide panel and below it on a narrow one, with the status underneath: ON AIR (something is
+  playing), IDLE (nothing is playing) or OFF AIR (this computer cannot broadcast: read-only or backup). Text size,
+  text and background colour are adjustable; the name is stored in the database, so every computer shows the same.
+- **Date format** (*Settings → Clock*): by the interface language (as before), by the operating system, US
+  (MM/DD/YYYY), long English (Saturday, August 18, 2018) or ISO (YYYY-MM-DD); the date can also go above the clock.
+- **Low playback buttons** (*Settings → Appearance → Playback buttons*): the Next button and the player buttons
+  about 40 % lower, same width, leaving more room for the playlist and the library.
+- **NexGen colour scheme**: black background, white text, green and yellow indicators, played rows in cyan. The
+  colour of played rows can be chosen on any scheme (*Settings → Appearance → Played rows*); by default they are
+  dimmed as before.
+- **Start with the system** (*Settings → Station and system*): Éter starts when you log in – the Run key on Windows,
+  the autostart folder on Linux (the AppImage itself when run from one), a LaunchAgent on macOS.
+- **External audio editor** (*Settings → Station and system*): right-click an item in the library → *Open in
+  external editor* opens its file in the program you set (Audacity, Adobe Audition, ocenaudio…; `%f` is the file).
+  Éter itself still never writes to audio files; when the file has changed after the editor closes, its length is
+  measured again.
+
+## 0.114.0
+
+### Added
+- **Ads are never dropped** (*Scheduler → Rules → Overrun before a HARD point → Ad*, on by default). Fixed-point
+  timing, the hard-point overrun rule (0.113.0), the 20-second early start and *Skip to the fixed point* no longer drop
+  or cut an ad or the jingles of an ad block. An ad that would not finish before a HARD point moves right after it (and
+  after the hard point's own block) and plays there; its place before the hard point is taken by a song from the list
+  that fits, or by a filler, or the hard point starts a few seconds early – as for a dropped song. The playlist shows
+  "→ after 13:00" on such rows in advance. The *no longer aired when late* setting on the Commercial page still applies
+  if you set one.
+
+## 0.113.2
+
+### Fixed
+- **Scheduler: shorter pause when the next hours are generated on a large library.** Picking a song no longer sorts
+  the whole category by last play (only the oldest part it chooses from), and each artist name is split once instead
+  of once per track. The check that runs every minute returns at once when every hour ahead is already done (it used
+  to scan the whole library first). Measured on a 50,000-track library: generating two hours 1.8 s → 0.45 s, the
+  every-minute check 55 ms → 2 ms.
+- **Library view: no more full reload after every online album/year lookup.** Each lookup from MusicBrainz/TheAudioDB
+  reloaded and re-sorted the whole library (1–1.5 s on Windows with a large library, every few minutes); now only the
+  affected row is updated. A full reload also keeps the sort keys of unchanged tracks.
+- Local (SQLite) database: the library cache is only invalidated by writes that touch the library (play log, settings
+  and playlist writes no longer cause a full re-read of the library).
+
+## 0.113.1
+
+### Fixed
+- **Short interface stalls every few minutes on a large library on a network (MariaDB/MySQL) database.** Found with the
+  0.111 diagnostics log from a user:
+  - *Library analysis* fetched each batch of 64 tracks by reading the whole library again (1.5 s on the main thread,
+    every ~3.5 minutes while it works through a backlog). It now continues from the last track it fetched, and counts
+    the remaining tracks only every 1000 tracks (was 200) and every 30 minutes when idle. When the library is fully
+    analysed it checks only for new tracks once a minute, and starts over from the beginning every 30 minutes.
+  - *Online data* reloaded the album and year of every track whenever its queue ran empty (about 0.5 s). The list is
+    now kept for 10 minutes and updated with its own changes.
+  - *Online data*: after a "too many requests" answer from MusicBrainz the pause grows (15 s, 30 s, 1 min … up to 10
+    minutes) instead of retrying every 15 seconds. In server mode only the writer (on-air) computer fills the library
+    in the background: a read-only computer could not save the results anyway, and several computers behind one
+    address quickly hit the MusicBrainz limit.
+  - *Website sync*: the weekly and monthly top lists are recalculated every 30 minutes (the daily one still every 5).
+
+## 0.113.0
+
+### Added
+- **Overrun before a HARD fixed point** (*Scheduler → Rules → Overrun before a HARD point*). Until now, when the
+  playlist ran long before a hard point (news at :00, a back-timed ad block), every song kept starting and the hard
+  point cut whatever was playing – sometimes a song that had just begun. Now:
+  - Rows that would not even start before the hard point are shown **struck through** in the playlist in advance
+    (updated live; also in the browser remote), and the fixed-point bar says how many rows will be dropped and how much
+    of the last song will play.
+  - The decision is made when a song would actually start (the list can still change until then). The last song
+    running into the hard point stays if at least **70 %** of it can play (50–100 %, configurable); the hard point then
+    fades it out. Otherwise it is dropped, and its place is taken by a later song in the list that fits (or plays at
+    least 70 %), else by a **filler** from the chosen category (an instrumental bed, for example – the item that best
+    fills the time left; the hard point may fade it out), else, if only a few seconds are left, the hard point starts
+    early (up to 20 seconds by default, now configurable 0–60). With no suitable filler and more time left, the song
+    stays and is faded out as before.
+  - Only scheduled music is dropped this way: jingles, ads, manually added items and playlist blocks are not.
+  - Works in automatic mode with *Auto timing* on; otherwise the struck-through rows are only a forecast. SOFT points
+    are not affected (the soft window decides there). Every decision is written to the log (*Timing*).
+
+## 0.112.0
+
+### Added
+- **Soft fixed points: separate early and late window.** The soft window (*Scheduler → Rules → Soft fixed points*)
+  now has two settings: *May start early* (0–10 minutes, or *any amount*) and *May start late* (0–10 minutes). With
+  *any amount* a soft point (an ad break at :20 and :40, say) never waits for its time: if the playlist runs out early,
+  the block simply starts at the end of the item before it – no silence, no filler. If the playlist runs late beyond
+  the late side, the *Outside the window* setting applies as before (e.g. *shorten only*: one scheduled song is
+  dropped). Each clock slot (and each ad block slot) can override both sides. Existing settings and clock slots keep
+  their behaviour: the old single "± N minutes" window becomes N minutes on both sides.
+- The fixed-point report and the playout log show the window as "early 2, late 1 min" / "early by any amount".
+
+## 0.111.2
+
+### Fixed
+- **The intro length shown was wrong when the cue-in point was moved.** The intro end is stored as a position in the
+  file, and the playlist (normal and compact view), the presenter view and the library's *Intro* column showed that
+  position as the intro length. A song with its vocals at 0:15 and the cue-in at 0:08 now shows *intro 0:07*; if the
+  cue-in is after the intro end, no intro is shown. The player's intro countdown was already correct. The item editor
+  shows the intro length from the cue-in point next to the *Intro end* field.
+
 ## 0.111.1
 
 ### Fixed

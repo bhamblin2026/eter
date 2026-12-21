@@ -328,12 +328,17 @@ private:
     // Soft fix pont (az óra szlotja SOFT-ra állítva): nem vágja el a szólót, és ± ablakon belül érkezhet. Az ablakon
     // belül nincs kitöltés, rövidítés vagy csere, és a pont az ablak elejétől már indulhat (korábban is).
     bool isSoftFix(const Row &r) const;
-    qint64 softWindowMs(const Row &r) const;
-    mutable int softWindowGen_ = -1;
+    qint64 softLateMs(const Row &r) const;     // ennyivel később érkezhet a lista (ablakon túl: rövidítés)
+    qint64 softEarlyMs(const Row &r) const;    // ennyivel korábban indulhat a pont (kSoftAnyMs: bármennyivel, soha nem vár)
+    void refreshSoftGeneral() const;
+    static QString softWindowText(qint64 earlyMs, qint64 lateMs);
+    static constexpr qint64 kSoftAnyMs = 7LL * 86400000;
+    mutable int softLateGen_ = -1, softEarlyGen_ = -1;
     mutable qint64 softWindowAt_ = 0;
 public:
     // A fix pontok automatikus igazításának főkapcsolója (tartós, az adatbázisban: szerver módban minden gépen ugyanaz).
     bool fixAutoEnabled() const;
+    QString overrunForecastForTest();
     void setFixAutoEnabled(bool on, const QString &source);
     QString fixAutoTestReport();
     QString diagSummary();                // a hibajelentés összegzéséhez: hang, adatbázis, üzemmód          // fejlesztéshez: a főkapcsoló minden útvonala (ETER_FIXAUTO_TEST)
@@ -563,6 +568,13 @@ public:
 private:
     QLabel *listInfo_ = nullptr, *listHint_ = nullptr;
     class StudioClock *studio_ = nullptr;
+    class QFrame *station_ = nullptr;
+    class QLabel *stationName_ = nullptr, *stationStatus_ = nullptr;
+    class QBoxLayout *clockTop_ = nullptr;
+    class QWidget *dateRowW_ = nullptr;
+    QString stationText_;
+    int stationState_ = -1;
+    void updateStationId();
     QLabel *clock_ = nullptr, *date_ = nullptr, *toHour_ = nullptr, *masterDb_ = nullptr;
     MeterWidget *master_ = nullptr;
     QPushButton *nextBtn_ = nullptr, *pflBtn_ = nullptr;
@@ -783,9 +795,10 @@ private:
         int rowId = 0;
         QDateTime fixedAt, arrive;                     // a fix időpont, és amikor a sor magától odaérne
         qint64 diffMs = 0;                             // > 0: ennyi hiányzik (csend lenne); < 0: ennyivel túllóg
-        qint64 softMs = 0;                             // soft pontnál az ablak (± ms), különben 0
+        qint64 softMs = 0;                             // soft pontnál: ennyivel később érkezhet (ms), különben 0
+        qint64 softEarlyMs = 0;                        // soft pontnál: ennyivel korábban indulhat (kSoftAnyMs: bármennyivel)
         bool soft = false;                             // soft fix pont (az ablaka 0 is lehet)
-        bool inWindow() const { return soft && softMs > 0 && std::llabs(diffMs) <= softMs; }
+        bool inWindow() const { return soft && (diffMs >= 0 ? diffMs <= softEarlyMs : -diffMs <= softMs) && (softMs > 0 || softEarlyMs > 0); }
     };
     QVector<FixInfo> fixes_;
     // Túllógásnál: a fix pont előtti, még el nem indult sorok közül azok, amelyek a fix időpontig már nem férnek el
@@ -825,7 +838,7 @@ public:
     };
     AdjustPlan planAdjust(int fixRowId, qint64 diffMs, int categoryId, bool allowRemove, const QSet<int> &avoidItems = {}) const;
     // Soft pont az ablakán túl késve: egyetlen ütemezett zene kivétele, amely nélkül a legközelebb ér a célhoz.
-    AdjustPlan planSoftShorten(int fixRowId, qint64 diffMs, qint64 windowMs) const;
+    AdjustPlan planSoftShorten(int fixRowId, qint64 diffMs, qint64 earlyMs, qint64 lateMs) const;
     QVector<int> removableBeforeFix(int fixIndex) const;   // a kivehető (ütemezett, még messze lévő) zenei sorok
     QString softAdjustReportForTest();
     qint64 adjustCost(qint64 diffMs) const;
@@ -873,6 +886,10 @@ public:
     static QString loggerWhen(const QDateTime &t);
     ProgramLogger *logger() const { return logger_.get(); }
     void applyClockStyle();                              // az Óra panel kinézete (Beállítások → Óra: clock/…)
+    void applyStationStyle();                            // az állomásazonosító (Beállítások → Állomás és rendszer)
+    void applyControlSize();                             // alacsony lejátszógombok (Beállítások → Megjelenés)
+    void refreshPlaylistView() { refreshTable(); }       // a playlist újrarajzolása (például a lejátszott sorok színe)
+    static QString formatDateLong(const QDate &d);       // a dátum a beállított formátumban (ui/dateFormat)
     void configureTalk();                                // a beszédfelvétel beállításainak (talk/…) betöltése
     QString talkStatus() const;
     bool anyPlaying() const;
@@ -1047,8 +1064,30 @@ private:
     QTimer *rowItemsTimer_ = nullptr;
     void refreshRowItems();               // a hangtárban módosított elemek a playlist soraiban
     qint64 startFrameFor(const Row &row, int player) const;   // a kezdőpont (megadott, vagy az eleji csend után)
-    static constexpr int kFixedEarlyS = 20;   // ennyivel korábban indulhat a fix elem (csend vagy levágott zene helyett)
-    bool dropShortBeforeFixed();
+    bool dropShortBeforeFixed();               // a hard pont előtti túllógás döntése a készenlétben álló elem indulásakor
+    // Túllógás a HARD pont előtt (Ütemező → Szabályok): előrejelzés a playlistben és a döntés induláskor.
+    struct OverrunNote {
+        int fixRowId = 0;
+        bool skip = false;                     // kimarad (áthúzva)
+        int pct = -1;                          // a belelógó utolsó elemből ennyi % szól, különben −1
+        QString text, tip;
+    };
+    struct FillerGuess { qint64 remainMs = 0; QString title; };
+    QHash<int, OverrunNote> overrun_;          // sor → előrejelzés
+    QHash<int, QPair<qint64, FillerGuess>> fillerCache_;   // fix pont → (mikor, töltelék-tipp)
+    QSet<int> overrunKept_;                    // ezek a sorok maradnak (választott elem, töltelék)
+    QSet<int> overrunFiller_;                  // töltelékként betett sorok
+    QSet<int> overrunDecided_;                 // már naplózott döntés
+    bool overrunRefreshQueued_ = false;
+    bool updateOverrunForecast(const QVector<QDateTime> &at);
+    Item pickHardFiller(int fixRowId, qint64 remainMs, const QSet<int> &avoid) const;
+    int hardKeepPct() const;
+    qint64 hardEarlyMs() const;                // ennyivel korábban indulhat a hard fix elem (csend helyett)
+    bool hardOverrunOn() const;
+    bool adsNeverDrop() const;                 // „Reklám nem marad ki” (Ütemező → Szabályok)
+    QSet<int> adGroupIds() const;              // a reklámblokkok csoportjai (−1 is benne: a szabály be van kapcsolva)
+    bool adProtected(const Row &r, const QSet<int> &adGroups) const;
+    void moveRowsAfterFix(const QVector<int> &ids, int fixRowId);
     void disableBrokenItem(int itemId, const QString &title, const QString &reason);
 };
 

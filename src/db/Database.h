@@ -38,13 +38,20 @@ struct ClockTrans {
     int align = 0;
     double duckDb = -6;
     QString fixedMode;              // fix időpontú elemnél: "" = az általános szabály, "hard" = az időben kiúsztat, "soft" = megvárja a szólót
-    int softWindowMin = -1;         // soft fix pontnál az ablak (± perc); −1 = az általános beállítás (Ütemező → Soft ablak)
+    // Soft fix pontnál az ablak: később (softWindowMin) és korábban (softEarlyMin) legfeljebb ennyi perc; −1 = az általános
+    // beállítás (Ütemező → Szabályok → Soft fix pontok), kSoftAny (csak korábban) = bármennyivel, a pont soha nem vár.
+    static constexpr int kSoftAny = 99;
+    int softWindowMin = -1;
+    int softEarlyMin = -1;
     bool isAuto() const { return in == QLatin1String("auto") && out == QLatin1String("auto"); }
     QString toString() const
     {
         if (isAuto() && fixedMode.isEmpty()) return QStringLiteral("");
         QString s = QStringLiteral("%1:%2:%3:%4:%5").arg(in, out).arg(align).arg(duckDb).arg(fixedMode);
-        if (fixedMode == QLatin1String("soft") && softWindowMin >= 0) s += QStringLiteral(":%1").arg(softWindowMin);
+        // 6. mező: később, 7. mező: korábban (a 0.110-es, csak 6 mezős alakban a 6. mindkét oldal volt).
+        if (fixedMode == QLatin1String("soft") && (softWindowMin >= 0 || softEarlyMin >= 0))
+            s += QStringLiteral(":%1:%2").arg(softWindowMin >= 0 ? QString::number(softWindowMin) : QString(),
+                                              softEarlyMin >= 0 ? QString::number(softEarlyMin) : QString());
         return s;
     }
     static ClockTrans fromString(const QString &s)
@@ -58,7 +65,14 @@ struct ClockTrans {
         if (p.size() >= 3) t.align = p[2].toInt();
         if (p.size() >= 4) t.duckDb = std::clamp(p[3].toDouble(), -30.0, 0.0);
         if (p.size() >= 5 && (p[4] == QLatin1String("hard") || p[4] == QLatin1String("soft"))) t.fixedMode = p[4];
-        if (p.size() >= 6 && t.fixedMode == QLatin1String("soft") && !p[5].isEmpty()) t.softWindowMin = std::clamp(p[5].toInt(), 0, 10);
+        if (t.fixedMode == QLatin1String("soft")) {
+            if (p.size() >= 6 && !p[5].isEmpty()) t.softWindowMin = std::clamp(p[5].toInt(), 0, 10);
+            if (p.size() >= 7) {
+                if (!p[6].isEmpty()) t.softEarlyMin = p[6].toInt() >= kSoftAny ? kSoftAny : std::clamp(p[6].toInt(), 0, 10);
+            } else {
+                t.softEarlyMin = t.softWindowMin;      // régi alak: egy, mindkét oldalra érvényes ablak
+            }
+        }
         return t;
     }
 };
@@ -105,6 +119,10 @@ struct Item {
     ClockTrans trans;               // kilépés a következő elemre (például a következő szám intrójára); auto = a kategória szerint
     // Ennyi ideig tölti ki az adást: a mix pontig, ennek híján a teljes hossz egy becsült átfedéssel.
     qint64 airMs() const { return mixOutMs > 0 ? mixOutMs : std::max<qint64>(0, durationMs - (durationMs > 30000 ? 3000 : 0)); }
+    // Az intró hossza a kezdőponttól (az introMs a fájl elejétől mért pozíció: az ének kezdete). Ha a kezdőpont az
+    // intró vége után van, nincs intró.
+    qint64 introLenMs() const { return introMs > cueInMs ? introMs - cueInMs : 0; }
+    qint64 autoIntroLenMs() const { return autoIntroMs > cueInMs ? autoIntroMs - cueInMs : 0; }
 };
 
 struct AnalysisJob {
@@ -425,7 +443,7 @@ public:
     QHash<int, QPair<QString, int>> albumYears();             // elem → (album, év); üres/0 = nincs
     // Háttérelemzés (tempó, hangnem): a még meg nem nézett zenék, a számlálók és az eredmény mentése.
     // intro: az intró-felismerés is be van kapcsolva (Beállítások → Elemzés).
-    QVector<AnalysisJob> analysisJobs(int version, int limit, bool intro = false);
+    QVector<AnalysisJob> analysisJobs(int version, int limit, bool intro = false, int afterId = 0);
     void analysisCounts(int version, int *pending, int *total, bool intro = false);
     void setItemAnalysis(int itemId, int version, double bpm, int key);
     void resetAnalysis();
@@ -604,7 +622,7 @@ signals:
     void categoriesChanged();
     void itemsChanged();
     void itemsUpdated(const QVector<Item> &items);   // meglévő elemek adatai változtak (kívülről); a lista helyben frissül
-    void itemAnalyzed(int itemId);            // a háttérelemzés kitöltötte az elem tempóját, hangnemét vagy intróját (csak a sora frissül)
+    void itemAnalyzed(int itemId);            // egy elem adatai változtak (háttérelemzés, online album/év): csak a sora frissül
     void itemPlayed(int itemId, qint64 at);   // adásba ment (unix mp): csak a „Legutóbb adásban” és a lejátszásszám változott
     void itemsMerged(const QHash<int, int> &removedToKept);   // duplikátumok összevonása után
     void clocksChanged();
@@ -629,6 +647,10 @@ private:
     struct CachedSetting { bool found = false; QString value; qint64 at = 0; };
     QHash<QString, CachedSetting> settingsCache_;
     QMutex settingsMx_;
+    QHash<int, QPair<QString, int>> albumYearsCache_;   // albumYears(): 10 percig
+    qint64 albumYearsAt_ = 0;
+    QMutex albumYearsMx_;
+    void noteAlbumYear(int itemId, const QString &album, int year, bool onlyEmpty);
     QString ownModSeen_;            // trigger nélküli módban: a szerver ideje (eter_mod) a legutóbbi betöltéskor / behúzáskor
     int modColumns_ = -1;           // trigger nélküli mód: van-e eter_mod az items és az item_categories táblán (−1: még nem néztük)
     bool catchUpByModStamp();

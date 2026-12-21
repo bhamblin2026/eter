@@ -1,3 +1,4 @@
+#include "core/ExternalEditor.h"
 #include "i18n.h"
 #include "core/ErrorLog.h"
 #include "ui/TransOutEdit.h"
@@ -204,11 +205,31 @@ LibraryModel::LibraryModel(Database *db, QObject *parent) : QAbstractTableModel(
 void LibraryModel::reload()
 {
     beginResetModel();
+    const QVector<Item> old = all_;
     all_ = db_->items();
     ++rev_;
     catNames_.clear();
     for (const Category &c : db_->categories()) catNames_.insert(c.id, c.name);
-    for (QVector<QCollatorSortKey> &k : keys_) k.clear();
+    // A rendezési kulcsok (QCollator) a változatlan szövegű elemeknél megmaradnak: nagy hangtárnál ezek újraszámolása
+    // a teljes újratöltés nagyobbik része volt (Windowson különösen).
+    for (int f = 0; f < 4; ++f) {
+        QVector<QCollatorSortKey> &k = keys_[f];
+        if (k.size() != old.size() || old.isEmpty()) {
+            k.clear();
+            continue;
+        }
+        QHash<int, int> oldIdx;
+        oldIdx.reserve(old.size());
+        for (int i = 0; i < old.size(); ++i) oldIdx.insert(old.at(i).id, i);
+        auto text = [f](const Item &it) -> const QString & { return f == 0 ? it.title : f == 1 ? it.artist : f == 2 ? it.categoryName : it.genre; };
+        QVector<QCollatorSortKey> fresh;
+        fresh.reserve(all_.size());
+        for (const Item &it : std::as_const(all_)) {
+            const int o = oldIdx.value(it.id, -1);
+            fresh.push_back(o >= 0 && text(old.at(o)) == text(it) ? k.at(o) : collator_.sortKey(text(it)));
+        }
+        k = fresh;
+    }
     dupDirty_ = true;
     apply();
     endResetModel();
@@ -477,7 +498,7 @@ int LibraryModel::compareRows(int a, int b) const
         break;
     }
     case 9: {   // intró nélkül, csak javaslat, megjelölt intró (hossza szerint)
-        auto key = [](const Item &it) { return it.introMs > 0 ? it.introMs : it.autoIntroMs > 0 ? -1 : -2; };
+        auto key = [](const Item &it) { return it.introMs > 0 ? it.introLenMs() : it.autoIntroMs > 0 ? -1 : -2; };
         const qint64 a = key(x), b = key(y);
         r = a < b ? -1 : a > b;
         break;
@@ -534,8 +555,9 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
         case 8: return it->vocal ? vocal::name(it->vocal) : QStringLiteral("–");
         case 10: return it->genre;
         case 9:
-            if (it->introMs > 0) return formatMs(it->introMs);
-            if (it->autoIntroMs > 0) return QStringLiteral("~") + formatMs(it->autoIntroMs);
+            // Az intró hossza a kezdőponttól (az introMs pozíció a fájl elejétől).
+            if (it->introMs > 0) return it->introLenMs() > 0 ? formatMs(it->introLenMs()) : QStringLiteral("–");
+            if (it->autoIntroMs > 0) return it->autoIntroLenMs() > 0 ? QStringLiteral("~") + formatMs(it->autoIntroLenMs()) : QStringLiteral("–");
             return QStringLiteral("–");
         default:
             if (disabledView_)
@@ -992,6 +1014,18 @@ void LibraryPanel::contextMenu(const QPoint &pos)
         menu.addAction(TR("Stream beállításai… (cím, tervezett hossz)"), this, [this, ids] { editStream(ids.first()); });
     menu.addAction(TR("Szerkesztés… (adatok, intro, outro)"), this, [this, ids] { emit editRequested(ids.first()); });
     menu.addAction(TR("Címkék újraolvasása a fájlokból…"), this, [this, ids] { TagRereadDialog(db_, ids, this).exec(); });
+    if (!eter::isLineUrl(db_->item(ids.first()).path.toStdString()) && !eter::isStreamUrl(db_->item(ids.first()).path.toStdString())) {
+        QAction *ext = menu.addAction(TR("Megnyitás külső szerkesztőben"), this, [this, id = ids.first()] {
+            QString err;
+            const bool ok = exted::open(db_, id, this, [this](const QString &changed) {
+                if (changed.startsWith(QLatin1Char('!'))) emit message(TR("A külső szerkesztő nem indult el: %1").arg(changed.mid(1)));
+                else if (!changed.isEmpty()) emit message(TR("A fájl megváltozott, a hossza frissült. A jelölőket érdemes átnézni."));
+            }, &err);
+            if (!ok) emit message(TR("A fájl nem érhető el: %1").arg(err));
+        });
+        ext->setEnabled(exted::configured());
+        if (!exted::configured()) ext->setToolTip(TR("Beállítások → Állomás és rendszer → Külső hangszerkesztő"));
+    }
     menu.addAction(TR("Időzítés…"), this, [this, ids] { emit scheduleRequested(ids.first()); });
     menu.addSeparator();
     QMenu *move = menu.addMenu(TR("Áthelyezés másik kategóriába"));

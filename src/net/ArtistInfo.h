@@ -78,6 +78,9 @@ public:
     int pending() const { return int(queue_.size()) + (busy_ ? 1 : 0); }
     int mbPending() const { return int(mbQueue_.size()) + (mbBusy_ ? 1 : 0); }
     bool anyEnabled() const { return settings_.enabled || settings_.mbEnabled; }
+    // A hangtár automatikus, háttérbeli feltöltése (az összes elem sorban). Szerver módban csak az író gép végzi:
+    // a csak olvasó gép az eredményt nem is tudná elmenteni, és a közös címről a szolgáltató hamar korlátozna.
+    void setBackgroundAllowed(bool on) { backgroundAllowed_ = on; }
 
 signals:
     void artistUpdated(const QString &key);
@@ -131,6 +134,8 @@ private:
     QPointer<QNetworkReply> mbBusy_;
     QString mbCurrent_, mbError_;
     qint64 mbPauseUntil_ = 0;
+    int mbFails_ = 0;
+    bool backgroundAllowed_ = true;              // egymás utáni visszautasítások (a szünet ennek megfelelően nő)
     bool mbExhausted_ = false;
 
     Database *db_;

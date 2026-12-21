@@ -163,6 +163,11 @@ QJsonObject MainWindow::remoteControlState()
                       {"lenMs", double(r.frames * 1000 / eter::kRate)}, {"title", r.item.title}, {"artist", r.item.artist},
                       {"cat", r.item.categoryName}, {"st", QLatin1String(r.parked ? "skipped" : names[r.state])}, {"player", letter(r.player)}};
         if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString("HH:mm"));
+        // Túllógás a HARD pont előtt: előre jelzett kihagyás (ovrSkip) vagy a belelógó elem része (a felirat a program nyelvén).
+        if (const auto ov = overrun_.constFind(r.id); ov != overrun_.cend() && r.live()) {
+            o.insert("ovr", ov->text);
+            if (ov->skip) o.insert("ovrSkip", true);
+        }
         rows.append(o);
         if (r.state == Row::Playing && r.player >= 0 && now.isNull() && !leaving(r.player)) {
             const qint64 pos = players_[r.player]->position() * 1000 / eter::kRate;

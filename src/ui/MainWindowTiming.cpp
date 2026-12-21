@@ -72,8 +72,8 @@ void MainWindow::updateFixBar()
         if (fx.soft) t += TR("soft ");
         ok = std::llabs(fx.diffMs) < 5000 || fx.inWindow();
         if (ok && fx.inWindow() && std::llabs(fx.diffMs) >= 5000)
-            t += TR("<span style=\"color:#7ee2a8\"><b>%1 %2</b>, az ablakon (± %3 perc) belül</span>")
-                     .arg(mmssText(fx.diffMs), fx.diffMs > 0 ? TR("korábban") : TR("később")).arg(fx.softMs / 60000);
+            t += TR("<span style=\"color:#7ee2a8\"><b>%1 %2</b>, az ablakon belül (%3)</span>")
+                     .arg(mmssText(fx.diffMs), fx.diffMs > 0 ? TR("korábban") : TR("később"), softWindowText(fx.softEarlyMs, fx.softMs));
         else if (ok) t += TR("<span style=\"color:#7ee2a8\"><b>pontos</b></span>");
         else if (fx.diffMs > 0) {
             t += TR("eltérés <span style=\"color:#ffb4ae\"><b>%1 alatt</b></span>").arg(mmssText(fx.diffMs));
@@ -101,6 +101,22 @@ void MainWindow::updateFixBar()
             QString c2;
             text += QStringLiteral(" <span style=\"color:#9aa3af\">·</span> ") + part(f2, ok2, c2);
             tip += QStringLiteral("\n%1 · %2").arg(f2.fixedAt.toString("HH:mm:ss"), r2->item.title);
+        }
+    }
+    // Túllógás a HARD pont előtt: hány sor marad ki előreláthatóan, és mennyi szól a belelógó utolsóból.
+    {
+        int skips = 0, pct = -1;
+        for (const OverrunNote &n : overrun_) {
+            if (n.fixRowId != f->rowId) continue;
+            if (n.skip) ++skips;
+            else if (n.pct >= 0) pct = n.pct;
+        }
+        if (skips || pct >= 0) {
+            QStringList bits;
+            if (skips) bits << TR("%1 sor kimarad").arg(skips);
+            if (pct >= 0) bits << TR("az utolsó %1 %-a szól").arg(pct);
+            text += QStringLiteral(" <span style=\"color:#9aa3af\">·</span> <span style=\"color:#ffd27a\">%1</span>").arg(bits.join(QStringLiteral(", ")));
+            tip += QLatin1Char('\n') + TR("Túllógás a hard pont előtt: a végső döntés akkor születik, amikor az elem indulna.");
         }
     }
     // A főkapcsoló kikapcsolva: a sáv jelzi, és egy gombbal visszakapcsolható.
@@ -536,7 +552,7 @@ void MainWindow::autoAdjustFixes()
     if (!f) return;
     // A soft pont az ablakán belül rendben van; azon túl a hiány az ablak elejéig számít (addig korábban is indulhat).
     auto acceptable = [this](const FixInfo &g) {
-        if (g.soft) return g.inWindow() || (g.diffMs > 0 && g.diffMs <= g.softMs) || adjustAcceptable(g.diffMs);
+        if (g.soft) return g.inWindow() || adjustAcceptable(g.diffMs);
         return adjustAcceptable(g.diffMs);
     };
     // Egymás után álló fix elemek közt (például negyedóránként egy azonosító) a következő fix pont előtti hiány már akkor
@@ -551,7 +567,8 @@ void MainWindow::autoAdjustFixes()
     if ((secs > 30 * 60 && !runningOut) || secs < 45) return;
     const int rowId = f->rowId;
     const qint64 diff = f->diffMs;
-    const qint64 softMs = f->softMs;
+    const qint64 softMs = f->softMs;                  // később ennyit érkezhet
+    const qint64 softEarly = f->softEarlyMs;          // korábban ennyivel indulhat
     if (acceptable(*f)) return;
     // A soft pont igazítása: „mint a hard pontok” (a fenti beállítás), „csak rövidítés” vagy semmi.
     const bool soft = f->soft;
@@ -578,15 +595,15 @@ void MainWindow::autoAdjustFixes()
         // Soft pont, ablakon túli késés: egyetlen zene kimarad (az, amelyik nélkül a legközelebb ér oda).
         if (diff < -softMs && st.applied < 20 && (st.lastTry == 0 || nowMs - st.lastTry >= 120000)) {
             st.lastTry = nowMs;
-            const AdjustPlan plan = planSoftShorten(rowId, diff, softMs);
+            const AdjustPlan plan = planSoftShorten(rowId, diff, softEarly, softMs);
             if (plan.changes()) {
                 ++st.applied;
                 QStringList out;
                 for (int id : plan.remove)
                     if (const Row *r = rowById(id)) out << r->item.title;
                 applyAdjust(rowId, plan);
-                say(TR("Soft fix pont: %1 helyett %2 (ablak ± %3 perc). Kimarad: %4.")
-                        .arg(diffText(diff), diffText(plan.afterMs)).arg(softMs / 60000).arg(out.join(QStringLiteral(", "))),
+                say(TR("Soft fix pont: %1 helyett %2 (ablak: %3). Kimarad: %4.")
+                        .arg(diffText(diff), diffText(plan.afterMs), softWindowText(softEarly, softMs), out.join(QStringLiteral(", "))),
                     20000);
                 return;
             }
@@ -625,12 +642,12 @@ void MainWindow::autoAdjustFixes()
     // Hiány (csend lenne a fix pont előtt): egy szám, amely kitölti; kicsit túllóghat, azt a fix időpontban a
     // kiúsztatás elintézi. Percenként legfeljebb egyszer (ha egy szám nem elég, a következő körben jön még egy).
     // Soft pontnál csak az ablak elejéig kell kitölteni: onnan a pont már indulhat.
-    if (gapFill && diff > softMs) {
+    if (gapFill && diff > (soft ? softEarly : 0)) {
         if (st.lastGapTry && nowMs - st.lastGapTry < 60000) return;
         st.lastGapTry = nowMs;
         // Egy körben több számot is betesz (a hiány nagy lehet, például két fix elem közt negyedóra), hogy a fix elem
         // elérésekor ne hiányozzon még a lista.
-        qint64 left = diff - softMs;
+        qint64 left = diff - (soft ? softEarly : 0);
         QSet<int> used;
         for (int n = 0; n < 8 && left > 5000 && st.applied < 20; ++n) {
             int picked = 0;
@@ -661,21 +678,21 @@ QVector<int> MainWindow::removableBeforeFix(int at) const
     return out;
 }
 
-MainWindow::AdjustPlan MainWindow::planSoftShorten(int fixRowId, qint64 diffMs, qint64 windowMs) const
+MainWindow::AdjustPlan MainWindow::planSoftShorten(int fixRowId, qint64 diffMs, qint64 earlyMs, qint64 lateMs) const
 {
     AdjustPlan best;
     best.afterMs = diffMs;
     const int at = indexOfRow(fixRowId);
-    if (at < 0 || diffMs >= -windowMs) return best;
+    if (at < 0 || diffMs >= -lateMs) return best;
     // Egy zene: az ablakba eső eredmények közül a célhoz legközelebbi; ha egyik sem esik bele, a legnagyobb javulás
-    // (de nem úgy, hogy az ablakon túli hiány, azaz csend legyen belőle).
+    // (de nem úgy, hogy az ablak korai szélén túli hiány, azaz csend legyen belőle).
     int pick = -1;
     qint64 pickAfter = 0;
     bool pickIn = false;
     for (int i : removableBeforeFix(at)) {
         const qint64 after = diffMs + rowAirMs(rows_[i]);
-        if (after > windowMs) continue;
-        const bool in = std::llabs(after) <= windowMs;
+        if (after > earlyMs) continue;
+        const bool in = after >= -lateMs;
         if (pick < 0 || (in && !pickIn) || (in == pickIn && std::llabs(after) < std::llabs(pickAfter))) {
             pick = i;
             pickAfter = after;
@@ -693,9 +710,9 @@ QString MainWindow::softAdjustReportForTest()
     updateStartTimes();
     const FixInfo *f = nextFix();
     if (!f) return QStringLiteral("nincs fix pont");
-    QString out = QStringLiteral("soft=%1 ablak=%2s eltérés=%3s ablakban=%4").arg(f->soft).arg(f->softMs / 1000)
-                      .arg(f->diffMs / 1000).arg(f->inWindow());
-    const AdjustPlan p = planSoftShorten(f->rowId, f->diffMs, f->softMs);
+    QString out = QStringLiteral("soft=%1 korábban=%2s később=%3s eltérés=%4s ablakban=%5").arg(f->soft).arg(f->softEarlyMs / 1000)
+                      .arg(f->softMs / 1000).arg(f->diffMs / 1000).arg(f->inWindow());
+    const AdjustPlan p = planSoftShorten(f->rowId, f->diffMs, f->softEarlyMs, f->softMs);
     QStringList rem;
     for (int id : p.remove)
         if (const Row *r = const_cast<MainWindow *>(this)->rowById(id)) rem << r->item.title;
@@ -769,12 +786,14 @@ QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) con
     const int at = indexOfRow(fixRowId);
     if (at < 0 || !fixedAt.isValid()) return out;
     const QDateTime limit = fixedAt.addSecs(-30);
+    const QSet<int> adGroups = adGroupIds();          // „Reklám nem marad ki”: a reklámot nem hagyja ki
     for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
         if (r.state == Row::Playing || r.state == Row::Played) break;
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
         const QDateTime start = plannedStart_.value(r.id);
         if (!start.isValid() || start < limit) break;    // innen visszafelé már mind elfér a fix pont előtt
+        if (adProtected(r, adGroups)) continue;
         out.prepend(r.id);
     }
     return out;
@@ -939,7 +958,7 @@ QString MainWindow::fixDebug() const
         out << QStringLiteral("%1 %2 érkezés %3 eltérés %4%5%6").arg(f.fixedAt.toString("HH:mm:ss"), r ? r->item.title : QString(),
                                                                   f.arrive.toString("HH:mm:ss"), f.diffMs >= 0 ? "−" : "+",
                                                                   mmssText(f.diffMs),
-                                                                  f.soft ? QStringLiteral(" soft±%1%2").arg(f.softMs / 60000).arg(f.inWindow() ? " ablakban" : "")
+                                                                  f.soft ? QStringLiteral(" soft−%1/+%2%3").arg(f.softEarlyMs >= kSoftAnyMs ? 99 : f.softEarlyMs / 60000).arg(f.softMs / 60000).arg(f.inWindow() ? " ablakban" : "")
                                                                                : QString());
     }
     return out.join(QStringLiteral(" | "));

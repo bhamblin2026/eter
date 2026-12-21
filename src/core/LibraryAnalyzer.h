@@ -76,6 +76,9 @@ private:
     };
     std::deque<Job> batch_;       // egyszerre lekért teendők: nem kell minden elemnél újra végigfutni a nagy hangtáron
     int sinceCount_ = 0;          // az utolsó teljes darabszám-lekérdezés óta elemzett elemek
+    int cursor_ = 0;              // eddig az azonosítóig kérte le a teendőket (a következő adag innen folytatja)
+    qint64 lastFullPass_ = 0;     // mikor kezdte utoljára elölről (ms); közben csak az újabb azonosítókat nézi
+    qint64 lastCount_ = 0;        // mikor számolta utoljára a teljes darabszámot (ms)
     std::thread thread_;
     std::mutex mtx_;
     std::condition_variable cv_;

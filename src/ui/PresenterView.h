@@ -32,7 +32,7 @@ struct PresenterState {
         bool valid = false;
         int player = 0;
         QString artist, title;
-        qint64 durMs = 0, introMs = 0;
+        qint64 durMs = 0, introMs = 0;   // introMs: az intró hossza a kezdőponttól
     } next;
     struct Upcoming {
         QString time, title, length;

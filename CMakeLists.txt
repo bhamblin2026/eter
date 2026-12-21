@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.111.1 LANGUAGES C CXX)
+project(eter VERSION 0.115.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -123,6 +123,8 @@ add_executable(eter
     src/audio/Mixdown.cpp
     src/core/CrashReport.cpp
     src/core/Diag.cpp
+    src/core/Autostart.cpp
+    src/core/ExternalEditor.cpp
     src/core/ErrorLog.cpp
     src/core/BadFiles.cpp
     src/ui/MainWindowFiles.cpp
@@ -147,6 +149,7 @@ add_executable(eter
     src/ui/SettingsExternal.cpp
     src/ui/SettingsWebhooks.cpp
     src/ui/SettingsDiag.cpp
+    src/ui/SettingsStation.cpp
     src/ui/NotesPanel.cpp
     src/ui/DockPanels.cpp
     src/ui/MainWindowDocks.cpp

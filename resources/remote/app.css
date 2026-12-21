@@ -84,6 +84,8 @@ header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; min-hei
 .plrow.pending:hover, .plrow.cued:hover { background: #1f232a; }
 .plrow.played, .plrow.skipped { color: var(--muted); }
 .plrow.played .dot, .plrow.skipped .dot { opacity: .4; }
+.plrow.ovrskip { color: var(--muted); }
+.plrow.ovrskip .ttl { text-decoration: line-through; }
 .plrow.playing { background: #173a33; }
 .plrow.sel { background: var(--sel); }
 .plrow.over { box-shadow: inset 0 2px 0 var(--amber); }

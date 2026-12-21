@@ -247,13 +247,18 @@ void WebSync::buildTop()
 {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     topBuiltAt_ = now;
-    QJsonObject top;
-    const std::pair<const char *, qint64> windows[] = {{"day", 86400}, {"week", 7 * 86400}, {"month", 30 * 86400}};
-    for (const auto &[name, secs] : windows) {
+    // A napi lista 5 percenként, a heti és a havi 30 percenként frissül: a lekérdezés a játszási naplón fut (főszálon,
+    // nagy naplónál hálózati adatbázison több száz ms), és a hosszabb idősáv toplistája ritkán változik.
+    QJsonObject top = top_;
+    const struct { const char *name; qint64 secs, everyS; } windows[] = {{"day", 86400, 300}, {"week", 7 * 86400, 1800}, {"month", 30 * 86400, 1800}};
+    for (const auto &w : windows) {
+        qint64 &at = topWindowAt_[QLatin1String(w.name)];
+        if (top.contains(QLatin1String(w.name)) && now - at < w.everyS) continue;
+        at = now;
         QJsonArray list;
-        for (const Database::TopRow &r : db_->topPlayed(now - secs, 20))
+        for (const Database::TopRow &r : db_->topPlayed(now - w.secs, 20))
             list.append(QJsonObject{{"title", r.title}, {"artist", r.artist}, {"plays", r.plays}});
-        top.insert(QLatin1String(name), list);
+        top.insert(QLatin1String(w.name), list);
     }
     top_ = top;
     topHash_ = QCryptographicHash::hash(QJsonDocument(top_).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1);

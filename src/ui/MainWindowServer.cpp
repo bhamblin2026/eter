@@ -1,5 +1,6 @@
 // Külső szerver mód a főablakban: a háttérfigyelő jelzései (elérhetőség, külső változások, az író gép zárja),
 // a kiesés és a visszatérés kezelése, a csak olvasó mód sávja és a szerver napi mentése helyi SQLite fájlba.
+#include "net/ArtistInfo.h"
 #include "MainWindow.h"
 
 #include "db/Database.h"
@@ -202,6 +203,7 @@ void MainWindow::startServerMode(bool writer)
 {
     dbWriter_ = writer;
     dbLostWriter_ = false;
+    if (artistInfo_) artistInfo_->setBackgroundAllowed(writer);
     // Felső sáv: kiesés (piros) vagy csak olvasó mód (sárga).
     dbBar_ = new QFrame;
     dbBar_->setObjectName("dbBar");
@@ -279,6 +281,7 @@ void MainWindow::startServerMode(bool writer)
     connect(dbMonitor_, &ServerMonitor::writerLost, this, [this](const QString &by) {
         dbWriter_ = false;
         dbLostWriter_ = true;
+        if (artistInfo_) artistInfo_->setBackgroundAllowed(false);
         dbWriterName_ = by;
         dbWriterAge_ = 0;
         dialect::setReadOnly(true);
@@ -402,6 +405,7 @@ void MainWindow::takeOverServer()
     dbWriter_ = true;
     dbLostWriter_ = false;
     playoutHeld_ = false;
+    if (artistInfo_) artistInfo_->setBackgroundAllowed(true);
     dbMonitor_->setWriter(true);
     // Amíg ez a gép csak olvasott, a másik írt: minden újratöltése.
     applyExternalChanges(Database::watchedTables());

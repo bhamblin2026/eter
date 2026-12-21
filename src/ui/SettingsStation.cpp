@@ -1,0 +1,169 @@
+// Beállítások → Állomás és rendszer: állomásazonosító (hívójel, üzemállapot), indítás a rendszerrel, külső hangszerkesztő.
+#include "ui/SettingsDialog.h"
+
+#include "core/Autostart.h"
+#include "core/ExternalEditor.h"
+#include "db/Database.h"
+#include "i18n.h"
+#include "ui/MainWindow.h"
+#include "ui/Theme.h"
+
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QDir>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPixmap>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+void SettingsDialog::addStationPage(QVBoxLayout *root)
+{
+    auto cap = [&](const QString &t) {
+        auto *c = new QLabel(t);
+        c->setObjectName("caption");
+        root->addWidget(c);
+    };
+    auto small = [&](const QString &t) {
+        auto *l = new QLabel(t);
+        l->setObjectName("small");
+        l->setWordWrap(true);
+        root->addWidget(l);
+        return l;
+    };
+    Database *db = main_->database();
+
+    // --- Állomásazonosító
+    cap(TR("ÁLLOMÁSAZONOSÍTÓ"));
+    small(TR("Az állomás neve vagy hívójele az Óra panelen, az óra mellett (keskeny panelen alatta), alatta az üzemállapot: "
+             "ADÁSBAN (valami szól), ÜRESJÁRAT (semmi nem szól), ADÁS NINCS (ez a gép nem adhat: csak olvasó vagy tartalék). "
+             "Üres név: nem látszik. A név az adatbázisban van (minden gépen ugyanaz), a kinézet gépenként állítható."));
+    auto *form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    auto *name = new QLineEdit(db->setting(QStringLiteral("station_name"), QString()));
+    name->setObjectName("stationNameEdit");
+    name->setPlaceholderText(TR("például WMRN vagy Éter Rádió"));
+    name->setMinimumWidth(260);
+    form->addRow(TR("Név / hívójel"), name);
+    auto *size = new QSpinBox;
+    size->setRange(12, 120);
+    size->setSuffix(QStringLiteral(" px"));
+    size->setValue(std::clamp(QSettings().value(QStringLiteral("station/size"), 28).toInt(), 12, 120));
+    form->addRow(TR("Betűméret"), size);
+    auto colorPick = [this](const QString &key, const QString &title) {
+        auto *w = new QWidget;
+        auto *l = new QHBoxLayout(w);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(4);
+        auto *b = new QPushButton;
+        auto *x = new QPushButton(QStringLiteral("×"));
+        x->setToolTip(TR("Vissza a színsémából jövő színre"));
+        x->setFixedWidth(30);
+        w->setMaximumWidth(200);
+        auto refresh = [key, b] {
+            const QColor c(QSettings().value(key).toString());
+            if (c.isValid()) {
+                QPixmap pm(14, 14);
+                pm.fill(c);
+                b->setIcon(QIcon(pm));
+                b->setText(c.name());
+            } else {
+                b->setIcon(QIcon());
+                b->setText(TR("Témából"));
+            }
+        };
+        refresh();
+        connect(b, &QPushButton::clicked, this, [=, this] {
+            const QColor cur(QSettings().value(key).toString());
+            const QColor c = QColorDialog::getColor(cur.isValid() ? cur : QColor(QStringLiteral("#f5a524")), this, title);
+            if (!c.isValid()) return;
+            QSettings().setValue(key, c.name());
+            refresh();
+            main_->applyStationStyle();
+        });
+        connect(x, &QPushButton::clicked, this, [=, this] {
+            QSettings().remove(key);
+            refresh();
+            main_->applyStationStyle();
+        });
+        l->addWidget(b, 1);
+        l->addWidget(x);
+        return w;
+    };
+    form->addRow(TR("Betűszín"), colorPick(QStringLiteral("station/fg"), TR("Az állomásnév színe")));
+    form->addRow(TR("Háttérszín"), colorPick(QStringLiteral("station/bg"), TR("Az állomásazonosító háttere")));
+    auto *status = new QCheckBox(TR("Az üzemállapot látszik a név alatt"));
+    status->setChecked(QSettings().value(QStringLiteral("station/status"), true).toBool());
+    form->addRow(QString(), status);
+    root->addLayout(form);
+    connect(name, &QLineEdit::editingFinished, this, [this, db, name] {
+        db->setSetting(QStringLiteral("station_name"), name->text().trimmed());
+        main_->applyStationStyle();
+    });
+    connect(size, &QSpinBox::valueChanged, this, [this](int v) {
+        QSettings().setValue(QStringLiteral("station/size"), v);
+        main_->applyStationStyle();
+    });
+    connect(status, &QCheckBox::toggled, this, [this](bool v) {
+        QSettings().setValue(QStringLiteral("station/status"), v);
+        main_->applyStationStyle();
+    });
+
+    // --- Indítás a rendszerrel
+    root->addSpacing(8);
+    cap(TR("INDÍTÁS A RENDSZERREL"));
+    small(TR("A bejelentkezéskor az Éter magától elindul (felügyelet nélküli gépen hasznos). Automata módban indulás után a "
+             "lejátszás is elindul. A rendszer saját bejegyzését írja (Windowson a „Run” kulcs, Linuxon az autostart mappa, "
+             "macOS-en egy LaunchAgent); kikapcsolva törli."));
+    auto *autoOn = new QCheckBox(TR("Indítás a rendszerrel"));
+    autoOn->setObjectName("autostart");
+    autoOn->setEnabled(autostart::supported());
+    autoOn->setChecked(autostart::enabled());
+    root->addWidget(autoOn);
+    auto *target = small(TR("Ezt indítja: %1").arg(QDir::toNativeSeparators(autostart::target())));
+    target->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    connect(autoOn, &QCheckBox::toggled, this, [this, autoOn](bool on) {
+        QString err;
+        if (!autostart::setEnabled(on, &err)) {
+            QMessageBox::warning(this, TR("Indítás a rendszerrel"), TR("Nem sikerült beállítani (%1).").arg(err));
+            const QSignalBlocker b(autoOn);
+            autoOn->setChecked(autostart::enabled());
+        }
+    });
+
+    // --- Külső hangszerkesztő
+    root->addSpacing(8);
+    cap(TR("KÜLSŐ HANGSZERKESZTŐ"));
+    small(TR("A hangtárban jobb klikk → „Megnyitás külső szerkesztőben” ezzel a programmal nyitja meg az elem fájlját (például "
+             "Audacity, Adobe Audition, ocenaudio). Az Éter maga soha nem ír a hangfájlba; ha a szerkesztő bezárása után a fájl "
+             "megváltozott, a hosszát újraméri. A jelölőket (kezdőpont, intró, mix pont) érdemes ilyenkor átnézni."));
+    auto *ef = new QFormLayout;
+    auto *prog = new QLineEdit(exted::program());
+    prog->setObjectName("externalEditor");
+    prog->setPlaceholderText(TR("a program helye (például C:\\Program Files\\Audacity\\Audacity.exe)"));
+    prog->setMinimumWidth(360);
+    auto *browse = new QPushButton(TR("Tallózás…"));
+    auto *progRow = new QHBoxLayout;
+    progRow->addWidget(prog, 1);
+    progRow->addWidget(browse);
+    ef->addRow(TR("Program"), progRow);
+    auto *args = new QLineEdit(QSettings().value(QStringLiteral("tools/externalEditorArgs"), QStringLiteral("%f")).toString());
+    args->setToolTip(TR("A program paraméterei; a %f helyére kerül a fájl helye (ha nincs benne, a végére)."));
+    ef->addRow(TR("Paraméterek"), args);
+    root->addLayout(ef);
+    connect(prog, &QLineEdit::editingFinished, this, [prog] { QSettings().setValue(QStringLiteral("tools/externalEditor"), prog->text().trimmed()); });
+    connect(args, &QLineEdit::editingFinished, this, [args] { QSettings().setValue(QStringLiteral("tools/externalEditorArgs"), args->text().trimmed()); });
+    connect(browse, &QPushButton::clicked, this, [this, prog] {
+        const QString f = QFileDialog::getOpenFileName(this, TR("Külső hangszerkesztő"), prog->text());
+        if (f.isEmpty()) return;
+        prog->setText(QDir::toNativeSeparators(f));
+        QSettings().setValue(QStringLiteral("tools/externalEditor"), prog->text());
+    });
+    root->addStretch(1);
+}

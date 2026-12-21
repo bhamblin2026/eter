@@ -114,6 +114,7 @@ Database::~Database()
 bool Database::open(const QString &path, QString *err)
 {
     clearSettingsCache();
+    dropItemsCache();
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE");
     db.setDatabaseName(path);
@@ -629,6 +630,7 @@ bool Database::open(const QString &path, QString *err)
 bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
 {
     clearSettingsCache();
+    dropItemsCache();
     const QString e = sqlsrv::openServer(cfg, QSqlDatabase::defaultConnection, true, 10);
     if (!e.isEmpty()) {
         if (err) *err = e;
@@ -1038,6 +1040,11 @@ QString Database::setting(const QString &key, const QString &fallback)
 
 void Database::clearSettingsCache()
 {
+    {
+        QMutexLocker lock(&albumYearsMx_);
+        albumYearsCache_.clear();
+        albumYearsAt_ = 0;
+    }
     QMutexLocker lock(&settingsMx_);
     settingsCache_.clear();
 }
@@ -1408,8 +1415,10 @@ QVector<Item> Database::items()
             return itemsCache_;
         }
     } else {
+        // Helyi adatbázis: a saját írásokból csak a hangtárat érintők számítanak (a napló, a beállítások, a playlist
+        // írása nem tölti újra a hangtárat), a más kapcsolat (másik program) írásait a data_version jelzi.
+        changes = dialect::itemWriteCount();
         DbQuery s;
-        if (s.exec(QStringLiteral("SELECT total_changes()")) && s.next()) changes = s.value(0).toLongLong();
         if (s.exec(QStringLiteral("PRAGMA data_version")) && s.next()) version = s.value(0).toLongLong();
     }
     if (changes >= 0 && version >= 0 && changes == itemsCacheChanges_ && version == itemsCacheVersion_) return itemsCache_;
@@ -1800,6 +1809,7 @@ void Database::updateItemDetails(int id, int categoryId, const QString &title, c
     q.addBindValue(year > 0 ? QVariant(year) : QVariant());
     q.addBindValue(id);
     run(q);
+    noteAlbumYear(id, album, year, false);
 }
 
 QVector<WatchedFile> Database::filesUnder(const QStringList &folders)
@@ -2623,10 +2633,10 @@ int Database::logStart(const Item &item, int entryId, int player, const QString 
         a.addBindValue(entryId);
         run(a);
     }
-    // Szerver módban a hangtár-gyorsítótárban is átírjuk (ha az addig naprakész volt): így a saját írás miatt a
+    // A hangtár-gyorsítótárban is átírjuk (ha az addig naprakész volt): így a saját írás miatt a
     // következő items() hívás nem olvassa újra a hangtárat (nagy hangtárnál, trigger nélkül ez minden szám után a
     // teljes, több százezer elemes újratöltés volt a fő szálon).
-    const bool cacheCurrent = server_ && itemsCacheChanges_ >= 0 && itemsCacheChanges_ == dialect::itemWriteCount();
+    const bool cacheCurrent = itemsCacheChanges_ >= 0 && itemsCacheChanges_ == dialect::itemWriteCount();
     q.prepare("UPDATE items SET last_played_at = ?, play_count = play_count + 1 WHERE id = ?");
     q.addBindValue(now);
     q.addBindValue(item.id);
@@ -3643,17 +3653,19 @@ static QString analysisNeed(int version, bool intro)
     return s;
 }
 
-QVector<AnalysisJob> Database::analysisJobs(int version, int limit, bool intro)
+QVector<AnalysisJob> Database::analysisJobs(int version, int limit, bool intro, int afterId)
 {
-    // A legrégebben felvettek előbb (az azonosító szerint), hogy az elemzés kiszámíthatóan haladjon.
+    // A legrégebben felvettek előbb (az azonosító szerint), hogy az elemzés kiszámíthatóan haladjon. afterId: innen
+    // folytatja (az elsődleges kulcson), így egy-egy adag nem olvassa végig újra a hangtár már elemzett elejét.
     QVector<AnalysisJob> out;
     DbQuery q;
     q.prepare(QStringLiteral("SELECT i.id, i.file_path, i.analysis_ver < ? AND i.bpm <= 0, i.analysis_ver < ? AND i.music_key = 0, "
                              "i.auto_intro_ms IS NULL AND COALESCE(i.intro_ms, 0) = 0, i.bpm "
                              "FROM items i JOIN categories c ON c.id = i.category_id "
-                             "WHERE c.kind = 'music' AND %1 ORDER BY i.id LIMIT ?").arg(analysisNeed(version, intro)));
+                             "WHERE i.id > ? AND c.kind = 'music' AND %1 ORDER BY i.id LIMIT ?").arg(analysisNeed(version, intro)));
     q.addBindValue(version);
     q.addBindValue(version);
+    q.addBindValue(afterId);
     q.addBindValue(limit);
     if (!run(q)) return out;
     while (q.next()) {
@@ -3973,12 +3985,33 @@ void Database::fillAlbumYear(int itemId, const QString &album, int year)
         q.addBindValue(itemId);
         run(q);
     }
+    noteAlbumYear(itemId, album, year > 1800 && year < 3000 ? year : 0, true);
 }
 
+// Az összes elem albuma és éve. A teljes hangtárat olvassa (nagy, hálózati adatbázison fél másodperc is lehet, a
+// főszálon), ezért 10 percig megjegyzi; a saját írások (fillAlbumYear, updateItemDetails) a megjegyzett listát is frissítik.
 QHash<int, QPair<QString, int>> Database::albumYears()
 {
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&albumYearsMx_);
+        if (albumYearsAt_ > 0 && nowMs - albumYearsAt_ < 10 * 60 * 1000) return albumYearsCache_;
+    }
     QHash<int, QPair<QString, int>> out;
     DbQuery q("SELECT id, album, COALESCE(year, 0) FROM items");
     while (q.next()) out.insert(q.value(0).toInt(), {q.value(1).toString(), q.value(2).toInt()});
+    QMutexLocker lock(&albumYearsMx_);
+    albumYearsCache_ = out;
+    albumYearsAt_ = nowMs;
     return out;
+}
+
+void Database::noteAlbumYear(int itemId, const QString &album, int year, bool onlyEmpty)
+{
+    QMutexLocker lock(&albumYearsMx_);
+    if (albumYearsAt_ <= 0) return;
+    auto it = albumYearsCache_.find(itemId);
+    if (it == albumYearsCache_.end()) it = albumYearsCache_.insert(itemId, {QString(), 0});
+    if (!onlyEmpty || it->first.isEmpty()) it->first = album.trimmed();
+    if (!onlyEmpty || it->second == 0) it->second = year > 0 ? year : (onlyEmpty ? it->second : 0);
 }

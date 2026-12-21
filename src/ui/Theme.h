@@ -53,6 +53,8 @@ Colors defaultColors();
 Colors currentColors();                     // a most érvényes színek
 void setCurrentColors(const Colors &c, const QString &schemeId);   // menti és alkalmazza (reapply)
 QString currentSchemeId();
+QColor playedColor();                       // a lejátszott sorok színe (beállítás, vagy a NexGen sémáé); érvénytelen: halványítás
+bool compactControls();                     // alacsony lejátszógombok (Beállítások → Megjelenés)
 bool currentModified();                     // a színek eltérnek a kiválasztott séma mentett színeitől
 QString saveScheme(const QString &name, const Colors &c);          // a mentett séma azonosítója
 bool removeScheme(const QString &id);

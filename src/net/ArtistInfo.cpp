@@ -352,7 +352,7 @@ bool ArtistInfoService::pendingFor(const QString &artistField, int itemId) const
 // saját kulccsal a számok is, ahol az album vagy az év üres.
 void ArtistInfoService::refillAuto()
 {
-    if (autoExhausted_) return;
+    if (autoExhausted_ || !backgroundAllowed_) return;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     QHash<QString, qint64> found, missing;      // a TheAudioDB saját nyilvántartása ("adb:" → "a:" kulcs)
     for (auto [src, dst] : {std::pair{true, &found}, std::pair{false, &missing}}) {
@@ -550,7 +550,7 @@ void ArtistInfoService::finished(QNetworkReply *reply, const Job &job)
                 a.name = album;
                 enqueue(a, true);
             }
-            db_->notifyItemsChanged();
+            db_->notifyItemAnalyzed(job.itemId);   // csak ez a sor frissül (nem a teljes hangtár)
         }
     } else {
         const QJsonArray albums = root.value(QStringLiteral("album")).toArray();
@@ -558,7 +558,7 @@ void ArtistInfoService::finished(QNetworkReply *reply, const Job &job)
             const QJsonObject a = albums.first().toObject();
             db_->fillAlbumYear(job.itemId, a.value(QStringLiteral("strAlbum")).toString(),
                                a.value(QStringLiteral("intYearReleased")).toString().toInt());
-            db_->notifyItemsChanged();
+            db_->notifyItemAnalyzed(job.itemId);   // csak ez a sor frissül (nem a teljes hangtár)
         }
     }
     timer_.start(kIntervalMs);
@@ -796,7 +796,7 @@ void ArtistInfoService::mbNext()
         mbTimer_.start(int(std::min<qint64>(mbPauseUntil_ - now, 60000)));
         return;
     }
-    if (mbQueue_.isEmpty() && settings_.mode == Auto) mbRefill();
+    if (mbQueue_.isEmpty() && settings_.mode == Auto && backgroundAllowed_) mbRefill();
     if (mbQueue_.isEmpty()) {
         mbCurrent_.clear();
         emit statusChanged();
@@ -872,7 +872,11 @@ void ArtistInfoService::mbFinished(QNetworkReply *reply, const MbJob &job)
         // Túlterhelés (a MusicBrainz 503-at ad) vagy hálózati hiba: szünet, majd újra.
         mbError_ = status == 503 || status == 429 ? TR("túl sok kérés, rövid szünet") : reply->errorString();
         elog::warning(QStringLiteral("Online adatok · MusicBrainz/Wikipédia"), mbError_);
-        const int wait = status == 503 || status == 429 ? 15000 : 60000;
+        // Ismételt visszautasításnál egyre hosszabb szünet (15 s, 30 s, 1 perc … legfeljebb 10 perc), hogy ne
+        // kérdezzen tovább, amíg a szolgáltató korlátoz (például ha több gép kérdez ugyanarról a címről).
+        const int base = status == 503 || status == 429 ? 15000 : 60000;
+        const int wait = int(std::min<qint64>(qint64(base) << std::min(mbFails_, 6), 10 * 60 * 1000));
+        ++mbFails_;
         mbPauseUntil_ = QDateTime::currentMSecsSinceEpoch() + wait;
         mbPush(job, true);
         mbTimer_.start(wait);
@@ -880,6 +884,7 @@ void ArtistInfoService::mbFinished(QNetworkReply *reply, const MbJob &job)
         return;
     }
     mbError_.clear();
+    mbFails_ = 0;
     const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
     switch (job.kind) {
     case MbJob::Artist: mbArtist(job, root); break;
@@ -1107,7 +1112,7 @@ void ArtistInfoService::mbRecording(const MbJob &job, const QJsonObject &root)
                                                        .toJson(QJsonDocument::Compact)));
     db_->fillAlbumYear(job.itemId, album, year);
     ++mbAlbums_;
-    db_->notifyItemsChanged();
+    db_->notifyItemAnalyzed(job.itemId);   // csak ez a sor frissül (nem a teljes hangtár)
 }
 
 QString ArtistInfoService::mbStatusText() const

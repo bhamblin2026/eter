@@ -7,6 +7,7 @@
 #include "core/Vocal.h"
 
 #include <QRandomGenerator>
+#include <random>
 #include <algorithm>
 #include <limits>
 
@@ -21,11 +22,17 @@ struct Picker {
     QString artistSeparators = artists::defaultSeparators();
     QString artistGroups;                          // előadócsoportok (artist_groups)
     mutable QHash<int, QStringList> artistNames;   // elem → előadói (az elválasztók szerint szétszedve)
+    mutable QHash<QString, QStringList> splitCache;   // előadó-szöveg → előadói (sok elemnek ugyanaz az előadója)
+    mutable std::mt19937 rng{QRandomGenerator::global()->generate()};   // a rendezés véletlen sorrendjéhez (gyors)
 
     const QStringList &namesOf(const Item &it) const
     {
         auto f = artistNames.find(it.id);
-        if (f == artistNames.end()) f = artistNames.insert(it.id, artists::split(it.artist, artistSeparators, artistGroups));
+        if (f == artistNames.end()) {
+            auto c = splitCache.find(it.artist);
+            if (c == splitCache.end()) c = splitCache.insert(it.artist, artists::split(it.artist, artistSeparators, artistGroups));
+            f = artistNames.insert(it.id, *c);
+        }
         return *f;
     }
     GenerateResult *result = nullptr;
@@ -74,6 +81,28 @@ struct Picker {
     }
 
     qint64 lastOf(const Item &it) const { return itemLast.value(it.id, 0); }
+
+    // A jelöltek sorba állítása az utolsó használat szerint (a legrégebbi elöl, az azonosak között véletlenül).
+    // Csak az első `head` helyet rendezi: ha sorted < 0, az első `head` sorrendben áll; különben az első `head` a
+    // legrégebbiek halmaza, és azon belül az első `sorted` a legrégebbiek halmaza (a sorrendjük nem számít).
+    // A kulcsokat egyszer számolja ki (a rendezés közben nem keres a hash-táblában).
+    void oldestFirst(QVector<int> &ok, int head, int sorted) const
+    {
+        if (ok.size() < 2 || head <= 0) return;
+        struct Key { qint64 last; quint32 r; int i; };
+        std::vector<Key> keys;
+        keys.reserve(size_t(ok.size()));
+        for (int i : ok) keys.push_back({lastOf(all[i]), quint32(rng()), i});
+        auto less = [](const Key &a, const Key &b) { return a.last != b.last ? a.last < b.last : a.r < b.r; };
+        const auto mid = keys.begin() + std::min<qsizetype>(head, ok.size());
+        if (sorted < 0) {
+            std::partial_sort(keys.begin(), mid, keys.end(), less);
+        } else {
+            if (mid != keys.end()) std::nth_element(keys.begin(), mid, keys.end(), less);
+            if (sorted > 0 && sorted < head) std::nth_element(keys.begin(), keys.begin() + sorted, mid, less);
+        }
+        for (qsizetype k = 0; k < ok.size(); ++k) ok[k] = keys[size_t(k)].i;
+    }
 
     bool separated(const Item &it, qint64 at) const
     {
@@ -145,10 +174,10 @@ struct Picker {
             if (ok.isEmpty()) relaxed = true;
         }
         if (relaxed && result) result->noteRelaxed(used);
-        // Legrégebben használt elöl; az azonosak között véletlen sorrend.
-        std::shuffle(ok.begin(), ok.end(), *QRandomGenerator::global());
-        std::stable_sort(ok.begin(), ok.end(), [&](int a, int b) { return lastOf(all[a]) < lastOf(all[b]); });
+        // Legrégebben használt elöl; az azonosak között véletlen sorrend. Nagy kategóriánál nem rendezi az egészet:
+        // csak a legrégebben szólt kétharmadot választja le, azon belül a harmadot (a választáshoz ennyi kell).
         int take = relaxed ? 1 : std::max<int>(1, (ok.size() + 2) / 3);
+        oldestFirst(ok, std::min<int>(ok.size(), take * 2), take);
         if (keyRule == 1 && !relaxed && prev && mkey::valid(prev->musicKey)) {
             // Előnyben az illő hangnemű: előbb a legrégebben szólt harmadban keres, aztán a kétharmadban.
             for (int span : {take, std::min<int>(ok.size(), take * 2)}) {
@@ -205,8 +234,7 @@ struct Picker {
         }
         if (used > 0 && result && !ok.isEmpty()) result->noteRelaxed(used);
         if (ok.isEmpty()) return {};
-        std::shuffle(ok.begin(), ok.end(), *QRandomGenerator::global());
-        std::stable_sort(ok.begin(), ok.end(), [&](int a, int b) { return lastOf(all[a]) < lastOf(all[b]); });
+        oldestFirst(ok, std::min<int>(ok.size(), 60), -1);   // a legrégebben szólt 60, sorrendben
         if (ok.size() > 60) ok.resize(60);
         const int n = int(ok.size());
         auto distinct = [&](int a, int b) { return !artists::shareAny(namesOf(all[a]), namesOf(all[b])); };
@@ -405,6 +433,27 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         db_->endBatch();
     }
 
+    // Előbb megnézi, van-e egyáltalán elkészítendő óra: a percenkénti ellenőrzésnél többnyire minden kész, és akkor a
+    // választó felépítése (a teljes hangtár átnézése) fölösleges munka volna a főszálon.
+    if (!replace) {
+        bool work = false;
+        for (const QDateTime &hour : std::as_const(hours)) {
+            const int clockId = db_->clockAt(hour.date(), hour.time().hour());
+            if (!clockId && !extOn) continue;
+            const int playlist = db_->playlistFor(hour.date(), hour.time().hour());
+            if (db_->playlistGenerated(playlist) && (hour <= thisHour || db_->playlistEntryCount(playlist) > 0)) continue;
+            work = true;
+            break;
+        }
+        if (!work) {
+            for (const QDateTime &hour : std::as_const(hours)) {
+                if (!db_->clockAt(hour.date(), hour.time().hour()) && !extOn) ++result.noClock;
+                else ++result.alreadyDone;
+            }
+            return result;
+        }
+    }
+
     Picker picker;
     picker.result = &result;
     picker.all = db_->items();
@@ -566,7 +615,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         QVector<int> slotEntries;                // a folyó hely bekerült elemei (az átmenet beállításához)
         // mode: 0 = a Reklám oldal beállítása szerint (HARD, ha be van kapcsolva), 1 = hard, 2 = soft;
         // startSec: a blokk kezdete az órán belül (−1: a blokkhely perce).
-        auto addAdBlock = [&](const AdBlockPlan &b, int mode = 0, int startSec = -1, int softWindowMin = -1) {
+        auto addAdBlock = [&](const AdBlockPlan &b, int mode = 0, int startSec = -1, int softWindowMin = -1, int softEarlyMin = -1) {
             const int gid = db_->nextGroupId();
             const QString gname = TR("REKLÁMBLOKK %1:%2").arg(hour.time().hour()).arg(b.minute, 2, 10, QLatin1Char('0'));
             bool first = true;
@@ -584,7 +633,10 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 if (e.id && fix) {
                     ClockTrans tr;
                     tr.fixedMode = hard ? QStringLiteral("hard") : QStringLiteral("soft");
-                    if (!hard) tr.softWindowMin = softWindowMin;      // a szlot saját soft ablaka
+                    if (!hard) {                                    // a szlot saját soft ablaka
+                        tr.softWindowMin = softWindowMin;
+                        tr.softEarlyMin = softEarlyMin;
+                    }
                     db_->setEntryTrans(e.id, tr);
                 }
                 first = false;
@@ -712,7 +764,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 t = std::max(t, startMs);
                 pendingSweeper = 0;
                 const int mode = slot.trans.fixedMode == QLatin1String("hard") ? 1 : slot.trans.fixedMode == QLatin1String("soft") ? 2 : 0;
-                addAdBlock(b, mode, int(startMs / 1000), slot.trans.softWindowMin);
+                addAdBlock(b, mode, int(startMs / 1000), slot.trans.softWindowMin, slot.trans.softEarlyMin);
                 continue;
             }
 

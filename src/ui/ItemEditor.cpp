@@ -910,6 +910,15 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
            "felúszó kezdetű számok mélyebben, az előző szám vége alatt szólnak be. Üresen a kezdőpont.")};
     const QString specials[5] = {QString(), TR("nincs"), TR("automatikus"), TR("a fájl vége"), TR("a kezdőpont")};
     const qint64 values[5] = {item_.cueInMs, item_.introMs, item_.userMixOutMs, item_.cueOutMs, item_.mixInMs};
+    // Az intró hossza a kezdőponttól (az „Intro vége” mező pozíció a fájl elejétől).
+    auto *introExtra = new QHBoxLayout;
+    introExtra->setSpacing(8);
+    introLen_ = new QLabel;
+    introLen_->setObjectName("small");
+    introLen_->setToolTip(TR("Ennyi ideig szól a zene az ének előtt, a kezdőponttól számítva (ezt mutatja a playlist is)."));
+    introExtra->addWidget(introLen_);
+    introExtra->addStretch(1);
+    grid->addLayout(introExtra, 2, 6);
     for (int m = 0; m < MarkerWave::kMarkers; ++m) {
         auto *dot = new QLabel;
         dot->setFixedSize(12, 12);
@@ -945,6 +954,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         wave_->setMarker(MarkerWave::Marker(m), values[m]);
 
         connect(spin_[m], &QDoubleSpinBox::valueChanged, this, [this, m](double v) {
+            if (m == MarkerWave::CueIn || m == MarkerWave::Intro) updateIntroLen();
             if (loading_) return;
             wave_->setMarker(MarkerWave::Marker(m), qint64(std::llround(v * 1000)));
             markDirty();
@@ -971,7 +981,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
             suggest->setObjectName("introSuggest");
             suggest->setToolTip(TR("Az automatikus intró-felismerés becslése. Kattintás: ez lesz az intró vége "
                                    "(előtte érdemes meghallgatni a „▶ Innen” gombbal)."));
-            grid->addWidget(suggest, kGridRow[m], 6);
+            introExtra->insertWidget(0, suggest);
             connect(suggest, &QPushButton::clicked, this, [this, m] {
                 spin_[m]->setValue(item_.autoIntroMs / 1000.0);
                 setCurrentMarker(m);
@@ -1093,6 +1103,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         setCurrentMarker(m);
     });
     setCurrentMarker(MarkerWave::CueIn);
+    updateIntroLen();
 
     timer_ = new QTimer(this);
     timer_->setInterval(30);
@@ -1143,6 +1154,15 @@ ItemEditorDialog::~ItemEditorDialog()
     if (bpmThread_.joinable()) bpmThread_.join();
     if (keyThread_.joinable()) keyThread_.join();
     if (playing_) stopPreview();
+}
+
+void ItemEditorDialog::updateIntroLen()
+{
+    if (!introLen_ || !spin_[MarkerWave::CueIn] || !spin_[MarkerWave::Intro]) return;
+    const qint64 cue = markerMs(MarkerWave::CueIn), intro = markerMs(MarkerWave::Intro);
+    if (intro <= 0) introLen_->clear();
+    else if (intro <= cue) introLen_->setText(TR("a kezdőpont után van: nincs intró"));
+    else introLen_->setText(TR("intró: %1 a kezdőponttól").arg(TimeSpin::format((intro - cue) / 1000.0)));
 }
 
 qint64 ItemEditorDialog::markerMs(int m) const { return qint64(std::llround(spin_[m]->value() * 1000)); }

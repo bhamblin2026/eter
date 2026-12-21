@@ -73,6 +73,13 @@ egy ideiglenes mappa legyen, hogy a felhasználó adatai ne keveredjenek.
 - A playlist-sorok időbecslése `plannedStart_`; a fix elemekhez igazítás (`autoAdjustFixes`) csak az *ütemező által* betett számokat veszi ki,
   kézzel betett elemet (kérés, voice track) soha.
 - Hosszú munkamenet után az összefoglalás részleteket veszíthet: a döntések és a funkciólista a repóban legyenek (`docs/ROADMAP.md`, `CHANGELOG.md`).
+- **Funkciófejlesztésnél a `docs/ROADMAP.md` mellett a `docs/Eter-NexGen-osszevetes.xlsx` táblázatot is figyelembe kell venni**
+  (a felhasználó kérése, 2026-12-21): egy NexGen-stílusú kívánságlista 247 követelménye, állapottal (Megvan / Részben / Nincs),
+  a mostani megoldással és becsült munkával. A táblázat tételei *nem* kerülnek a roadmapbe, amíg a felhasználó nem kéri.
+  Ha egy fejlesztés a táblázat egy sorát érinti, a sor állapotát és megjegyzését frissíteni kell (a „Részletes” lapon; az
+  „Összesítő” képletekkel számol), és a kiadási üzenetben jelezni, mely sorok változtak. A táblázat forrása
+  `scripts/nexgen/rows.py` (soronként: rész, fejezet, követelmény, állapot, megjegyzés, becsült munka); módosítás után
+  `python3 scripts/nexgen/build.py`, majd a képletek újraszámolása (LibreOffice) – a kiadott xlsx ebből készül.
 
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14).

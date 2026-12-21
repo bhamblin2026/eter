@@ -535,8 +535,8 @@
       if (h && h !== hour) { hour = h; list.append(el('div', { class: 'hour', text: `${h}:00 – ${String((+h + 1) % 24).padStart(2, '0')}:00` })); }
       const movable = x.st === 'pending' || x.st === 'cued';
       const stText = x.st === 'playing' ? `${L.playing}${x.player ? ' · ' + x.player : ''}` : x.st === 'cued' ? `${L.cued}${x.player ? ' · ' + x.player : ''}`
-        : x.st === 'played' ? L.played : x.st === 'skipped' ? L.skipped : (x.fixed ? `${L.fixed} ${x.fixed}` : '');
-      const row = el('div', { class: `plrow ${x.st}${S.sel.has(x.id) ? ' sel' : ''}`, draggable: editable && movable ? 'true' : null,
+        : x.st === 'played' ? L.played : x.st === 'skipped' ? L.skipped : x.ovr ? x.ovr : (x.fixed ? `${L.fixed} ${x.fixed}` : '');
+      const row = el('div', { class: `plrow ${x.st}${x.ovrSkip ? ' ovrskip' : ''}${S.sel.has(x.id) ? ' sel' : ''}`, draggable: editable && movable ? 'true' : null,
         onclick: (e) => { if (!movable) return; select(x.id, e, pend); },
         ondragstart: (e) => { S.drag = S.sel.has(x.id) ? [...S.sel] : [x.id]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); },
         ondragover: (e) => { if (S.drag && movable) { e.preventDefault(); row.classList.add('over'); } },

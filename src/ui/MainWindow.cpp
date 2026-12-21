@@ -294,6 +294,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     connect(timer_, &QTimer::timeout, this, &MainWindow::tick);
     timer_->start(30);
     applyClockStyle();
+    applyControlSize();
     updateClock();
     reconcile();
     refreshTable();
@@ -1059,10 +1060,40 @@ QWidget *MainWindow::buildDeck()
                == QMessageBox::Yes;
     };
     connect(mixer_, &ChannelMixer::changed, this, &MainWindow::applyMixerGains);
-    kl->addWidget(clock_);
+    // Felül az óra (digitális vagy stúdióóra) és mellette – széles panelen – vagy alatta az állomásazonosító (hívójel és
+    // üzemállapot); a dátum sora az óra alatt vagy fölött (Beállítások → Óra).
     studio_ = new StudioClock;
-    kl->addWidget(studio_, 10);
-    kl->addLayout(dateRow);
+    auto *clockCol = new QVBoxLayout;
+    clockCol->setContentsMargins(0, 0, 0, 0);
+    clockCol->setSpacing(4);
+    clockCol->addWidget(clock_);
+    clockCol->addWidget(studio_, 10);
+    station_ = new QFrame;
+    station_->setObjectName("stationId");
+    station_->setAttribute(Qt::WA_StyledBackground);
+    auto *stl = new QVBoxLayout(station_);
+    stl->setContentsMargins(12, 8, 12, 8);
+    stl->setSpacing(2);
+    stationName_ = new QLabel;
+    stationName_->setObjectName("stationName");
+    stationName_->setAlignment(Qt::AlignCenter);
+    stationStatus_ = new QLabel;
+    stationStatus_->setObjectName("stationStatus");
+    stationStatus_->setAlignment(Qt::AlignCenter);
+    stl->addWidget(stationName_);
+    stl->addWidget(stationStatus_);
+    station_->hide();
+    clockTop_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    clockTop_->setContentsMargins(0, 0, 0, 0);
+    clockTop_->setSpacing(10);
+    clockTop_->addLayout(clockCol, 1);
+    clockTop_->addWidget(station_, 0);
+    dateRowW_ = new QWidget;
+    dateRow->setContentsMargins(0, 0, 0, 0);
+    dateRowW_->setLayout(dateRow);
+    kl->addLayout(clockTop_, 10);
+    kl->addWidget(dateRowW_);
+    clk->installEventFilter(this);
     micBadge_ = new QLabel;
     micBadge_->setObjectName("micBadge");
     micBadge_->setStyleSheet(QStringLiteral("QLabel { background: #e5484d; color: #ffffff; font-weight: 600; letter-spacing: 1px;"
@@ -2421,16 +2452,43 @@ bool MainWindow::isSoftFix(const Row &r) const
     return r.fixedAt.isValid() && r.timed != 2 && r.trans.fixedMode == QLatin1String("soft");
 }
 
-qint64 MainWindow::softWindowMs(const Row &r) const
+// A soft ablak két oldala: későbbi érkezés (softLateMs) és korábbi indulás (softEarlyMs). Az általános értékek a
+// beállításokból (Ütemező → Szabályok → Soft fix pontok); a régi, egyetlen „soft_window_min” mindkét oldal alapja.
+void MainWindow::refreshSoftGeneral() const
+{
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (softLateGen_ >= 0 && nowMs - softWindowAt_ <= 5000) return;
+    const QString both = db_->setting(QStringLiteral("soft_window_min"), QStringLiteral("2"));
+    softLateGen_ = std::clamp(db_->setting(QStringLiteral("soft_late_min"), both).toInt(), 0, 10);
+    const int e = db_->setting(QStringLiteral("soft_early_min"), both).toInt();
+    softEarlyGen_ = e >= ClockTrans::kSoftAny ? ClockTrans::kSoftAny : std::clamp(e, 0, 10);
+    softWindowAt_ = nowMs;
+}
+
+qint64 MainWindow::softLateMs(const Row &r) const
 {
     if (!isSoftFix(r)) return 0;
     if (r.trans.softWindowMin >= 0) return qint64(r.trans.softWindowMin) * 60000;
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-    if (softWindowGen_ < 0 || nowMs - softWindowAt_ > 5000) {       // az általános érték: nem minden sornál az adatbázisból
-        softWindowGen_ = std::clamp(db_->setting(QStringLiteral("soft_window_min"), QStringLiteral("2")).toInt(), 0, 10);
-        softWindowAt_ = nowMs;
+    refreshSoftGeneral();
+    return qint64(softLateGen_) * 60000;
+}
+
+qint64 MainWindow::softEarlyMs(const Row &r) const
+{
+    if (!isSoftFix(r)) return 0;
+    int m = r.trans.softEarlyMin;
+    if (m < 0) {
+        refreshSoftGeneral();
+        m = softEarlyGen_;
     }
-    return qint64(softWindowGen_) * 60000;
+    return m >= ClockTrans::kSoftAny ? kSoftAnyMs : qint64(m) * 60000;
+}
+
+QString MainWindow::softWindowText(qint64 earlyMs, qint64 lateMs)
+{
+    if (earlyMs >= kSoftAnyMs) return TR("korábban bármennyivel, később legfeljebb %1 perc").arg(lateMs / 60000);
+    if (earlyMs == lateMs) return TR("± %1 perc").arg(lateMs / 60000);
+    return TR("korábban %1, később %2 perc").arg(earlyMs / 60000).arg(lateMs / 60000);
 }
 
 bool MainWindow::fixAutoEnabled() const
@@ -2689,7 +2747,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         const QDate d = QDate::fromString(QString::number(key / 100), "yyyyMMdd");
         const int hr = key % 100;
         QString text = QStringLiteral("%1:00 – %2:00").arg(hr, 2, 10, QLatin1Char('0')).arg((hr + 1) % 24, 2, 10, QLatin1Char('0'));
-        if (d.isValid() && d != eter::now().date()) text += QStringLiteral("  ·  ") + i18n::locale().toString(d, TR("MMM d., dddd"));
+        if (d.isValid() && d != eter::now().date()) text += QStringLiteral("  ·  ") + formatDateLong(d);
         p->setFont(monoSmall);
         p->setPen(theme::c("#c9ced6"));
         p->drawText(r.adjusted(12, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
@@ -2814,6 +2872,24 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         if (row.parked) { status = TR("kihagyva"); dim = true; }
         else if (row.fixedAt.isValid()) { status = TR("FIX %1").arg(row.fixedAt.toString("HH:mm:ss")); statusColor = theme::amberSoft; }
         break;
+    default:
+        break;
+    }
+    // Túllógás a HARD pont előtt: előre jelzett kihagyás (áthúzva) vagy a belelógó utolsó elem része.
+    if (const auto ov = overrun_.constFind(row.id); ov != overrun_.cend() && row.live()) {
+        status = ov->text;
+        if (ov->skip) {
+            dim = true;
+            statusColor = theme::c("#c9ced6");
+            titleF.setStrikeOut(true);
+        } else {
+            statusColor = theme::amberSoft;
+        }
+    } else if (overrunFiller_.contains(row.id) && row.live()) {
+        status = TR("töltelék");
+        statusColor = theme::c("#9fd0ff");
+    }
+    switch (row.state) {
     case Row::Played: status = TR("lejátszva"); dim = true; break;
     case Row::Skipped: status = TR("kihagyva"); dim = true; break;
     case Row::Failed:
@@ -2821,6 +2897,8 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         stripe = theme::c("#e5484d");
         status = TR("hibás fájl");
         statusColor = theme::c("#ffb4ae");
+        break;
+    default:
         break;
     }
     if (rowMissing(row)) {
@@ -2842,6 +2920,16 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         stripe = purple;
         status = TR("RÁFEKTETVE");
         statusColor = theme::c("#ddd2ff");
+    }
+    // Lejátszott sor saját színnel (Beállítások → Megjelenés, vagy a NexGen séma ciánkékje): halványítás helyett.
+    if (row.state == Row::Played) {
+        const QColor played = theme::playedColor();
+        if (played.isValid()) {
+            dim = false;
+            bg = mixColor(panel, played, 0.30);
+            stripe = played;
+            statusColor = played.lighter(130);
+        }
     }
     if (playlistView_ != 0) {
         // Tömör (egysoros) és kártya nézet: ugyanazok az állapotszínek és jelzések, más elrendezéssel.
@@ -2935,9 +3023,9 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             p->setPen(theme::c(QColor(Qt::white)));
             p->drawText(QRect(right - 44, r.top(), 44, r.height()), Qt::AlignRight | Qt::AlignVCenter, remain.isEmpty() ? lenTxt : remain);
             right -= 52;
-            if (row.item.introMs > 0 && !row.overlay && row.item.kind == QLatin1String("music")) {
-                // az intró hossza (mint a normál nézet első oszlopának alján)
-                const QString it = TR("intro %1").arg(mmss(row.item.introMs));
+            if (row.item.introLenMs() > 0 && !row.overlay && row.item.kind == QLatin1String("music")) {
+                // az intró hossza a kezdőponttól (mint a normál nézet első oszlopának alján)
+                const QString it = TR("intro %1").arg(mmss(row.item.introLenMs()));
                 p->setFont(monoSmall);
                 p->setPen(sub);
                 const int w = QFontMetrics(monoSmall).horizontalAdvance(it) + 4;
@@ -3063,7 +3151,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         p->setPen(theme::c("#aab2be"));
         QString meta = row.item.categoryName;
         if (row.item.kind == QLatin1String("music")) {
-            if (row.item.introMs > 0 && !row.overlay) meta += QStringLiteral("  ·  ") + TR("intro %1").arg(mmss(row.item.introMs));
+            if (row.item.introLenMs() > 0 && !row.overlay) meta += QStringLiteral("  ·  ") + TR("intro %1").arg(mmss(row.item.introLenMs()));
             QStringList flow;
             if (row.item.bpm > 0) flow << QString::number(row.item.bpm, 'f', 0);
             if (mkey::valid(row.item.musicKey)) flow << mkey::display(row.item.musicKey);
@@ -3112,7 +3200,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     p->drawText(QRect(x, r.top() + 7, 80, 18), Qt::AlignLeft | Qt::AlignVCenter, i < startText_.size() ? startText_[i] : QString());
     p->setFont(monoSmall);
     p->setPen(sub);
-    QString note = row.item.introMs > 0 ? TR("intro %1").arg(mmss(row.item.introMs)) : row.item.categoryName;
+    QString note = row.item.introLenMs() > 0 ? TR("intro %1").arg(mmss(row.item.introLenMs())) : row.item.categoryName;
     if (row.overlay)
         note = TR("mix %1 mp").arg((row.overlayOffsetMs > 0 ? QStringLiteral("+") : row.overlayOffsetMs < 0 ? QStringLiteral("−") : QString())
                                    + i18n::locale().toString(std::llabs(row.overlayOffsetMs) / 1000.0, 'f', 1));
@@ -3300,7 +3388,7 @@ void MainWindow::expireLateAds()
     // Soft blokknál a határ az ablak végétől számít (addig a blokk szabályosan késhet).
     QHash<int, qint64> softExtra;
     for (const Row &r : rows_)
-        if (r.groupId && isSoftFix(r)) softExtra.insert(r.groupId, softWindowMs(r) / 1000);
+        if (r.groupId && isSoftFix(r)) softExtra.insert(r.groupId, softLateMs(r) / 1000);
     QVector<int> expired;
     QSet<int> groups;
     for (const Row &r : rows_) {
@@ -3567,9 +3655,70 @@ void MainWindow::updateClock()
     clock_->setText(now.toString("HH:mm:ss"));
     if (studio_) studio_->setTime(now.time());
     updateMicView();
-    date_->setText(i18n::locale().toString(now.date(), TR("yyyy. MMM d., dddd")));
+    date_->setText(formatDateLong(now.date()));
+    if (now.time().second() == 0) applyStationStyle();   // a hívójelet másik gép is átírhatta (közös adatbázis)
+    updateStationId();
     const int left = 3600 - (now.time().minute() * 60 + now.time().second());
     toHour_->setText(QStringLiteral("%1:%2").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
+}
+
+// A dátum hosszú alakja a beállított formátumban (Beállítások → Óra → Dátumformátum): a felület nyelve szerint (alap),
+// az operációs rendszer szerint, USA (MM/DD/YYYY), angol hosszú (Saturday, August 18, 2018) vagy ISO (YYYY-MM-DD).
+QString MainWindow::formatDateLong(const QDate &d)
+{
+    const QString f = QSettings().value(QStringLiteral("ui/dateFormat"), QStringLiteral("lang")).toString();
+    if (f == QLatin1String("os")) return QLocale::system().toString(d, QLocale::LongFormat);
+    if (f == QLatin1String("us")) return d.toString(QStringLiteral("MM/dd/yyyy"));
+    if (f == QLatin1String("uslong")) return QLocale(QLocale::English, QLocale::UnitedStates).toString(d, QStringLiteral("dddd, MMMM d, yyyy"));
+    if (f == QLatin1String("iso")) return d.toString(Qt::ISODate);
+    return i18n::locale().toString(d, TR("yyyy. MMM d., dddd"));
+}
+
+// Állomásazonosító (Beállítások → Állomás és rendszer): hívójel és alatta az üzemállapot. A név az adatbázisban (minden
+// gépen ugyanaz), a kinézet gépenként.
+void MainWindow::applyStationStyle()
+{
+    if (!station_) return;
+    QSettings s;
+    stationText_ = db_ ? db_->setting(QStringLiteral("station_name"), QString()).trimmed() : QString();
+    station_->setVisible(!stationText_.isEmpty());
+    stationName_->setText(stationText_);
+    const int px = std::clamp(s.value(QStringLiteral("station/size"), 28).toInt(), 12, 120);
+    const QColor fg(s.value(QStringLiteral("station/fg")).toString()), bgc(s.value(QStringLiteral("station/bg")).toString());
+    station_->setStyleSheet(QStringLiteral("QFrame#stationId { background: %1; border-radius: 6px; }"
+                                           "QLabel#stationName { color: %2; font-size: %3px; font-weight: 700; letter-spacing: 1px; }")
+                                .arg((bgc.isValid() ? bgc : theme::panel2).name(), (fg.isValid() ? fg : theme::text).name()).arg(px));
+    theme::rawCss(station_);
+    stationStatus_->setVisible(s.value(QStringLiteral("station/status"), true).toBool());
+    stationState_ = -1;
+    updateStationId();
+}
+
+void MainWindow::updateStationId()
+{
+    if (!station_ || !station_->isVisible() || !stationStatus_->isVisible()) return;
+    // Üzemállapot: ADÁSBAN (valami szól), ÜRESJÁRAT (semmi nem szól), ADÁS NINCS (ez a gép nem adhat: csak olvasó
+    // vagy tartalékként készenlétben).
+    const int state = playoutHeld_ ? 2 : anythingPlaying() ? 0 : 1;
+    if (state == stationState_) return;
+    stationState_ = state;
+    const QString text = state == 0 ? TR("ADÁSBAN") : state == 1 ? TR("ÜRESJÁRAT") : TR("ADÁS NINCS");
+    const QColor col = state == 0 ? QColor(QStringLiteral("#e5484d")) : state == 1 ? QColor(QStringLiteral("#d9a400")) : QColor(QStringLiteral("#6b7280"));
+    stationStatus_->setText(text);
+    stationStatus_->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; font-weight: 700; letter-spacing: 1px; padding: 2px 8px; border-radius: 3px; }")
+                                      .arg(col.name(), theme::onColor(col).name()));
+    theme::rawCss(stationStatus_);
+}
+
+void MainWindow::applyControlSize()
+{
+    // Alacsony lejátszógombok (Beállítások → Megjelenés): a Következő gomb kb. 40 %-kal alacsonyabb, a szélessége marad.
+    const bool compact = theme::compactControls();
+    if (nextBtn_) {
+        nextBtn_->setMinimumHeight(compact ? 42 : 70);
+        nextBtn_->setMaximumHeight(compact ? 48 : QWIDGETSIZE_MAX);
+    }
+    if (ctlLayout_ && nextBtn_) ctlLayout_->setStretchFactor(nextBtn_, compact ? 0 : 1);
 }
 
 // Az Óra panel kinézete: digitális (saját betűvel, mérettel, színnel) vagy stúdióóra; az elemek külön ki-be kapcsolhatók.
@@ -3595,6 +3744,13 @@ void MainWindow::applyClockStyle()
     styleOf("time", clock_, false);
     styleOf("hour", toHour_, false);
     styleOf("date", date_, false);
+    // A dátum sora az óra fölött vagy alatta.
+    if (auto *kl = clockPanel_ ? qobject_cast<QVBoxLayout *>(clockPanel_->layout()) : nullptr) {
+        const bool above = s.value("clock/date/above", false).toBool();
+        kl->removeWidget(dateRowW_);
+        kl->insertWidget(above ? 0 : kl->indexOf(clockTop_) + 1, dateRowW_);
+    }
+    applyStationStyle();
     clock_->setVisible(!studio && s.value("clock/time/on", true).toBool());
     studio_->setVisible(studio);
     StudioClock::Style st;
@@ -4541,7 +4697,7 @@ void MainWindow::next()
 }
 
 // Igaz, ha a soron következő elem fix idejű, és még nem jött el az ideje.
-// A készenlétben álló fix idejű elem még nem indulhat. Legfeljebb kFixedEarlyS másodperccel korábban indulhat: ennyi
+// A készenlétben álló fix idejű elem még nem indulhat. Legfeljebb „hard_early_s” (alap: 20) másodperccel korábban indulhat: ennyi
 // csend helyett inkább korábban szól.
 bool MainWindow::standbyIsEarlyFixed()
 {
@@ -4550,12 +4706,16 @@ bool MainWindow::standbyIsEarlyFixed()
     const Row *row = rowById(players_[p]->rowId);
     if (!row || !row->fixedAt.isValid()) return false;
     // A soft pont az ablaka elejétől indulhat (ha az nagyobb a szokásos néhány másodpercnél).
-    const qint64 earlyMs = std::max<qint64>(qint64(kFixedEarlyS) * 1000, softWindowMs(*row));
+    const qint64 earlyMs = std::max<qint64>(hardEarlyMs(), softEarlyMs(*row));
     return row->fixedAt > eter::now().addMSecs(earlyMs);
 }
 
-// Fix elem előtt: ha a készenlétben álló elem csak néhány másodpercig szólhatna, mielőtt a fix elem kiúsztatja
-// (a fix elem legfeljebb kFixedEarlyS másodperc múlva jön), kimarad, és a fix elem indul korábban. Igaz, ha kihagyott.
+// HARD fix pont előtt, amikor a készenlétben álló elem indulna (0.113.0: „Túllógás a HARD pont előtt”).
+// Ha az elem a hard pontig nem szólna végig: a közte és a hard pont közti sorok már el sem indulnának, kimaradnak;
+// az elem maga marad, ha legalább „hard_keep_pct” %-a elszól (a hard pont kiúsztatja), különben kimarad, és a helyére
+// a lista egy beleférő eleme, töltelék, vagy (ha „hard_early_s”-nél kevesebb idő maradt) a korábban induló hard pont
+// kerül. Kikapcsolt szabálynál vagy főkapcsolónál a régi viselkedés: csak a néhány másodpercig szóló elem marad ki.
+// Igaz, ha a készenlétben álló elem kimaradt.
 bool MainWindow::dropShortBeforeFixed()
 {
     if (mode_ != Auto) return false;
@@ -4564,30 +4724,397 @@ bool MainWindow::dropShortBeforeFixed()
     Row *row = rowById(players_[p]->rowId);
     if (!row || row->fixedAt.isValid() || row->timed) return false;
     const int index = indexOfRow(row->id);
-    const Row *fixed = nullptr;
+    int fi = -1;
     for (int i = index + 1; i < rows_.size(); ++i) {
         if (rows_[i].overlay || !rows_[i].live()) continue;
-        fixed = &rows_[i];
-        break;
+        if (rows_[i].fixedAt.isValid()) { fi = i; break; }
     }
     const QDateTime now = eter::now();
-    if (!fixed || !fixed->fixedAt.isValid() || fixed->fixedAt <= now) return false;
-    const qint64 untilMs = now.msecsTo(fixed->fixedAt);
-    if (untilMs > kFixedEarlyS * 1000 || row->item.airMs() <= untilMs) return false;   // belefér, vagy messze van
-    // Csak ha a fix elem tényleg kiúsztatná („Megvárja” beállításnál végigszólna, és a fix elem várna).
-    if (fixed->timed != 2 && !fixFades(*fixed)) return false;
-    elog::info(QStringLiteral("Időzítés"), QStringLiteral("„%1” kimaradt: csak %2 mp-ig szólt volna a fix „%3” előtt, az %2 mp-cel korábban indul")
-                                               .arg(row->item.title).arg((untilMs + 500) / 1000).arg(fixed->item.title));
-    // Előbb a sor zárul, utána ürül a lejátszó (különben a lejátszó kiürülése „elveszett” sornak látná).
-    row->state = Row::Skipped;
-    row->player = -1;
-    db_->setEntryStatus(row->id, "skipped");
-    players_[p]->eject();
+    if (fi < 0 || rows_[fi].fixedAt <= now) return false;
+    const Row &fixed = rows_[fi];
+    if (fixed.timed != 2 && !fixFades(fixed)) return false;   // soft pont, vagy „megvárja”: nem vág
+    const int fixedId = fixed.id;
+    const QString fixedTitle = fixed.item.title, fixedTime = fixed.fixedAt.toString(QStringLiteral("HH:mm"));
+    const qint64 untilMs = now.msecsTo(fixed.fixedAt);
+    const qint64 airMs = rowAirMs(*row);
+    if (airMs <= untilMs + 1000) return false;               // belefér
+    const qint64 earlyMs = hardEarlyMs();
+    const QString title = row->item.title;
+
+    // A sorok a készenlétben álló és a hard pont között: el sem indulnának. A reklámok („Reklám nem marad ki”) nem
+    // maradnak ki: a hard pont utánra kerülnek.
+    const QSet<int> adGroups = adGroupIds();
+    QVector<int> between, adBetween, moved;
+    for (int j = index + 1; j < fi; ++j)
+        if (rows_[j].live() && !rows_[j].overlay) (adProtected(rows_[j], adGroups) ? adBetween : between) << rows_[j].id;
+    const bool standbyAd = adProtected(*row, adGroups);
+    auto skipIds = [this](const QVector<int> &ids) {
+        for (int id : ids)
+            if (Row *r = rowById(id)) {
+                if (r->state == Row::Cued && r->player >= 0) players_[r->player]->eject();
+                r->state = Row::Skipped;
+                r->player = -1;
+                db_->setEntryStatus(r->id, "skipped");
+            }
+    };
+    auto titles = [this](const QVector<int> &ids) {
+        QStringList t;
+        for (int id : ids)
+            if (const Row *r = rowById(id)) t << QStringLiteral("„%1”").arg(r->item.title);
+        return t.join(QStringLiteral(", "));
+    };
+    auto dropStandby = [&] {
+        // Előbb a sor zárul, utána ürül a lejátszó (különben a lejátszó kiürülése „elveszett” sornak látná).
+        row->state = Row::Skipped;
+        row->player = -1;
+        db_->setEntryStatus(row->id, "skipped");
+        players_[p]->eject();
+    };
+    auto moveAds = [&] {
+        QVector<int> ids = moved + adBetween;
+        moved.clear();
+        adBetween.clear();
+        if (ids.isEmpty()) return;
+        elog::info(QStringLiteral("Időzítés"), QStringLiteral("Reklám a %1 %2 utánra került (nem maradhat ki): %3")
+                                                   .arg(fixedTitle, fixedTime, titles(ids)));
+        moveRowsAfterFix(ids, fixedId);
+    };
+    // A készenlétben álló elem kivétele a hard pont elől: zene kimarad, reklám a hard pont utánra kerül.
+    auto removeStandby = [&] {
+        if (!standbyAd) {
+            dropStandby();
+            return;
+        }
+        row->state = Row::Pending;
+        row->player = -1;
+        players_[p]->eject();
+        moved.prepend(row->id);
+    };
+    auto finish = [&] {
+        moveAds();
+        trimHistory();
+        persistOrder();
+        reconcile();
+        refreshTable();
+    };
+
+    if (!hardOverrunOn() || !fixAutoEnabled()) {
+        // A régi szabály: csak ha a hard pontig már legfeljebb néhány másodperc van.
+        if (untilMs > earlyMs) return false;
+        if (!standbyAd)
+            elog::info(QStringLiteral("Időzítés"), QStringLiteral("„%1” kimaradt: csak %2 mp-ig szólt volna a fix „%3” előtt, az %2 mp-cel korábban indul")
+                                                       .arg(title).arg((untilMs + 500) / 1000).arg(fixedTitle));
+        removeStandby();
+        skipIds(between);
+        finish();
+        return true;
+    }
+
+    const bool firstTime = !overrunDecided_.contains(row->id);
+    overrunDecided_.insert(row->id);
+    auto info = [&](const QString &msg) {
+        if (firstTime) elog::info(QStringLiteral("Időzítés"), msg);
+    };
+    const int keepPct = hardKeepPct();
+    const int pct = int(std::clamp<qint64>(untilMs * 100 / std::max<qint64>(airMs, 1), 0, 100));
+    const bool canDrop = standbyAd || (row->item.kind == QLatin1String("music") && row->scheduled && !row->groupId && !overrunKept_.contains(row->id));
+    auto keepStandby = [&](const QString &why) {
+        info(why);
+        if (!between.isEmpty() || !adBetween.isEmpty()) {
+            if (!between.isEmpty()) info(QStringLiteral("Kihagyva a %1 %2 előtt (nem indulna el): %3").arg(fixedTitle, fixedTime, titles(between)));
+            skipIds(between);
+            finish();
+        }
+        return false;
+    };
+
+    if (!canDrop || (pct >= keepPct && !standbyAd)) {
+        if (!canDrop && untilMs <= earlyMs) {
+            info(QStringLiteral("„%1” kimaradt: csak %2 mp-ig szólt volna a %3 %4 előtt, az korábban indul")
+                     .arg(title).arg((untilMs + 500) / 1000).arg(fixedTitle, fixedTime));
+            dropStandby();
+            skipIds(between);
+            finish();
+            return true;
+        }
+        return keepStandby(QStringLiteral("„%1” marad: %2 szól el belőle (%3 %), a %4 %5-kor kiúsztatja")
+                               .arg(title, mmss(untilMs)).arg(pct).arg(fixedTitle, fixedTime));
+    }
+
+    // Kimarad. Előbb a listában keres beleférő (vagy elég nagy részben elszóló) elemet a hard pont előtt.
+    for (int k = 0; k < between.size(); ++k) {
+        const Row *c = rowById(between[k]);
+        if (!c || c->fixedAt.isValid() || c->timed) continue;
+        const qint64 cAir = rowAirMs(*c);
+        const bool fits = cAir > 0 && cAir <= untilMs + 1000;
+        const bool enough = c->item.kind == QLatin1String("music") && cAir > 0 && cAir * keepPct / 100 <= untilMs;
+        if (!fits && !enough) continue;
+        const QVector<int> before = between.mid(0, k), after = between.mid(k + 1);
+        info(QStringLiteral("„%1” %8: csak %2 (%3 %) szólna a %4 %5 előtt → helyette „%6” (%7)")
+                 .arg(title, mmss(untilMs)).arg(pct).arg(fixedTitle, fixedTime, c->item.title, mmss(cAir),
+                      standbyAd ? QStringLiteral("a hard pont utánra kerül") : QStringLiteral("kimaradt")));
+        overrunKept_.insert(c->id);
+        removeStandby();
+        skipIds(before);
+        if (!fits) skipIds(after);              // a választott elem is belelóg: utána már semmi nem indulna
+        if (!before.isEmpty() || (!fits && !after.isEmpty()))
+            info(QStringLiteral("Kihagyva a %1 %2 előtt (nem indulna el): %3").arg(fixedTitle, fixedTime, titles(before + (fits ? QVector<int>() : after))));
+        finish();
+        return true;
+    }
+    if (untilMs <= earlyMs) {
+        info(QStringLiteral("„%1” %2: csak %3 szólna, a %4 %5 korábban indul")
+                 .arg(title, standbyAd ? QStringLiteral("a hard pont utánra kerül") : QStringLiteral("kimaradt"), mmss(untilMs), fixedTitle, fixedTime));
+        removeStandby();
+        skipIds(between);
+        finish();
+        return true;
+    }
+    QSet<int> avoid;
+    avoid.insert(row->item.id);
+    const Item filler = pickHardFiller(fixedId, untilMs, avoid);
+    if (!filler.id)
+        return keepStandby(QStringLiteral("„%1” marad (%2 %, %3), mert a töltelék kategóriájában nincs a %4 mp-et kitöltő elem; a %5 %6-kor kiúsztatja%7")
+                               .arg(title).arg(pct).arg(mmss(untilMs)).arg((untilMs + 500) / 1000).arg(fixedTitle, fixedTime,
+                                    standbyAd ? QStringLiteral(" (reklám: csend helyett inkább belelóg)") : QString()));
+    info(QStringLiteral("„%1” %8: csak %2 (%3 %) szólna a %4 %5 előtt → töltelék „%6” (%7, kiúsztatható)")
+             .arg(title, mmss(untilMs)).arg(pct).arg(fixedTitle, fixedTime, filler.title, mmss(filler.airMs()),
+                  standbyAd ? QStringLiteral("a hard pont utánra kerül") : QStringLiteral("kimaradt")));
+    if (!between.isEmpty()) info(QStringLiteral("Kihagyva a %1 %2 előtt (nem indulna el): %3").arg(fixedTitle, fixedTime, titles(between)));
+    removeStandby();
+    skipIds(between);
+    moveAds();
     trimHistory();
     persistOrder();
+    const int at = indexOfRow(fixedId);
+    appendItems({filler.id}, at, 0, {}, QStringLiteral("scheduler"));
+    if (at >= 0 && at < rows_.size() && rows_[at].item.id == filler.id) {
+        overrunKept_.insert(rows_[at].id);
+        overrunFiller_.insert(rows_[at].id);
+    }
     reconcile();
     refreshTable();
     return true;
+}
+
+bool MainWindow::adsNeverDrop() const { return db_->setting(QStringLiteral("ads_never_drop"), QStringLiteral("1")) != QLatin1String("0"); }
+
+// Reklámblokkok (csoport, amelyben reklám van): a blokk minden sora (a blokk jingléi is) reklámnak számít.
+QSet<int> MainWindow::adGroupIds() const
+{
+    QSet<int> out;
+    if (!adsNeverDrop()) return out;
+    out.insert(-1);                                     // jelzi, hogy a szabály be van kapcsolva
+    for (const Row &r : rows_)
+        if (r.groupId && r.item.kind == QLatin1String("ad")) out.insert(r.groupId);
+    return out;
+}
+
+bool MainWindow::adProtected(const Row &r, const QSet<int> &adGroups) const
+{
+    if (!adGroups.contains(-1)) return false;
+    return r.item.kind == QLatin1String("ad") || (r.groupId && adGroups.contains(r.groupId));
+}
+
+// Sorok áthelyezése a fix pont (és a hozzá tartozó blokk, ráfektetés) utánra, az eredeti sorrendjükben.
+void MainWindow::moveRowsAfterFix(const QVector<int> &ids, int fixRowId)
+{
+    QVector<int> idx;
+    for (int id : ids) {
+        const int i = indexOfRow(id);
+        if (i >= 0 && !idx.contains(i)) idx << i;
+    }
+    if (idx.isEmpty()) return;
+    std::sort(idx.begin(), idx.end());
+    QVector<Row> taken;
+    for (int i : std::as_const(idx)) taken << rows_[i];
+    for (int k = int(idx.size()) - 1; k >= 0; --k) rows_.removeAt(idx[k]);
+    int at = indexOfRow(fixRowId);
+    if (at < 0) {
+        for (const Row &r : std::as_const(taken)) rows_.push_back(r);
+        return;
+    }
+    const int group = rows_[at].groupId;
+    int end = at;
+    while (end + 1 < rows_.size() && (rows_[end + 1].overlay || (group && rows_[end + 1].groupId == group))) ++end;
+    for (int k = 0; k < taken.size(); ++k) rows_.insert(end + 1 + k, taken[k]);
+}
+
+int MainWindow::hardKeepPct() const { return std::clamp(db_->setting(QStringLiteral("hard_keep_pct"), QStringLiteral("70")).toInt(), 50, 100); }
+qint64 MainWindow::hardEarlyMs() const { return qint64(std::clamp(db_->setting(QStringLiteral("hard_early_s"), QStringLiteral("20")).toInt(), 0, 60)) * 1000; }
+bool MainWindow::hardOverrunOn() const { return db_->setting(QStringLiteral("hard_overrun"), QStringLiteral("1")) != QLatin1String("0"); }
+
+// Töltelék a hard pont elé: a töltelék kategóriájából (vagy a „Kitöltés ebből” szerint) a hátralévő időt legjobban
+// kitöltő elem: a legrövidebb, amelyik legalább akkora (a hard pont kiúsztatja), különben a leghosszabb, amely után
+// legfeljebb „hard_early_s” csend maradna (ennyivel a hard pont korábban indul). Ha ilyen sincs: üres elem.
+Item MainWindow::pickHardFiller(int fixRowId, qint64 remainMs, const QSet<int> &avoid) const
+{
+    int cat = db_->setting(QStringLiteral("hard_filler_category"), QStringLiteral("0")).toInt();
+    if (cat <= 0) cat = defaultFillCategory(fixRowId);
+    const QVector<Item> pool = fillPool(fixRowId, cat, avoid);
+    const qint64 earlyMs = hardEarlyMs();
+    int best = -1, shortBest = -1;
+    for (int i = 0; i < pool.size(); ++i) {
+        const qint64 ms = pool[i].airMs();
+        if (ms >= remainMs) {
+            if (best < 0 || ms < pool[best].airMs()) best = i;
+        } else if (remainMs - ms <= earlyMs && (shortBest < 0 || ms > pool[shortBest].airMs())) {
+            shortBest = i;
+        }
+    }
+    const int pick = best >= 0 ? best : shortBest;
+    return pick >= 0 ? pool[pick] : Item();
+}
+
+// Az előrejelzés: a hard pontok előtti sorok közül melyik nem indulna el, és mi lesz a belelógó utolsóval
+// (a kezdési idők becslése után, a playlist kijelzéséhez). Igaz, ha változott.
+bool MainWindow::updateOverrunForecast(const QVector<QDateTime> &at)
+{
+    QHash<int, OverrunNote> out;
+    const QDateTime now = eter::now();
+    // A döntések emléke: a playlistből már kikerült sorokét elfelejti.
+    if (overrunDecided_.size() + overrunKept_.size() + overrunFiller_.size() > 300) {
+        QSet<int> ids;
+        for (const Row &r : rows_) ids.insert(r.id);
+        for (QSet<int> *set : {&overrunDecided_, &overrunKept_, &overrunFiller_}) *set = set->intersect(ids);
+        fillerCache_.clear();
+    }
+    const bool on = hardOverrunOn();
+    if (on) {
+        const bool acts = mode_ == Auto && fixAutoEnabled();
+        const int keepPct = hardKeepPct();
+        const qint64 earlyMs = hardEarlyMs();
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        const QSet<int> adGroups = adGroupIds();
+        for (int fi = 0; fi < rows_.size(); ++fi) {
+            const Row &f = rows_[fi];
+            if (!f.live() || f.overlay || !f.fixedAt.isValid() || f.fixedAt <= now) continue;
+            if (f.timed != 2 && !fixFades(f)) continue;
+            const QString fixLabel = QStringLiteral("%1 %2").arg(f.item.title, f.fixedAt.toString(QStringLiteral("HH:mm")));
+            QVector<int> after;                                 // a hard pont előtt el sem induló sorok (visszafelé)
+            const QString fixTime = f.fixedAt.toString(QStringLiteral("HH:mm"));
+            for (int i = fi - 1; i >= 0; --i) {
+                const Row &r = rows_[i];
+                if (r.state == Row::Playing || r.state == Row::Played) break;
+                if (!r.live() || r.overlay || i >= at.size() || !at[i].isValid()) continue;
+                if (r.fixedAt.isValid()) break;
+                const qint64 startTo = at[i].msecsTo(f.fixedAt);
+                OverrunNote n;
+                n.fixRowId = f.id;
+                if (adProtected(r, adGroups) && (startTo <= 500 || rowAirMs(r) > startTo + 1000)) {
+                    // Reklám: nem marad ki, a hard pont utánra kerül (ha a hard pontig nem szólna végig).
+                    n.text = TR("→ %1 után").arg(fixTime);
+                    n.tip = TR("Reklám: nem marad ki; a %1 előtt már nem szólna végig, ezért utána kerül adásba.").arg(fixLabel);
+                    out.insert(r.id, n);
+                    if (startTo <= 500) {
+                        after.prepend(i);
+                        continue;
+                    }
+                    // A helyére a lista egy beleférő eleme kerül (mint a kimaradó zenénél), ha van.
+                    for (int k : after) {
+                        const Row &c = rows_[k];
+                        if (c.fixedAt.isValid() || c.timed || adProtected(c, adGroups)) continue;
+                        const qint64 cAir = rowAirMs(c);
+                        if (cAir > 0 && (cAir <= startTo + 1000 || (c.item.kind == QLatin1String("music") && cAir * keepPct / 100 <= startTo))) {
+                            OverrunNote a;
+                            a.fixRowId = f.id;
+                            a.text = TR("helyette szól");
+                            a.tip = TR("A %1 utánra kerülő „%2” helyett szól, a %1 előtt.").arg(fixLabel, r.item.title);
+                            out.insert(c.id, a);
+                            break;
+                        }
+                    }
+                    break;
+                }
+                if (startTo <= 500) {
+                    n.skip = true;
+                    n.text = TR("kimarad");
+                    n.tip = TR("Kimarad: a %1 előtt nem indulna el.").arg(fixLabel);
+                    out.insert(r.id, n);
+                    after.prepend(i);
+                    continue;
+                }
+                const qint64 air = rowAirMs(r);
+                if (air <= startTo + 1000) break;               // belefér: innen visszafelé mind elfér
+                const int pct = int(std::clamp<qint64>(startTo * 100 / std::max<qint64>(air, 1), 0, 100));
+                n.pct = pct;
+                const bool canDrop = r.item.kind == QLatin1String("music") && r.scheduled && !r.groupId && !overrunKept_.contains(r.id);
+                // A listából beleférő (vagy elég nagy részben elszóló) elem a helyére, mint induláskor.
+                int alt = -1;
+                if (canDrop && pct < keepPct)
+                    for (int k : after) {
+                        const Row &c = rows_[k];
+                        if (c.fixedAt.isValid() || c.timed || adProtected(c, adGroups)) continue;
+                        const qint64 cAir = rowAirMs(c);
+                        if (cAir > 0 && (cAir <= startTo + 1000 || (c.item.kind == QLatin1String("music") && cAir * keepPct / 100 <= startTo))) {
+                            alt = k;
+                            break;
+                        }
+                    }
+                if (alt >= 0) {
+                    n.skip = true;
+                    n.text = TR("kimarad");
+                    n.tip = TR("Kimarad: csak %1 szólna (%2 %); helyette „%3” szól a %4 előtt.").arg(mmss(startTo)).arg(pct).arg(rows_[alt].item.title, fixLabel);
+                    OverrunNote a;
+                    a.fixRowId = f.id;
+                    const qint64 cAir = rowAirMs(rows_[alt]);
+                    a.text = cAir <= startTo + 1000 ? TR("helyette szól") : TR("helyette · %1 % szól").arg(int(startTo * 100 / cAir));
+                    a.tip = TR("A kimaradó „%1” helyett szól, a %2 előtt.").arg(r.item.title, fixLabel);
+                    out.insert(rows_[alt].id, a);
+                } else if (canDrop && pct < keepPct) {
+                    n.skip = true;
+                    if (startTo <= earlyMs) {
+                        n.text = TR("kimarad");
+                        n.tip = TR("Kimarad: csak %1 szólna (%2 %); a %3 korábban indul.").arg(mmss(startTo)).arg(pct).arg(fixLabel);
+                    } else {
+                        // Van-e töltelék: drága (a hangtár végignézése), ezért fix pontonként fél percig megjegyzi.
+                        auto c = fillerCache_.value(f.id);
+                        if (nowMs - c.first > 30000 || std::llabs(c.second.remainMs - startTo) > 20000) {
+                            QSet<int> avoid{r.item.id};
+                            const Item it = pickHardFiller(f.id, startTo, avoid);
+                            c = {nowMs, {startTo, it.title}};
+                            fillerCache_.insert(f.id, c);
+                        }
+                        if (c.second.title.isEmpty()) {
+                            n.skip = false;
+                            n.text = TR("%1 % szól").arg(pct);
+                            n.tip = TR("Csak %1 % szólna (%2), de nincs töltelék: marad, a %3 kiúsztatja.").arg(pct).arg(mmss(startTo)).arg(fixLabel);
+                        } else {
+                            n.text = TR("kimarad · töltelék");
+                            n.tip = TR("Kimarad: csak %1 szólna (%2 %). Helyette töltelék, például „%3”; a %4 kiúsztathatja.")
+                                        .arg(mmss(startTo)).arg(pct).arg(c.second.title, fixLabel);
+                        }
+                    }
+                } else {
+                    n.text = TR("%1 % szól").arg(pct);
+                    n.tip = TR("%1 szól el belőle (%2 %), a %3 kiúsztatja.").arg(mmss(startTo)).arg(pct).arg(fixLabel);
+                }
+                out.insert(r.id, n);
+                break;
+            }
+        }
+        if (!acts)
+            for (OverrunNote &n : out) n.tip += QStringLiteral("\n") + TR("Csak előrejelzés: automata módban, bekapcsolt Auto igazítással hagyja ki.");
+    }
+    bool changed = out.size() != overrun_.size();
+    if (!changed)
+        for (auto it = out.cbegin(); it != out.cend() && !changed; ++it) {
+            const auto o = overrun_.constFind(it.key());
+            changed = o == overrun_.cend() || o->skip != it->skip || o->text != it->text || o->tip != it->tip;
+        }
+    overrun_ = out;
+    return changed;
+}
+
+QString MainWindow::overrunForecastForTest()
+{
+    updateStartTimes();
+    QStringList out;
+    for (const Row &r : rows_) {
+        const auto o = overrun_.constFind(r.id);
+        out << QStringLiteral("%1%2").arg(r.item.title, o == overrun_.cend() ? QString() : QStringLiteral("{%1%2}").arg(o->skip ? QStringLiteral("~") : QString(), o->text));
+    }
+    return out.join(QStringLiteral(", "));
 }
 
 void MainWindow::stopAll()
@@ -4717,7 +5244,9 @@ void MainWindow::syncRowStates()
                 // Diagnosztika: automata módban a tervezetthez (fix elemnél a fix időponthoz) képest mennyit késett.
                 if (mode_ == Auto) {
                     const QDateTime planned = plannedStart_.value(row.id);
-                    const qint64 fixDev = row.fixedAt.isValid() && row.timed != 2 ? row.fixedAt.msecsTo(row.startedAt) : 0;
+                    qint64 fixDev = row.fixedAt.isValid() && row.timed != 2 ? row.fixedAt.msecsTo(row.startedAt) : 0;
+                    // Soft pontnál csak az ablakon túli eltérés számít (az ablakon belül szabályosan korábban vagy később indul).
+                    if (isSoftFix(row) && ((fixDev < 0 && -fixDev <= softEarlyMs(row)) || (fixDev > 0 && fixDev <= softLateMs(row)))) fixDev = 0;
                     const qint64 late = planned.isValid() ? planned.msecsTo(row.startedAt) : 0;
                     const QString title = row.item.artist.isEmpty() ? row.item.title : row.item.artist + QStringLiteral(" – ") + row.item.title;
                     diag::itemStarted(title, late, fixDev);
@@ -5665,7 +6194,7 @@ PresenterState MainWindow::presenterState()
         st.next.title = r ? r->item.title : QFileInfo(p->path()).completeBaseName();
         st.next.artist = r ? r->item.artist : QString();
         st.next.durMs = std::max<qint64>(0, p->duration() - p->cueFrame()) * 1000 / eter::kRate;
-        st.next.introMs = r ? r->item.introMs : 0;
+        st.next.introMs = r ? r->item.introLenMs() : 0;      // a hossza a kezdőponttól
         if (r) fromIndex = std::max(fromIndex, int(indexOfRow(r->id)) + 1);
     }
     // Utána jövő elemek (a jegyzetek is), és a következő fix pont
@@ -6201,6 +6730,10 @@ void MainWindow::refreshTable()
             else if (statusBg == Qt::transparent || statusBg.alpha() == 0) statusBg = base;
             if (done) { statusFg = fg; statusBg = bg; }
         }
+        if (const auto ov = overrun_.constFind(row.id); ov != overrun_.cend() && row.live()) {
+            status = ov->text;
+            if (ov->skip) fg = theme::c("#8a93a0");
+        }
         const QString cells[6] = {QString(), row.item.title, row.item.artist, row.item.categoryName,
                                   row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?"), status};
         for (int c = 0; c < 6; ++c) {
@@ -6228,6 +6761,7 @@ void MainWindow::refreshTable()
                     tip += QStringLiteral("\n") + flow.join(QStringLiteral(" · "));
                 }
                 if (flowIssue_.contains(row.id)) tip += QStringLiteral("\n⚠ ") + flowIssue_.value(row.id);
+                if (const auto ov = overrun_.constFind(row.id); ov != overrun_.cend() && row.live()) tip += QStringLiteral("\n⏱ ") + ov->tip;
                 item->setToolTip(tip);
             }
             if (c == 3) item->setData(kChipRole, row.item.color.isEmpty() ? QVariant() : QVariant(QColor(row.item.color)));
@@ -6351,14 +6885,15 @@ void MainWindow::updateStartTimes()
                 f.fixedAt = row.fixedAt;
                 f.arrive = t;
                 f.diffMs = t.msecsTo(row.fixedAt);
-                f.softMs = softWindowMs(row);
+                f.softMs = softLateMs(row);
+                f.softEarlyMs = softEarlyMs(row);
                 f.soft = isSoftFix(row);
                 fixes << f;
             }
             // Automata üzemmódban a fix idejű elem a saját időpontjában indul; a soft pont az ablaka elejétől már
             // indulhat (amikor az előtte szóló elem véget ér).
             if (mode_ == Auto && row.fixedAt.isValid() && row.fixedAt > now)
-                t = fixFades(row) ? row.fixedAt : std::max(t, row.fixedAt.addMSecs(-std::max<qint64>(softWindowMs(row), 0)));
+                t = fixFades(row) ? row.fixedAt : std::max(t, row.fixedAt.addMSecs(-std::min<qint64>(softEarlyMs(row), 86400000LL)));
             text = t.toString("HH:mm:ss");
             at[r] = t;
             plannedStart_.insert(row.id, t);
@@ -6372,6 +6907,14 @@ void MainWindow::updateStartTimes()
         startText_[r] = text;
     }
     fixes_ = fixes;
+    if (updateOverrunForecast(at) && !overrunRefreshQueued_) {
+        // A sorok kijelzése (áthúzás, felirat) változott: a teljes újrarajzolás az eseményhurokban, nem innen.
+        overrunRefreshQueued_ = true;
+        QTimer::singleShot(0, this, [this] {
+            overrunRefreshQueued_ = false;
+            refreshTable();
+        });
+    }
     updateFixBar();
     for (int r : overlays) {
         int ai = -1, ci = -1;
@@ -6985,7 +7528,7 @@ void MainWindow::applySchedule()
         if (fade && fixed->state == Row::Cued && onAir >= 0 && standbyPlayer() == fixed->player)
             startStandby(onAir, fixed->trans.in == QLatin1String("cut") ? 500 : fadeMs_);
     }
-    // Ha a fix elemre vártunk (előtte elfogyott a műsor), és már legfeljebb kFixedEarlyS mp van hátra, most indul.
+    // Ha a fix elemre vártunk (előtte elfogyott a műsor), és már legfeljebb „hard_early_s” mp van hátra, most indul.
     if (fixedId < 0 && waitingForFixed_ && onAirPlayer() < 0 && standbyPlayer() >= 0 && !standbyIsEarlyFixed()) {
         waitingForFixed_ = false;
         statusBar()->clearMessage();
@@ -7135,6 +7678,11 @@ void MainWindow::updateExtStatus()
 
 bool MainWindow::eventFilter(QObject *obj, QEvent *ev)
 {
+    // Az Óra panel: széles panelen az állomásazonosító az óra mellett, keskenyen alatta.
+    if (obj == clockPanel_ && ev->type() == QEvent::Resize && clockTop_) {
+        const auto dir = clockPanel_->width() >= 380 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        if (clockTop_->direction() != dir) clockTop_->setDirection(dir);
+    }
     // Súgó-szövegek (tooltip) kikapcsolva: minden tooltip-esemény elnyelődik (Beállítások → Megjelenés).
     if (ev->type() == QEvent::ToolTip && !tooltipsOn_) return true;
     if (obj == this && ev->type() == QEvent::Resize && presenter_ && presenter_->isVisible()) presenter_->setGeometry(rect());

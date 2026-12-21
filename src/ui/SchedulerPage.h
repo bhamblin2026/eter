@@ -91,7 +91,8 @@ private:
     QCheckBox *slotFixed_;
     QTimeEdit *slotTime_;
     QComboBox *slotFixMode_;
-    QComboBox *slotSoftWin_ = nullptr;   // SOFT szlotnál a saját ablak (± perc), vagy az általános
+    QComboBox *slotSoftWin_ = nullptr;   // SOFT szlotnál: később (perc, vagy az általános)
+    QComboBox *slotSoftEarly_ = nullptr; // SOFT szlotnál: korábban (perc, bármennyivel, vagy az általános)   // SOFT szlotnál a saját ablak (± perc), vagy az általános
     QLabel *slotHint_;
     QLabel *slotAdLabel_ = nullptr;                 // „Reklámblokk” elem: a blokkhely sorszáma és a visszaidőzítés
     QSpinBox *slotAdBlock_ = nullptr;

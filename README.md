@@ -179,8 +179,14 @@ for Icecast and a backup playout in one desktop application.
   missing or over, and suggests a fix: tracks to add, or scheduler-placed tracks to drop or swap for better fitting ones,
   so the fixed item arrives within a few seconds (a small overrun is faded out rather than leaving silence). In
   automatic mode it can do this by itself, up to 30 minutes ahead. **SOFT** fixed points (an ad break at :20 and :40,
-  say) have a window (± 2 minutes by default, per clock slot if needed): inside it nothing is added or dropped and the
-  block may start a little early; beyond it only one scheduled song is dropped. A persistent **Auto timing** on/off
+  say) have a window with separate early and late sides (2 minutes each by default, per clock slot if needed; the early
+  side can be *any amount*, so a soft point never waits and there is never silence before it): inside it nothing is
+  added or dropped and the block starts at the end of the playing item; beyond the late side only one scheduled song is
+  dropped. Before a **HARD** fixed point (news at :00, a back-timed block) songs that would not even start in time are
+  shown struck through in advance and dropped when their turn comes; the last song running into the hard point stays
+  only if at least 70 % of it can play (configurable), otherwise a song from later in the list that fits, or a filler
+  (an instrumental bed, say) takes its place, or the hard point starts up to 20 seconds early. Ads are never dropped or
+  cut by these rules: an ad that would not finish before a hard point moves right after it. A persistent **Auto timing** on/off
   switch (playlist header, *Play* menu, MIDI, browser remote) turns all automatic timing off: the difference is then
   only shown.
 - **Missing files** are found in the background: rows whose file cannot be reached turn red well before they would go on
@@ -189,7 +195,13 @@ for Icecast and a backup playout in one desktop application.
   It records continuously or only in the hours of a weekly schedule (a 7 × 24 grid, the same every week); outside
   them the status bar shows when the next slot starts.
 - **Clock** (Settings → Clock): a digital clock with per-element font, size, colour and weight, or a studio clock
-  (a dot ring with segment digits) that follows the colour scheme.
+  (a dot ring with segment digits) that follows the colour scheme. The date can go above or below the clock, in the
+  interface language's format, the operating system's, US (MM/DD/YYYY), long English or ISO.
+- **Station identification** (*Settings → Station and system*): the station name or call letters next to the clock,
+  with ON AIR / IDLE / OFF AIR underneath; text size and colours are adjustable.
+- **Start with the system** (*Settings → Station and system*): Éter starts when you log in (Windows, Linux, macOS);
+  in automatic mode playback starts too. **External audio editor**: right-click an item in the library → *Open in
+  external editor* (Audacity, Audition…); when the file has changed, its length is measured again.
 - **Playlist options** (Settings → Playlist): played items can vanish from the playlist automatically, and each item
   kind can be assigned to a player (for example music on B, jingles on A). Both are off by default.
 - **Automatic speech recording**: saves speech into separate MP3 files, only while playback has stopped and/or the

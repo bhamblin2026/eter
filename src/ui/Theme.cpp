@@ -261,6 +261,10 @@ const BuiltIn kBuiltIns[] = {
      {"#0b1322", "#111d33", "#182943", "#253a5c", "#e6edf7", "#8fa3c0", "#ffb020", "#64b5ff", "#45d483", "#ff8f85", "#ffb020", "#64b5ff", "#3fd0b5", "#37d1c4", "#ffb020", "#fe5a50"}},
     {"contrast", QT_TR_NOOP("Nagy kontraszt"),
      {"#000000", "#0b0b0b", "#1c1c1c", "#7a7a7a", "#ffffff", "#d0d0d0", "#ffd400", "#4fc3ff", "#3ce37a", "#ff6b6b", "#ffd400", "#4fc3ff", "#3ce3c0", "#6cf6d2", "#ffd400", "#fc3835"}},
+    // NexGen-stílus: fekete alap, fehér szöveg, jól elkülönülő zöld (adásban) és sárga (következő) jelzés; a lejátszott
+    // sorok ciánkék színnel (lásd playedColor).
+    {"nexgen", QT_TR_NOOP("NexGen"),
+     {"#000000", "#0a0a0a", "#1a1a1a", "#4a4a4a", "#ffffff", "#c4c4c4", "#ffd800", "#00d8ff", "#00e050", "#ff5050", "#00e050", "#ffd800", "#ff9a1f", "#00e050", "#ffd800", "#ff3030"}},
     {"light", QT_TR_NOOP("Világos"),
      {"#e9ecf0", "#ffffff", "#f3f4f6", "#cfd4dc", "#1c1f24", "#5f6773", "#d97a0b", "#1f6fd1", "#1e8f4e", "#cc3b3b", "#d97a0b", "#1f6fd1", "#11897a", "#006a50", "#d97a0b", "#f43330"}},
 };
@@ -655,6 +659,19 @@ QString currentSchemeId()
     return QSettings().value(QStringLiteral("ui/scheme"), QStringLiteral("builtin:eter")).toString();
 }
 
+QColor playedColor()
+{
+    const QColor own(QSettings().value(QStringLiteral("ui/playedColor")).toString());
+    if (own.isValid()) return own;
+    if (currentSchemeId() == QLatin1String("builtin:nexgen")) return QColor(QStringLiteral("#00d8ff"));
+    return QColor();
+}
+
+bool compactControls()
+{
+    return QSettings().value(QStringLiteral("ui/compactControls"), false).toBool();
+}
+
 bool currentModified()
 {
     const Scheme s = scheme(currentSchemeId());
@@ -744,6 +761,12 @@ QString styleSheet()
     qss.replace(QLatin1String("@PB@"), players[1].name());
     qss.replace(QLatin1String("@PC@"), players[2].name());
     if (!checkImage().isEmpty()) qss += QStringLiteral("QCheckBox::indicator:checked { image: url(%1); }").arg(checkImage());
+    if (compactControls()) {
+        // Alacsony lejátszógombok (Beállítások → Megjelenés): kb. 40 %-kal alacsonyabbak, a szélességük marad.
+        qss += QStringLiteral("QPushButton[transport=\"true\"] { min-height: 24px; max-height: 24px; }"
+                              "QPushButton[tall=\"true\"] { min-height: 34px; }"
+                              "QPushButton#nextButton { min-height: 34px; }");
+    }
     return qss;
 }
 

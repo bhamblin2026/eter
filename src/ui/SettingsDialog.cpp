@@ -1577,6 +1577,45 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         small(TR("A visszaszámláló a lejátszó alján, piros sávban mutatja, mennyi van hátra az adásban lévő elemből (automata "
                  "módban a következő indulásáig)."));
 
+        cap(TR("LEJÁTSZÓGOMBOK"));
+        small(TR("Alacsony: a Következő gomb és a lejátszók gombjai kb. 40 %-kal alacsonyabbak (a szélességük marad), így több hely "
+                 "jut a playlistnek és a hangtárnak."));
+        auto *ctlSize = new QComboBox;
+        ctlSize->setObjectName("controlSize");
+        ctlSize->addItem(TR("Normál"), false);
+        ctlSize->addItem(TR("Alacsony"), true);
+        ctlSize->setCurrentIndex(theme::compactControls() ? 1 : 0);
+        auto *csf = new QFormLayout;
+        csf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        csf->addRow(TR("Magasság"), ctlSize);
+        root->addLayout(csf);
+        connect(ctlSize, &QComboBox::activated, this, [this, ctlSize] {
+            QSettings().setValue(QStringLiteral("ui/compactControls"), ctlSize->currentData().toBool());
+            theme::reapply();
+            main_->applyControlSize();
+        });
+
+        cap(TR("LEJÁTSZOTT SOROK"));
+        small(TR("A playlist lejátszott sorai alapból halványítva látszanak. Saját színnel (a NexGen sémában ciánkék) színezett "
+                 "sávként maradnak olvashatók."));
+        auto *played = new QComboBox;
+        played->setObjectName("playedColor");
+        played->addItem(TR("halványítva (alap)"), QString());
+        played->addItem(TR("ciánkék"), QStringLiteral("#00d8ff"));
+        played->addItem(TR("zöld"), QStringLiteral("#45d483"));
+        played->addItem(TR("szürke"), QStringLiteral("#8a93a0"));
+        played->setCurrentIndex(std::max(0, played->findData(QSettings().value(QStringLiteral("ui/playedColor")).toString())));
+        auto *plf = new QFormLayout;
+        plf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        plf->addRow(TR("Szín"), played);
+        root->addLayout(plf);
+        connect(played, &QComboBox::activated, this, [this, played] {
+            const QString v = played->currentData().toString();
+            if (v.isEmpty()) QSettings().remove(QStringLiteral("ui/playedColor"));
+            else QSettings().setValue(QStringLiteral("ui/playedColor"), v);
+            main_->refreshPlaylistView();
+        });
+
         cap(TR("BETŰMÉRET"));
         small(TR("A program szövegeinek mérete (menük, gombok, listák, lejátszók). Azonnal érvényesül; a playlist betűje külön is állítható fent."));
         auto *fpx = new QSpinBox;
@@ -2701,6 +2740,37 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         }
         root->addLayout(grid);
 
+        // Dátum: formátum és helye (az óra alatt vagy fölött).
+        auto *df = new QFormLayout;
+        df->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto *dfmt = new QComboBox;
+        dfmt->setObjectName("dateFormat");
+        const QDate sample(2018, 8, 18);
+        const struct { const char *key; QString label; } fmts[5] = {
+            {"lang", TR("a felület nyelve szerint")}, {"os", TR("az operációs rendszer szerint")},
+            {"us", TR("USA (MM/DD/YYYY)")}, {"uslong", TR("hosszú, angol")}, {"iso", TR("ISO (YYYY-MM-DD)")}};
+        const QString curFmt = cs.value("ui/dateFormat", "lang").toString();
+        for (const auto &f : fmts) {
+            QSettings().setValue("ui/dateFormat", QLatin1String(f.key));
+            dfmt->addItem(QStringLiteral("%1 – %2").arg(f.label, MainWindow::formatDateLong(sample)), QLatin1String(f.key));
+        }
+        QSettings().setValue("ui/dateFormat", curFmt);
+        dfmt->setCurrentIndex(std::max(0, dfmt->findData(curFmt)));
+        df->addRow(TR("Dátumformátum"), dfmt);
+        auto *above = new QCheckBox(TR("A dátum az óra fölött"));
+        above->setChecked(cs.value("clock/date/above", false).toBool());
+        df->addRow(QString(), above);
+        root->addSpacing(6);
+        root->addLayout(df);
+        connect(dfmt, &QComboBox::activated, this, [this, dfmt] {
+            QSettings().setValue("ui/dateFormat", dfmt->currentData().toString());
+            main_->applyClockStyle();
+        });
+        connect(above, &QCheckBox::toggled, this, [this](bool v) {
+            QSettings().setValue("clock/date/above", v);
+            main_->applyClockStyle();
+        });
+
         auto *cap2 = new QLabel(TR("Stúdióóra"));
         cap2->setObjectName("caption");
         root->addSpacing(10);
@@ -3675,6 +3745,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
 
     addRemoteControlPage(newPage(TR("Távoli vezérlés (böngésző)")));
     addDiagPage(newPage(TR("Diagnosztika")));
+    addStationPage(newPage(TR("Állomás és rendszer")));
 
     auto *bottom = new QHBoxLayout;
     count_ = new QLabel;

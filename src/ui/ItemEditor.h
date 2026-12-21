@@ -122,6 +122,8 @@ private:
     qint64 cursorMs_ = -1;                        // a hullámformán kijelölt pont (ahonnan a lejátszás indul)
     int currentMarker_ = 0;                       // a billentyűvel léptetett jelölő
     class QLabel *markerName_[MarkerWave::kMarkers] = {};
+    class QLabel *introLen_ = nullptr;       // az intró hossza a kezdőponttól
+    void updateIntroLen();
     void setCurrentMarker(int m);
     class QCheckBox *clickPlays_ = nullptr;
     void stopPreview();
@@ -145,7 +147,7 @@ private:
     QVector<qint64> taps_;
     std::thread bpmThread_, keyThread_;
     MarkerWave *wave_;
-    QDoubleSpinBox *spin_[MarkerWave::kMarkers];
+    QDoubleSpinBox *spin_[MarkerWave::kMarkers] = {};
     QPushButton *play_, *save_, *saveClose_;
     QLabel *pos_, *info_, *status_;
     QTimer *timer_;

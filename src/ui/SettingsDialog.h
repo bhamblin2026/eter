@@ -23,7 +23,8 @@ private:
     void addPresenterPage(class QVBoxLayout *root, class Database *db);   // Műsorvezetői nézet (SettingsPresenter.cpp)
     void addShortcutsPage(class QVBoxLayout *root);   // Gyorsbillentyűk (SettingsShortcuts.cpp)
     void addMicPage(class QVBoxLayout *root);
-    void addDiagPage(class QVBoxLayout *root);       // Diagnosztika (SettingsDiag.cpp)        // Mikrofon (ON AIR)   // Külső playlistek (SettingsExternal.cpp)
+    void addDiagPage(class QVBoxLayout *root);       // Diagnosztika (SettingsDiag.cpp)
+    void addStationPage(class QVBoxLayout *root);    // Állomás és rendszer (SettingsStation.cpp)
 
     MainWindow *main_;
     QComboBox *backend_;

@@ -122,6 +122,12 @@ tartalék playout egyetlen asztali alkalmazásban.
   és témaszerkesztő az alapszínekhez (háttér, panelek, gombok, keretek, szöveg, halvány szöveg, kiemelő szín,
   információ, rendben, hiba, a három lejátszó). A változás azonnal látszik; a saját sémák név szerint menthetők, és
   JSON-fájlba exportálhatók, illetve onnan importálhatók.
+- **Állomásazonosító** (Beállítások → Állomás és rendszer): az állomás neve vagy hívójele az óra mellett, alatta
+  ADÁSBAN / ÜRESJÁRAT / ADÁS NINCS; a betűméret és a színek állíthatók. A dátum formátuma (a felület nyelve, a rendszer,
+  USA, hosszú angol, ISO) és helye (az óra fölött vagy alatt) a Beállítások → Óra lapon választható. **Indítás a
+  rendszerrel**: az Éter a bejelentkezéskor elindul (Windows, Linux, macOS). **Külső hangszerkesztő**: hangtár jobb
+  klikk → „Megnyitás külső szerkesztőben” (Audacity, Audition…); ha a fájl megváltozott, a hosszát újraméri.
+  **Alacsony lejátszógombok** és **NexGen színséma** (ciánkék lejátszott sorok) a Megjelenés lapon.
 - **Pontos időre igazítás**: minden fix idejű elem (például az óra eleji hírek) előtt látszik, mennyi hiányzik vagy
   mennyivel lóg túl a playlist, és a program javítást javasol: beszúrandó számokat, vagy az ütemező által betett számok
   kivételét, illetve jobban illőre cseréjét, hogy a fix elem néhány másodpercen belül érkezzen (kis túllógás inkább
@@ -155,8 +161,13 @@ tartalék playout egyetlen asztali alkalmazásban.
   becsülve vagy kopogtatva), hangneme és napszakai lehetnek; a szabályok szétválasztják a lassú számokat, korlátozzák
   az energiaugrást és a tempóváltást, és egy séma-hely energiasávot is kérhet. A kitöltés a következő fix pont közelében
   ér véget (az utolsó 1–3 számot együtt választja ki). A **SOFT** fix pontoknak (például reklám :20-kor és :40-kor)
-  ablakuk van (alapból ± 2 perc, szlotonként is): ezen belül a program semmit nem tesz be és nem vesz ki, a blokk
-  kicsit korábban is indulhat; azon túl csak egy ütemezett zenét hagy ki. Az **Auto igazítás** tartós főkapcsolóval
+  ablakuk van, a korai és a késői oldala külön állítható (alapból 2–2 perc, szlotonként is; korábban *bármennyivel* is
+  indulhat, így a soft pont soha nem vár és nincs előtte csend): ezen belül a program semmit nem tesz be és nem vesz ki,
+  a blokk a szóló elem végén indul; a késői oldalon túl csak egy ütemezett zenét hagy ki. A **HARD** fix pont (hírek
+  :00-kor, visszaidőzített blokk) előtt a már el sem induló számok előre áthúzva látszanak, és sorra kerülve kimaradnak;
+  a belelógó utolsó zene csak akkor marad, ha legalább 70 %-a elszól (állítható), különben a lista egy beleférő eleme,
+  töltelék (például instrumentális alap), vagy legfeljebb 20 mp-cel korábban induló hard pont kerül a helyére. A
+  reklámot ezek a szabályok nem hagyják ki és nem vágják el: ami a hard pont előtt nem szólna végig, utána kerül adásba. Az **Auto igazítás** tartós főkapcsolóval
   (playlist fejléce, *Lejátszás* menü, MIDI, böngészős távvezérlő) minden automatikus igazítás kikapcsolható: ilyenkor
   csak jelzi az eltérést.
 - **Hangnem és harmonikus keverés**: a hangtárban Hangnem oszlop van, Camelot (8A) vagy hagyományos (Am) jelöléssel

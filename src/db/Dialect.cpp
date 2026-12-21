@@ -322,7 +322,12 @@ void DbQuery::timed(qint64 ms, bool ok, const QString &sql)
 
 bool DbQuery::execText(const QString &sql)
 {
-    if (!dialect::isServer()) return QSqlQuery::exec(sql);
+    if (!dialect::isServer()) {
+        // Helyi adatbázis: a hangtár-gyorsítótárhoz itt is számoljuk a hangtárat érintő írásokat.
+        const bool ok = QSqlQuery::exec(sql);
+        if (ok && isWrite(sql)) dialect::noteWrite(sql);
+        return ok;
+    }
     const bool w = isWrite(sql);
     if (w && dialect::readOnly()) return false;
     if (dialect::offline()) {
@@ -349,7 +354,12 @@ bool DbQuery::execPrepared()
 {
     if (!dialect::isServer()) {
         binds_.clear();
-        return QSqlQuery::exec();
+        const bool ok = QSqlQuery::exec();
+        if (ok) {
+            const QString q = sql_.isEmpty() ? lastQuery() : sql_;
+            if (isWrite(q)) dialect::noteWrite(q);
+        }
+        return ok;
     }
     const bool w = isWrite(sql_.isEmpty() ? lastQuery() : sql_);
     if (w && dialect::readOnly()) return false;

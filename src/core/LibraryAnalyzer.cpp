@@ -113,6 +113,7 @@ void LibraryAnalyzer::configure(const Config &c)
 {
     cfg_ = c;
     batch_.clear();
+    cursor_ = 0;                  // más beállítás (például intró is): elölről
     mkey::camelotNotation() = c.camelot;
     refreshCounts();
     timer_->start(busy_ ? 3000 : 1500);
@@ -133,6 +134,8 @@ void LibraryAnalyzer::restart()
     db_->resetAnalysis();
     batch_.clear();
     skip_.clear();
+    cursor_ = 0;
+    lastFullPass_ = QDateTime::currentMSecsSinceEpoch();
     lastError_.clear();
     refreshCounts();
     timer_->start(500);
@@ -145,6 +148,7 @@ void LibraryAnalyzer::refreshCounts()
     db_->analysisCounts(kVersion, &p, &t, cfg_.intro);
     pending_ = p;
     total_ = t;
+    lastCount_ = QDateTime::currentMSecsSinceEpoch();
 }
 
 void LibraryAnalyzer::tick()
@@ -161,24 +165,40 @@ void LibraryAnalyzer::tick()
         timer_->start(3000);
         return;
     }
-    // A teendőket 64-esével kéri le (a lekérdezés nagy hangtáron másodpercekig is tarthat, és ez a főszálon fut).
-    bool fetched = false;
+    // A teendőket 64-esével kéri le, az előző adag utolsó azonosítójától folytatva (a lekérdezés a főszálon fut; elölről
+    // nagy hangtáron másodpercekig is tartana). A végére érve 30 percenként kezdi újra elölről (a megszakított vagy
+    // most elérhetetlen elemekért), közben csak az új (nagyobb azonosítójú) elemeket nézi.
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (!lastFullPass_) lastFullPass_ = nowMs;
+    int pages = 0;
     for (;;) {
         if (batch_.empty()) {
-            if (fetched) break;
-            fetched = true;
-            const QVector<AnalysisJob> jobs = db_->analysisJobs(kVersion, 64 + skip_.size(), cfg_.intro);
+            if (pages >= 3) {                 // csupa elérhetetlen fájl: a következő ütemben folytatja
+                timer_->start(1000);
+                return;
+            }
+            ++pages;
+            const QVector<AnalysisJob> jobs = db_->analysisJobs(kVersion, 64, cfg_.intro, cursor_);
+            if (jobs.isEmpty()) {
+                if (cursor_ > 0 && nowMs - lastFullPass_ >= 30 * 60 * 1000) {
+                    cursor_ = 0;
+                    lastFullPass_ = nowMs;
+                    skip_.clear();            // a leválasztott meghajtó azóta visszajöhetett
+                    continue;
+                }
+                break;
+            }
+            cursor_ = jobs.last().id;
             const CueOutSettings co = CueOutSettings::load(db_);
             for (const AnalysisJob &j : jobs)
                 batch_.push_back({j.id, j.path.toStdString(), j.needBpm, j.needKey, j.needIntro, j.bpm,
                                   co.onImport ? std::min(-1.0, co.musicDb) : 0.0, co.tailMs});
-            if (batch_.empty()) break;
         }
         const Job j = batch_.front();
         batch_.pop_front();
         if (skip_.contains(j.id)) continue;
         if (!QFileInfo::exists(QString::fromStdString(j.path))) {
-            skip_.insert(j.id);   // most nem érhető el; a következő indításkor (vagy újraelemzéskor) újra megpróbálja
+            skip_.insert(j.id);   // most nem érhető el; a következő teljes körben (vagy újraelemzéskor) újra megpróbálja
             continue;
         }
         {
@@ -192,8 +212,8 @@ void LibraryAnalyzer::tick()
         timer_->start(3000);
         return;
     }
-    // Nincs több teendő: ritkán nézünk rá (az új importokat így is felveszi).
-    refreshCounts();
+    // Nincs több teendő: percenként ránéz az új elemekre (gyors), a teljes darabszámot ritkán kéri.
+    if (nowMs - lastCount_ >= 30 * 60 * 1000) refreshCounts();
     timer_->start(60000);
     emit statusChanged();
 }
@@ -259,7 +279,7 @@ void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didI
     spentMs_ += ms;
     // A darabszám lekérdezése a teljes hangtáron fut: nem minden elem után, csak időnként (közben csökkentjük).
     if (pending_ > 0) --pending_;
-    if (pending_ == 0 || ++sinceCount_ >= 200) {
+    if (pending_ == 0 || ++sinceCount_ >= 1000) {
         sinceCount_ = 0;
         refreshCounts();
     }

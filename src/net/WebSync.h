@@ -113,6 +113,7 @@ private:
     QJsonObject top_;
     QByteArray topSentHash_, topHash_;
     qint64 topBuiltAt_ = 0, topSentAt_ = 0;
+    QHash<QString, qint64> topWindowAt_;   // idősávonként: mikor számolta utoljára
     void buildTop();
 
     void tick();

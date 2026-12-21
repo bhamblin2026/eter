@@ -55,7 +55,7 @@ void SettingsDialog::addPresenterPage(QVBoxLayout *root, Database *db)
         {"showMic", QT_TRANSLATE_NOOP("", "Mikrofon gomb")},
         {"showNotes", QT_TRANSLATE_NOOP("", "Jegyzetek")},
         {"showCarts", QT_TRANSLATE_NOOP("", "Gyorsgombok a cartwallból")},
-        {"showMode", QT_TRANSLATE_NOOP("", "Üzemmód (automata / asszisztált)")},
+        {"showMode", QT_TRANSLATE_NOOP("", "Üzemmód (manuális / élő asszisztált / automata)")},
     };
     int n = 0;
     for (const auto &it : items) {

@@ -169,6 +169,7 @@ private:
     remotectl::Pairing pairing_;
     QVector<remotectl::LogEntry> log_;
     QJsonArray acks_;                       // az utolsó parancsok eredménye (az állapotban megy vissza)
+    QHash<QString, QJsonObject> workspace_; // Latest signed, device-scoped playlist workspace result.
     QHash<QString, QJsonObject> search_;    // eszközönként az utolsó keresés
     QHash<QString, QVector<qint64>> rate_;  // kulcsonként az utolsó percben
     qint64 stateSeq_ = 0;

@@ -2452,14 +2452,14 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             main_->reloadMixSettings();
         });
 
-        caption(TR("ASSZISZTÁLT MÓD"));
-        auto *assistAuto = new QCheckBox(TR("A kézzel beállított átmenet asszisztált módban is magától indul"));
+        caption(TR("MANUÁLIS MÓD"));
+        auto *assistAuto = new QCheckBox(TR("A kézzel beállított átmenet manuális módban is magától indul"));
         assistAuto->setObjectName("assistAutoTransitions");
         assistAuto->setChecked(db->setting("assist_auto_transitions", "0") == QLatin1String("1"));
         root->addWidget(assistAuto);
         note(TR("Ha két elem közé a Mix editorban vagy a playlist mini mix editorában átmenetet állítottál be, a következő "
                 "elem a mix pontnál magától indul, nem kell a jobb Ctrl. A többi elem továbbra is rád vár. A playlistben az "
-                "ilyen átmenet jele zöld „MIX ▶”. A fix időpontú elem asszisztált módban így sem indul magától."));
+                "ilyen átmenet jele zöld „MIX ▶”. A fix időpontú elem manuális módban így sem indul magától."));
         connect(assistAuto, &QCheckBox::toggled, this, [=, this](bool on) {
             db->setSetting("assist_auto_transitions", on ? "1" : "0");
             main_->reloadMixSettings();

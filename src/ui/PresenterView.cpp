@@ -117,14 +117,17 @@ PresenterView::PresenterView(MainWindow *main, Database *db, QWidget *parent) : 
         modeAuto_ = new QToolButton;
         modeAuto_->setText(TR("Automata"));
         modeAssist_ = new QToolButton;
-        modeAssist_->setText(TR("Asszisztált"));
-        for (QToolButton *b : {modeAuto_, modeAssist_}) {
+        modeAssist_->setText(TR("Manuális"));
+        modeSemi_ = new QToolButton;
+        modeSemi_->setText(TR("Élő asszisztált"));
+        for (QToolButton *b : {modeAssist_, modeSemi_, modeAuto_}) {
             b->setCheckable(true);
             b->setFocusPolicy(Qt::NoFocus);
             ml->addWidget(b);
         }
-        connect(modeAuto_, &QToolButton::clicked, this, [this] { main_->setMode(MainWindow::Auto); });
-        connect(modeAssist_, &QToolButton::clicked, this, [this] { main_->setMode(MainWindow::Assist); });
+        connect(modeAuto_, &QToolButton::clicked, this, [this] { main_->setModeKind(2); });
+        connect(modeSemi_, &QToolButton::clicked, this, [this] { main_->setModeKind(1); });
+        connect(modeAssist_, &QToolButton::clicked, this, [this] { main_->setModeKind(0); });
     }
     fixedCaption_ = new QLabel(TR("Következő fix pont"));
     fixedCaption_->setObjectName("presenterMuted");
@@ -407,8 +410,10 @@ void PresenterView::refresh()
     if (!isVisible()) return;
     const PresenterState st = main_->presenterState();
     clock_->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
-    if (modeAuto_->isChecked() != st.autoMode) modeAuto_->setChecked(st.autoMode);
-    if (modeAssist_->isChecked() == st.autoMode) modeAssist_->setChecked(!st.autoMode);
+    const int kind = main_->modeKind();
+    modeAssist_->setChecked(kind == 0);
+    modeSemi_->setChecked(kind == 1);
+    modeAuto_->setChecked(kind == 2);
     if (st.nextFixedAt.isValid()) {
         const qint64 left = QDateTime::currentDateTime().msecsTo(st.nextFixedAt);
         fixed_->setText(TR("%1 %2 · %3 múlva").arg(st.nextFixedTitle, st.nextFixedAt.toString(QStringLiteral("HH:mm")), mmss(left)));

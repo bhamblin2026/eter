@@ -64,7 +64,7 @@ private:
     Database *db_;
     QLabel *clock_, *fixedCaption_, *fixed_;
     QWidget *mode_ = nullptr;                      // Automata / Asszisztált kapcsoló (mint a főablakban)
-    class QToolButton *modeAuto_ = nullptr, *modeAssist_ = nullptr;
+    class QToolButton *modeAuto_ = nullptr, *modeAssist_ = nullptr, *modeSemi_ = nullptr;
     QWidget *nowCard_, *nextCard_, *upcomingCard_, *notesCard_, *cartsCard_;
     QLabel *nowBadge_, *nowArtist_, *nowTitle_, *nowLeft_, *nowInfo_, *nowChip_, *duckChip_;
     class PresenterBar *bar_;

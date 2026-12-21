@@ -578,7 +578,8 @@ void RemoteEditorWindow::applyState(const QJsonObject &m)
     rows_ = rows;
     const QDateTime now = QDateTime::fromString(m.value("now").toString(), Qt::ISODate);
     nowLabel_->setText(TR("playout ideje: %1 · %2").arg(now.toString("HH:mm:ss"),
-                                                        m.value("mode").toString() == QLatin1String("auto") ? TR("automata") : TR("asszisztált"))
+                                                        m.value("modeKind").toInt(-1) == 1 ? TR("élő asszisztált") :
+                                                        m.value("mode").toString() == QLatin1String("auto") ? TR("automata") : TR("manuális"))
                            + (m.value("mix").toString() == QLatin1String("auto") ? TR(" · Automatikus mix")
                               : m.contains("mix") ? TR(" · Mix editor") : QString()));
     mix_->setAutoMixActive(m.value("mix").toString() == QLatin1String("auto"));

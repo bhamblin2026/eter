@@ -177,7 +177,8 @@ public:
     QString playerStatusForTest(int p) const;   // „pozíció ms, szól, halkul”
     int rowIdForTest(int index) const { return index >= 0 && index < rows_.size() ? rows_[index].id : -1; }
     void setTooltipsEnabled(bool on) { tooltipsOn_ = on; }
-    void setModeKind(int kind);           // 0 Manuális, 1 Asszisztált, 2 Automata
+    void setModeKind(int kind);           // 0 Manual, 1 Live Assist, 2 Auto
+    int modeKind() const { return mode_ == Assist ? 0 : semi_ ? 1 : 2; }
     void toggleStopAfterForTest(int rowId) { toggleStopAfter(rowId); }
     bool stopAfterForTest(int rowId) const { return stopAfter_.contains(rowId); }
     void setPlaylistViewForTest(int view) { setPlaylistView(view); }
@@ -275,10 +276,25 @@ private:
     void moveBlock(int first, int count, int to);
     void ungroup(int first, int count);   // a sorok kikerülnek a blokkból (a playlistben maradnak)
     void playlistContextMenu(const QPoint &pos);
+    struct HourCorrectionPlan;
+    HourCorrectionPlan buildHourCorrection(int hourKey, int categoryId, int toleranceMs, int maximumImaging);
+    QJsonObject remoteCorrectionPreview(int hourKey, const QString &device);
+    remotectl::Result applyRemoteCorrection(const remotectl::Device &device, const QJsonObject &args);
+    struct RemoteCorrectionDraft {
+        PlaylistRepair repair;
+        int hourKey = 0;
+        qint64 separation = 0;
+        QElapsedTimer age;
+    };
+    QHash<QString, RemoteCorrectionDraft> remoteCorrectionDrafts_;
     void previewHourCorrection(int hourKey);
     void restoreHourParking(int hourKey);
     void showPlaylistVersions(int hourKey = 0);
+    bool playlistHourUncommitted(int hourKey) const;
+    remotectl::Result remotePlaylistVersion(const remotectl::Device &device, const QString &command,
+                                           const QJsonObject &args);
     void showBroadcastReport(int hourKey = 0);
+    QJsonObject remoteBroadcastReport(int hourKey);
     void configurePlaylistVersionRetention();
     int choosePlaylistHour(const QString &title);
     void showRecoveryReconciliation(int hourKey = 0);

@@ -129,7 +129,7 @@ QPushButton[accent="true"]:disabled { background: @ACCDIS@; color: #121418; }
 QPushButton[lit="true"], QPushButton[lit="true"]:disabled { background: @ACC@; border: 0; }
 QPushButton[danger="true"] { color: #ff8f85; font-weight: 600; }
 QPushButton[active="true"] { background: #14283d; border: 1px solid #5cb0ff; color: #bfe0ff; }
-QPushButton#nextButton { font-size: 16px; min-height: 56px; }
+QPushButton#nextButton { font-size: 16px; padding: 4px 10px; }
 
 QHeaderView::section { background: #1b1e24; color: #9aa3af; border: 0; border-bottom: 1px solid #30353e; padding: 6px 8px; font-size: 11px; font-weight: 500; }
 QTableView { background: #1b1e24; border: 0; gridline-color: transparent; selection-background-color: #2e333c; selection-color: #e8eaed; outline: 0; }

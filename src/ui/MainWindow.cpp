@@ -632,14 +632,13 @@ void MainWindow::buildUi()
         b->setFocusPolicy(Qt::NoFocus);
         b->setToolTip(tip);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        b->setMinimumWidth(0);
-        b->setStyleSheet(QStringLiteral("QToolButton { padding-left: 2px; padding-right: 2px; }"));   // három gomb fér a keskeny dokkba
+        b->setStyleSheet(QStringLiteral("QToolButton { padding-left: 6px; padding-right: 6px; }"));
         ml->addWidget(b);
         return b;
     };
     modeAssist_ = modeButton(TR("Manuális"),
                              TR("Minden elemet te indítasz a jobb Ctrl-lal (F9); a következő addig betöltve vár"));
-    modeSemi_ = modeButton(TR("Asszisztált"),
+    modeSemi_ = modeButton(TR("Élő asszisztált"),
                            TR("Mindent magától lejátszik, de a „Megállás ez után” jelölőnél megáll"));
     modeAuto_ = modeButton(TR("Automata"),
                            TR("Mindent magától lejátszik, a megállás-jelölőket is átlépi"));
@@ -952,16 +951,15 @@ QWidget *MainWindow::buildDeck()
     nextBtn_->setObjectName("nextButton");
     nextBtn_->setProperty("accent", true);
     nextBtn_->setFocusPolicy(Qt::NoFocus);
-    nextBtn_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    nextBtn_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     nextBtn_->setToolTip(TR("Elindítja a készenlétben álló lejátszót, a szólót kiúsztatja"));
-    nextBtn_->setMinimumHeight(70);
     auto *stopBtn = new QPushButton(TR("Stop"));
     stopBtn->setProperty("danger", true);
     stopBtn->setProperty("tall", true);
     stopBtn->setFocusPolicy(Qt::NoFocus);
     stopBtn->setToolTip(TR("Mindhárom lejátszót azonnal megállítja"));
     cl->addWidget(ctlCaption);
-    cl->addWidget(nextBtn_, 1);
+    cl->addWidget(nextBtn_);
     // Mikrofon (ON AIR) gomb a Stop mellett (Beállítások → Mikrofon): jelez (webhook, napló) és halkítja a zenét.
     micBtn_ = new QPushButton;
     micBtn_->setObjectName("micButton");
@@ -974,6 +972,7 @@ QWidget *MainWindow::buildDeck()
     ctlRow->addWidget(micBtn_, 1);
     ctlRow->addWidget(stopBtn, 1);
     cl->addLayout(ctlRow);
+    cl->addStretch(1);
     ctlLayout_ = cl;
     connect(nextBtn_, &QPushButton::clicked, this, &MainWindow::next);
     connect(stopBtn, &QPushButton::clicked, this, &MainWindow::stopAll);
@@ -1731,7 +1730,7 @@ void MainWindow::setMode(Mode mode)
     mode_ = mode;
     updateModeButtons();
     if (changed)
-        say(mode == Auto ? (semi_ ? TR("Asszisztált üzemmód: mindent magától lejátszik, a „Megállás ez után” jelölőnél megáll.")
+        say(mode == Auto ? (semi_ ? TR("Élő asszisztált üzemmód: mindent magától lejátszik, a „Megállás ez után” jelölőnél megáll.")
                                   : TR("Automata üzemmód: mindent magától lejátszik."))
                          : TR("Manuális üzemmód: a következő elemet a jobb Ctrl-lal indítod."));
 }
@@ -2037,7 +2036,7 @@ void MainWindow::tick()
                 if (mix >= 0 && p->position() >= reach) {
                     const qint64 leftMs = std::max<qint64>(0, p->duration() - p->position()) * 1000 / eter::kRate;
                     elog::info(QStringLiteral("Lejátszás"),
-                               QStringLiteral("Asszisztált mód: a kézzel beállított átmenet magától indul (%1)").arg(in->item.title));
+                               TR("Manuális mód: a kézzel beállított átmenet magától indul (%1)").arg(in->item.title));
                     startStandby(onAir, static_cast<int>(std::clamp<qint64>(leftMs, 50, fadeMs_)));
                 }
             }
@@ -7500,6 +7499,7 @@ QJsonObject MainWindow::remoteState() const
     QJsonArray trs;
     for (const Transition &t : const_cast<Database *>(db_)->transitionsFor(ids)) trs.push_back(remote::transitionToJson(t));
     return QJsonObject{{"t", "state"}, {"now", eter::now().toString(Qt::ISODate)}, {"mode", mode_ == Auto ? "auto" : "assist"},
+                       {"modeKind", modeKind()},
                        {"mix", autoMix_ ? "auto" : "editor"}, {"rows", rows}, {"transitions", trs},
                        {"queueStamp", db_->playlistMutationStamp()}};
 }

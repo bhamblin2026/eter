@@ -35,12 +35,12 @@ for Icecast and a backup playout in one desktop application.
 - **Three players (A, B, C)**, of which the main window shows one: the one on air. A strip under it shows all three
   (ON AIR / FADING / STANDBY, title, time, output) and, while one plays, the voice track; click a player in the strip
   to look at it. With three players a song, a jingle and the next song can all sound at once (the next song starting
-  under the jingle while the previous one is still fading), in automatic and in assisted mode alike. If you prefer,
+  under the jingle while the previous one is still fading), in all three operating modes. If you prefer,
   work with **two players (A, B)** instead (*Settings → General and audio → Players*): C then disappears.
-  Waveform, intro countdown, mix point on the waveform, automatic or assisted crossfading. In the last
+  Waveform, intro countdown, mix point on the waveform, automatic or manually triggered crossfading. In the last
   10 seconds of the item on air a red countdown appears at the bottom of the window (in automatic mode it counts
   to the mix point); it never takes clicks. Optionally, a transition you set by hand (Mix editor or the mini mix
-  editor in the playlist) starts the next item by itself even in assisted mode (*Settings → Automatic mix*).
+  editor in the playlist) starts the next item by itself even in Manual mode (*Settings → Automatic mix*).
   Every channel (players A, B and C, preview, cartwall) can go to its own sound card.
 - **Mixdown**: build a sequence of items with voice tracks on its own timeline (transitions set by the smart mix,
   then freely adjustable; voice tracks are recorded where you click on the timeline) and render it to one MP3 or WAV file, which also goes into the library's "Mixdown"

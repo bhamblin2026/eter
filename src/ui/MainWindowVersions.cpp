@@ -2,6 +2,7 @@
 
 #include "i18n.h"
 #include "sched/RecoveryReconciliation.h"
+#include "sched/PlaylistRevisionDiff.h"
 #include "sched/ScheduleClock.h"
 
 #include <QDateEdit>
@@ -15,6 +16,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <algorithm>
 
 namespace {
 
@@ -90,6 +92,93 @@ void MainWindow::configurePlaylistVersionRetention()
     db_->setSetting("playlist_version_retention_days", QString::number(days->value()));
 }
 
+bool MainWindow::playlistHourUncommitted(int hourKey) const
+{
+    int first = int(rows_.size()), committed = -1;
+    for (int i = 0; i < rows_.size(); ++i) {
+        if (rows_[i].playlistKey >= hourKey) first = std::min(first, i);
+        if (rows_[i].state == Row::Playing || rows_[i].state == Row::Cued || rows_[i].player >= 0) committed = i;
+    }
+    return first > committed;
+}
+
+remotectl::Result MainWindow::remotePlaylistVersion(const remotectl::Device &device, const QString &command,
+                                                   const QJsonObject &args)
+{
+    const auto fail = [](QString message) { return remotectl::Result{false, message, {}}; };
+    const int hour = args.value("hour").toInt();
+    const auto slot = eter::timing::storedHour(hour, eter::now().timeZone());
+    const int playlist = slot.isValid() ? db_->existingPlaylistForHour(hour) : 0;
+    if (!playlist) return fail(TR("Ehhez az órához nincs mentett verzió."));
+    const auto versionSummary = [](const PlaylistVersion &v) {
+        return QJsonObject{{"id", v.id}, {"parent", v.parent}, {"created", v.timestamp},
+                          {"source", v.source}, {"author", v.author}, {"description", v.description}, {"pinned", v.pinned}};
+    };
+    if (command == QLatin1String("version-list")) {
+        QJsonArray entries;
+        for (const auto &v : db_->playlistVersions(playlist)) {
+            if (entries.size() >= 72) break;
+            entries.append(versionSummary(v));
+        }
+        return {true, {}, QJsonArray{QJsonObject{{"hour", hour}, {"versions", entries}}}};
+    }
+
+    const auto target = db_->playlistVersion(playlist, args.value("target").toString());
+    if (!target.valid) return fail(TR("A verzió vagy az aktuális lista nem ellenőrizhető."));
+    const auto revision = db_->playlistRevision(playlist);
+    if (command == QLatin1String("version-restore")) {
+        if (presenterMode() || slot <= eter::now() || !playlistHourUncommitted(hour))
+            return fail(repairError(RepairResult::Ineligible));
+        if (revision.size() != 32 || revision.toHex() != args.value("expected").toString().toLatin1())
+            return fail(repairError(RepairResult::Stale));
+        const auto result = db_->restorePlaylistVersion(playlist, target.id, revision, device.name);
+        if (result != RepairResult::Applied) return fail(repairError(result));
+        refreshPlaylistFromDb();
+        return {true, TR("Lejátszási lista visszaállítása: %1").arg(target.id), {}};
+    }
+
+    const auto baselineId = args.value("base").toString();
+    QVector<PlaylistVersionRow> before;
+    bool valid = false;
+    if (baselineId.isEmpty()) {
+        before = db_->playlistVersionRows(playlist, &valid);
+        valid = valid && revision.size() == 32 && db_->playlistRevision(playlist) == revision;
+    } else {
+        const auto saved = db_->playlistVersion(playlist, baselineId);
+        before = saved.rows;
+        valid = saved.valid;
+    }
+    if (!valid) return fail(TR("A verzió vagy az aktuális lista nem ellenőrizhető."));
+
+    QHash<int, Item> items;
+    const auto lookup = [&](int id) -> const Item & {
+        if (!items.contains(id)) items.insert(id, db_->item(id));
+        return *items.constFind(id);
+    };
+    const auto total = [&](const auto &rows) {
+        qint64 duration = 0;
+        for (const auto &row : rows)
+            if (!row.parked && !row.overlaid) duration += lookup(row.item).airMs();
+        return duration;
+    };
+    const auto changes = eter::comparePlaylistRows(before, target.rows);
+    QJsonArray details;
+    for (const auto &d : changes) {
+        if (details.size() >= 100) break;
+        const auto &row = d.after >= 0 ? target.rows[d.after] : before[d.before];
+        details.append(QJsonObject{{"title", lookup(row.item).title.left(140)}, {"before", d.before + 1},
+            {"after", d.after + 1}, {"reordered", d.reordered}, {"modified", d.modified}, {"parked", row.parked}});
+    }
+    const bool canRestore = baselineId.isEmpty() && !changes.empty() && !presenterMode() &&
+        slot > eter::now() && playlistHourUncommitted(hour) &&
+        std::all_of(before.cbegin(), before.cend(), [](const auto &r) { return r.pending; }) &&
+        std::all_of(target.rows.cbegin(), target.rows.cend(), [](const auto &r) { return r.pending; });
+    return {true, {}, QJsonArray{QJsonObject{{"hour", hour}, {"target", versionSummary(target)}, {"base", baselineId},
+        {"beforeMs", total(before)}, {"afterMs", total(target.rows)}, {"changes", details},
+        {"changeCount", int(changes.size())}, {"canRestore", canRestore},
+        {"expected", canRestore ? QString::fromLatin1(revision.toHex()) : QString()}}}};
+}
+
 void MainWindow::showPlaylistVersions(int hourKey)
 {
     const QString title = TR("Lejátszási lista verziói…");
@@ -138,14 +227,7 @@ void MainWindow::showPlaylistVersions(int hourKey)
     };
     const auto details = compare(current, wanted.rows);
     const auto slot = eter::timing::storedHour(hourKey, eter::now().timeZone());
-    const auto uncommitted = [&] {
-        int first = int(rows_.size()), committed = -1;
-        for (int i = 0; i < rows_.size(); ++i) {
-            if (rows_[i].playlistKey >= hourKey) first = std::min(first, i);
-            if (rows_[i].state == Row::Playing || rows_[i].state == Row::Cued || rows_[i].player >= 0) committed = i;
-        }
-        return first > committed;
-    };
+
 
     QMessageBox dialog(QMessageBox::Information, title,
         TR("%1 · szülő: %2 · forrás: %3 · kezelő: %4\nAktuális lista → mentett verzió: %5 → %6 sor")
@@ -158,7 +240,7 @@ void MainWindow::showPlaylistVersions(int hourKey)
         ? dialog.addButton(TR("Összevetés mentett verzióval…"), QMessageBox::ActionRole) : nullptr;
     if (!presenterMode()) {
         pin = dialog.addButton(wanted.pinned ? TR("Verzióvédelem feloldása") : TR("Verzió megőrzése"), QMessageBox::ActionRole);
-        if (!details.isEmpty() && revision.size() == 32 && slot > eter::now() && uncommitted())
+        if (!details.isEmpty() && revision.size() == 32 && slot > eter::now() && playlistHourUncommitted(hourKey))
             restore = dialog.addButton(TR("Mentett verzió visszaállítása"), QMessageBox::ActionRole);
     }
     dialog.setDefaultButton(QMessageBox::Close);
@@ -186,7 +268,7 @@ void MainWindow::showPlaylistVersions(int hourKey)
     if (pin && dialog.clickedButton() == pin) {
         if (!db_->pinPlaylistVersion(playlist, wanted.id, !wanted.pinned))
             sayWarning(QStringLiteral("Playlist"), TR("A verzió nem jelölhető ki megőrzésre (óránként legfeljebb hat)."), 7000);
-    } else if (restore && dialog.clickedButton() == restore && slot > eter::now() && uncommitted()) {
+    } else if (restore && dialog.clickedButton() == restore && slot > eter::now() && playlistHourUncommitted(hourKey)) {
         const auto result = db_->restorePlaylistVersion(playlist, wanted.id, revision, property("wmrnOperator").toString());
         if (result == RepairResult::Applied) refreshPlaylistFromDb();
         else sayWarning(QStringLiteral("Playlist"), repairError(result), 9000);
@@ -288,6 +370,79 @@ void MainWindow::showRecoveryReconciliation(int hourKey)
     else sayWarning(QStringLiteral("Playlist"), repairError(result), 9000);
 }
 
+namespace {
+
+QString broadcastEventLabel(eter::EventClass reason)
+{
+    using eter::EventClass;
+    switch (reason) {
+    case EventClass::Completed: return TR("Befejezett helyi lejátszás");
+    case EventClass::PartiallyPlayed: return TR("Részben lejátszva");
+    case EventClass::Skipped: return TR("Kihagyva");
+    case EventClass::Missed: return TR("Elmulasztva");
+    case EventClass::Interrupted: return TR("Megszakítva");
+    case EventClass::ManuallyStopped: return TR("Kézzel leállítva");
+    case EventClass::Replaced: return TR("Lecserélve");
+    case EventClass::Recovered: return TR("Helyreállítva");
+    case EventClass::Unconfirmed: return TR("Nem igazolt");
+    }
+    return {};
+}
+
+QString broadcastTimestamp(qint64 ms)
+{
+    return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toString(Qt::ISODateWithMs) : QString();
+}
+
+void writeBroadcastCsv(QTextStream &csv, const QVector<BroadcastReportRow> &rows)
+{
+    const auto csvCell = [](QString value) {
+        const auto trimmed = value.trimmed();
+        bool numeric = false;
+        trimmed.toLongLong(&numeric);
+        if (!numeric && !trimmed.isEmpty() && QStringLiteral("=+-@").contains(trimmed.front()))
+            value.prepend(QLatin1Char('\''));
+        return QLatin1Char('"') + value.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QLatin1Char('"');
+    };
+    csv << "log_id,entry_id,item_id,title,status,reason,schedule_basis,scheduled,local_started,local_ended,"
+           "offset_ms,local_mixed_ms,source,mode,playlist_revision,recovery_relationship,"
+           "encoder_active,encoder_connected,duplicate_completion,public_reception\r\n";
+    for (const auto &r : rows) {
+        const auto optionalNumber = [](qint64 n) { return n < 0 ? QString() : QString::number(n); };
+        const QStringList columns{optionalNumber(r.log ? r.log : -1), QString::number(r.entry), QString::number(r.item),
+            r.title, broadcastEventLabel(r.classification), r.reason, r.scheduleBasis, broadcastTimestamp(r.scheduled), broadcastTimestamp(r.started),
+            broadcastTimestamp(r.ended), r.scheduled && r.started ? QString::number(r.started - r.scheduled) : QString(),
+            optionalNumber(r.localDurationMs), r.source, r.mode, r.version, r.recovery, optionalNumber(r.encoderEnabled),
+            optionalNumber(r.encoderConnected), r.duplicateCompletion ? QStringLiteral("true") : QStringLiteral("false"),
+            QStringLiteral("unverified")};
+        QStringList escaped;
+        for (const auto &column : columns) escaped << csvCell(column);
+        csv << escaped.join(QLatin1Char(',')) << "\r\n";
+    }
+}
+
+} // namespace
+
+QJsonObject MainWindow::remoteBroadcastReport(int hourKey)
+{
+    const auto slot = eter::timing::storedHour(hourKey, eter::now().timeZone());
+    if (!slot.isValid()) return {};
+    auto rows = db_->broadcastReport(db_->existingPlaylistForHour(hourKey), slot);
+    const auto count = rows.size();
+    if (rows.size() > 120) rows.resize(120);
+    QJsonArray events;
+    for (const auto &r : rows) {
+        events.append(QJsonObject{{"title", r.title.left(160)}, {"status", broadcastEventLabel(r.classification)},
+            {"scheduled", broadcastTimestamp(r.scheduled)}, {"started", broadcastTimestamp(r.started)},
+            {"encoderConnected", r.encoderConnected}});
+    }
+    QString csv;
+    QTextStream stream(&csv, QIODevice::WriteOnly);
+    writeBroadcastCsv(stream, rows);
+    stream.flush();
+    return QJsonObject{{"hour", hourKey}, {"count", count}, {"events", events}, {"csv", csv}};
+}
+
 void MainWindow::showBroadcastReport(int hourKey)
 {
     using eter::EventClass;
@@ -296,31 +451,14 @@ void MainWindow::showBroadcastReport(int hourKey)
     if (!hourKey) return;
     const auto slot = eter::timing::storedHour(hourKey, eter::now().timeZone());
     const auto rows = db_->broadcastReport(db_->existingPlaylistForHour(hourKey), slot);
-    const auto label = [](EventClass reason) -> QString {
-        switch (reason) {
-        case EventClass::Completed: return TR("Befejezett helyi lejátszás");
-        case EventClass::PartiallyPlayed: return TR("Részben lejátszva");
-        case EventClass::Skipped: return TR("Kihagyva");
-        case EventClass::Missed: return TR("Elmulasztva");
-        case EventClass::Interrupted: return TR("Megszakítva");
-        case EventClass::ManuallyStopped: return TR("Kézzel leállítva");
-        case EventClass::Replaced: return TR("Lecserélve");
-        case EventClass::Recovered: return TR("Helyreállítva");
-        case EventClass::Unconfirmed: return TR("Nem igazolt");
-        }
-        return {};
-    };
-    const auto timestamp = [](qint64 ms) {
-        return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toString(Qt::ISODateWithMs) : QString();
-    };
     int missed = 0, interrupted = 0, duplicates = 0;
     QStringList details;
     for (const auto &r : rows) {
         missed += r.classification == EventClass::Missed;
         interrupted += r.classification == EventClass::Interrupted || r.classification == EventClass::PartiallyPlayed;
         duplicates += r.duplicateCompletion;
-        details << QStringLiteral("%1 · %2 · %3 → %4%5").arg(r.title, label(r.classification),
-            timestamp(r.scheduled), timestamp(r.started),
+        details << QStringLiteral("%1 · %2 · %3 → %4%5").arg(r.title, broadcastEventLabel(r.classification),
+            broadcastTimestamp(r.scheduled), broadcastTimestamp(r.started),
             r.duplicateCompletion ? QStringLiteral(" · ") + TR("Ismételt befejezés") : QString());
     }
     QMessageBox dialog(QMessageBox::Information, title,
@@ -336,32 +474,10 @@ void MainWindow::showBroadcastReport(int hourKey)
     const auto path = QFileDialog::getSaveFileName(this, TR("CSV exportálása…"),
         QStringLiteral("as-played-%1.csv").arg(hourKey), QStringLiteral("CSV (*.csv)"));
     if (path.isEmpty()) return;
-    const auto csvCell = [](QString value) {
-        const auto trimmed = value.trimmed();
-        bool numeric = false;
-        trimmed.toLongLong(&numeric);
-        if (!numeric && !trimmed.isEmpty() && QStringLiteral("=+-@").contains(trimmed.front()))
-            value.prepend(QLatin1Char('\''));
-        return QLatin1Char('"') + value.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QLatin1Char('"');
-    };
     QSaveFile file(path);
     if (file.open(QIODevice::WriteOnly)) {
         QTextStream csv(&file);
-        csv << "log_id,entry_id,item_id,title,status,reason,schedule_basis,scheduled,local_started,local_ended,"
-               "offset_ms,local_mixed_ms,source,mode,playlist_revision,recovery_relationship,"
-               "encoder_active,encoder_connected,duplicate_completion,public_reception\r\n";
-        for (const auto &r : rows) {
-            const auto optionalNumber = [](qint64 n) { return n < 0 ? QString() : QString::number(n); };
-            const QStringList columns{optionalNumber(r.log ? r.log : -1), QString::number(r.entry), QString::number(r.item),
-                r.title, label(r.classification), r.reason, r.scheduleBasis, timestamp(r.scheduled), timestamp(r.started),
-                timestamp(r.ended), r.scheduled && r.started ? QString::number(r.started - r.scheduled) : QString(),
-                optionalNumber(r.localDurationMs), r.source, r.mode, r.version, r.recovery, optionalNumber(r.encoderEnabled),
-                optionalNumber(r.encoderConnected), r.duplicateCompletion ? QStringLiteral("true") : QStringLiteral("false"),
-                QStringLiteral("unverified")};
-            QStringList escaped;
-            for (const auto &column : columns) escaped << csvCell(column);
-            csv << escaped.join(QLatin1Char(',')) << "\r\n";
-        }
+        writeBroadcastCsv(csv, rows);
         csv.flush();
         if (csv.status() == QTextStream::Ok && file.commit()) return;
     }

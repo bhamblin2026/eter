@@ -92,7 +92,10 @@ a:focus-visible, summary:focus-visible, .plrow:focus-visible { outline: 2px soli
 .stereo-meter.measured .meter-unknown { display: none; }
 .meter-unknown { color: var(--muted); }
 .transport { display: flex; align-items: stretch; gap: 6px; }
-.transport .nextbtn { flex: 2; min-height: 44px; }
+.transport .nextbtn { flex: 2; min-height: 44px; background: var(--blue); color: var(--bg); }
+.transport .nextbtn:hover:not(:disabled) { filter: brightness(1.1); }
+.transport-modes { min-width: 0; }
+.transport .seg button { white-space: nowrap; flex: 1 1 auto; min-width: max-content; padding-inline: 8px; }
 .transport .seg { flex: 1; }
 .transport > button:not(.nextbtn) { min-width: 82px; }
 .studio-tools { display: grid; gap: 6px; min-width: 0; }
@@ -182,12 +185,12 @@ form.pair .note { min-height: 1.4em; color: var(--soft); }
 @media (min-width: 1100px) {
   .studio-top { grid-template-columns: minmax(0, 1fr) minmax(240px, 20%); align-items: stretch; }
   .studio-workspace { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
-  .card.now { grid-template-columns: minmax(0, 1fr) minmax(170px, 26%); }
+  .card.now { grid-template-columns: minmax(0, 1fr) minmax(212px, 26%); }
   .deck-strip { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .deck.active { grid-column: 1 / -1; grid-row: 1; }
   .deck:not(.active) .deck-times, .deck:not(.active) .deck-track, .deck:not(.active) .deck-footer { display: none; }
-  .transport { flex-direction: column; }
-  .transport .nextbtn { min-height: 86px; }
+  .transport { flex-direction: column; align-self: start; }
+  .transport .nextbtn { flex: 0 0 auto; min-height: 3.5rem; height: clamp(3.5rem, 13.8vh, 9.43rem); padding: 5px 10px; }
   .now > .livehint, .now > .confirm { grid-column: 1 / -1; }
   .carts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cart { min-height: 72px; }
@@ -211,3 +214,17 @@ form.pair .note { min-height: 1.4em; color: var(--soft); }
   .deck { padding: 6px 8px; }
   .plrow { grid-template-columns: 61px 8px minmax(0, 1fr) minmax(64px, 23%); }
 }
+
+@media (max-width: 700px) {
+  .transport { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(80px, 1fr); }
+  .transport-modes { grid-column: 1 / -1; }
+  .transport .nextbtn { min-height: 48px; }
+}
+@media (min-width: 701px) and (max-width: 1099px) {
+  .transport { display: grid; grid-template-columns: minmax(0, 1.15fr) auto minmax(max-content, 1fr); }
+}
+
+.worksheet label { display: grid; gap: 2px; min-width: 0; }
+.worksheet input, .worksheet select { min-width: 0; max-width: 100%; }
+.worksheet-row { display: grid; gap: 3px; padding: 6px 0; border-top: 1px solid var(--edge); }
+.revision-picker { display: grid; gap: 5px; min-width: 0; }

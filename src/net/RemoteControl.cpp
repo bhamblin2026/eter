@@ -57,13 +57,21 @@ QString keyPath()
     return QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath(QStringLiteral("remote-control.key"));
 }
 
+bool workspaceRead(const QString &cmd)
+{
+    return cmd == QLatin1String("version-list") || cmd == QLatin1String("version-compare") ||
+           cmd == QLatin1String("correction-preview") || cmd == QLatin1String("schedule-hour") ||
+           cmd == QLatin1String("report-hour");
+}
+
 int rightFor(const QString &cmd)
 {
     if (cmd == QLatin1String("search") || cmd == QLatin1String("logout")) return View;
-    if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo") ||
+    if (workspaceRead(cmd) || cmd == QLatin1String("version-restore") || cmd == QLatin1String("correction-apply") ||
+        cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo") ||
         cmd == QLatin1String("park") || cmd == QLatin1String("restore"))
         return Playlist;
-    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("cart")) return Live;
+    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("mode") || cmd == QLatin1String("cart")) return Live;
     if (cmd == QLatin1String("stop")) return Stop;
     return 0;
 }
@@ -96,8 +104,26 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         }
         return true;
     };
+    const bool hour = isInt(a.value("hour"), 1900010100, 2147123123);
+    const auto identifier = [](const QJsonValue &v) {
+        static const QRegularExpression uuid(QStringLiteral("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"));
+        return v.isString() && uuid.match(v.toString()).hasMatch();
+    };
     bool ok = false;
-    if (cmd == QLatin1String("search")) {
+    if (cmd == QLatin1String("version-list") || cmd == QLatin1String("correction-preview") ||
+        cmd == QLatin1String("schedule-hour") || cmd == QLatin1String("report-hour")) {
+        ok = keys({"hour"}) && hour;
+    } else if (cmd == QLatin1String("version-compare")) {
+        const auto base = a.value("base");
+        ok = keys({"hour", "target", "base"}) && hour && identifier(a.value("target")) &&
+             (identifier(base) || (base.isString() && base.toString().isEmpty()));
+    } else if (cmd == QLatin1String("version-restore")) {
+        static const QRegularExpression revision(QStringLiteral("^[0-9a-f]{64}$"));
+        ok = keys({"hour", "target", "expected"}) && hour && identifier(a.value("target")) &&
+             a.value("expected").isString() && revision.match(a.value("expected").toString()).hasMatch();
+    } else if (cmd == QLatin1String("correction-apply")) {
+        ok = keys({"hour", "proposal"}) && hour && identifier(a.value("proposal"));
+    } else if (cmd == QLatin1String("search")) {
         static const QRegularExpression id(QStringLiteral("^[A-Za-z0-9]{1,32}$"));
         const QString q = a.value("q").toString().trimmed();
         ok = keys({"q", "id"}) && a.value("q").isString() && !q.isEmpty() && a.value("q").toString().size() <= 100
@@ -115,6 +141,8 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         ok = a.isEmpty();
     } else if (cmd == QLatin1String("auto")) {
         ok = keys({"on"}) && a.value("on").isBool();
+    } else if (cmd == QLatin1String("mode")) {
+        ok = keys({"kind"}) && isInt(a.value("kind"), 0, 2);
     } else if (cmd == QLatin1String("cart")) {
         ok = keys({"wall", "slot"}) && isInt(a.value("wall"), 1, INT_MAX) && isInt(a.value("slot"), 0, 255);
     }
@@ -207,6 +235,7 @@ void RemoteControl::configure()
     stateEpoch_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     sessionClock_.start();
     stateSeq_ = 0;
+    workspace_.clear();
     dirty_ = true;
     for (Device &d : devices_) d.snapshots = {};
     if (server_) {
@@ -394,6 +423,7 @@ void RemoteControl::setRights(const QString &id, int rights)
     if (Device *d = device(id)) {
         d->rights = rights & (View | Playlist | Live | Stop);
         d->snapshots = {};
+        workspace_.remove(id);
         saveDevices();
         dirty_ = true;
         addLog(d->name, TR("jogok: %1").arg(rightsText(d->rights)), true);
@@ -406,6 +436,7 @@ void RemoteControl::setBlocked(const QString &id, bool blocked)
     if (Device *d = device(id)) {
         d->blocked = blocked;
         d->snapshots = {};
+        workspace_.remove(id);
         saveDevices();
         dirty_ = true;
         addLog(d->name, blocked ? TR("letiltva") : TR("újra engedélyezve"), true);
@@ -420,6 +451,7 @@ bool RemoteControl::removeDevice(const QString &id)
         const auto name = devices_[i].name;
         devices_.remove(i);
         search_.remove(id);
+        workspace_.remove(id);
         const bool saved = saveDevices(true);
         const auto message = saved ? TR("Eszköz visszavonva") : TR("Az eszköz visszavonását nem sikerült menteni.");
         addLog(name, message, saved);
@@ -658,8 +690,8 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
                      "<link rel=\"manifest\" href=\"/studio.webmanifest\">\n"
                      "<link rel=\"stylesheet\" href=\"/app.css?v=" ETER_VERSION + cssTag + "\">\n"
                      "<script src=\"/eter-crypto.js?v=" ETER_VERSION "\" defer></script>\n"
-                     "<script src=\"/connection.js?v=" ETER_VERSION "-studio32\" defer></script>\n"
-                     "<script src=\"/app.js?v=" ETER_VERSION "-studio32\" defer></script>\n</head>\n<body>\n"
+                     "<script src=\"/connection.js?v=" ETER_VERSION "-studio331\" defer></script>\n"
+                     "<script src=\"/app.js?v=" ETER_VERSION "-studio331\" defer></script>\n</head>\n<body>\n"
                      "<div id=\"app\"><p class=\"boot\">Bet\xC3\xB6lt\xC3\xA9s\xE2\x80\xA6</p></div>\n</body>\n</html>\n";
             return r;
         }
@@ -830,6 +862,8 @@ QJsonObject RemoteControl::signedState(Device &d, const QString &challenge)
         if (ack.toObject().value("dev").toString() == d.id) acks.append(ack);
     st.insert("acks", acks);
     st.insert("search", QJsonObject{{d.id, search_.value(d.id)}});
+    if (d.rights & Playlist)
+        st.insert("workspace", workspace_.value(d.id));
     st.insert("ts", nowMs());
     const QByteArray payload = QJsonDocument(st).toJson(QJsonDocument::Compact);
     return QJsonObject{{"payload", QString::fromUtf8(payload)}, {"sig", QString::fromLatin1(b64u(sign("ETR1 state\n" + payload)))}};
@@ -887,6 +921,17 @@ Result RemoteControl::handleCommand(const QString &payload, const QString &sigTe
     saveDevices();
     // 6. Jog és a stúdió engedélye. 7. Darabszám. 8. Argumentumok.
     const int right = rightFor(cmd);
+    const bool browsing = workspaceRead(cmd);
+    const auto preview = workspace_.value(dev);
+    const auto previewData = preview.value("data").toObject();
+    const bool restoration = cmd == QLatin1String("version-restore");
+    const bool correction = cmd == QLatin1String("correction-apply");
+    const bool matchesHour = previewData.value("hour") == args.value("hour");
+    const bool authorizedRestore = matchesHour && preview.value("kind") == QLatin1String("version-compare") &&
+        previewData.value("canRestore").toBool() && previewData.value("expected") == args.value("expected") &&
+        previewData.value("target").toObject().value("id") == args.value("target");
+    const bool authorizedCorrection = matchesHour && preview.value("kind") == QLatin1String("correction-preview") &&
+        previewData.value("proposal") == args.value("proposal");
     Result r;
     QString why;
     QVector<qint64> &times = rate_[QStringLiteral("cmd:") + dev];
@@ -898,20 +943,26 @@ Result RemoteControl::handleCommand(const QString &payload, const QString &sigTe
              !isInt(snapshot.value("seq"), 1, qint64(1) << 52) ||
              !d->snapshots.contains(snapshot.value("seq").toInteger(), sessionClock_.elapsed()))
         r = refuse(name, TR("Nincs friss állapot. Frissítsd a távoli nézetet."));
-    else if (right != View && controlRevision && snapshot.value("revision") != QJsonValue(controlRevision()))
+    else if (right != View && !browsing && controlRevision && snapshot.value("revision") != QJsonValue(controlRevision()))
         r = refuse(name, TR("Az állomás állapota megváltozott. Ellenőrizd és próbáld újra."));
     else if (times.size() >= cfg_.perMinute) r = refuse(name, TR("túl sok parancs egy percen belül"));
     else if (!validArgs(cmd, args, &why)) r = refuse(name, why);
+    else if ((restoration && !authorizedRestore) || (correction && !authorizedCorrection))
+        r = refuse(name, TR("A lista megváltozott; készíts új előnézetet."));
     else if (cmd == QLatin1String("logout")) {
         r = removeDevice(dev) ? Result{true, TR("Eszköz visszavonva"), {}}
             : Result{false, TR("Az eszköz visszavonását nem sikerült menteni."), {}};
     } else if (!execute) r = refuse(name, TR("nem végrehajtható"));
-    else if (right != View && !d->snapshots.consume(snapshot.value("seq").toInteger(), sessionClock_.elapsed()))
+    else if (right != View && !browsing && !d->snapshots.consume(snapshot.value("seq").toInteger(), sessionClock_.elapsed()))
         r = refuse(name, TR("Nincs friss állapot. Frissítsd a távoli nézetet."));
     else {
         times.push_back(nowMs());
+        if (restoration || correction || browsing) workspace_.remove(dev);
         r = execute(*device(dev), cmd, args);
-        if (cmd == QLatin1String("search")) {
+        if (browsing) {
+            workspace_.insert(dev, QJsonObject{{"kind", cmd}, {"seq", seq}, {"ok", r.ok}, {"message", r.msg},
+                {"data", r.data.isEmpty() ? QJsonObject() : r.data.first().toObject()}});
+        } else if (cmd == QLatin1String("search")) {
             search_.insert(dev, QJsonObject{{"id", args.value("id").toString()}, {"items", r.data}});
         } else {
             addLog(name, r.msg, r.ok);

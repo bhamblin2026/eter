@@ -1,5 +1,6 @@
 #include "net/RemoteSnapshotWindow.h"
 #include "sched/PreflightHistory.h"
+#include "sched/PlaylistRevisionDiff.h"
 
 #include <cassert>
 
@@ -34,4 +35,17 @@ int main()
     assert(issue.resolved == 160);
     issue.observe(180);
     assert(issue.first == 100 && issue.last == 180 && issue.occurrences == 2 && !issue.resolved && !issue.acknowledged);
+    struct Row {
+        int entry, value;
+        bool operator==(const Row &) const = default;
+    };
+    const std::vector<Row> baseline{{1, 100}, {2, 200}, {3, 300}, {4, 400}};
+    const auto insert = eter::comparePlaylistRows(baseline, std::vector<Row>{{9, 900}, {1, 100}, {2, 200}, {3, 300}, {4, 400}});
+    assert(insert.size() == 1 && insert[0].before == -1 && insert[0].after == 0);
+    const auto diff = eter::comparePlaylistRows(baseline, std::vector<Row>{{3, 300}, {1, 110}, {4, 400}});
+    assert(diff.size() == 3);
+    assert(diff[0].before == 1 && diff[0].after == -1);
+    assert(diff[1].before == 2 && diff[1].after == 0 && diff[1].reordered && !diff[1].modified);
+    assert(diff[2].before == 0 && diff[2].after == 1 && diff[2].reordered && diff[2].modified);
+
 }

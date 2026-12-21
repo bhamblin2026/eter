@@ -3,6 +3,7 @@
 #include "i18n.h"
 #include "CartwallPanel.h"
 #include "PlayerWidget.h"
+#include "Shortcuts.h"
 #include "CommandPalette.h"
 #include "MainWindow.h"
 #include "Theme.h"
@@ -166,7 +167,7 @@ int MainWindow::remoteQueueBoundary() const
 
 QString MainWindow::remoteControlRevision() const
 {
-    QStringList parts{db_->playlistMutationStamp(), QString::number(int(mode_))};
+    QStringList parts{db_->playlistMutationStamp(), QString::number(int(mode_)), QString::number(semi_)};
     for (const auto *player : players_) {
         parts << QString::number(player->rowId) << QString::number(player->isPlaying());
     }
@@ -181,6 +182,8 @@ QJsonObject MainWindow::remoteControlState()
     QJsonObject st;
     st.insert("station", QSysInfo::machineHostName());
     st.insert("auto", mode_ == Auto);
+    st.insert("modeKind", modeKind());
+    st.insert("stationNextKey", Shortcuts::display(Shortcuts::instance().key(QStringLiteral("next"))));
     const auto stationTime = eter::now();
     st.insert("studioTime", stationTime.toMSecsSinceEpoch());
     st.insert("studioOffset", stationTime.offsetFromUtc());
@@ -295,6 +298,38 @@ QJsonObject MainWindow::remoteControlState()
 // ellenőrizte; itt az számít, hogy a hivatkozott sor, elem, cartwall gomb létezik-e, és változtatható-e).
 Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cmd, const QJsonObject &args)
 {
+    if (cmd == QLatin1String("report-hour")) {
+        const auto result = remoteBroadcastReport(args.value("hour").toInt());
+        return result.isEmpty() ? Result{false, TR("Nincs előnézhető sor ebben az órában."), {}}
+                                : Result{true, {}, QJsonArray{result}};
+    }
+    if (cmd == QLatin1String("schedule-hour")) {
+        const int hour = args.value("hour").toInt();
+        const auto slot = eter::timing::storedHour(hour, eter::now().timeZone());
+        if (!slot.isValid()) return {false, TR("Nincs előnézhető sor ebben az órában."), {}};
+        const int playlist = db_->existingPlaylistForHour(hour);
+        bool ok = true;
+        const auto saved = playlist ? db_->playlistVersionRows(playlist, &ok) : QVector<PlaylistVersionRow>{};
+        if (!ok) return {false, TR("A verzió vagy az aktuális lista nem ellenőrizhető."), {}};
+        QJsonArray rows;
+        for (const auto &row : saved) {
+            if (rows.size() >= 120) break;
+            const auto item = db_->item(row.item);
+            rows.append(QJsonObject{{"title", item.title.left(140)}, {"category", item.categoryName.left(80)},
+                {"durationMs", item.airMs()}, {"fixed", row.fixed}, {"parked", row.parked},
+                {"protected", scheduleProtectedItems_.contains(row.item)}});
+        }
+        return {true, {}, QJsonArray{QJsonObject{{"hour", hour}, {"count", saved.size()}, {"rows", rows},
+                                               {"generated", playlist && db_->playlistGenerated(playlist)}}}};
+    }
+    if (cmd == QLatin1String("version-list") || cmd == QLatin1String("version-compare") ||
+        cmd == QLatin1String("version-restore")) return remotePlaylistVersion(dev, cmd, args);
+    if (cmd == QLatin1String("correction-preview")) {
+        const auto result = remoteCorrectionPreview(args.value("hour").toInt(), dev.id);
+        return result.isEmpty() ? Result{false, TR("Nincs előnézhető sor ebben az órában."), {}}
+                                : Result{true, {}, QJsonArray{result}};
+    }
+    if (cmd == QLatin1String("correction-apply")) return applyRemoteCorrection(dev, args);
     const int boundary = remoteQueueBoundary();
     auto editable = [this, boundary](int id, bool parked) {
         const int index = indexOfRow(id);
@@ -382,6 +417,11 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
     if (cmd == QLatin1String("next")) {
         next();
         return Result{true, TR("Következő"), {}};
+    }
+    if (cmd == QLatin1String("mode")) {
+        const int kind = args.value("kind").toInt();
+        setModeKind(kind);
+        return Result{true, kind == 0 ? TR("Manuális") : kind == 1 ? TR("Élő asszisztált") : TR("Automata"), {}};
     }
     if (cmd == QLatin1String("auto")) {
         const bool on = args.value("on").toBool();

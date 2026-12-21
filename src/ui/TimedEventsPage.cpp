@@ -214,7 +214,7 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     action_->addItem(actionText("start"), QStringLiteral("start"));
     action_->setItemData(0, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban a „Fix időpontkor” szabály szerint indul (kiúsztatja vagy megvárja a szóló elemet). Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
     action_->setItemData(1, TR("A kézzel betett elemek után, a playlist végére kerül"), Qt::ToolTipRole);
-    action_->setItemData(2, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban elindul, a szóló elemet kiúsztatja – asszisztált módban is. Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
+    action_->setItemData(2, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban elindul, a szóló elemet kiúsztatja – manuális módban is. Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
     rv->addWidget(action_);
     enabled_ = new QCheckBox(TR("Aktív"));
     rv->addWidget(enabled_);

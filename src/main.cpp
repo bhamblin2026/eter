@@ -947,10 +947,36 @@ int main(int argc, char **argv)
             p = make(id, "undo", {}, ++seq, now);
             run("sorozat (percenkénti korlát: 5)", p, signWith(sk, p));
         }
+        if (executed != 5) return 1;
+        QSettings().setValue("remotectl/perMinute", 30);
+        rc.configure();
+        const QString proposal = QStringLiteral("cfbc312f-ac3d-4e91-b414-6e0dc98e8a55");
+        constexpr int hour = 2027010121;
+        rc.execute = [&](const remotectl::Device &, const QString &cmd, const QJsonObject &args) {
+            ++executed;
+            if (cmd == QLatin1String("correction-preview"))
+                return remotectl::Result{true, {}, QJsonArray{QJsonObject{{"hour", hour}, {"proposal", proposal}}}};
+            return remotectl::Result{cmd == QLatin1String("mode") || args.value("proposal").toString() == proposal, {}, {}};
+        };
+        const auto submit = [&](const QString &dev, const unsigned char *key, const QString &cmd, const QJsonObject &args) {
+            const auto payload = make(dev, cmd, args, ++seq, now);
+            return rc.handleForTest(payload, signWith(key, payload)).ok;
+        };
+        const QJsonObject request{{"hour", hour}}, approval{{"hour", hour}, {"proposal", proposal}};
+        if (submit(id2, sk2, "correction-preview", request) ||
+            submit(id, sk, "correction-apply", approval) ||
+            !submit(id, sk, "correction-preview", request) ||
+            submit(id2, sk2, "correction-apply", approval) ||
+            !submit(id, sk, "correction-apply", approval) ||
+            submit(id, sk, "correction-apply", approval) ||
+            submit(id, sk, "mode", QJsonObject{{"kind", 1}})) return 1;
+        rc.setLive(true);
+        for (int kind = 0; kind < 3; ++kind)
+            if (!submit(id, sk, "mode", QJsonObject{{"kind", kind}})) return 1;
         p = make(id2, "logout", {}, ++seq, now);
         if (!rc.handleForTest(p, signWith(sk2, p)).ok || !rc.snapshotForTest(id2).isEmpty()) return 1;
         std::fflush(stdout);
-        return executed == 5 ? 0 : 1;
+        return executed == 10 ? 0 : 1;
     }
     if (qEnvironmentVariableIsSet("ETER_INTRO_TEST")) {
         // Fejlesztéshez: az intró felismerése (ETER_INTRO_TEST = fájlok „;”-vel elválasztva).

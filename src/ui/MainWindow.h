@@ -529,6 +529,8 @@ public:
     RemoteControl *remoteControl() const { return remoteCtl_; }
     void reconfigureRemoteControl();
     QJsonObject remoteControlState();
+    QString remoteControlRevision() const;
+    int remoteQueueBoundary() const;
 private:
     // Kijelölési sáv (két vagy több kijelölt playlist-sornál)
     QWidget *buildSelectionBar();
@@ -559,6 +561,7 @@ private:
     struct UndoStep {
         QString label;
         QVector<UndoRow> before, after;
+        QString remoteDevice, remoteRevision;
     };
     QVector<UndoStep> undo_, redo_;
     UndoStep pendingUndo_;
@@ -566,8 +569,9 @@ private:
     QHash<int, int> undoRemap_;            // visszaállított sor: a régi azonosító → az új
     QAction *undoAction_ = nullptr, *redoAction_ = nullptr;
     QVector<UndoRow> undoSnapshot() const;
-    void beginUndo(const QString &label);
-    void endUndo();
+    void beginUndo(const QString &label, const QString &remoteDevice = {}, const QString &author = {});
+    bool endUndo();
+    bool undoLastEdit(const QString &author = {});
     std::unique_ptr<Database::PlaylistMutation> undoMutation_;
     bool undoInsideMutation_ = false;
     void applyUndo(const UndoStep &step, bool undo);

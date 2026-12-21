@@ -20,7 +20,9 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrlQuery>
+#include <QUuid>
 #include <climits>
+#include <utility>
 
 #include <sodium.h>
 
@@ -57,7 +59,7 @@ QString keyPath()
 
 int rightFor(const QString &cmd)
 {
-    if (cmd == QLatin1String("search")) return View;
+    if (cmd == QLatin1String("search") || cmd == QLatin1String("logout")) return View;
     if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
         return Playlist;
     if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("cart")) return Live;
@@ -69,7 +71,7 @@ bool isInt(const QJsonValue &v, qint64 min, qint64 max)
 {
     if (!v.isDouble()) return false;
     const double d = v.toDouble();
-    return d == double(qint64(d)) && d >= double(min) && d <= double(max);
+    return d >= double(min) && d <= double(max) && d == double(qint64(d));
 }
 
 // Csak a parancs saját, előre rögzített argumentumai, a megengedett típussal és tartománnyal.
@@ -86,8 +88,11 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         if (!v.isArray()) return false;
         const QJsonArray arr = v.toArray();
         if (arr.isEmpty() || arr.size() > 50) return false;
-        for (const QJsonValue &x : arr)
-            if (!isInt(x, 1, INT_MAX)) return false;
+        QSet<int> ids;
+        for (const QJsonValue &x : arr) {
+            if (!isInt(x, 1, INT_MAX) || ids.contains(x.toInt())) return false;
+            ids.insert(x.toInt());
+        }
         return true;
     };
     bool ok = false;
@@ -105,7 +110,7 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
              && (w == QLatin1String("end") || w == QLatin1String("next") || isInt(w, 1, INT_MAX));
     } else if (cmd == QLatin1String("remove")) {
         ok = keys({"rows"}) && rows(a.value("rows"));
-    } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop")) {
+    } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop") || cmd == QLatin1String("logout")) {
         ok = a.isEmpty();
     } else if (cmd == QLatin1String("auto")) {
         ok = keys({"on"}) && a.value("on").isBool();
@@ -149,6 +154,7 @@ bool remotectl::addressIn(const QHostAddress &a, const QString &cidr)
 RemoteControl::RemoteControl(QObject *parent) : QObject(parent)
 {
     if (sodium_init() < 0) elog::error(kArea, TR("A titkosító könyvtár (libsodium) nem indult el."));
+    uptime_.start();
     loadDevices();
     configure();
 }
@@ -197,6 +203,11 @@ void RemoteControl::configure()
 {
     const bool was = server_ && server_->isListening();
     cfg_ = loadConfig();
+    stateEpoch_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    sessionClock_.start();
+    stateSeq_ = 0;
+    dirty_ = true;
+    for (Device &d : devices_) d.snapshots = {};
     if (server_) {
         server_->close();
         server_->deleteLater();
@@ -272,6 +283,7 @@ void RemoteControl::setLive(bool on)
 {
     if (live_ == on) return;
     live_ = on;
+    for (Device &d : devices_) d.snapshots = {};
     dirty_ = true;
     addLog(QString(), on ? TR("Távoli élő: bekapcsolva") : TR("Távoli élő: kikapcsolva"), true);
     emit liveChanged(on);
@@ -357,13 +369,16 @@ void RemoteControl::loadDevices()
     }
 }
 
-void RemoteControl::saveDevices()
+bool RemoteControl::saveDevices(bool verify)
 {
     QJsonArray arr;
     for (const Device &d : devices_)
         arr.append(QJsonObject{{"id", d.id}, {"name", d.name}, {"pub", d.pub}, {"rights", d.rights}, {"seq", double(d.seq)},
                                {"added", double(d.added)}, {"seen", double(d.lastSeen)}, {"blocked", d.blocked}});
-    QSettings().setValue("remotectl/devices", QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    QSettings settings;
+    settings.setValue("remotectl/devices", QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    if (verify) settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 Device *RemoteControl::device(const QString &id)
@@ -377,6 +392,7 @@ void RemoteControl::setRights(const QString &id, int rights)
 {
     if (Device *d = device(id)) {
         d->rights = rights & (View | Playlist | Live | Stop);
+        d->snapshots = {};
         saveDevices();
         dirty_ = true;
         addLog(d->name, TR("jogok: %1").arg(rightsText(d->rights)), true);
@@ -388,6 +404,7 @@ void RemoteControl::setBlocked(const QString &id, bool blocked)
 {
     if (Device *d = device(id)) {
         d->blocked = blocked;
+        d->snapshots = {};
         saveDevices();
         dirty_ = true;
         addLog(d->name, blocked ? TR("letiltva") : TR("újra engedélyezve"), true);
@@ -395,17 +412,22 @@ void RemoteControl::setBlocked(const QString &id, bool blocked)
     }
 }
 
-void RemoteControl::removeDevice(const QString &id)
+bool RemoteControl::removeDevice(const QString &id)
 {
-    for (int i = 0; i < devices_.size(); ++i)
-        if (devices_[i].id == id) {
-            addLog(devices_[i].name, TR("törölve"), true);
-            devices_.remove(i);
-            saveDevices();
-            dirty_ = true;
-            emit devicesChanged();
-            return;
-        }
+    for (int i = 0; i < devices_.size(); ++i) {
+        if (devices_[i].id != id) continue;
+        const auto name = devices_[i].name;
+        devices_.remove(i);
+        search_.remove(id);
+        const bool saved = saveDevices(true);
+        const auto message = saved ? TR("Eszköz visszavonva") : TR("Az eszköz visszavonását nem sikerült menteni.");
+        addLog(name, message, saved);
+        if (!saved) elog::warning(kArea, message);
+        dirty_ = true;
+        emit devicesChanged();
+        return saved;
+    }
+    return false;
 }
 
 int RemoteControl::activeDevices() const
@@ -634,10 +656,12 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
                      "<meta name=\"referrer\" content=\"no-referrer\">\n<title>\xC3\x89ter t\xC3\xA1vvez\xC3\xA9rl\xC3\xA9s</title>\n"
                      "<link rel=\"stylesheet\" href=\"/app.css?v=" ETER_VERSION + cssTag + "\">\n"
                      "<script src=\"/eter-crypto.js?v=" ETER_VERSION "\" defer></script>\n"
+                     "<script src=\"/connection.js?v=" ETER_VERSION "\" defer></script>\n"
                      "<script src=\"/app.js?v=" ETER_VERSION "\" defer></script>\n</head>\n<body>\n"
                      "<div id=\"app\"><p class=\"boot\">Bet\xC3\xB6lt\xC3\xA9s\xE2\x80\xA6</p></div>\n</body>\n</html>\n";
             return r;
         }
+        if (rq.path == QLatin1String("/connection.js")) return file(":/remote/connection.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/app.js")) return file(":/remote/app.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/eter-crypto.js")) return file(":/remote/eter-crypto.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/app.css")) {
@@ -733,21 +757,26 @@ RemoteControl::Response RemoteControl::apiState(const Request &rq)
     const QString dev = QString::fromLatin1(rq.headers.value("x-eter-dev"));
     const QByteArray ts = rq.headers.value("x-eter-ts");
     const QString sigText = QString::fromLatin1(rq.headers.value("x-eter-sig"));
-    const Device *d = device(dev);
+    Device *d = device(dev);
+    const QByteArray challenge = rq.headers.value("x-eter-challenge");
+    const QByteArray nonce = unb64u(QString::fromLatin1(challenge), 16);
+    const QByteArray pub = d ? unb64u(d->pub, crypto_sign_PUBLICKEYBYTES) : QByteArray();
     bool okTs = false;
     const qint64 t = ts.toLongLong(&okTs);
     const QByteArray sig = unb64u(sigText, crypto_sign_BYTES);
-    const QByteArray msg = "ETR1 read\n" + dev.toLatin1() + '\n' + ts;
-    if (!d || d->blocked || !okTs || std::abs(t - nowMs()) > 60000 || sig.isEmpty()
-        || crypto_sign_verify_detached(reinterpret_cast<const unsigned char *>(sig.constData()), reinterpret_cast<const unsigned char *>(msg.constData()),
-                                       quint64(msg.size()),
-                                       reinterpret_cast<const unsigned char *>(unb64u(d->pub, crypto_sign_PUBLICKEYBYTES).constData())) != 0) {
+    const QByteArray msg = "ETR1 read\n" + dev.toLatin1() + '\n' + ts + '\n' + challenge;
+    const qint64 now = nowMs();
+    if (!d || !(d->rights & View) || d->blocked || sk_.size() != crypto_sign_SECRETKEYBYTES || pub.isEmpty() || nonce.isEmpty() || !okTs ||
+        t < now - 60000 || t > now + 60000 || sig.isEmpty()
+        || crypto_sign_verify_detached(reinterpret_cast<const unsigned char *>(sig.constData()),
+                                       reinterpret_cast<const unsigned char *>(msg.constData()), quint64(msg.size()),
+                                       reinterpret_cast<const unsigned char *>(pub.constData())) != 0) {
         r.status = 403;
         r.body = QJsonDocument(QJsonObject{{"error", "device"}, {"message", TR("Ez az eszköz nincs párosítva (vagy letiltották).")}}).toJson(QJsonDocument::Compact);
         return r;
     }
-    if (Device *dd = device(dev)) dd->lastSeen = nowMs();
-    r.body = QJsonDocument(signedState()).toJson(QJsonDocument::Compact);
+    d->lastSeen = now;
+    r.body = QJsonDocument(signedState(*d, QString::fromLatin1(challenge))).toJson(QJsonDocument::Compact);
     return r;
 }
 
@@ -755,35 +784,51 @@ RemoteControl::Response RemoteControl::apiState(const Request &rq)
 
 void RemoteControl::stateChanged() { dirty_ = true; }
 
-QJsonObject RemoteControl::signedState()
+QJsonObject RemoteControl::issueSnapshot(Device &d)
 {
-    // Legfeljebb negyed másodpercenként épül újra (több böngésző is kérdezheti másodpercenként).
-    if (!dirty_ && stateAge_.isValid() && stateAge_.elapsed() < 250 && !stateCache_.isEmpty()) return stateCache_;
-    QJsonObject st = buildState ? buildState() : QJsonObject();
+    const qint64 seq = ++stateSeq_;
+    d.snapshots.issue(seq, sessionClock_.elapsed());
+    return QJsonObject{{"epoch", stateEpoch_}, {"seq", seq}, {"revision", controlRevision ? controlRevision() : QString()}};
+}
+
+QJsonObject RemoteControl::snapshotForTest(const QString &id)
+{
+    Device *d = device(id);
+    return d ? issueSnapshot(*d) : QJsonObject();
+}
+
+QJsonObject RemoteControl::signedState(Device &d, const QString &challenge)
+{
+    const QJsonObject issued = issueSnapshot(d);
+    if (dirty_ || !stateAge_.isValid() || stateAge_.elapsed() >= 250 ||
+        stateCache_.value("revision") != issued.value("revision")) {
+        stateCache_ = buildState ? buildState() : QJsonObject();
+        stateCache_.insert("revision", issued.value("revision"));
+        stateAge_.restart();
+        dirty_ = false;
+    }
+    QJsonObject st = stateCache_;
+    auto engineering = st.value("engineering").toObject();
+    engineering.insert("uptimeMs", (uptime_.elapsed() / 1000) * 1000);
+    st.insert("engineering", engineering);
+    for (auto it = issued.constBegin(); it != issued.constEnd(); ++it) st.insert(it.key(), it.value());
     st.insert("v", 1);
     st.insert("live", live_);
-    QJsonObject devs;
-    for (const Device &d : devices_)
-        if (!d.blocked) {
-            QJsonArray rights;
-            if (d.rights & View) rights.append("view");
-            if (d.rights & Playlist) rights.append("playlist");
-            if (d.rights & Live) rights.append("live");
-            if (d.rights & Stop) rights.append("stop");
-            devs.insert(d.id, QJsonObject{{"name", d.name}, {"rights", rights}});
-        }
-    st.insert("devices", devs);
-    st.insert("acks", acks_);
-    QJsonObject search;
-    for (auto it = search_.constBegin(); it != search_.constEnd(); ++it) search.insert(it.key(), it.value());
-    st.insert("search", search);
-    st.insert("ts", double(nowMs()));
-    st.insert("seq", double(nowMs() * 1000 + (++stateSeq_ % 1000)));   // újraindítás után is nő
+    st.insert("challenge", challenge);
+    QJsonArray rights;
+    if (d.rights & View) rights.append("view");
+    if (d.rights & Playlist) rights.append("playlist");
+    if (d.rights & Live) rights.append("live");
+    if (d.rights & Stop) rights.append("stop");
+    st.insert("devices", QJsonObject{{d.id, QJsonObject{{"name", d.name}, {"rights", rights}}}});
+    QJsonArray acks;
+    for (const auto &ack : std::as_const(acks_))
+        if (ack.toObject().value("dev").toString() == d.id) acks.append(ack);
+    st.insert("acks", acks);
+    st.insert("search", QJsonObject{{d.id, search_.value(d.id)}});
+    st.insert("ts", nowMs());
     const QByteArray payload = QJsonDocument(st).toJson(QJsonDocument::Compact);
-    stateCache_ = QJsonObject{{"payload", QString::fromUtf8(payload)}, {"sig", QString::fromLatin1(b64u(sign("ETR1 state\n" + payload)))}};
-    stateAge_.restart();
-    dirty_ = false;
-    return stateCache_;
+    return QJsonObject{{"payload", QString::fromUtf8(payload)}, {"sig", QString::fromLatin1(b64u(sign("ETR1 state\n" + payload)))}};
 }
 
 // ---- Parancsok ----------------------------------------------------------------------------------------------------
@@ -811,13 +856,14 @@ Result RemoteControl::handleCommand(const QString &payload, const QString &sigTe
     if (!d || d->blocked) return refuse(QString(), TR("ismeretlen vagy letiltott eszköz"));
     const QByteArray sig = unb64u(sigText, crypto_sign_BYTES), pub = unb64u(d->pub, crypto_sign_PUBLICKEYBYTES);
     const QByteArray msg = "ETR1 cmd\n" + payload.toUtf8();
-    if (sig.isEmpty()
+    if (sig.isEmpty() || pub.isEmpty()
         || crypto_sign_verify_detached(reinterpret_cast<const unsigned char *>(sig.constData()), reinterpret_cast<const unsigned char *>(msg.constData()),
                                        quint64(msg.size()), reinterpret_cast<const unsigned char *>(pub.constData())) != 0)
         return refuse(d->name, TR("hibás aláírás"));
     const QString dev = d->id, name = d->name;
     const QString cmd = p.value("cmd").toString();
-    const QJsonObject args = p.value("args").toObject();
+    QJsonObject args = p.value("args").toObject();
+    const auto snapshot = args.take("_snapshot").toObject();
     const qint64 seq = qint64(p.value("seq").toDouble()), ts = qint64(p.value("ts").toDouble());
     auto ack = [&](const Result &r) {
         acks_.append(QJsonObject{{"dev", dev}, {"seq", double(seq)}, {"ok", r.ok}, {"msg", r.msg}});
@@ -842,11 +888,22 @@ Result RemoteControl::handleCommand(const QString &payload, const QString &sigTe
     QVector<qint64> &times = rate_[QStringLiteral("cmd:") + dev];
     while (!times.isEmpty() && times.first() < nowMs() - 60000) times.removeFirst();
     if (!right) r = refuse(name, TR("ismeretlen parancs"));
-    else if (!(d->rights & right)) r = refuse(name, TR("ehhez nincs joga"));
+    else if (!(d->rights & View) || !(d->rights & right)) r = refuse(name, TR("ehhez nincs joga"));
     else if ((right == Live || right == Stop) && !live_) r = refuse(name, TR("a stúdióban a Távoli élő ki van kapcsolva"));
+    else if (snapshot.value("epoch").toString() != stateEpoch_ ||
+             !isInt(snapshot.value("seq"), 1, qint64(1) << 52) ||
+             !d->snapshots.contains(snapshot.value("seq").toInteger(), sessionClock_.elapsed()))
+        r = refuse(name, TR("Nincs friss állapot. Frissítsd a távoli nézetet."));
+    else if (right != View && controlRevision && snapshot.value("revision") != QJsonValue(controlRevision()))
+        r = refuse(name, TR("Az állomás állapota megváltozott. Ellenőrizd és próbáld újra."));
     else if (times.size() >= cfg_.perMinute) r = refuse(name, TR("túl sok parancs egy percen belül"));
     else if (!validArgs(cmd, args, &why)) r = refuse(name, why);
-    else if (!execute) r = refuse(name, TR("nem végrehajtható"));
+    else if (cmd == QLatin1String("logout")) {
+        r = removeDevice(dev) ? Result{true, TR("Eszköz visszavonva"), {}}
+            : Result{false, TR("Az eszköz visszavonását nem sikerült menteni."), {}};
+    } else if (!execute) r = refuse(name, TR("nem végrehajtható"));
+    else if (right != View && !d->snapshots.consume(snapshot.value("seq").toInteger(), sessionClock_.elapsed()))
+        r = refuse(name, TR("Nincs friss állapot. Frissítsd a távoli nézetet."));
     else {
         times.push_back(nowMs());
         r = execute(*device(dev), cmd, args);

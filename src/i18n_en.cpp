@@ -7647,5 +7647,13 @@ const I18nPair kEnglish[] = {
      "The CSV file could not be saved."},
     {"Fix esemény sorba állítása",
      "Queue fixed event"},
+    {"Nincs friss állapot. Frissítsd a távoli nézetet.",
+     "Fresh station state is required. Refresh the remote view."},
+    {"Az állomás állapota megváltozott. Ellenőrizd és próbáld újra.",
+     "The station state changed. Review it and try again."},
+    {"Eszköz visszavonva",
+     "Device revoked."},
+    {"Az eszköz visszavonását nem sikerült menteni.",
+     "Device revocation could not be saved."},
 };
-const int kEnglishCount = 3822;
+const int kEnglishCount = 3826;

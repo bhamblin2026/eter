@@ -1,6 +1,7 @@
 # Éter development
 
-- WMRN engineering directive v3.0 is active. Keep updated native Éter layout, Qt widgets, menus, themes, shortcuts, preferences and accessibility. Extend workflows through native controls and optional settings. Keep station branding optional and avoid replica interfaces.
+- WMRN engineering directive v3.0 and Remote Studio amendment v3.1 are active. Keep updated native Éter layout, Qt widgets, menus, themes, shortcuts, preferences and accessibility. Extend workflows through native controls and optional settings. Keep station branding optional and avoid replica interfaces.
+- Reuse native remote permissions and revision-checked mutations. Require fresh signed state after reconnect and never replay uncertain transport commands. Keep production authority and encoder fencing separate.
 - Use the upstream review and rollback procedure in [docs/DEVELOPMENT_STATE.md](docs/DEVELOPMENT_STATE.md). Keep the configured fork remote and review upstream changes in isolation.
 
 - Read [docs/DEVELOPMENT_STATE.md](docs/DEVELOPMENT_STATE.md) and the WMRN section of [docs/ROADMAP.md](docs/ROADMAP.md) before exploring. Preserve existing upstream workflows and the fork's WMRN changes.

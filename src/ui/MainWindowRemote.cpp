@@ -10,6 +10,7 @@
 #include "core/ErrorLog.h"
 #include "db/Database.h"
 #include "net/RemoteControl.h"
+#include "stream/StreamManager.h"
 
 #include <QAction>
 #include <QApplication>
@@ -24,6 +25,7 @@
 #include <QSysInfo>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <algorithm>
 
 using remotectl::Result;
 
@@ -82,9 +84,17 @@ void MainWindow::setupRemoteControl()
 {
     remoteCtl_ = new RemoteControl(this);
     remoteCtl_->execute = [this](const remotectl::Device &d, const QString &cmd, const QJsonObject &args) {
-        return remoteExecute(d, cmd, args);
+        if (cmd != QLatin1String("add") && cmd != QLatin1String("move") && cmd != QLatin1String("remove"))
+            return remoteExecute(d, cmd, args);
+        const QString label = cmd == QLatin1String("add") ? TR("Távoli beszúrás") :
+            cmd == QLatin1String("move") ? TR("Távoli sorrendmódosítás") : TR("Távoli törlés");
+        beginUndo(label, d.id, d.name);
+        const Result result = undoMutation_ && undoMutation_->ready() ? remoteExecute(d, cmd, args) : Result{};
+        if (endUndo()) return result;
+        return Result{false, TR("A lista módosítása nem menthető; a változások visszavonva."), {}};
     };
     remoteCtl_->buildState = [this] { return remoteControlState(); };
+    remoteCtl_->controlRevision = [this] { return remoteControlRevision(); };
     // A webes felület a program színsémáját követi (a gyári sémánál változatlan).
     remoteCtl_->styleFilter = [](const QByteArray &css) { return theme::mapColors(QString::fromUtf8(css)).toUtf8(); };
 
@@ -142,6 +152,23 @@ void MainWindow::reconfigureRemoteControl()
     applyShortcuts();
 }
 
+int MainWindow::remoteQueueBoundary() const
+{
+    int boundary = firstMovable();
+    for (int i = boundary; i < rows_.size(); ++i)
+        if (rows_[i].state == Row::Cued || rows_[i].player >= 0) boundary = i + 1;
+    return boundary;
+}
+
+QString MainWindow::remoteControlRevision() const
+{
+    QStringList parts{db_->playlistMutationStamp(), QString::number(int(mode_))};
+    for (const auto *player : players_) {
+        parts << QString::number(player->rowId) << QString::number(player->isPlaying());
+    }
+    return parts.join(QLatin1Char(':'));
+}
+
 // A böngészőnek feltöltött állapot: ami most szól, a playlist környéke, a cartwall gombjai.
 QJsonObject MainWindow::remoteControlState()
 {
@@ -150,17 +177,28 @@ QJsonObject MainWindow::remoteControlState()
     QJsonObject st;
     st.insert("station", QSysInfo::machineHostName());
     st.insert("auto", mode_ == Auto);
+    int conflicts = 0;
+    for (const auto &fix : fixes_)
+        if (fix.protectionConflict || fix.fixedConflict) ++conflicts;
+    QJsonObject engineering{{"playing", anythingPlaying()}, {"recoveryHold", recoveryHold_}, {"markerConflicts", conflicts}};
+    if (streams_) {
+        engineering.insert("encodersActive", streams_->activeCount());
+        engineering.insert("encodersConnected", streams_->onAirCount());
+    }
+    st.insert("engineering", engineering);
     int firstLive = 0;
     while (firstLive < rows_.size()
            && (rows_[firstLive].state == Row::Played || rows_[firstLive].state == Row::Skipped || rows_[firstLive].state == Row::Failed))
         ++firstLive;
     QJsonArray rows;
     QJsonValue now;
+    const int boundary = remoteQueueBoundary();
     for (int i = std::max(0, firstLive - 3); i < rows_.size() && rows.size() < 60; ++i) {
         const Row &r = rows_[i];
         QJsonObject o{{"id", r.id}, {"start", i < startText_.size() ? startText_[i] : QString()},
                       {"lenMs", double(r.frames * 1000 / eter::kRate)}, {"title", r.item.title}, {"artist", r.item.artist},
                       {"cat", r.item.categoryName}, {"st", QLatin1String(r.parked ? "skipped" : names[r.state])}, {"player", letter(r.player)}};
+        o.insert("editable", i >= boundary && r.state == Row::Pending && r.player < 0 && !r.parked);
         if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString("HH:mm"));
         rows.append(o);
         if (r.state == Row::Playing && r.player >= 0 && now.isNull() && !leaving(r.player)) {
@@ -206,9 +244,10 @@ QJsonObject MainWindow::remoteControlState()
 // ellenőrizte; itt az számít, hogy a hivatkozott sor, elem, cartwall gomb létezik-e, és változtatható-e).
 Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cmd, const QJsonObject &args)
 {
-    auto movable = [this](int id) {
-        const Row *r = rowById(id);
-        return r && (r->state == Row::Pending || r->state == Row::Cued);
+    const int boundary = remoteQueueBoundary();
+    auto movable = [this, boundary](int id) {
+        const int index = indexOfRow(id);
+        return index >= boundary && rows_[index].state == Row::Pending && rows_[index].player < 0 && !rows_[index].parked;
     };
     auto rowIds = [&](const QJsonValue &v) {
         QVector<int> ids;
@@ -235,18 +274,20 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
     }
     if (cmd == QLatin1String("add")) {
         const Item it = db_->item(args.value("item").toInt());
-        if (!it.id) return Result{false, TR("nincs ilyen elem a hangtárban"), {}};
+        if (!it.id || !it.enabled) return Result{false, TR("nincs ilyen elem a hangtárban"), {}};
         const bool next = args.value("where").toString() == QLatin1String("next");
-        appendItems({it.id}, next ? firstMovable() : -1);
+        int insert = boundary;
+        if (!next)
+            for (int i = rows_.size() - 1; i >= boundary; --i)
+                if (!rows_[i].scheduled) { insert = i + 1; break; }
+        appendItems({it.id}, insert);
         return Result{true, (next ? TR("következőnek: %1") : TR("a playlist végére: %1")).arg(it.title), {}};
     }
     if (cmd == QLatin1String("move")) {
-        QVector<int> ids;
-        for (int id : rowIds(args.value("rows")))
-            if (movable(id)) ids << id;
-        if (ids.isEmpty()) return Result{false, TR("a sorok már nem mozdíthatók (lementek vagy adásban vannak)"), {}};
+        const auto ids = rowIds(args.value("rows"));
+        if (std::any_of(ids.cbegin(), ids.cend(), [&](int id) { return !movable(id); })) return Result{false, TR("a sorok már nem mozdíthatók (lementek vagy adásban vannak)"), {}};
         const QJsonValue w = args.value("where");
-        if (w == QLatin1String("next")) markNextRows(ids);
+        if (w == QLatin1String("next")) moveRows(ids, boundary);
         else if (w == QLatin1String("end")) moveRows(ids, rows_.size());
         else {
             const int to = indexOfRow(w.toInt());
@@ -256,26 +297,23 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         return Result{true, TR("%1 sor áthelyezve").arg(ids.size()), {}};
     }
     if (cmd == QLatin1String("remove")) {
-        PlaylistUndo undo(this, TR("távoli törlés"));
-        int removed = 0;
-        for (int id : rowIds(args.value("rows"))) {
-            const int r = indexOfRow(id);
-            if (r < 0 || !movable(id)) continue;
-            Row &row = rows_[r];
-            if (row.state == Row::Cued && row.player >= 0) players_[row.player]->eject();
-            db_->deleteEntry(row.id);
-            rows_.remove(r);
-            ++removed;
+        const auto ids = rowIds(args.value("rows"));
+        if (std::any_of(ids.cbegin(), ids.cend(), [&](int id) { return !movable(id); }))
+            return Result{false, TR("a sorok már nem törölhetők (lementek vagy adásban vannak)"), {}};
+        for (const int id : ids) {
+            db_->deleteEntry(id);
+            rows_.remove(indexOfRow(id));
         }
-        if (!removed) return Result{false, TR("a sorok már nem törölhetők (lementek vagy adásban vannak)"), {}};
         reconcile();
         refreshTable();
-        return Result{true, TR("%1 sor törölve").arg(removed), {}};
+        return Result{true, TR("%1 sor törölve").arg(ids.size()), {}};
     }
     if (cmd == QLatin1String("undo")) {
-        if (!undoCount()) return Result{false, TR("nincs mit visszavonni"), {}};
-        undoPlaylist();
-        return Result{true, TR("visszavonás"), {}};
+        if (undo_.isEmpty() || undo_.last().remoteDevice != dev.id ||
+            undo_.last().remoteRevision != remoteControlRevision())
+            return Result{false, TR("nincs mit visszavonni"), {}};
+        return undoLastEdit(dev.name) ? Result{true, TR("visszavonás"), {}}
+            : Result{false, TR("A lista módosítása nem menthető; a változások visszavonva."), {}};
     }
     if (cmd == QLatin1String("next")) {
         next();

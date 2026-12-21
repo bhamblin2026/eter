@@ -426,7 +426,8 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "xcb;wayland");
 #endif
     // Az önteszthez nem kell kijelző: felület nélküli alkalmazásként fut.
-    bool headless = false, protectedTest = false;
+    const bool remoteTest = qEnvironmentVariableIsSet("ETER_RCTL_UNIT");
+    bool headless = remoteTest, protectedTest = false;
     for (int i = 1; i < argc; ++i) {
         const QByteArray arg(argv[i]);
         if (arg.startsWith("--selftest")) headless = true;
@@ -444,10 +445,11 @@ int main(int argc, char **argv)
                                                       : new EterApplication(argc, argv));
     QCoreApplication &app = *holder;
     elog::startupMark("a Qt indítása");
-    QApplication::setOrganizationName(protectedTest ? QStringLiteral("Eter Development Tests") : QStringLiteral("Eter"));
-    QApplication::setApplicationName(protectedTest ? QStringLiteral("Protected Playout") : QStringLiteral("Eter"));
+    QApplication::setOrganizationName(protectedTest || remoteTest ? QStringLiteral("Eter Development Tests") : QStringLiteral("Eter"));
+    QApplication::setApplicationName(protectedTest ? QStringLiteral("Protected Playout") :
+        remoteTest ? QStringLiteral("Remote Control") : QStringLiteral("Eter"));
     std::unique_ptr<QTemporaryDir> testSettings;
-    if (protectedTest) {
+    if (protectedTest || remoteTest) {
         testSettings = std::make_unique<QTemporaryDir>();
         if (!testSettings->isValid()) return 1;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -867,7 +869,7 @@ int main(int argc, char **argv)
         std::fflush(stdout);
         return 0;
     }
-    if (qEnvironmentVariableIsSet("ETER_RCTL_UNIT")) {
+    if (remoteTest) {
         // Fejlesztéshez: a távoli parancsok ellenőrzése (XDG_CONFIG_HOME egy próbamappára állítva).
         if (sodium_init() < 0) return 1;
         unsigned char pk[crypto_sign_PUBLICKEYBYTES], sk[crypto_sign_SECRETKEYBYTES], pk2[crypto_sign_PUBLICKEYBYTES], sk2[crypto_sign_SECRETKEYBYTES];
@@ -881,14 +883,18 @@ int main(int argc, char **argv)
                         QJsonObject{{"id", id2}, {"name", "Csak néz"}, {"pub", b64u(pub2)}, {"rights", 1}}};
         QSettings().setValue("remotectl/devices", QJsonDocument(devs).toJson(QJsonDocument::Compact));
         QSettings().setValue("remotectl/perMinute", 5);
+        QSettings().setValue("remotectl/enabled", false);
         RemoteControl rc;
+        QString revision = QStringLiteral("queue-a");
+        rc.controlRevision = [&] { return revision; };
         int executed = 0;
         rc.execute = [&](const remotectl::Device &, const QString &cmd, const QJsonObject &) {
             ++executed;
             return remotectl::Result{true, cmd, {}};
         };
         qint64 seq = QDateTime::currentMSecsSinceEpoch();
-        auto make = [&](const QString &dev, const QString &cmd, const QJsonObject &args, qint64 s, qint64 ts) {
+        auto make = [&](const QString &dev, const QString &cmd, QJsonObject args, qint64 s, qint64 ts) {
+            args.insert("_snapshot", rc.snapshotForTest(dev));
             return QString::fromUtf8(QJsonDocument(QJsonObject{{"v", 1}, {"dev", dev}, {"seq", double(s)}, {"ts", double(ts)}, {"cmd", cmd}, {"args", args}})
                                          .toJson(QJsonDocument::Compact));
         };
@@ -931,12 +937,20 @@ int main(int argc, char **argv)
         run("ismeretlen eszköz", p, signWith(sk, p));
         QString big = make(id, "search", QJsonObject{{"q", QString(5000, 'a')}, {"id", "x"}}, ++seq, now);
         run("túl hosszú parancs", big, signWith(sk, big));
+        p = make(id, "undo", {}, ++seq, now);
+        revision = QStringLiteral("queue-b");
+        run("stale playlist revision", p, signWith(sk, p));
+        p = make(id, "undo", {}, ++seq, now);
+        rc.configure();
+        run("prior server epoch", p, signWith(sk, p));
         for (int i = 0; i < 4; ++i) {
             p = make(id, "undo", {}, ++seq, now);
             run("sorozat (percenkénti korlát: 5)", p, signWith(sk, p));
         }
+        p = make(id2, "logout", {}, ++seq, now);
+        if (!rc.handleForTest(p, signWith(sk2, p)).ok || !rc.snapshotForTest(id2).isEmpty()) return 1;
         std::fflush(stdout);
-        return 0;
+        return executed == 5 ? 0 : 1;
     }
     if (qEnvironmentVariableIsSet("ETER_INTRO_TEST")) {
         // Fejlesztéshez: az intró felismerése (ETER_INTRO_TEST = fájlok „;”-vel elválasztva).

@@ -1,7 +1,7 @@
 # Remote control from a browser – design and protocol
 
-Status: version 1 (Éter 0.44.0). This document is the specification the code follows (`src/net/RemoteControl.*`,
-`src/ui/MainWindowRemote.cpp`, `resources/remote/`); a change to the protocol changes this file first.
+Status: ETR1 envelope with challenge-bound snapshots (WMRN v3.1). This document describes the implementation (`src/net/RemoteControl.*`,
+`src/ui/MainWindowRemote.cpp`, `resources/remote/`).
 
 ## Goals and threat model
 
@@ -52,7 +52,7 @@ A signature always covers a fixed text prefix (domain separation) plus the exact
 | Message      | Signed by | Signed bytes                                   |
 |--------------|-----------|------------------------------------------------|
 | command      | device    | `"ETR1 cmd\n" + payload`                       |
-| read request | device    | `"ETR1 read\n" + deviceId + "\n" + ts`         |
+| read request | device | `"ETR1 read\n" + deviceId + "\n" + ts + "\n" + challenge` |
 | state        | Éter      | `"ETR1 state\n" + payload`                     |
 
 `payload` is a JSON text sent as a string field, so the verifier checks the very bytes it then parses.
@@ -79,7 +79,7 @@ A signature always covers a fixed text prefix (domain separation) plus the exact
 The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 
 ```json
-{"v":1,"dev":"3fa9c1d2e8b0","seq":1764841562001,"ts":1764841562001,"cmd":"next","args":{}}
+{"v":1,"dev":"3fa9c1d2e8b0","seq":1764841562001,"ts":1764841562001,"cmd":"next","args":{"_snapshot":{"epoch":"…","seq":42,"revision":"…"}}}
 ```
 
 Éter accepts a command only if **all** of these hold, in this order (the first failure is the result):
@@ -91,8 +91,8 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 5. `seq > last seq` of that device (the browser uses `max(last + 1, now in ms)`); the last seq is stored, so a replay
    after a restart fails too.
 6. The device has the right for the command, and for live commands the studio has *Remote live* on.
-7. The device has sent no more than the allowed number of commands in the last minute (default 30).
-8. The arguments are valid (below), and the referenced playlist rows, items and cartwall buttons exist and can be changed.
+7. The snapshot was issued to this device in the current server epoch within the last six seconds (server monotonic time). Mutating commands must match the current queue and deck revision and consume the snapshot before execution.
+8. The device is within its per-minute rate limit, and the command arguments and native queue rules authorize the operation. The table omits the universal `_snapshot` field.
 
 | Command  | Right    | Arguments                                                               |
 |----------|----------|-------------------------------------------------------------------------|
@@ -100,7 +100,8 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | `add`    | playlist | `item`: library item id; `where`: `"end"` or `"next"`                   |
 | `move`   | playlist | `rows`: 1–50 playlist row ids; `where`: `"end"`, `"next"` or a row id    |
 | `remove` | playlist | `rows`: 1–50 playlist row ids                                            |
-| `undo`   | playlist | –                                                                        |
+| `undo`   | playlist | The device’s latest edit, if still current and at the head of the native undo history |
+| `logout` | view     | Revoke this paired device on the station                                 |
 | `next`   | live     | –                                                                        |
 | `auto`   | live     | `on`: true/false                                                         |
 | `cart`   | live     | `wall`: cartwall id; `slot`: 0–255                                       |
@@ -111,25 +112,25 @@ refused) comes back in the signed state (`acks`).
 
 ## State
 
-The browser asks once a second: `GET /api/state` with the headers `X-Eter-Dev`, `X-Eter-Ts`, `X-Eter-Sig` (a read
-signature, valid for 60 s). Éter answers `{payload, sig}`:
+The browser uses `GET /api/state` with `X-Eter-Dev`, `X-Eter-Ts`, `X-Eter-Sig` and `X-Eter-Challenge`. The challenge is a fresh base64url-encoded 16-byte browser value. Éter echoes it in the signed response. Foreground playback polls about once a second and idle polling uses three seconds. A suspended, hidden or offline page stops polling and resynchronizes on return. Requests time out and the browser uses jittered backoff with a retry limit. Éter answers `{payload, sig}`:
 
 ```json
-{"v":1,"ts":…,"seq":…,"station":"…","live":true,"auto":true,
+{"v":1,"ts":…,"epoch":"…","seq":…,"revision":"…","challenge":"…","station":"…","live":true,"auto":true,
  "now":{"title":…,"artist":…,"player":"A","durMs":…,"posMs":…,"mixOutMs":…},
  "playlist":[…up to 60 rows…],"carts":[…up to 12 walls…],"devices":{"<id>":{"name":…,"rights":[…]}},
  "acks":[{"dev":"…","seq":…,"ok":true,"msg":"…"}],"search":{"<dev>":{"id":"…","items":[…]}}}
 ```
 
-The browser shows it only if the signature verifies with the pinned `Epub`, `ts` is fresh and `seq` did not go
-backwards; otherwise it shows *invalid or forged state* and disables the controls.
+The browser verifies the pinned signature, the current challenge and an increasing sequence within the server epoch before enabling controls. A new epoch starts with a full snapshot. Rights, search results and acknowledgements are scoped to the requesting device. A lost acknowledgement leaves the command’s outcome uncertain. The browser never queues commands for later execution. Paired devices can refresh the served page to use this handshake without re-pairing.
+
+The authenticated engineering view reports application uptime, local playback, encoder connection counts, recovery hold and marker conflicts. Connected encoders are technical evidence. Public reception and unverified ownership remain unknown. Keep Éter on an allowed private network. Where TLS is required, terminate it at an approved private gateway using trusted certificates and preserve the expected host and origin. Tailscale is optional. Existing pairing rights govern access.
 
 ## HTTP
 
 | Method | Path               | What                                                        |
 |--------|--------------------|-------------------------------------------------------------|
 | GET    | `/`                | the page (strict Content-Security-Policy, no inline script)  |
-| GET    | `/app.js`, `/app.css`, `/eter-crypto.js` | the page's files, from Éter's resources |
+| GET    | `/app.js`, `/connection.js`, `/app.css`, `/eter-crypto.js` | the page's files, from Éter's resources |
 | POST   | `/api/pair`        | pairing (10 attempts per minute per address)                 |
 | GET    | `/api/pair-status` | pairing outcome, only for the pairing's own request          |
 | POST   | `/api/cmd`         | a signed command                                             |

@@ -2,6 +2,7 @@
 // a beállított (belső és VPN-) hálózatokról. Minden parancsot a böngésző a saját kulcsával ír alá (Ed25519), és az
 // Éter ellenőrzi; az állapotot az Éter írja alá, és a böngésző ellenőrzi. A protokoll: docs/remote-control.md.
 #pragma once
+#include "RemoteSnapshotWindow.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
@@ -25,6 +26,7 @@ struct Device {
     qint64 seq = 0;                 // az utolsó elfogadott parancs sorszáma (visszajátszás ellen)
     qint64 added = 0, lastSeen = 0; // unix ms
     bool blocked = false;
+    SnapshotWindow snapshots;
 };
 
 struct Result {
@@ -79,6 +81,7 @@ public:
     // A végrehajtó (MainWindow): a parancs ellenőrzés után, és az állapot (mostani elem, playlist, cartwall).
     std::function<remotectl::Result(const remotectl::Device &, const QString &cmd, const QJsonObject &args)> execute;
     std::function<QJsonObject()> buildState;
+    std::function<QString()> controlRevision;
     void stateChanged();                    // valami változott: a következő lekérdezés frissen építi
 
     // A stúdió engedélye az élő parancsokhoz (állapotsor); induláskor mindig ki.
@@ -91,7 +94,7 @@ public:
     QVector<remotectl::Device> devices() const { return devices_; }
     void setRights(const QString &id, int rights);
     void setBlocked(const QString &id, bool blocked);
-    void removeDevice(const QString &id);
+    bool removeDevice(const QString &id);
 
     // Párosítás
     QString openPairing(const QString &name, int rights, QString *error);   // a kód, vagy üres (hibával)
@@ -106,6 +109,8 @@ public:
     QVector<remotectl::LogEntry> log() const { return log_; }
     QString publicKey() const;              // az Éter nyilvános kulcsa (base64url)
     bool renewKey(QString *error);          // új Éter kulcs: minden eszközt újra kell párosítani
+
+    QJsonObject snapshotForTest(const QString &id);
 
     // Fejlesztői ellenőrzéshez: egy parancs feldolgozása, mintha a böngészőtől jött volna.
     remotectl::Result handleForTest(const QString &payload, const QString &sig) { return handleCommand(payload, sig); }
@@ -146,8 +151,9 @@ private:
     bool loadKey(QString *error);
     QByteArray sign(const QByteArray &message) const;
     remotectl::Result handleCommand(const QString &payload, const QString &sig);
-    QJsonObject signedState();
-    void saveDevices();
+    QJsonObject signedState(remotectl::Device &device, const QString &challenge);
+    QJsonObject issueSnapshot(remotectl::Device &device);
+    bool saveDevices(bool verify = false);
     void loadDevices();
     void addLog(const QString &device, const QString &what, bool ok);
     remotectl::Device *device(const QString &id);
@@ -166,6 +172,8 @@ private:
     QHash<QString, QJsonObject> search_;    // eszközönként az utolsó keresés
     QHash<QString, QVector<qint64>> rate_;  // kulcsonként az utolsó percben
     qint64 stateSeq_ = 0;
+    QElapsedTimer sessionClock_, uptime_;
+    QString stateEpoch_;
     QJsonObject stateCache_;
     QElapsedTimer stateAge_;
     bool live_ = false, dirty_ = true;

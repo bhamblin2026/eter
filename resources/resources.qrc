@@ -8,6 +8,7 @@
     <file>fonts/IBMPlexMono-SemiBold.ttf</file>
     <file alias="schema.sql">../schema.sql</file>
     <file>remote/app.js</file>
+    <file>remote/connection.js</file>
     <file>remote/app.css</file>
     <file>remote/eter-crypto.js</file>
   </qresource>

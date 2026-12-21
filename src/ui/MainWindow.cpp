@@ -8109,25 +8109,26 @@ QVector<MainWindow::UndoRow> MainWindow::undoSnapshot() const
     return out;
 }
 
-void MainWindow::beginUndo(const QString &label)
+void MainWindow::beginUndo(const QString &label, const QString &remoteDevice, const QString &author)
 {
     if (undoBusy_++ > 0) return;
     undoInsideMutation_ = db_->hasPlaylistMutation();
-    undoMutation_ = std::make_unique<Database::PlaylistMutation>(*db_, QStringLiteral("operator"), label,
-                                                                property("wmrnOperator").toString());
-    pendingUndo_ = undoInsideMutation_ ? UndoStep{} : UndoStep{label, undoSnapshot(), {}};
+    undoMutation_ = std::make_unique<Database::PlaylistMutation>(*db_,
+        remoteDevice.isEmpty() ? QStringLiteral("operator") : QStringLiteral("browser-remote"), label,
+        remoteDevice.isEmpty() ? property("wmrnOperator").toString() : author);
+    pendingUndo_ = undoInsideMutation_ ? UndoStep{} : UndoStep{label, undoSnapshot(), {}, remoteDevice, {}};
 }
 
-void MainWindow::endUndo()
+bool MainWindow::endUndo()
 {
-    if (--undoBusy_ > 0) return;
+    if (--undoBusy_ > 0) return true;
     const bool saved = undoMutation_ && undoMutation_->commit();
     undoMutation_.reset();
-    if (undoInsideMutation_) return; // Remote and generated scopes own their transaction and history.
+    if (undoInsideMutation_) return saved;
     if (!saved) {
         refreshPlaylistFromDb();
         sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
-        return;
+        return false;
     }
     pendingUndo_.after = undoSnapshot();
     auto same = [](const QVector<UndoRow> &a, const QVector<UndoRow> &b) {
@@ -8136,11 +8137,13 @@ void MainWindow::endUndo()
             if (a[i].entryId != b[i].entryId || a[i].groupId != b[i].groupId || a[i].parked != b[i].parked) return false;
         return true;
     };
-    if (same(pendingUndo_.before, pendingUndo_.after)) return;
+    if (same(pendingUndo_.before, pendingUndo_.after)) return true;
+    if (!pendingUndo_.remoteDevice.isEmpty()) pendingUndo_.remoteRevision = remoteControlRevision();
     undo_.push_back(pendingUndo_);
     while (undo_.size() > 30) undo_.removeFirst();
     redo_.clear();
     updateUndoActions();
+    return true;
 }
 
 void MainWindow::updateUndoActions()
@@ -8154,23 +8157,30 @@ void MainWindow::updateUndoActions()
 
 void MainWindow::undoPlaylist()
 {
+    undoLastEdit();
+}
+
+bool MainWindow::undoLastEdit(const QString &author)
+{
     if (undo_.isEmpty()) {
         say(TR("Nincs mit visszavonni."));
-        return;
+        return false;
     }
     const UndoStep step = undo_.takeLast();
-    Database::PlaylistMutation mutation(*db_, QStringLiteral("operator"), TR("Playlist-módosítás visszavonása"),
-                                          property("wmrnOperator").toString());
+    Database::PlaylistMutation mutation(*db_, author.isEmpty() ? QStringLiteral("operator") : QStringLiteral("browser-remote"),
+                                          TR("Playlist-módosítás visszavonása"),
+                                          author.isEmpty() ? property("wmrnOperator").toString() : author);
     if (mutation.ready()) applyUndo(step, true);
     if (!mutation.commit()) {
         undo_.push_back(step);
         refreshPlaylistFromDb();
         sayWarning(QStringLiteral("Playlist"), TR("A lista módosítása nem menthető; a változások visszavonva."), 9000);
-        return;
+        return false;
     }
     redo_.push_back(step);
     updateUndoActions();
     say(TR("Visszavonva: %1").arg(step.label));
+    return true;
 }
 
 void MainWindow::redoPlaylist()

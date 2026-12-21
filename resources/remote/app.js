@@ -195,8 +195,8 @@
     return new Promise((resolve, reject) => {
       const tx = d.transaction('kv', mode);
       const req = fn(tx.objectStore('kv'));
-      tx.oncomplete = () => resolve(req && req.result);
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => { d.close(); resolve(req && req.result); };
+      tx.onabort = () => { d.close(); reject(tx.error); };
     });
   }
   const kvGet = (k) => kv('readonly', (s) => s.get(k));
@@ -205,12 +205,23 @@
 
   // ---- Talking to the relay --------------------------------------------------------------------------------------
 
-  async function api(path, opts) {
-    const r = await fetch('/api/' + path, Object.assign({ cache: 'no-store', credentials: 'omit', redirect: 'error' }, opts || {}));
-    let data = null;
-    try { data = await r.json(); } catch (e) { /* not JSON */ }
-    if (!r.ok) throw new Error((data && (data.message || data.error)) || `HTTP ${r.status}`);
-    return data;
+  async function api(path, opts = {}) {
+    const timeout = opts.signal ? null : new AbortController();
+    const timer = timeout && setTimeout(() => timeout.abort(), 5000);
+    try {
+      const r = await fetch('/api/' + path, { cache: 'no-store', credentials: 'omit', redirect: 'error',
+        ...opts, signal: opts.signal || timeout.signal });
+      let data = null;
+      try { data = await r.json(); } catch (e) { /* not JSON */ }
+      if (!r.ok) {
+        const error = new Error((data && (data.message || data.error)) || `HTTP ${r.status}`);
+        error.terminal = r.status === 403 && data && data.error === 'device';
+        throw error;
+      }
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
   const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -274,9 +285,21 @@
 
   // ---- The control page ------------------------------------------------------------------------------------------
 
-  const S = { dev: null, ekey: null, state: null, gotAt: 0, lastSeq: -1, bad: false, error: '', cmdSeq: 0,
+  const S = { dev: null, ekey: null, state: null, gotAt: 0, phase: 'disconnected', error: '', cmdSeq: 0, sending: false,
     pending: [], sel: new Set(), anchor: null, locked: false, confirmStop: false, searchId: '', searchQ: '', wall: null, drag: null };
   const ui = {};
+  const connection = window.EterRemoteConnection.create(readState, stateChanged);
+  const W = langCode === 'hu' ? {
+    connecting: 'Kapcsolódás', reconnecting: 'Újracsatlakozás', unknown: 'Az eredmény nem ismert', sync: 'Utolsó ellenőrzött frissítés',
+      engineering: 'Műszaki állapot', uptime: 'Az alkalmazás futásideje', playback: 'Helyi lejátszás', active: 'Lejátszás', idle: 'Készenlét',
+      encoders: 'Enkóderkapcsolatok', reception: 'Nyilvános vétel', unverified: 'Nem igazolt', conflicts: 'Közelgő időzítési ütközések',
+      recovery: 'Helyreállítási várakozás', yes: 'Aktív', no: 'Inaktív', ownership: 'Adástulajdon', unavailable: 'Ismeretlen', retry: 'Újrapróbálás', revoke: 'Eszköz visszavonása',
+  } : {
+    connecting: 'Connecting', reconnecting: 'Reconnecting', unknown: 'Outcome unknown', sync: 'Last verified sync',
+    engineering: 'Engineering', uptime: 'Application uptime', playback: 'Local playback', active: 'Playing', idle: 'Idle',
+    encoders: 'Encoder connections', reception: 'Public reception', unverified: 'Unverified', conflicts: 'Upcoming marker conflicts',
+    recovery: 'Recovery hold', yes: 'Active', no: 'Inactive', ownership: 'Broadcast ownership', unavailable: 'Unknown', retry: 'Retry connection', revoke: 'Revoke device',
+  };
 
   async function start() {
     const dev = await kvGet('device');
@@ -286,7 +309,18 @@
     if (!(dev.sk instanceof Uint8Array)) { await kvDel('device'); showPairing(); return; }   // older pairing
     S.ekey = unb64u(dev.epub);
     buildPage();
-    poll();
+    const refresh = () => {
+      if (!document.hidden && navigator.onLine !== false) connection.resume();
+      else connection.suspend();
+    };
+    const restart = () => { connection.suspend(); refresh(); };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', restart);
+    window.addEventListener('offline', refresh);
+    window.addEventListener('pagehide', connection.suspend);
+    window.addEventListener('pageshow', refresh);
+    if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', restart);
+    refresh();
     setInterval(tick, 250);
   }
 
@@ -298,6 +332,11 @@
 
   function buildPage() {
     ui.conn = el('span', { class: 'conn', role: 'status' });
+    ui.sync = el('span', { class: 'muted small' });
+    ui.retry = el('button', { text: W.retry, onclick: () => location.reload() });
+    ui.revoke = el('button', { class: 'ghost', text: W.revoke, onclick: () => {
+      if (confirm(L.forgetAsk)) send('logout', {}, W.revoke);
+    } });
     ui.lockBtn = el('button', { onclick: () => { S.locked = !S.locked; render(); } });
     ui.devInfo = el('span', { class: 'devinfo' });
     ui.forget = el('button', { class: 'ghost', text: L.forget, onclick: async () => {
@@ -311,12 +350,13 @@
     ui.searchIn = el('input', { id: 'libsearch', type: 'search', autocomplete: 'off', placeholder: L.search, oninput: onSearch });
     ui.results = el('div', { class: 'results' });
     ui.lib = el('section', { class: 'card side' }, el('label', { class: 'cap', for: 'libsearch', text: L.library }), ui.searchIn, ui.results);
+    ui.engineering = el('section', { class: 'card side', 'aria-label': W.engineering });
     ui.carts = el('section', { class: 'card side' });
     app.replaceChildren(
       el('header', {}, el('strong', { class: 'brand', text: 'Éter' }), ui.station = el('span', { class: 'station' }), el('span', { class: 'grow' }),
-        ui.conn, ui.devInfo, ui.lockBtn, ui.forget),
+        ui.conn, ui.sync, ui.retry, ui.devInfo, ui.lockBtn, ui.revoke, ui.forget),
       ui.clock, ui.lockNote,
-      el('main', { class: 'grid' }, el('div', { class: 'col' }, ui.now, ui.playlist), el('aside', { class: 'col' }, ui.cmds, ui.lib, ui.carts)));
+      el('main', { class: 'grid' }, el('div', { class: 'col' }, ui.now, ui.playlist), el('aside', { class: 'col' }, ui.cmds, ui.lib, ui.carts, ui.engineering)));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Delete' && S.sel.size && document.activeElement && document.activeElement.closest('.pl')) removeSel();
       if (e.key === 'Escape') { S.sel.clear(); S.confirmStop = false; render(); }
@@ -324,42 +364,57 @@
     render();
   }
 
-  async function poll() {
-    try {
-      const ts = String(Date.now());
-      const sig = sign(`ETR1 read\n${S.dev.id}\n${ts}`);
-      const r = await api('state', { headers: { 'X-Eter-Dev': S.dev.id, 'X-Eter-Ts': ts, 'X-Eter-Sig': sig } });
-      const ok = typeof r.payload === 'string' && typeof r.sig === 'string' &&
-        safeVerify(unb64u(r.sig), enc.encode('ETR1 state\n' + r.payload), S.ekey);
-      let st = null;
-      if (ok) { try { st = JSON.parse(r.payload); } catch (e) { st = null; } }
-      if (!st || st.v !== 1 || typeof st.seq !== 'number' || st.seq < S.lastSeq) {
-        S.bad = true;
-      } else {
-        S.bad = false;
-        S.error = '';
-        if (st.seq !== S.lastSeq) { S.state = st; S.gotAt = Date.now(); S.lastSeq = st.seq; applyAcks(); }
-      }
-    } catch (e) {
-      S.error = e.message;
-    }
-    render();
-    setTimeout(poll, 1000);
+  async function readState(signal) {
+    const ts = String(Date.now());
+    const challenge = b64u(crypto.getRandomValues(new Uint8Array(16)));
+    const sig = sign(`ETR1 read\n${S.dev.id}\n${ts}\n${challenge}`);
+    const r = await api('state', { signal, headers: { 'X-Eter-Dev': S.dev.id, 'X-Eter-Ts': ts,
+      'X-Eter-Sig': sig, 'X-Eter-Challenge': challenge } });
+    if (!r || typeof r.payload !== 'string' || typeof r.sig !== 'string' ||
+        !safeVerify(unb64u(r.sig), enc.encode('ETR1 state\n' + r.payload), S.ekey)) throw new Error(L.connBad);
+    const state = JSON.parse(r.payload);
+    if (state.v !== 1 || state.challenge !== challenge || !state.devices || !state.devices[S.dev.id])
+      throw new Error(L.connBad);
+    return state;
   }
 
-  // A state counts only while Éter's own time stamp in it is fresh (signed, so the relay cannot make it look newer).
-  function fresh() {
-    return S.state && !S.bad && Date.now() - S.gotAt < 20000 && Math.abs(Date.now() - S.state.ts) < 20000 + skew();
+  function stateChanged({ phase, snapshot, receivedAt, error }) {
+    S.phase = phase;
+    S.error = error ? error.message : '';
+    if (phase === 'connected') {
+      if (S.state && (S.state.epoch !== snapshot.epoch || S.state.revision !== snapshot.revision)) {
+        S.confirmStop = false;
+        S.drag = null;
+        S.sel.clear();
+      }
+      S.state = snapshot;
+      S.gotAt = receivedAt;
+      applyAcks();
+    } else {
+      if (error && error.terminal) S.state = null;
+      S.confirmStop = false;
+      S.drag = null;
+      S.sel.clear();
+      S.anchor = null;
+      for (const item of S.pending)
+        if (item.st === 'sent' || item.st === 'got') item.st = 'unknown';
+    }
+    render();
   }
+
+  function fresh() { return connection.fresh() && !document.hidden && navigator.onLine !== false; }
   function skew() { return S.state ? Math.abs(S.gotAt - S.state.ts) : 0; }
 
   async function send(cmd, args, label) {
-    if (S.locked || !fresh()) return;
+    if (S.locked || S.sending || !fresh()) return;
     S.cmdSeq = Math.max(S.cmdSeq + 1, Date.now());
     S.dev.seq = S.cmdSeq;
     kvPut('device', S.dev).catch(() => {});
-    const payload = JSON.stringify({ v: 1, dev: S.dev.id, seq: S.cmdSeq, ts: Date.now(), cmd, args: args || {} });
-    const entry = { seq: S.cmdSeq, label: label || L.cmdNames[cmd] || cmd, time: clock(new Date()), st: 'sent', msg: '' };
+    const { epoch, seq, revision } = S.state;
+    const payload = JSON.stringify({ v: 1, dev: S.dev.id, seq: S.cmdSeq, ts: Date.now(), cmd,
+      args: { ...args, _snapshot: { epoch, seq, revision } } });
+    const entry = { seq: S.cmdSeq, label: label || L.cmdNames[cmd] || cmd, at: Date.now(), time: clock(new Date()), st: 'sent', msg: '' };
+    S.sending = true;
     S.pending.unshift(entry);
     S.pending = S.pending.slice(0, 8);
     render();
@@ -368,8 +423,9 @@
       await post('cmd', { payload, sig });
       if (entry.st === 'sent') entry.st = 'got';
     } catch (e) {
-      entry.st = 'failed';
-      entry.msg = e.message;
+      if (entry.st === 'sent') entry.st = 'unknown';
+    } finally {
+      S.sending = false;
     }
     render();
   }
@@ -379,6 +435,9 @@
       if (a.dev !== S.dev.id) continue;
       const p = S.pending.find((x) => x.seq === a.seq);
       if (p) { p.st = a.ok ? 'done' : 'refused'; p.msg = String(a.msg || ''); }
+    }
+    for (const p of S.pending) {
+      if ((p.st === 'sent' || p.st === 'got') && Date.now() - p.at > 10000) p.st = 'unknown';
     }
   }
 
@@ -405,7 +464,7 @@
 
   function button(text, cls, right, live, onclick, title) {
     const st = S.state || {};
-    const allowed = can(right) && (!live || st.live) && !S.locked && fresh();
+    const allowed = can(right) && (!live || st.live) && !S.locked && !S.sending && fresh();
     const why = !can(right) ? L.noRight : (live && !st.live ? L.liveOff : '');
     return el('button', { class: cls, disabled: !allowed, title: why || title, onclick, text });
   }
@@ -416,12 +475,16 @@
     ui.station.textContent = st && st.station ? st.station : '';
     const age = S.gotAt ? Math.round((Date.now() - S.gotAt) / 1000) : null;
     let connCls = 'conn bad', connText = L.connNone;
-    if (S.bad) connText = L.connBad;
+    if (S.phase === 'connecting') connText = W.connecting;
+    else if (S.phase === 'reconnecting') connText = W.reconnecting;
     else if (fresh()) { connCls = 'conn ok'; connText = L.connOk(age); }
     else if (st) connText = L.connStale;
     if (S.error && !fresh()) connText += ` (${S.error})`;
     ui.conn.className = connCls;
     ui.conn.textContent = connText;
+    ui.sync.textContent = S.gotAt ? `${W.sync} · ${clock(new Date(S.gotAt))}` : '';
+    ui.retry.hidden = S.phase !== 'disconnected';
+    ui.revoke.disabled = !fresh() || S.locked || S.sending;
     const r = [...rights()].map((x) => L.rights[x] || x);
     ui.devInfo.textContent = `${S.dev.name}${r.length ? ' · ' + r.join(', ') : ''}`;
     ui.lockBtn.textContent = S.locked ? L.unlock : L.lock;
@@ -432,7 +495,7 @@
     // Each part is rebuilt only when what it shows has changed: a button that is replaced under the mouse would
     // swallow the click, and a drag would break.
     const st2 = S.state || {};
-    const common = [fresh(), S.locked, [...rights()].join(), !!st2.live];
+    const common = [fresh(), S.locked, S.sending, [...rights()].join(), !!st2.live];
     const now = st2.now ? Object.assign({}, st2.now, { posMs: 0 }) : null;
     const nextTitles = (st2.playlist || []).filter((x) => x.st === 'pending' || x.st === 'cued').slice(0, 2).map((x) => x.title);
     memo('now', [common, now, st2.auto, S.confirmStop, nextTitles], renderNow);
@@ -440,6 +503,7 @@
     memo('cmds', S.pending.map((p) => [p.seq, p.st, p.msg]), renderCmds);
     memo('res', [common, S.searchId, st2.search && st2.search[S.dev.id]], renderResults);
     memo('carts', [common, st2.carts, S.wall], renderCarts);
+    memo('eng', [fresh(), st2.engineering], renderEngineering);
   }
 
   const memos = {};
@@ -509,8 +573,9 @@
     const st = S.state || {};
     const rows = st.playlist || [];
     const pend = rows.filter((x) => x.st === 'pending' || x.st === 'cued');
-    const editable = can('playlist') && !S.locked && fresh();
-    for (const id of [...S.sel]) if (!pend.some((x) => x.id === id)) S.sel.delete(id);
+    const mutable = pend.filter((x) => x.editable);
+    const editable = can('playlist') && !S.locked && !S.sending && fresh();
+    for (const id of [...S.sel]) if (!mutable.some((x) => x.id === id)) S.sel.delete(id);
     const head = el('div', { class: 'head' }, el('strong', { text: L.playlist }),
       el('span', { class: 'muted small', text: L.waiting(pend.length, fmt(pend.reduce((a, x) => a + (x.lenMs || 0), 0))) }),
       el('span', { class: 'grow' }), el('span', { class: 'muted small', text: L.plHelp }));
@@ -528,11 +593,11 @@
     for (const x of rows) {
       const h = (x.start || '').slice(0, 2);
       if (h && h !== hour) { hour = h; list.append(el('div', { class: 'hour', text: `${h}:00 – ${String((+h + 1) % 24).padStart(2, '0')}:00` })); }
-      const movable = x.st === 'pending' || x.st === 'cued';
+      const movable = x.editable;
       const stText = x.st === 'playing' ? `${L.playing}${x.player ? ' · ' + x.player : ''}` : x.st === 'cued' ? `${L.cued}${x.player ? ' · ' + x.player : ''}`
         : x.st === 'played' ? L.played : x.st === 'skipped' ? L.skipped : (x.fixed ? `${L.fixed} ${x.fixed}` : '');
       const row = el('div', { class: `plrow ${x.st}${S.sel.has(x.id) ? ' sel' : ''}`, draggable: editable && movable ? 'true' : null,
-        onclick: (e) => { if (!movable) return; select(x.id, e, pend); },
+        onclick: (e) => { if (!editable || !movable) return; select(x.id, e, mutable); },
         ondragstart: (e) => { S.drag = S.sel.has(x.id) ? [...S.sel] : [x.id]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); },
         ondragover: (e) => { if (S.drag && movable) { e.preventDefault(); row.classList.add('over'); } },
         ondragleave: () => row.classList.remove('over'),
@@ -574,7 +639,7 @@
   }
 
   function renderCmds() {
-    const names = { sent: L.sent, got: L.got, done: L.done };
+    const names = { sent: L.sent, got: L.got, done: L.done, unknown: W.unknown };
     ui.cmds.replaceChildren(el('span', { class: 'cap', text: L.cmds }),
       ...S.pending.map((p) => el('div', { class: 'cmd' }, el('span', { class: 'num muted', text: p.time }), el('span', { class: 'grow', text: p.label }),
         el('span', { class: `cst ${p.st}`, text: p.st === 'refused' ? L.refused + p.msg : p.st === 'failed' ? L.failed + p.msg : names[p.st] }))));
@@ -605,6 +670,21 @@
         if (/^#[0-9a-fA-F]{6}$/.test(c.color || '')) { b.style.borderTopColor = c.color; b.style.background = c.color + '26'; }
         return b;
       })));
+  }
+
+  function renderEngineering() {
+    const e = fresh() && S.state && S.state.engineering;
+    const lines = [
+      [W.uptime, e && Number.isFinite(e.uptimeMs) ? fmt(e.uptimeMs) : W.unavailable],
+      [W.playback, e && typeof e.playing === 'boolean' ? (e.playing ? W.active : W.idle) : W.unavailable],
+      [W.encoders, e && Number.isInteger(e.encodersConnected) ? `${e.encodersConnected} / ${e.encodersActive}` : W.unavailable],
+      [W.reception, W.unverified],
+      [W.ownership, W.unavailable],
+      [W.recovery, e && typeof e.recoveryHold === 'boolean' ? (e.recoveryHold ? W.yes : W.no) : W.unavailable],
+      [W.conflicts, e && Number.isInteger(e.markerConflicts) ? String(e.markerConflicts) : W.unavailable],
+    ];
+    ui.engineering.replaceChildren(el('span', { class: 'cap', text: W.engineering }),
+      ...lines.map(([label, value]) => el('div', { class: 'row' }, el('span', { class: 'grow', text: label }), el('span', { text: value }))));
   }
 
   // ---- Start -----------------------------------------------------------------------------------------------------

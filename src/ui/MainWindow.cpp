@@ -7942,11 +7942,14 @@ void MainWindow::showPage(int page)
     if (docksReady_) {
         if (page == 0) {
             if (central_) central_->hide();
-            for (QDockWidget *d : std::as_const(liveHidden_)) d->show();
+            const QList<QDockWidget *> back = liveHidden_;
+            for (QDockWidget *d : back) d->show();
             liveHidden_.clear();
             // A panelek méretei pontosan úgy, ahogy az Adás oldalról kilépéskor voltak: a középső terület rejtésekor
             // a Qt a felső sor (lejátszó) magasságát a szabad helyhez igazítaná, és a lejátszó megnőne.
             if (!liveState_.isEmpty()) restoreDocks(liveState_, 1);
+            for (QDockWidget *d : back)                       // amit közben kapcsoltak be, arról a mentett állapot még nem tud
+                if (d->isHidden()) d->show();
             // Ha közben más lett az ablak mérete, a felhasználó által hagyott elrendezésből igazodik az új mérethez.
             if (docking_ && !maxDock_ && !liveState_.isEmpty()) {
                 const bool had = !liveRef_.isEmpty();
@@ -7964,7 +7967,7 @@ void MainWindow::showPage(int page)
                 liveSize_ = size();
             }
             QStringList keys{QStringLiteral("playlist"), QStringLiteral("library"), QStringLiteral("cart"), QStringLiteral("requests"),
-                             QStringLiteral("info"), QStringLiteral("notes")};
+                             QStringLiteral("info"), QStringLiteral("notes"), QStringLiteral("remotemic")};
             if (hidePlayersOnPages())
                 keys << QStringLiteral("player") << QStringLiteral("strip") << QStringLiteral("control") << QStringLiteral("clock")
                      << QStringLiteral("mixer");

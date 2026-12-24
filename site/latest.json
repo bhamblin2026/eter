@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.132.3",
- "name": "Éter 0.132.3",
+ "tag_name": "v0.132.4",
+ "name": "Éter 0.132.4",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-24T14:50:58Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.132.3",
- "body": "### Fixed\n- **Unsaved work was lost without a question**: Éter now asks when you quit with an unsaved playlist in the editor or an unsaved mixdown,\n  when you open another mixdown project, and when you select another timed event while editing one. A timed event being edited is no\n  longer reset when the list refreshes.\n- Misleading error messages: with an unreachable database server Éter said that a category (clock, playlist, week grid) with that name\n  already exists. It now tells the real reason.\n- A saved playlist is stored completely or not at all when the database fails in the middle.\n- Queued play log entries could be lost if the database server stopped again, or a row was locked, while they were being sent. They stay\n  in the queue and are sent later.\n- \"Coming up\" on the website: replacing a song with another one that starts at the same time is sent at once.\n- Cut-off labels in small windows on the *Mixdown*, *Mix editor* and *Stream* pages. The controls wrap to a new line instead.\n\n### Changed\n- A local database made by a newer version of Éter is no longer opened by an older one (the external server already worked this way). The\n  message shows the folder of the backups made before updates.",
+ "published_at": "2026-12-24T15:24:54Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.132.4",
+ "body": "<!-- release-notes-since: 0.115.0 -->\n### Fixed\n- The *Remote microphone* panel stayed at the bottom of the window on the other pages (*Log*, *Commercial*, *Prod*, *Back Page*…) and took\n  up to half of the space. It now belongs to the *Control Room*, like the other panels. The bar of a request or a live microphone still\n  shows on every page.",
  "assets": []
 }

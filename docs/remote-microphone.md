@@ -27,8 +27,19 @@ Only the networks allowed in *Settings → Remote control (browser)* can connect
 ## On air
 
 1. The speaker turns on the microphone, checks the level and taps **Ask to go on air**.
-2. A bar appears at the top of Éter, in the presenter view too. **Listen** plays the voice on the preview output only. **Accept** or **Decline**.
-3. After accepting, **Microphone on** puts the voice on air. The phone turns red and shows the time.
+2. A bar appears at the top of Éter, in the presenter view too, and the request shows in the *Remote microphone* panel. **Listen** plays the
+   voice on the preview output only. **Allow** or **Reject**.
+
+   ![The Remote microphone panel: laci asks to go on air, with the Reject, Listen and Allow buttons](screenshots/remote-mic-request.png)
+3. After allowing, **Mic on** puts the voice on air. The phone turns red and shows the time. **Mic off** ends it.
+
+   ![The Control Room with a remote microphone on air: the bar at the top, the mic button with the name, and the panel at the bottom right](screenshots/remote-mic-on-air.png)
+
+| On the phone: checking the microphone | On the phone: on air |
+|---|---|
+| <img src="screenshots/remote-mic-phone-test.jpg" alt="The phone page before going on air: microphone, speech level and the Ask to go on air button" width="300"> | <img src="screenshots/remote-mic-phone-on-air.jpg" alt="The phone page on air: red background, time on air, what plays under the voice, Mute and Finish buttons" width="300"> |
+
+The page follows the language of the phone's browser (English, German, Dutch or Hungarian); the pictures show the Hungarian one.
 
 Opening a remote microphone does what the studio's microphone button does: the music is lowered, *ON AIR* is shown, and the log entry and
 webhook are made. The microphone button closes remote microphones as well. The automatic switch-off (*Settings → Mic*) applies too.

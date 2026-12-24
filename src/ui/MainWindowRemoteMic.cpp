@@ -63,9 +63,15 @@ void MainWindow::updateRemoteMicDock()
     if (remoteMicWasOn_ >= 0 && on != bool(remoteMicWasOn_)) {
         if (on && docking_) {
             if (!d->isFloating() && dockWidgetArea(d) == Qt::NoDockWidgetArea) tabifyDockWidget(docks_.value(QStringLiteral("library")), d);
-            d->show();
-            d->raise();
+            // Más lapon állva (a beállításokból kapcsolták be) a Vezérlőteremre visszatérve jelenik meg.
+            if (stack_ && stack_->currentIndex() != 0 && !d->isFloating()) {
+                if (!liveHidden_.contains(d)) liveHidden_ << d;
+            } else {
+                d->show();
+                d->raise();
+            }
         } else if (!on) {
+            liveHidden_.removeAll(d);
             d->hide();
         }
     }

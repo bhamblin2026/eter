@@ -16,7 +16,7 @@ for Icecast and a backup playout in one desktop application.
 [Backup playout](#backup-playout) · [Install](#install) · [Build from source](#build-from-source) ·
 [Source layout](#source-layout) · [Licence](#licence)
 
-![The On air page with the High contrast colour scheme: the player on air with artist info, the playlist with fixed-time items, the mini mixer and the cartwall](docs/screenshots/on-air.png)
+![The Control Room: the player on air with its waveform, the mixer, on-air control, the station clock, the playlist with an ad block and overlaid jingles, and the library](docs/screenshots/on-air.png)
 
 ## Features
 
@@ -32,6 +32,8 @@ for Icecast and a backup playout in one desktop application.
   with a big start button, the next fixed time, the items after that, a big mic button, the notes and six quick buttons
   from the cartwall. Blocks, text size and the cartwall wall are set in *Settings → Presenter view*; it can open at
   start-up, and in locked mode the full view needs a PIN.
+
+  ![Presenter view: the item on air, the time remaining, the next item with a big start button, the next fixed time and the mic button](docs/screenshots/presenter-view.png)
 - **Three players (A, B, C)**, of which the main window shows one: the one on air. A strip under it shows all three
   (ON AIR / FADING / STANDBY, title, time, output) and, while one plays, the voice track; click a player in the strip
   to look at it. With three players a song, a jingle and the next song can all sound at once (the next song starting
@@ -111,7 +113,7 @@ for Icecast and a backup playout in one desktop application.
   (library header *Info* button, *Windows → Info*, Ctrl+I) shows everything known about the selected or the
   on-air item.
 - **Notes panel** (*Windows → Notes*): a notepad in the main window that saves itself as you type.
-- **Spot scheduler** (*Ads* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
+- **Spot scheduler** (*Commercial* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
   slots at any minutes of each hour, ad blocks built into the generated playlist as collapsible rows, and delivery
   figures, and two reports (*Reports…*): a scheduled report (which hours each campaign is booked for, flags campaigns
   that never got a slot) and a proof of broadcast for any period or the whole campaign, both exportable as CSV.
@@ -120,9 +122,13 @@ for Icecast and a backup playout in one desktop application.
   each element's estimated start time.
   A campaign can have a sector (an editable list: bank, telecom, alcohol…); the planner keeps the same client and the
   same sector out of one block.
-  Late commercials can have a limit (*Ads → block settings*): a block that has not gone on air within N minutes of its
+  Late commercials can have a limit (*Commercial → Block slots and delivery*): a block that has not gone on air within N minutes of its
   scheduled time is skipped for that time only (it stays in the campaign and airs again when next scheduled); the
   report marks it *Skipped (late)*.
+
+  ![Commercial → Campaigns: client, dates, rotated spots and the weekly grid of airings](docs/screenshots/ads-campaigns.png)
+
+  ![Commercial → Block slots and delivery: the block slots of every hour, block settings, delivery and the ad blocks of the day](docs/screenshots/ads-blocks.png)
 - **Watched folders** (*Settings → Watched folders*): files that are replaced regularly (a daily programme, news) are
   followed by the library: new length, new content, or a new file name with a new date, with no manual re-import.
 - **External playlists** (*Settings → External playlists*): playlists written by another scheduler (for example
@@ -171,14 +177,26 @@ for Icecast and a backup playout in one desktop application.
   widths are remembered. Interface size is set under *Settings → Appearance*.
 - **Workspaces**: Control Room, Log, Back Page and the others, in the order you like; a **Back Page** with the system state,
   the audio devices and the backups. **Emergency** signal for silence on air or lost streams; **state colours** for the playlist.
+
+  ![Back Page: system state, audio devices, workspaces and program functions](docs/screenshots/back-page.png)
 - **Prod**: ads, jingles and recordings with number, versions, start and end; **Ad editor** (client, campaign, talent, out cue,
   co-op, days), **recorder** for any input, and **item volume** set to a target loudness without changing the files. **Send** items to another Éter, or save
   them to a **package**, with all their details.
+
+  ![Prod: the items with number, type, length, start, end and status](docs/screenshots/prod.png)
 - **Monitor output** for the studio speaker (air, preview or microphone; mutes while the microphone is on), and the air signal
   in the **headphones** when nothing is previewed.
 - **[Remote microphone](docs/remote-microphone.md)**: a phone or laptop on the station network (or Tailscale) goes on air from its browser. The
   speaker asks, the studio accepts and opens the microphone; the music is lowered, and the phone hears the program without its own voice.
+
+  | On the phone: checking the microphone | On the phone: on air |
+  |---|---|
+  | <img src="docs/screenshots/remote-mic-phone-test.jpg" alt="The phone page before going on air: microphone, speech level and the Ask to go on air button (Hungarian interface)" width="280"> | <img src="docs/screenshots/remote-mic-phone-on-air.jpg" alt="The phone page on air: red background, time on air, Mute and Finish buttons (Hungarian interface)" width="280"> |
+
+  ![In the studio: the remote microphone is on air, with its bar at the top and its panel at the bottom right](docs/screenshots/remote-mic-on-air.png)
 - **Browser remote**: play, fade and cue per player, the end of the hour, the next fixed point and the state of the station.
+
+  ![The browser remote: the item on air, the players, the mode, the playlist, the library search and the cartwall (Hungarian interface)](docs/screenshots/browser-remote.png)
 - **Streams**: retry rule, and a notification (also by webhook) when a stream is down. **Backup before every database update**,
   with a check and a report.
 - **Copy, paste or clear an hour** of a generated day, browse past days from the play log, duplicates marked; **validity dates**
@@ -296,6 +314,8 @@ for Icecast and a backup playout in one desktop application.
   the main playlist as collapsible blocks.
   Its *Generated days* view edits the on-air playlist of any day from today on (tomorrow's, say) hour by hour:
   every change goes on air at once, missing hours can be generated from their clocks, and played rows are hidden.
+
+  ![Playlist editor → Generated days: the hours of the day, the on-air playlist and the library](docs/screenshots/generated-days.png)
 - **Timed events**: send a library item or a saved playlist into the playlist (as next or at the end),
   or start it on air, once on a date or weekly on chosen days.
 
@@ -322,6 +342,7 @@ See the [backup playout guide](docs/backup-playout.md) for setup, takeover behav
 - **Command palette** (Ctrl+K): find and add a track, play a cartwall button, open a page or run any menu action from
   one field.
 - **Undo / redo in the playlist** (Ctrl+Z, Ctrl+Shift+Z) and multi-row selection (Ctrl/Shift + click).
+- **Unsaved work**: Éter asks before quitting when the edited playlist or the mixdown is not saved.
 - **Remote control from a browser** (optional, off by default): Éter serves a browser page for viewing and permitted
   playlist or live controls. Use the [browser remote guide](docs/browser-remote.md) for setup and pairing; the
   [protocol specification](docs/remote-control.md) describes its protections.

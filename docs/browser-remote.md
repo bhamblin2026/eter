@@ -4,6 +4,10 @@ The browser remote provides a small control page served by Éter itself. Paired 
 playlist, make permitted playlist changes, and use live controls when the studio allows them. It does not carry
 audio; for speaking on air from a phone see [Remote microphone](remote-microphone.md).
 
+![The browser remote: the item on air, the players, the mode, the playlist, the library search and the cartwall](screenshots/browser-remote.png)
+
+The page follows the language of the browser; the picture shows the Hungarian one.
+
 ## Keep access on a trusted network
 
 Browser remote control is off by default. It is designed for the station network or a VPN, not the public internet.

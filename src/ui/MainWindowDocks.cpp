@@ -80,6 +80,9 @@ bool MainWindow::restoreDocks(const QByteArray &state, int version)
     ownToolBarLines();
     if (dbBarTb_) dbBarTb_->setVisible(dbBar);
     if (remoteMicTb_) remoteMicTb_->setVisible(remoteMicBar_->wanted());     // a mentett állapot ne hozza vissza üresen
+    // Kikapcsolt távoli mikrofonnál a mentett állapot a paneljét se hozza vissza.
+    if (remoteMicWasOn_ == 0)
+        if (QDockWidget *d = docks_.value(QStringLiteral("remotemic"))) d->hide();
     applyDockCorners();
     return ok;
 }

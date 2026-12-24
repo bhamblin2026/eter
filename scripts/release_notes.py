@@ -2,7 +2,9 @@
 """A GitHub-kiadás leírása a CHANGELOG.md-ből: az előző kiadás (git címke) óta készült összes szakasz pontjai egy listában,
 a legújabbal kezdve, az új verzió címsora alatt. A build munkafolyamat hívja, így a kiadás oldalát nem kell kézzel szerkeszteni.
     python3 scripts/release_notes.py v0.57.0 [--prev v0.55.0] [--out release-notes.md]
-Előző kiadás: a --prev, különben a legnagyobb, a mostaninál kisebb verziójú „v…” címke (git tag)."""
+Előző kiadás: a --prev, különben a legnagyobb, a mostaninál kisebb verziójú „v…” címke (git tag).
+Gyors javító kiadásnál az előző kiadás jegyzete is benne maradhat: ha a verzió szakaszában ott a
+<!-- release-notes-since: 0.115.0 --> sor, akkor az ennél újabb szakaszok mind bekerülnek."""
 import pathlib
 import re
 import subprocess
@@ -29,13 +31,18 @@ def main():
         prev = max(older, key=key) if older else None
     text = (pathlib.Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
     sections = re.findall(r"^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    since = re.compile(r"^<!-- release-notes-since: (\d+\.\d+\.\d+) -->\n*", re.M)
+    if "--prev" not in args:
+        own = next((c for v, c in sections if key(v) == key(tag)), "")
+        if m := since.search(own):
+            prev = m.group(1)
     body = []
     for ver, content in sections:                       # a CHANGELOG-ban a legújabb van elöl
         if key(ver) > key(tag):
             continue
         if prev and key(ver) <= key(prev):
             continue
-        content = content.strip()
+        content = since.sub("", content).strip()
         if content:
             body.append(content)
     ver = tag.lstrip("v")

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.132.4
+
+<!-- release-notes-since: 0.115.0 -->
+### Fixed
+- The *Remote microphone* panel stayed at the bottom of the window on the other pages (*Log*, *Commercial*, *Prod*, *Back Page*…) and took
+  up to half of the space. It now belongs to the *Control Room*, like the other panels. The bar of a request or a live microphone still
+  shows on every page.
+
 ## 0.132.3
 
 ### Fixed

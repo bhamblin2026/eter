@@ -8,7 +8,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 
 **Weboldal és letöltés: [laczfy001.github.io/eter](https://laczfy001.github.io/eter/)** (angolul) · *English: [README.md](README.md)*
 
-![Az Adás oldal Nagy kontraszt színsémával: az adásban lévő lejátszó előadói adatokkal, a playlist fix idejű elemekkel, a mini mixer és a cartwall](docs/screenshots/on-air.png)
+![A Vezérlőterem: az adásban lévő lejátszó a hullámformával, a keverő, az adásvezérlés, az állomás órája, a playlist reklámblokkal és ráfektetett jingle-ekkel, és a hangtár](docs/screenshots/on-air.png)
 
 ## Funkciók
 
@@ -24,6 +24,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   indítógombbal, a következő fix pont, az utána jövő elemek, nagy mikrofongomb, a jegyzetek és hat gyorsgomb a cartwallból.
   A blokkok, a szövegméret és a gyorsgombok fala a *Beállítások → Műsorvezetői nézet* lapon állítható; indításkor is
   megnyílhat, zárolt módban a teljes nézethez PIN-kód kell.
+
+  ![Műsorvezetői nézet: a szóló elem, a hátralévő idő, a következő elem nagy indítógombbal, a következő fix pont és a mikrofongomb](docs/screenshots/presenter-view.png)
 - **Három lejátszó (A, B, C)**, ebből a főablakban egy látszik: az, amelyik adásban van. Alatta egy sáv mutatja
   mindhármat (ADÁSBAN / KIÚSZIK / KÉSZENLÉT, cím, idő, kimenet), és amíg szól, a voice trackot is; a sávon egy
   lejátszóra kattintva az látszik. Három lejátszóval egy zene, egy jingle és a következő zene egyszerre is szólhat
@@ -42,10 +44,14 @@ tartalék playout egyetlen asztali alkalmazásban.
   első nyomás csak rákérdez (*Beállítások → Megjelenés → Üzemmódváltás*).
 - **Ének-szabály**: a számok énekét (férfi, női, együttes, vegyes, instrumentális) egyenként vagy a hangtárban sokat
   egyszerre megadva korlátozható, hány azonos ének jöhet egymás után.
+- **Műfaj**: minden elemnek lehet műfaja (a fájl címkéjéből, CSV-oszlopból vagy kézzel, egyenként és tömegesen), és szabály
+  korlátozza, hány azonos műfajú szám szólhat egymás után.
 - **Okos automatikus mix**: felismeri a lecsengő és a hirtelen véget, a lágy és az erős kezdést, és (ha kéred) ütköző
   tempónál vagy hangnemnél rövidebb az átfedés; minden küszöb állítható a *Beállítások → Automatikus mix* lapon
   (élő ábrával arról, hogyan keveredik két mintaelem), és a Mix editor minden átmenetnél megmutatja a tervet. A
   jingle, reklám, hírek és voice track szorosan, a csend levágásával követik egymást; a hosszú csend utáni rejtett szám kimarad; a csendvédelem továbblép, ha a szóló elem sokáig néma.
+- **Vonalbemenet**: egy hangkártya-bemenet (például egy műholdvevő) playlist-elemként, tervezett hosszal, fix időben vagy
+  időzítéssel; a végén kiúszik, és jön a következő elem.
 - **Élő stream**: Icecast/Shoutcast stream (MP3, AAC, Ogg; http vagy https; a .pls/.m3u listát is feloldja) a playlist
   elemeként, tervezett hosszal; megszakadáskor újrakapcsolódik, és ha nem jön vissza, továbblép.
 - **Automatikus mix / Mix editor** kapcsoló a felső sávban: *Automatikus mix* állásban a két zene közti átmeneteket
@@ -65,6 +71,9 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mikrofon (ON AIR) gomb**: egyszerű talkover kapcsoló az adásvezérlésben (gomb, F8 billentyű, MIDI; kapcsoló vagy
   nyomva tartva): halkítja a lejátszókat, naplózza a mikrofon idejét, ON AIR feliratot mutat az óránál, és meghívja a
   mikrofon webhookjait.
+- **Védelem a kérésáradat ellen**: egy látogató percenként egy számot kérhet (IP-cím szerint), az Éter egyszerre csak néhány kérést
+  enged be (alapból 3 percenként hármat, a többi várakozik), és riaszt, ha egy percen belül legalább 50 kérés érkezik, amíg a műsorvezető
+  nem törli a riasztást.
 - **Weboldal (WordPress)**: az Éter Radio bővítménnyel (`eter-radio-<verzió>.zip`, minden kiadás mellett) az oldalon
   *Most szól*, *Következő számok* és *Számkérés* blokk használható (és a `[eter_now_playing]`, `[eter_up_next]`,
   `[eter_request]` rövidkód). Az Éter néhány másodpercenként elküldi, mi szól, és begyűjti a kéréseket; a kapcsolatot
@@ -84,6 +93,9 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mini mix editor a playlistben**: a sor végén lévő nyíl lenyitja az átmenetet a következő elemmel.
   A következő elem a kimenő végére húzható, az átmenet meghallgatható, visszaállítható, vagy megnyitható a
   teljes Mix editorban.
+- **Megállás ez után**: az átmenet jele melletti stop gomb (vagy jobb gomb) az elem után megállítja a lejátszást, automata módban is:
+  a következő elem a Következő gombra vár. Piros vonal jelzi, egyszer érvényes, és újraindítás után is megmarad. A fix idejű elemek ettől
+  még a saját idejükben indulnak.
 - **Ráfektetés**: egy elem az előtte és utána álló elem átmenetére fektethető, így mindhárom egyszerre szól
   (például egy szignál egy átúsztatás fölött). A saját csatornáján szól; várakozó elemen jobb gomb →
   „Ráfektetés az átmenetre”, vagy húzással a Mix editorban (lásd lent).
@@ -95,6 +107,14 @@ tartalék playout egyetlen asztali alkalmazásban.
   Az **Infó panel** (a hangtár fejlécének *Infó* gombja, *Ablakok → Infó*, Ctrl+I) a kijelölt vagy az
   adásban lévő elem minden ismert adatát mutatja.
 - **Jegyzetek panel** (*Ablakok → Jegyzetek*): jegyzetfüzet a főablakban, gépelés közben magától ment.
+- **Reklámütemező** (*Reklám* lap): kampányok dátummal, forgó spotokkal és heti nap × óra ráccsal; blokkhelyek az óra
+  bármelyik percére, a generált playlistbe kinyitható sorként bekerülő reklámblokkok, teljesülés, és két CSV-be menthető riport.
+
+  ![Reklám → Kampányok: hirdető, dátumok, forgó spotok és a heti rács](docs/screenshots/ads-campaigns.png)
+
+  ![Reklám → Blokkhelyek és teljesülés: az órák blokkhelyei, a blokk beállításai, a teljesülés és a nap reklámblokkjai](docs/screenshots/ads-blocks.png)
+- **Figyelt mappák** (*Beállítások → Figyelt mappák*): a rendszeresen cserélt fájlokat (napi műsor, hírek) a hangtár magától
+  követi: új hossz, új tartalom vagy új dátumú fájlnév, kézi újraimportálás nélkül.
 - **Külső playlistek** (*Beállítások → Külső playlistek*): egy másik ütemező (például a StationPlaylist Creator)
   által írt playlistek (M3U vagy `#EXTM3U`) beolvasása egy figyelt mappából, óránként vagy egész napra. Az elemeket
   útvonal szerint keresi a hangtárban, a hiányzókat beolvassa; minden óra fix időponttal indul, és ha egy órához nincs
@@ -103,6 +123,12 @@ tartalék playout egyetlen asztali alkalmazásban.
   a hangtár, a cartwall és a számkérések panelek: egymás mellé, alá vagy fülként dokkolhatók, átméretezhetők, vagy
   önálló ablakká emelhetők (akár a második monitorra). Az elrendezés név szerint menthető, az alaphelyzet a megszokott
   főablak, és adás alatt zárolható. Kikapcsolva minden panel fixen az eredeti elrendezésben marad.
+- **Súlyozott kategóriák és beszórás az órasémában**: egy hely több kategóriából is válogathat megadott százalékban, és az órasémának
+  lehetnek beszórási szabályai: egy másodlagos kategória (például karácsonyi) adott valószínűséggel kerül az órába, akár évente
+  ismétlődő időszakban.
+- **Kimenet kiegyenlítése** (kimenetenként): egyenletes hangerő például egy külső hangprocesszor (Stereo Tool) előtt. Lassú AGC
+  −16 LUFS-re, az erősebb fokozatokban kompresszorral és true-peak limiterrel. Az adásrögzítés és a stream a feldolgozatlan hangot
+  kapja.
 - **Stream enkóderek** (*Stream* fül, *Eszközök → Stream enkóder…*): az Éter maga küldi az adást Icecast 2 vagy
   Shoutcast (v1, v2) szerverre, MP3-ban (32–320 kbit/s, CBR vagy ABR) vagy Ogg Vorbisban (48–320 kbit/s), enkóderenként
   állítható mintavétellel és mono/sztereó móddal. Több enkóder futhat egyszerre (például egy 128 kbit/s-os MP3 és egy
@@ -118,19 +144,40 @@ tartalék playout egyetlen asztali alkalmazásban.
   Mikrofon (ON AIR) gombot.
 - **Külső SQL szerver** (MariaDB 10.5+ / MySQL 8.0.13+, *Beállítások → SQL szerver*; a régebbi szervert érthető üzenettel elutasítja): a szerver a fő tároló, helyi tartalékkal,
   így az adás sosem függ a hálózattól; a meglévő adatbázis átvihető (migrálás).
+- **Adatbázis-mód** (*Beállítások → SQL szerver*): helyi SQLite fájl (alap), vagy egy MariaDB / MySQL szerver az egyetlen adatbázisként;
+  a saját programjaid közvetlenül használhatják a tábláit, és az Éter másodperceken belül átveszi a változásokat. Egy gép ír, a
+  többi csak olvas; a szerver kiesése nem állítja meg az adást; napi mentés. Az adatok mindkét irányba költöztethetők.
+- **Stream Deck** (Windows, macOS): bővítmény a Következő, az Automata, a Stop és a cartwall gombjaihoz, a gomb feliratával és
+  színével, ugyanazon a párosított, aláírt távvezérlő-protokollon ([útmutató, angolul](docs/stream-deck.md)).
+- **A felület testreszabása** (*Ablakok → Felület*): bármelyik elem elrejthető (panelcímek, gombok, lapok, az állapotsor részei), a gombok
+  ikonja és felirata cserélhető; *Teljes*, *Egyszerű* és saját profilok, a fejléc gombjával vagy *Ctrl+Shift+U*-val váltva, fájlba menthetők.
+- **Letisztult főablak** (új telepítésnél ez az alap): egyetlen fejlécsor ☰ menüvel, tömör keverő, oldalsáv a kéréseknek, a jegyzeteknek
+  és az infónak, zárolt elrendezésnél címsor nélküli panelek. A klasszikus főablak is választható.
 - **Saját elrendezés**: a nem használt lapok elrejthetők (*Beállítások → Lapok*); minden lista oszlopai
   átméretezhetők, a szélességeket a program megjegyzi. A felület mérete a *Beállítások → Megjelenés* lapon állítható.
 - **Munkaterek**: Vezérlőterem, Napló, Rendszer és a többi, tetszőleges sorrendben; a **Rendszer** lapon a rendszerállapot, a
   hangeszközök és a mentések. **Vészhelyzet** jelzése csendnél vagy kiesett streamnél; **üzemi színek** a playlistben.
+
+  ![Rendszer lap: rendszerállapot, hangeszközök, munkaterek és programfunkciók](docs/screenshots/back-page.png)
 - **Produkció**: reklámok, jingle-ek és felvételek számmal, változatokkal, kezdettel és véggel; **Reklámszerkesztő** (ügyfél,
   kampány, bemondó, kimenő szöveg, közös reklám, napok), **hangfelvétel** bármelyik bemenetről, és **elemenkénti hangerő** a
   célhangosságra, a fájlok módosítása nélkül. Az elemek minden adatukkal **küldhetők** egy másik Éternek, vagy **csomagba**
   menthetők.
+
+  ![Produkció: az elemek számmal, típussal, hosszal, kezdettel, véggel és állapottal](docs/screenshots/prod.png)
 - **Monitor-kimenet** a stúdió hangfalának (adás, előhallgatás vagy mikrofon; elnémul, amíg a mikrofon él), és az adás a
   **fejhallgatóban**, amikor nincs előhallgatás.
 - **Távoli mikrofon**: a hálózaton (vagy Tailscale-en) lévő telefon vagy laptop böngészőből adásba beszélhet. A beszélő kéri, a stúdió
   engedélyezi és nyitja meg a mikrofont; a zene lehalkul, a telefon pedig az adást a saját hangja nélkül hallja.
+
+  | A telefonon: mikrofonpróba | A telefonon: adásban |
+  |---|---|
+  | <img src="docs/screenshots/remote-mic-phone-test.jpg" alt="A telefon oldala adás előtt: mikrofon, beszédszint és az Adásba kérek gomb" width="280"> | <img src="docs/screenshots/remote-mic-phone-on-air.jpg" alt="A telefon oldala adásban: piros háttér, az adásidő, Némítás és Befejeztem gomb" width="280"> |
+
+  ![A stúdióban: a távoli mikrofon adásban van, fent a sávja, jobbra lent a panelje](docs/screenshots/remote-mic-on-air.png)
 - **Böngészős távvezérlő**: lejátszónként lejátszás, kiúsztatás és cue, az óra vége, a következő fix pont és az állomás állapota.
+
+  ![A böngészős távvezérlő: a szóló elem, a lejátszók, az üzemmód, a playlist, a hangtár keresője és a cartwall](docs/screenshots/browser-remote.png)
 - **Stream**: újrapróbálási szabály, és értesítés (webhookkal is), ha egy stream kiesik. **Mentés minden adatbázis-frissítés
   előtt**, ellenőrzéssel és jelentéssel.
 - **Óra másolása, beillesztése, törlése** a generált napokban, múltbeli napok az adásnaplóból, ismétlődések jelzése;
@@ -144,6 +191,12 @@ tartalék playout egyetlen asztali alkalmazásban.
   és témaszerkesztő az alapszínekhez (háttér, panelek, gombok, keretek, szöveg, halvány szöveg, kiemelő szín,
   információ, rendben, hiba, a három lejátszó). A változás azonnal látszik; a saját sémák név szerint menthetők, és
   JSON-fájlba exportálhatók, illetve onnan importálhatók.
+- **Óra** (Beállítások → Óra és időzóna): digitális óra elemenként állítható betűtípussal, mérettel, színnel, vagy stúdióóra (pontgyűrű
+  szegmens-számokkal), amely a színsémát követi.
+- **Indulás a rendszerrel** (*Beállítások → Állomás és rendszer*): az Éter bejelentkezéskor elindul (Windows, Linux, macOS), automata módban a
+  lejátszás is. **Külső hangszerkesztő**: a hangtárban jobb gombbal megnyitható (Audacity, Audition…); a megváltozott fájl hosszát újraméri.
+- **Playlist-beállítások**: a lejátszott elemek maguktól eltűnhetnek, és a típusokhoz lejátszó rendelhető (például zene a B-n, jingle az
+  A-n). Alapból mindkettő kikapcsolva.
 - **Állomásazonosító** (Beállítások → Állomás és rendszer): az állomás neve vagy hívójele az óra mellett, alatta
   ADÁSBAN / ÜRESJÁRAT / ADÁS NINCS; a betűméret és a színek állíthatók. A dátum formátuma (a felület nyelve, a rendszer,
   USA, hosszú angol, ISO) és helye (az óra fölött vagy alatt) a Beállítások → Óra lapon választható. **Indítás a
@@ -157,6 +210,8 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Hiányzó fájlok**: a háttérben ellenőrzi a fájlokat; amelyik nem érhető el, az a sorban pirosan látszik jóval az
   adásba kerülése előtt. A teljes hangtár is átnézhető.
 - **Adásrögzítés (logger)**: az adás óránkénti MP3 fájlokba kerül, a régieket a beállított idő után törli.
+- **Automatikus beszédfelvétel**: külön MP3 fájlokba menti a beszédet, csak amikor áll a lejátszás vagy be van kapcsolva a mikrofon, és csak
+  amíg hang van. Az adást vagy egy választott bemenetet (például csak a mikrofont) veszi fel.
 - **Adásnapló** CSV-exporttal.
 - **Hibanapló:** minden hiba és figyelmeztetés (váratlan kilépés, összeomlás, felület, adatbázis, hang, stream, weboldal,
   SQL szerver, MIDI, …) napi szövegfájlokban a program mappájában (`logs/`); *Súgó → Hibanapló mappája…*.
@@ -178,6 +233,19 @@ tartalék playout egyetlen asztali alkalmazásban.
 
 - **Hangtár** SQLite adatbázisban, saját kategóriákkal (egy elem további kategóriákban is lehet, például egy dal a Zenében és az Ünnepiben is), fájlok és egész mappák importálásával,
   elemszerkesztővel (cím, előadó, album, év, kategória, kezdőpont, intro és outro jelölő).
+- **Kategóriafa** a hangtár bal oldalán, tetszőleges mélységű alkategóriákkal (THE MIX › 80s › Rock), elemszámokkal, karbantartó szűrőkkel
+  és mentett keresésekkel; kattintásra szűr, és az elemek ráhúzhatók.
+- **Hangtár-karbantartás**: szűrők darabszámmal (nincs intro, 90 napja nem szólt, sosem szólt, hiányzó fájl, nincs tempó vagy hangnem,
+  lehetséges duplikátum…), tömeges műveletek, és a **duplikátumok** összevonása, amely a lejátszási előzményt, a playlistsorokat, a kampányokat
+  és a kategóriákat is megtartja.
+- **Csend levágása** (elemszerkesztő és tömegesen): a kezdőpont, a jingle-ek outrója és a kilépés oda kerül, ahol a hang végleg a küszöb alá
+  esik; külön küszöb a zenének és a jingle-eknek.
+- **Automatikus intró-felismerés** (alapból kikapcsolva): a háttérelemzés javasolja, hol kezdődik az ének; a javaslat egyenként vagy
+  tömegesen elfogadható.
+- **Fájlcímkék (ID3, Vorbis, MP4), csak olvasva**: az import az albumot és az évet is átveszi, az elemszerkesztő minden címkét és a borítót
+  is mutatja, és sok elem címkéje egyszerre újraolvasható. Az Éter a hangfájlokba sosem ír.
+- **Testreszabható gyorsbillentyűk** minden művelethez, ütközésvizsgálattal, exporttal és importtal; a felület nagy része billentyűzetről is
+  elérhető (Alt+1/2/3, Ctrl+F, Alt+P, F6).
 - **Ütemező** (1920×1080-nál kisebb képernyőn külön ablakban nyílik): órasémák kategóriákból, fix idejű elemekkel, kitöltéssel, jegyzet sorokkal, soronkénti sweeperrel és elemenkénti átmenettel (egymás után, az előző végére, a következő intrójára, kiúsztatás; „a következő szám intrójára” egy elemre vagy egy egész kategóriára, például a sweeperekre is beállítható),
   több heti rács kézi vagy időszak szerinti váltással, előadó- (az „A and B” két előadó) és számismétlési szabályok, automatikus előre generálás. Az elemeknek energiája (1–5), tempója (a hangból
   becsülve vagy kopogtatva), hangneme és napszakai lehetnek; a szabályok szétválasztják a lassú számokat, korlátozzák
@@ -209,7 +277,10 @@ tartalék playout egyetlen asztali alkalmazásban.
   ráfekszik az átmenetre, saját sávval. Bármelyik sávba kattintva onnan szól az előhallgatás. A nem zenei elemek
   alapból nem halkulnak el: a végükig szólnak a következő elem alatt.
 - **Playlist szerkesztő**: kézzel összeállított playlistek mentése kategóriába, és beillesztésük
-  a fő playlistbe kinyitható blokként.
+  a fő playlistbe kinyitható blokként. A *Generált napok* nézet az élő playlistet szerkeszti óránként, mától bármelyik
+  napra: minden változás azonnal adásba kerül, és a hiányzó órák is elkészíthetők.
+
+  ![Playlist szerkesztő → Generált napok: a nap órái, az élő playlist és a hangtár](docs/screenshots/generated-days.png)
 - **Időzítések**: egy hangtárelem vagy mentett playlist beküldése a playlistbe (következőként vagy a
   végére), vagy azonnali indítása adásba; egyszer egy adott napon, vagy hetente a kiválasztott napokon.
 - **Időnyújtás** (alapból kikapcsolva; Ütemező → Szabályok → Fix időpontok): Automata módban a fix pont előtti utolsó néhány zene
@@ -283,7 +354,12 @@ fut, mindkettő adásba kerülhet: a tartalék a lefagyó vagy áramszünet miat
 
 ### Egyéb
 
-- Angol, német, holland és magyar felület (Beállítások → Nyelv); a böngészős távvezérlő a böngésző nyelvét követi.
+- Angol, német, holland, brazil portugál és magyar felület (Beállítások → Nyelv); a böngészős távvezérlő és a telefonos mikrofon oldala a
+  böngésző nyelvét követi (magyar, angol, német, holland).
+- **Parancskereső** (Ctrl+K): szám keresése és felvétele, cartwall gomb lejátszása, lap megnyitása vagy bármelyik menüpont egyetlen mezőből.
+- **Visszavonás és ismétlés a playlistben** (Ctrl+Z, Ctrl+Shift+Z), és több sor kijelölése (Ctrl/Shift + kattintás).
+- **Mentetlen munka**: kilépés előtt rákérdez, ha a szerkesztett playlist vagy a mixdown nincs elmentve.
+- **Beállítások exportálása és importálása** (*Eszközök* menü): elrendezések, hangeszközök, MIDI, webhookok és kapcsolatok fájlba, például új géphez.
 - **Adatbázis exportálása és importálása** (Beállítások → Adatbázis): a teljes adatbázis (hangtár, playlistek,
   ütemező, mixek, cartwall, beállítások – a hangfájlok nélkül) konzisztens másolata mentéshez vagy másik gépre
   költöztetéshez. Az import ellenőrzi a fájlt, előbb biztonsági mentést készít a mostaniról, majd az importálttal

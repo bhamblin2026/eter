@@ -10,6 +10,9 @@
     <file alias="schema_mysql.sql">../schema_mysql.sql</file>
     <file>remote/app.js</file>
     <file>remote/app.css</file>
+    <file>remote/mic.js</file>
+    <file>remote/mic-worklet.js</file>
+    <file>remote/mic.css</file>
     <file>remote/eter-crypto.js</file>
   </qresource>
 </RCC>

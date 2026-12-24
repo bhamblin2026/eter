@@ -36,9 +36,13 @@ public:
 
     qint64 position() const { return src_->position(); }
     qint64 duration() const { return src_->duration(); }
+    // Időnyújtás: a pozíció a fájl idejében halad, `tempó`-szor gyorsabban; a kijelzett hátralévő idő a tényleges.
+    double tempo() const { return src_->tempo(); }
+    bool setTempo(double t) { return src_->setTempo(t); }
     // Az a pont, ahol a következő elemnek indulnia kell; −1, amíg a hullámforma nincs kész.
     qint64 mixOutFrame() const { return mixOut_; }
     // „finished" = végigment, „mixed" = kiúsztatva ért véget
+    bool atCue() const { return src_->position() == cue_; }
     QString finishReason() const { return fadeRequested_ ? QStringLiteral("mixed") : QStringLiteral("finished"); }
 
     void play();
@@ -63,6 +67,7 @@ public:
     // A hangtárban megadott cím és előadó (a fájl saját címkéi helyett).
     void setMeta(const QString &title, const QString &artist);
     void setVtChip(const QString &text);
+    void setEndWarning(int phase);         // a vége-figyelmeztetés fázisa (theme::endWarnPhase): 0, 1 vagy 2
     // KIÚSZIK (vagy SZÓL, ha a következő alatt teljes hangerővel szól tovább) felirat
     void setLeaving(bool on, bool sounding = false)
     {
@@ -87,10 +92,17 @@ signals:
 protected:
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
     void changeEvent(QEvent *) override;   // stílusváltás: a lejátszó saját színe újra
 
 private:
     void refreshState();
+    void setIntroText(const QString &text, bool live);
+    // A borító és a szövegek mérete a panel szabad helyéhez igazodik (nagyobb panelen nagyobbak).
+    void fitToSize();
+    QPixmap photo_;                       // a borító / előadói kép négyzetesre vágva, eredeti méretben
+    int endWarn_ = 0;
+    int photoSide_ = 0, textStep_ = -1;
     void cancelScan();
     void startScan(const QString &path);
 
@@ -120,7 +132,7 @@ private:
     void applyPlayerSheet();
     void refreshIcons();
     bool leaving_ = false, sounding_ = false;
-    QLabel *caption_ = nullptr, *vtChip_ = nullptr;
+    QLabel *caption_ = nullptr, *vtChip_ = nullptr, *stretchChip_ = nullptr;
     QString outputName_;
     bool fadeRequested_ = false;
     qint64 cue_ = 0;

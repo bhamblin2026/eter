@@ -5,6 +5,9 @@
 #include "db/Database.h"
 
 #include <QWidget>
+#include <QHash>
+#include <QDate>
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -50,6 +53,13 @@ class AdsPage : public QWidget {
 public:
     AdsPage(Database *db, QWidget *parent = nullptr);
     void reload();
+    // A kampányok, a blokkhelyek vagy a teljesülés máshol változtak: frissül, amit épp nem itt szerkesztenek.
+    void changedElsewhere();
+    void countsChanged();                  // csak a lement és az ütemezett reklámok száma változott
+    // Távoli szerkesztő: van-e a spotnak hangja a playouton (itt a fájl nem feltétlenül van meg).
+    void setAudioCheck(std::function<bool(int itemId)> f) { audioOk_ = std::move(f); }
+    void rowRenumbered(const QString &table, int before, int now);
+    void itemRenumbered(int before, int now);
     void selectCampaignForTest(int index);
     void showViewForTest(int view);
 signals:
@@ -60,6 +70,10 @@ private:
     QWidget *buildPlaces();
     void fillList();
     void showCampaign(int id);
+    QString spotProblem(int itemId, const QDate &day) const;
+    std::function<bool(int)> audioOk_;
+    bool keepEditor_ = false;              // a lista újratöltése nem írja át a szerkesztett mezőket
+    mutable QHash<QString, std::pair<qint64, bool>> fileSeen_;
     void saveCurrent();
     void scheduleSave();
     void addSpots();
@@ -98,6 +112,7 @@ private:
     QWidget *placeRows_ = nullptr;
     QVBoxLayout *placeLayout_ = nullptr;
     QHash<int, QVector<int>> places_;
+    int shownDay_ = -1;
     QSpinBox *maxLen_ = nullptr, *maxN_ = nullptr;
     QComboBox *intro_ = nullptr, *outro_ = nullptr;
     QCheckBox *onePerClient_ = nullptr, *onePerSector_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;

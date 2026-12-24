@@ -95,8 +95,8 @@ Only for *Settings → SQL server*. The default local SQLite database needs no s
   anything. Typical cases are MariaDB 10.1 (the Ubuntu 18.04 package), which cannot run Éter's schema (generated
   columns, long `utf8mb4` indexes), and MySQL 5.7, which is below the supported minimum. Upgrade, or run a current MariaDB next to the old one, for example in Docker; until
   then work with the local database.
-- Tested with MariaDB 10.11. MySQL 8 is a documented minimum by the same rule but has not been tested by the
-  developer.
+- Tested with MariaDB 10.11 and MySQL 8.0.46. On MySQL 8 use Éter 0.132.2 or newer: earlier versions could not add items to the
+  playlist there.
 - Server mode needs an **empty** database. Éter does not write into a database that already holds other data.
 - Details, table list and the two operating modes: [SQL-EXTERNAL.md](SQL-EXTERNAL.md).
 

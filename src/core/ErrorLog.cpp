@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include <algorithm>
 #include "core/ErrorLog.h"
 #include <chrono>
@@ -114,7 +115,7 @@ QString fileFor(const QDate &d) { return QDir(g_dir).filePath(QStringLiteral("et
 // A mai fájl (éjfélkor új nap, új fájl; az összeomlás-jelentés is oda megy).
 void ensureFile()
 {
-    const QDate today = QDate::currentDate();
+    const QDate today = eter::today();
     if (g_file && g_day == today) return;
     delete g_file;
     g_day = today;
@@ -139,7 +140,7 @@ void writeLine(Level level, const QString &area, const QString &text)
     const int dot = a.indexOf(QStringLiteral(" · "));
     a = dot > 0 ? i18n::text(a.left(dot).toUtf8().constData()) + a.mid(dot) : i18n::text(a.toUtf8().constData());
     const QString line = QStringLiteral("%1 %2 [%3] %4\n")
-                             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")), levelName(level), a, body);
+                             .arg(eter::wallNow().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")), levelName(level), a, body);
     g_file->write(line.toUtf8());
     g_file->flush();
 }
@@ -165,8 +166,8 @@ void writeMarker()
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return;
     const QString text = QStringLiteral("pid=%1\nstarted=%2\nheartbeat=%3\nversion=%4\n")
                              .arg(QCoreApplication::applicationPid())
-                             .arg(QDateTime::fromSecsSinceEpoch(g_started).toString(Qt::ISODate),
-                                  QDateTime::currentDateTime().toString(Qt::ISODate), QStringLiteral(ETER_VERSION));
+                             .arg(eter::isoWall(eter::local(g_started)),
+                                  eter::isoWall(eter::wallNow()), QStringLiteral(ETER_VERSION));
     f.write(text.toUtf8());
 }
 
@@ -188,8 +189,8 @@ void checkPreviousRuns()
         const qint64 pid = kv.value(QStringLiteral("pid")).toLongLong();
         if (pid == QCoreApplication::applicationPid()) continue;
         if (processAlive(pid)) continue;      // egy másik, még futó példány
-        const QDateTime started = QDateTime::fromString(kv.value(QStringLiteral("started")), Qt::ISODate);
-        const QDateTime beat = QDateTime::fromString(kv.value(QStringLiteral("heartbeat")), Qt::ISODate);
+        const QDateTime started = eter::fromIso(kv.value(QStringLiteral("started")));
+        const QDateTime beat = eter::fromIso(kv.value(QStringLiteral("heartbeat")));
         writeLine(Error, QStringLiteral("Váratlan kilépés"),
                   TR("Az előző futás (Éter %1, folyamat %2, indítva %3) nem rendesen ért véget: összeomlott, "
                      "a rendszer leállította, vagy elment az áram. Utolsó életjel: %4 (fél percenként frissül). "
@@ -209,7 +210,7 @@ void removeOldLogs()
     const int keepDays = std::clamp(st.value("diag/keepDays", 30).toInt(), 1, 3650);
     const qint64 maxBytes = qint64(std::clamp(st.value("diag/maxMB", 200).toInt(), 10, 100000)) << 20;
     const QDir d(g_dir);
-    const QDate limit = QDate::currentDate().addDays(-keepDays);
+    const QDate limit = eter::today().addDays(-keepDays);
     QFileInfoList all;
     for (const QFileInfo &fi : d.entryInfoList({QStringLiteral("eter-*.txt")}, QDir::Files)) {
         const QDate day = QDate::fromString(fi.completeBaseName().mid(5), Qt::ISODate);
@@ -225,7 +226,7 @@ void removeOldLogs()
     std::sort(all.begin(), all.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
     qint64 total = 0;
     for (const QFileInfo &fi : all) total += fi.size();
-    const QString today = QStringLiteral("eter-%1.txt").arg(QDate::currentDate().toString(Qt::ISODate));
+    const QString today = QStringLiteral("eter-%1.txt").arg(eter::today().toString(Qt::ISODate));
     for (const QFileInfo &fi : all) {
         if (total <= maxBytes) break;
         if (fi.fileName() == today) continue;

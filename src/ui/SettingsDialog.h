@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <QDialog>
 
 class QComboBox;
@@ -23,7 +24,9 @@ private:
     void addPresenterPage(class QVBoxLayout *root, class Database *db);   // Műsorvezetői nézet (SettingsPresenter.cpp)
     void addShortcutsPage(class QVBoxLayout *root);   // Gyorsbillentyűk (SettingsShortcuts.cpp)
     void addMicPage(class QVBoxLayout *root);
+    void addRemoteMicPage(class QVBoxLayout *root);  // Távoli mikrofon (SettingsRemoteMic.cpp)
     void addDiagPage(class QVBoxLayout *root);       // Diagnosztika (SettingsDiag.cpp)
+    void addTimePage(class QVBoxLayout *root);       // Óra és időzóna (SettingsTime.cpp)
     void addStationPage(class QVBoxLayout *root);    // Állomás és rendszer (SettingsStation.cpp)
 
     MainWindow *main_;
@@ -36,7 +39,13 @@ private:
     QPushButton *test_[kRows];
     QLabel *count_;
     QLabel *remoteState_ = nullptr;
+    std::function<void()> refillUsers_;
 };
+
+// Új eszköz párosítása (SettingsRemoteControl.cpp). micUrl: a távoli mikrofon oldala; ilyenkor QR-kód is látszik.
+class RemoteControl;
+QDialog *makePairDialog(RemoteControl *rc, QWidget *parent, int rights, const QString &micUrl = QString());
+QPixmap qrPixmap(const QString &text, int pixels);
 
 // Hibajelentés készítése (.zip a naplókkal; SettingsDiag.cpp). A Beállítások → Diagnosztika lapról és a Súgó menüből.
 void showDiagReport(QWidget *parent, MainWindow *mw);

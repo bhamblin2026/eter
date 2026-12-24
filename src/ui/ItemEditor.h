@@ -28,6 +28,7 @@ public:
     explicit MarkerWave(QWidget *parent = nullptr);
     void setWave(const QVector<float> &peaks, qint64 durMs);
     void setDuration(qint64 durMs);
+    void setSimple(bool on) { simple_ = on; update(); }   // csak a kezdőpont és a cue out látszik (Reklámszerkesztő)
     void setMarker(Marker m, qint64 ms);       // 0: nincs megadva (Intro, Outro)
     void setAutoOutro(qint64 ms);              // a program által talált mix pont, tájékoztatásul
     void setPlayhead(qint64 ms);               // −1: nem látszik
@@ -73,6 +74,8 @@ private:
     double envY(double db) const;
     double dbAtY(double y) const;
     int envPointAt(const QPointF &pos) const;
+    bool simple_ = false;
+    bool shown(int m) const { return !simple_ || m == CueIn || m == CueOut; }
     env::Envelope env_;
     bool envMode_ = false;
     int envDrag_ = -1;
@@ -93,6 +96,8 @@ public:
     ~ItemEditorDialog() override;
 
     int itemId() const { return item_.id; }
+    void renumbered(int before, int now) { if (item_.id == before) item_.id = now; }   // távoli szerkesztő: a playout más azonosítót adott
+    bool dirty() const { return dirty_; }
     void releasePreview();                     // más kezdett előhallgatást a közös csatornán
     void trimSilence();                        // kezdőpont az első hangra (nem zenénél az outro a hallható végére)
     // Fejlesztői ellenőrzéshez
@@ -103,10 +108,13 @@ public:
     void playFrom(qint64 ms);
     bool previewing() const { return playing_; }
     bool save();
+    void clearFields();                        // a mezők és a jelölők kiürítése (mentésig semmi nem változik)
+    void addAnother(const QStringList &paths); // a fájlok felvétele ugyanebbe a kategóriába, és a szerkesztésük
     void setEnvelopeEditing(bool on);          // fejlesztői ellenőrzéshez is
 
 signals:
     void saved(int itemId);
+    void nextRequested(const QVector<int> &itemIds);   // „Mentés és új elem…”: ezek szerkesztése jön sorban
     void previewStarting();
     void message(const QString &text);
 
@@ -137,9 +145,16 @@ private:
     Item item_;
     QLineEdit *title_, *artist_, *album_, *genre_;
     QSpinBox *year_;
+    QLineEdit *comment_ = nullptr;
+    QComboBox *ending_ = nullptr;
+    QSpinBox *rest_ = nullptr;
+    class QCheckBox *fromOn_ = nullptr, *untilOn_ = nullptr;
+    class QDateEdit *from_ = nullptr, *until_ = nullptr;
+    QPushButton *another_ = nullptr;
     QComboBox *category_, *energy_, *key_, *vocal_;
     class QToolButton *extraCats_ = nullptr;   // további kategóriák
     void updateExtraCatsText();
+    class QCheckBox *noStretch_ = nullptr;     // időnyújtás tiltva
     class TransOutEdit *transOut_ = nullptr;   // kilépés a következő elemre (például a szám intrójára)
     QDoubleSpinBox *bpm_;
     QCheckBox *dayparts_[5];

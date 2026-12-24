@@ -103,9 +103,10 @@ void MixdownRenderer::render(int64_t from, int frames, float *out)
         }
         o.next += n;
         float *dst = out + size_t(a - from) * kChannels;
+        const float itemGain = Source::gainFor(c.path);          // az elem saját hangereje
         for (int i = 0; i < n; ++i) {
             const int64_t f = fileAt + i;   // fájlbeli képkocka
-            float g = envGain(c.env, f);
+            float g = envGain(c.env, f) * itemGain;
             const int64_t fromIn = f - c.in, toEnd = c.end - f;
             if (c.fadeIn > 0 && fromIn < c.fadeIn) g *= fadeGain(FadeCurve::SCurve, 0.f, 1.f, float(fromIn) / float(c.fadeIn));
             if (c.fadeOut > 0 && toEnd <= c.fadeOut) g *= fadeGain(FadeCurve::SCurve, 1.f, 0.f, 1.f - float(toEnd) / float(c.fadeOut));

@@ -1,6 +1,8 @@
+#include "core/StationTime.h"
 #include "core/NowPlaying.h"
 #include "i18n.h"
 
+#include "core/Secrets.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -38,7 +40,7 @@ NowPlaying::Config NowPlaying::loadConfig()
     c.icecastUrl = s.value("nowplaying/icecastUrl", c.icecastUrl).toString();
     c.icecastMount = s.value("nowplaying/icecastMount", c.icecastMount).toString();
     c.icecastUser = s.value("nowplaying/icecastUser", c.icecastUser).toString();
-    c.icecastPassword = s.value("nowplaying/icecastPassword").toString();
+    c.icecastPassword = secrets::reveal(s.value("nowplaying/icecastPassword").toString());
     return c;
 }
 
@@ -56,7 +58,7 @@ void NowPlaying::saveConfig(const Config &c)
     s.setValue("nowplaying/icecastUrl", c.icecastUrl);
     s.setValue("nowplaying/icecastMount", c.icecastMount);
     s.setValue("nowplaying/icecastUser", c.icecastUser);
-    s.setValue("nowplaying/icecastPassword", c.icecastPassword);
+    s.setValue("nowplaying/icecastPassword", secrets::protect(c.icecastPassword));
 }
 
 void NowPlaying::configure(const Config &c)
@@ -82,7 +84,7 @@ QString NowPlaying::render(const QString &format, const Track &t, const Track &n
     out.replace(QLatin1String("%duration%"), t.durationMs > 0 ? mmss(t.durationMs) : QString());
     out.replace(QLatin1String("%next_title%"), next.title);
     out.replace(QLatin1String("%next_artist%"), next.artist);
-    out.replace(QLatin1String("%time%"), QTime::currentTime().toString(QStringLiteral("HH:mm")));
+    out.replace(QLatin1String("%time%"), eter::wallNow().time().toString(QStringLiteral("HH:mm")));
     out.replace(QLatin1String("\\n"), QLatin1String("\n"));
     // Hiányzó mező után ne maradjon árva elválasztó („ - Cím”, „Előadó - ”, „Most:  - Cím”). Csak a szóközökkel
     // körülvett elválasztókat érinti, így a címekben lévő kötőjel („Jay-Z”, „AC/DC”) megmarad.
@@ -168,14 +170,14 @@ bool NowPlaying::writeFile(const QString &text)
     QSaveFile f(path);
     if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) {
         fileError_.clear();
-        fileAt_ = QDateTime::currentDateTime();
+        fileAt_ = eter::wallNow();
         return true;
     }
     // Ha az olvasó program zárolja a fájlt (Windows), a csere nem megy: közvetlen felülírás.
     QFile direct(path);
     if (direct.open(QIODevice::WriteOnly | QIODevice::Truncate) && direct.write(data) == data.size()) {
         fileError_.clear();
-        fileAt_ = QDateTime::currentDateTime();
+        fileAt_ = eter::wallNow();
         return true;
     }
     fileError_ = direct.errorString().isEmpty() ? f.errorString() : direct.errorString();
@@ -211,7 +213,7 @@ void NowPlaying::sendIcecast(const QString &text)
         const int code = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (r->error() == QNetworkReply::NoError && code == 200) {
             iceError_.clear();
-            iceAt_ = QDateTime::currentDateTime();
+            iceAt_ = eter::wallNow();
         } else if (code == 401) {
             iceError_ = TR("a szerver nem fogadta el a felhasználónevet vagy a jelszót");
         } else if (code == 400 || code == 404) {

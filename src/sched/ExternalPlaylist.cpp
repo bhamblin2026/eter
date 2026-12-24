@@ -475,10 +475,19 @@ QVector<int> ExternalPlaylists::hourSlice(const ExtFile &f, int hour, QVector<Re
     return out;
 }
 
+QString ExtReport::checkText() const
+{
+    QString s;
+    if (expired) s += TR(", %1 lejárt").arg(expired);
+    if (disabled) s += TR(", %1 letiltott").arg(disabled);
+    if (noFile) s += TR(", %1 fájlja nem érhető el").arg(noFile);
+    return s;
+}
+
 int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now)
 {
     if (!enabled()) return -1;
-    const QDateTime hour(hourIn.date(), QTime(hourIn.time().hour(), 0));
+    const QDateTime hour = eter::hourStart(hourIn);
     const QVector<ExtFile> files = scan();
     const ExtFile *f = fileFor(hour, files);
     if (!f) return -1;
@@ -488,12 +497,15 @@ int ExternalPlaylists::importHour(const QDateTime &hourIn, const QDateTime &now)
 int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, const QDateTime &now)
 {
     const ExtFile *f = &file;
-    const QDateTime hour(hourIn.date(), QTime(hourIn.time().hour(), 0));
-    const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + hour.time().hour();
+    const QDateTime hour = eter::hourStart(hourIn);
+    const int key = eter::keyOf(hour);
+    const QString hourName = eter::keyHourName(key);
     ExtReport rep;
     rep.file = f->name;
     rep.key = key;
     QVector<Resolved> all;
+    const bool skipBad = db_->setting("ext_skip_bad", "0") == "1";
+    QSet<int> skipped;
     const QVector<int> slice = hourSlice(*f, hour.time().hour(), all, rep);
     const QVector<ext::Line> &lines = parsed(*f).lines;
     for (int i : slice) {
@@ -505,17 +517,32 @@ int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, 
             ++rep.missing;
             rep.missingPaths << (i < lines.size() ? lines[i].path : r.path);
         }
+        // A hangtári elem ellenőrzése: érvényes-e azon a napon, engedélyezett-e, megvan-e a fájlja.
+        if (r.itemId && r.state == 0) {
+            const Item it = db_->item(r.itemId);
+            QString why;
+            if (!it.enabled) { ++rep.disabled; why = TR("letiltott"); }
+            else if (!it.validOn(Item::dayKey(hour.date()))) { ++rep.expired; why = TR("lejárt vagy még nem érvényes"); }
+            else if (!it.path.contains(QLatin1String("://")) && !QFileInfo::exists(it.path)) { ++rep.noFile; why = TR("a fájl nem érhető el"); }
+            if (!why.isEmpty()) {
+                rep.problems << QStringLiteral("%1: %2").arg(it.title, why);
+                if (skipBad) {
+                    skipped.insert(i);
+                    continue;
+                }
+            }
+        }
         if (r.itemId) rep.lengthMs += r.airMs;
     }
-    if (rep.total - rep.missing <= 0) {
+    if (rep.total - rep.missing - int(skipped.size()) <= 0) {
         if (rep.error.isEmpty()) rep.error = TR("nincs lejátszható elem");
         elog::warning(QStringLiteral("Külső playlist"),
-                      QStringLiteral("%1 → %2:00: %3, tartalék séma").arg(f->name).arg(hour.time().hour(), 2, 10, QLatin1Char('0')).arg(rep.error));
+                      QStringLiteral("%1 → %2: %3, tartalék séma").arg(f->name).arg(hourName).arg(rep.error));
         reports_ << rep;
         return -1;
     }
 
-    const int playlist = db_->playlistFor(hour.date(), hour.time().hour());
+    const int playlist = db_->playlistFor(hour);
     const bool fixedHour = db_->setting("ext_fixed_hour", "1") == "1";
     const qint64 base = hour.toSecsSinceEpoch(), nowSecs = now.toSecsSinceEpoch();
     qint64 t = 0;
@@ -523,7 +550,7 @@ int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, 
     int added = 0, firstEntry = 0;
     for (int i : slice) {
         const Resolved &r = all[i];
-        if (!r.itemId) continue;
+        if (!r.itemId || skipped.contains(i)) continue;
         const bool isFirst = first;
         first = false;
         // Az óra már elmúlt része kimarad (ha az óra közben derül ki, hogy kell).
@@ -540,17 +567,21 @@ int ExternalPlaylists::importFrom(const ExtFile &file, const QDateTime &hourIn, 
         QString note = TR("KÜLSŐ · %1 · %2 elem · %3").arg(f->name).arg(rep.total - rep.missing).arg(mmss(rep.lengthMs));
         if (rep.lengthMs > kHourMs + 15000) note += TR(" · túlfut %1").arg(mmss(rep.lengthMs - kHourMs));
         if (rep.missing) note += TR(" · %1 hiányzik").arg(rep.missing);
+        note += rep.checkText().replace(QStringLiteral(", "), QStringLiteral(" · "));
         db_->setEntryNote(firstEntry, note);
     }
     db_->markGenerated(playlist, clockId(db_));
     remember(key, *f);
     notedMissing_.remove(key);
     elog::info(QStringLiteral("Külső playlist"),
-               QStringLiteral("%1 → %2 %3:00: %4 elem (%5 a hangtárból, %6 új, %7 hiányzik), %8")
-                   .arg(f->name, hour.date().toString(Qt::ISODate)).arg(hour.time().hour(), 2, 10, QLatin1Char('0'))
+               QStringLiteral("%1 → %2 %3: %4 elem (%5 a hangtárból, %6 új, %7 hiányzik), %8")
+                   .arg(f->name, hour.date().toString(Qt::ISODate)).arg(hourName)
                    .arg(added).arg(rep.fromLibrary).arg(rep.added).arg(rep.missing).arg(mmss(rep.lengthMs)));
     for (const QString &p : std::as_const(rep.missingPaths))
         elog::warning(QStringLiteral("Külső playlist"), QStringLiteral("%1: nem található: %2").arg(f->name, p));
+    for (const QString &p : std::as_const(rep.problems))
+        elog::warning(QStringLiteral("Külső playlist"), QStringLiteral("%1 → %2: %3").arg(f->name).arg(hourName).arg(p)
+                                                            + (skipBad ? QStringLiteral(" (") + TR("kimaradt") + QStringLiteral(")") : QString()));
     if (rep.added) db_->notifyItemsChanged();
     reports_ << rep;
     return added;
@@ -561,13 +592,13 @@ int ExternalPlaylists::refresh(const QDateTime &now, int aheadHours)
     if (!enabled()) return 0;
     const QVector<ExtFile> files = scan();
     QHash<QString, QString> recs = records();
-    const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+    const QDateTime thisHour = eter::hourStart(now);
     const int extClock = clockId(db_);
     const bool reload = db_->setting("ext_reload", "1") == "1";
     int changed = 0;
     for (int i = 1; i <= std::max(1, aheadHours); ++i) {
         const QDateTime hour = thisHour.addSecs(qint64(i) * 3600);
-        const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + hour.time().hour();
+        const int key = eter::keyOf(hour);
         const ExtFile *f = fileFor(hour, files);
         if (!f || hour.addSecs(-300) <= now) continue;   // az óra küszöbén már nem cseréli (készenlétben lehet)
         const QString rec = recs.value(QString::number(key));
@@ -575,20 +606,20 @@ int ExternalPlaylists::refresh(const QDateTime &now, int aheadHours)
             if (!reload || rec == sig(*f)) continue;
         } else {
             // Még nem a fájlból készült: ha a tartalékból (vagy kézzel generálva) már elkészült, a fájl felülírja.
-            const int clock = db_->clockAt(hour.date(), hour.time().hour());
+            const int clock = db_->clockAt(hour);
             if (clock && clock != extClock) continue;
-            const int playlist = db_->playlistFor(hour.date(), hour.time().hour());
+            const int playlist = db_->playlistFor(hour);
             if (!db_->playlistGenerated(playlist)) continue;   // az ütemező úgyis a fájlból készíti el
         }
         db_->deleteSchedulerEntriesAt(key);
         if (importHour(hour, now) >= 0) {
             ++changed;
             elog::info(QStringLiteral("Külső playlist"),
-                       QStringLiteral("%1 megváltozott vagy megérkezett: %2:00 újraolvasva").arg(f->name).arg(hour.time().hour(), 2, 10, QLatin1Char('0')));
+                       QStringLiteral("%1 megváltozott vagy megérkezett: %2 újraolvasva").arg(f->name, eter::keyHourName(key)));
         }
     }
     // A régi bejegyzések törlése (két napnál régebbi órák).
-    const int oldest = thisHour.addDays(-2).date().toString("yyyyMMdd").toInt() * 100;
+    const int oldest = thisHour.date().addDays(-2).toString("yyyyMMdd").toInt() * 100;
     bool pruned = false;
     for (auto it = recs.begin(); it != recs.end();) {
         if (it.key().toInt() < oldest) {
@@ -629,13 +660,14 @@ int ExternalPlaylists::importFile(const QString &path, const QDateTime &now, QSt
         }
         if (known ? total > kHourMs * 3 / 2 : p.lines.size() > 40) f.target.hour = -1;
     }
-    const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+    const QDateTime thisHour = eter::hourStart(now);
     int hours = 0;
-    for (int h = 0; h < 24; ++h) {
-        if (f.target.hour >= 0 && h != f.target.hour) continue;
-        const QDateTime hour(f.target.date, QTime(h, 0));
+    for (int slot = 0; slot < eter::daySlots(f.target.date); ++slot) {      // ősszel az ismétlődő óra mindkét alkalma
+        if (!eter::slotExists(f.target.date, slot)) continue;
+        if (f.target.hour >= 0 && eter::slotHour(f.target.date, slot) != f.target.hour) continue;
+        const QDateTime hour = eter::slotStart(f.target.date, slot);
         if (hour < thisHour) continue;
-        const int key = hour.date().toString("yyyyMMdd").toInt() * 100 + h;
+        const int key = eter::keyOf(hour);
         db_->deleteSchedulerEntriesAt(key);
         if (importFrom(f, hour, now) >= 0) ++hours;
     }
@@ -646,13 +678,13 @@ int ExternalPlaylists::importFile(const QString &path, const QDateTime &now, QSt
 void ExternalPlaylists::noteMissing(const QDateTime &hour, bool fallback)
 {
     ExtReport rep;
-    rep.key = hour.date().toString("yyyyMMdd").toInt() * 100 + hour.time().hour();
+    rep.key = eter::keyOf(hour);
     if (notedMissing_.contains(rep.key)) return;     // óránként egyszer
     notedMissing_.insert(rep.key);
     rep.fallback = true;
     rep.error = fallback ? TR("nincs fájl, tartalék séma") : TR("nincs fájl, az óra üres");
-    elog::warning(QStringLiteral("Külső playlist"), QStringLiteral("%1 %2:00: nincs fájl → %3")
-                      .arg(hour.date().toString(Qt::ISODate)).arg(hour.time().hour(), 2, 10, QLatin1Char('0'))
+    elog::warning(QStringLiteral("Külső playlist"), QStringLiteral("%1 %2: nincs fájl → %3")
+                      .arg(hour.date().toString(Qt::ISODate), eter::keyHourName(rep.key))
                       .arg(fallback ? QStringLiteral("tartalék séma") : QStringLiteral("üres marad")));
     reports_ << rep;
 }

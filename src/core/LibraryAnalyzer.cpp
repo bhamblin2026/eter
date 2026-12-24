@@ -154,7 +154,7 @@ void LibraryAnalyzer::refreshCounts()
 void LibraryAnalyzer::tick()
 {
     const bool allowed = cfg_.enabled && !paused_
-                         && (!cfg_.useWindow || inWindow(QDateTime::currentDateTime().time().hour(), cfg_.fromHour, cfg_.toHour));
+                         && (!cfg_.useWindow || inWindow(eter::wallNow().time().hour(), cfg_.fromHour, cfg_.toHour));
     if (!allowed) {
         if (busy_) cancel_.store(true);   // az időablak lejárt vagy kikapcsolták: a folyamatban lévő is álljon le
         timer_->start(30000);
@@ -303,7 +303,7 @@ QString LibraryAnalyzer::status() const
         left += mins >= 120 ? TR(", kb. %1 óra").arg((mins + 30) / 60) : TR(", kb. %1 perc").arg(std::max<qint64>(1, mins));
     }
     if (paused_) return TR("Szünetel · %1").arg(left);
-    if (cfg_.useWindow && !inWindow(QDateTime::currentDateTime().time().hour(), cfg_.fromHour, cfg_.toHour))
+    if (cfg_.useWindow && !inWindow(eter::wallNow().time().hour(), cfg_.fromHour, cfg_.toHour))
         return TR("Az időablakra vár (%1:00 – %2:00) · %3").arg(cfg_.fromHour).arg(cfg_.toHour).arg(left);
     QString s = TR("Elemez · %1").arg(left);
     if (!skip_.isEmpty()) s += TR(" · %1 fájl most nem érhető el").arg(skip_.size());

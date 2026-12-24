@@ -2,6 +2,7 @@
 // kategóriába, és beillesztése a fő playlistbe.
 #pragma once
 #include "db/Database.h"
+#include "sched/Scheduler.h"
 
 #include <QDateTime>
 #include <QPointer>
@@ -40,6 +41,11 @@ struct DayBackend {
     std::function<void(const QVector<int> &itemIds, int before, int playlistId)> insert;
     std::function<void(const QVector<int> &entryIds)> remove;
     std::function<QString(const QVector<QDateTime> &hours, bool replace)> generate;
+    std::function<int(int playlistId)> copyHour;                   // a másolt elemek száma
+    std::function<int(int playlistId, bool replace)> pasteHour;    // a beillesztett elemek száma
+    std::function<int(int playlistId)> clearHour;                  // a törölt elemek száma
+    // Távoli szerkesztő: az adásnapló a playoutról jön (üres: a helyi adatbázisból).
+    std::function<QVector<LogRow>(const QDate &)> log;
 };
 
 class PlaylistEditorPage : public QWidget {
@@ -53,11 +59,21 @@ public:
     void setName(const QString &name);
     bool save();
     int currentId() const { return id_; }
+    static QString generatedText(const GenerateResult &r);   // a generálás összegzése egy sorban
+    // Távoli szerkesztő: a hangtár a playouté; a húzott fájlok feltöltésre mennek (done: az új elemek).
+    using Uploader = std::function<void(const QStringList &paths, std::function<void(const QVector<int> &ids)> done)>;
+    void setRemoteMode(Uploader up);
+    void setRemoteOnline(bool on) { online_ = on; updateState(); refreshDay(); }   // kapcsolat nélkül a napok nem szerkeszthetők
+    LibraryPanel *library() const { return library_; }
+    void rowRenumbered(const QString &table, int before, int now);
+    bool saveForTest() { return save(); }
+    void openForTest(int id) { open(id); }
     int itemCount() const { return items_.size(); }
     bool dirty() const { return dirty_; }
 
     // Generált napok (az adás-playlist napjai)
     void setDayBackend(const DayBackend &b) { day_ = b; }
+    void dayLogArrived() { if (dayMode_ && isVisible()) refreshDay(); }   // távoli szerkesztő: megjött a kért nap adásnaplója
     void dayDataChanged();                   // az adás-playlist változott: frissítés (összevonva)
     void showDay(const QDate &date);         // a „Generált napok” nézet a megadott nappal
     bool dayMode() const { return dayMode_; }
@@ -66,6 +82,9 @@ public:
     void dayInsertForTest(const QVector<int> &itemIds, int toTableRow);
     void dayRemoveForTest(int tableRow);
     void dayGenerateMissingForTest();
+    void dayHourForTest(const QString &op, int hour);
+    void goToDayForTest(const QDate &d) { goToDay(d); }
+    int duplicatesForTest() const { return int(dupRows_.size()); }
 
 protected:
     void showEvent(class QShowEvent *) override;
@@ -74,6 +93,9 @@ signals:
     void insertRequested(int savedPlaylistId);
     void editRequested(int itemId);
     void message(const QString &text);
+
+public:
+    bool hasUnsaved() const { return dirty_ && !items_.isEmpty(); }
 
 private:
     void reloadSaved();
@@ -89,8 +111,10 @@ private:
     void buildDayView();
     void setDayMode(bool on);
     void refreshDay();
+    void updateShiftBar();
+    class QLabel *shiftBar_ = nullptr;
     struct DayCell {
-        enum Kind { Header, Row, Empty } kind = Row;
+        enum Kind { Header, Row, Empty, Log } kind = Row;
         int hour = 0, entryId = 0, lock = 0;
     };
     struct Target { int before = 0, hour = 0; };
@@ -102,6 +126,12 @@ private:
     void dayRemoveSelected();
     void dayGenerate(const QVector<int> &hours, bool replace);
     int firstDayHour() const;
+    bool editableTarget(const Target &t);
+    void dayCopyHour(int hour);
+    void dayPasteHour(int hour, bool replace);
+    void dayClearHour(int hour);
+    void goToDay(const QDate &d);
+    void nextDuplicate();
     void scrollToFirstContent();             // az első óra, amelyben van elem (az üres éjszakai órák fölé)                // a nap első szerkeszthető órája (ma: a mostani)
 
     Database *db_;
@@ -116,6 +146,11 @@ private:
     int id_ = 0;                 // a szerkesztett mentett playlist; 0 = még nincs elmentve
     bool dirty_ = false;
     bool loading_ = false;
+    bool remote_ = false, online_ = true;
+    Uploader upload_;
+    QPushButton *cats_ = nullptr;
+    QVector<int> openIds_;       // a megnyitott playlist elemei a megnyitáskor: ebből látszik, ha közben máshol átírták
+    void addPaths(const QStringList &paths, std::function<void(const QVector<int> &)> done);
 
     DayBackend day_;
     bool dayMode_ = false;
@@ -128,6 +163,12 @@ private:
     QListWidget *hourList_ = nullptr;
     PlaylistTable *dayTable_ = nullptr;
     QVector<DayCell> dayView_;
+    class QDateEdit *dayPick_ = nullptr;
+    QPushButton *showPast_ = nullptr, *dupBtn_ = nullptr;
+    QLabel *dayLive_ = nullptr;
+    QString hourClipText_;                   // a másolt óra („2026.12.22 13:00 · 14 elem”); üres = nincs
+    QVector<int> dupRows_;                   // az ismétlődő vagy ütköző sorok (táblázatsor)
+    int dupAt_ = -1;
     QSet<int> collapsed_;                    // becsukott órák
     QTimer *dayTimer_ = nullptr;
     QString daySig_;                         // a legutóbb kirajzolt nap ujjlenyomata (felesleges újraépítés ellen)

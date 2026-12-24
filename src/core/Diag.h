@@ -65,4 +65,6 @@ bool writeReport(const QString &zipPath, const ReportOptions &o, QString *err);
 // Fejlesztéshez: a fő szál szándékos blokkolása (ETER_DIAG_TEST).
 QString selfTest();
 
+QByteArray settingsTextForTest();
+
 } // namespace diag

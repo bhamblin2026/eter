@@ -43,6 +43,16 @@ ProcConfig ProcConfig::fromPreset(int p)
         c.compAttackMs = 5;
         c.compReleaseMs = 150;
         break;
+    case External:      // külső processzor elé: csak lassú szintezés, bőséges csúcstartalékkal; a tömörítés az övé
+        c.agc = true;
+        c.targetLufs = -20;
+        c.agcMaxGainDb = 9;
+        c.agcMaxCutDb = 15;
+        c.agcSpeedSec = 12;
+        c.comp = false;
+        c.limiter = true;
+        c.ceilingDbTp = -6;
+        break;
     default:            // Light (és az egyéni alapja)
         c.agc = true;
         c.agcMaxGainDb = 9;

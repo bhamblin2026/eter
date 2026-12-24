@@ -1,7 +1,9 @@
+#include "core/StationTime.h"
 #include "net/Webhooks.h"
 
 #include "i18n.h"
 
+#include "core/Secrets.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -19,7 +21,7 @@
 
 namespace {
 
-const char *kKeys[] = {"track", "cart", "mic_on", "mic_off", "stop"};
+const char *kKeys[] = {"track", "cart", "mic_on", "mic_off", "stop", "stream_down", "stream_up"};
 
 QString jsonEscape(const QString &s)
 {
@@ -47,8 +49,8 @@ void Webhooks::load()
         h.name = o.value("name").toString();
         h.event = Event(std::clamp(o.value("event").toInt(), 0, kEvents - 1));
         h.method = o.value("method").toString(QStringLiteral("POST")).toUpper();
-        h.url = o.value("url").toString();
-        h.headers = o.value("headers").toString();
+        h.url = secrets::reveal(o.value("url").toString());
+        h.headers = secrets::reveal(o.value("headers").toString());
         h.bodyType = BodyType(std::clamp(o.value("bodyType").toInt(), 0, 2));
         h.body = o.value("body").toString();
         h.enabled = o.value("enabled").toBool(true);
@@ -66,7 +68,7 @@ void Webhooks::setHooks(const QVector<Hook> &hooks)
     QJsonArray arr;
     for (const Hook &h : hooks_) {
         arr << QJsonObject{{"id", h.id},           {"name", h.name},       {"event", int(h.event)},     {"method", h.method},
-                           {"url", h.url},         {"headers", h.headers}, {"bodyType", int(h.bodyType)}, {"body", h.body},
+                           {"url", secrets::protect(h.url)}, {"headers", secrets::protect(h.headers)}, {"bodyType", int(h.bodyType)}, {"body", h.body},
                            {"enabled", h.enabled}, {"music", h.music},     {"other", h.other},          {"vt", h.vt},
                            {"timeout", h.timeoutS}};
     }
@@ -98,6 +100,8 @@ QString Webhooks::eventLabel(Event e)
     case MicOn: return TR("Mikrofon be");
     case MicOff: return TR("Mikrofon ki");
     case Stop: return TR("Adás leáll");
+    case StreamDown: return TR("Stream kiesett");
+    case StreamUp: return TR("Stream helyreállt");
     }
     return {};
 }
@@ -112,6 +116,8 @@ QString Webhooks::eventHelp(Event e)
     case MicOn: return TR("Amikor a Mikrofon (ON AIR) gombot bekapcsolják.");
     case MicOff: return TR("Amikor a Mikrofon (ON AIR) gombot kikapcsolják.");
     case Stop: return TR("Amikor 3 mp óta semmi sem szól (az adás leállt vagy kiürült a playlist).");
+    case StreamDown: return TR("Amikor egy bekapcsolt stream a Stream fülön beállított ideje nem ad, vagy végleg hibára váltott (%stream%, %reason%).");
+    case StreamUp: return TR("Amikor egy kiesettnek jelzett stream újra ad (%stream%).");
     }
     return {};
 }
@@ -119,7 +125,7 @@ QString Webhooks::eventHelp(Event e)
 QStringList Webhooks::tokens()
 {
     return {"%artist%", "%title%", "%category%", "%kind%", "%duration%", "%duration_s%", "%next_artist%", "%next_title%",
-            "%player%", "%time%", "%event%", "%cart_slot%", "%cart_title%", "%mic%"};
+            "%player%", "%time%", "%event%", "%cart_slot%", "%cart_title%", "%mic%", "%stream%", "%reason%"};
 }
 
 QHash<QString, QString> Webhooks::sampleVars(Event e)
@@ -129,8 +135,9 @@ QHash<QString, QString> Webhooks::sampleVars(Event e)
                               {"duration", QStringLiteral("3:26")},        {"duration_s", QStringLiteral("206")},
                               {"next_artist", QStringLiteral("Dua Lipa")}, {"next_title", QStringLiteral("Houdini")},
                               {"player", QStringLiteral("A")},             {"cart_slot", QStringLiteral("3")},
-                              {"cart_title", QStringLiteral("Taps")},      {"mic", e == MicOn ? "on" : "off"}};
-    v.insert("time", QDateTime::currentDateTime().toString(Qt::ISODate));
+                              {"cart_title", QStringLiteral("Taps")},      {"mic", e == MicOn ? "on" : "off"},
+                              {"stream", QStringLiteral("Fő stream")},     {"reason", QStringLiteral("connection lost")}};
+    v.insert("time", eter::isoWall(eter::wallNow()));
     v.insert("event", eventKey(e));
     return v;
 }
@@ -212,7 +219,7 @@ void Webhooks::send(const Hook &h, const QHash<QString, QString> &vars, const QS
 {
     const Prepared p = prepare(h, vars);
     auto finish = [this, h, what, done](bool ok, const QString &result) {
-        LogEntry e{QDateTime::currentDateTime(), h.id, h.name, what, result, ok};
+        LogEntry e{eter::wallNow(), h.id, h.name, what, result, ok};
         log_.prepend(e);
         if (log_.size() > 50) log_.resize(50);
         status_.insert(h.id, (ok ? TR("OK · %1") : TR("hiba: %1")).arg(ok ? e.at.toString("HH:mm") : result));

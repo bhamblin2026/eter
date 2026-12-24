@@ -1,5 +1,7 @@
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "Widgets.h"
+#include "FlowBox.h"
 #include "MixEditorPage.h"
 #include "Library.h"
 #include "SchedulerPage.h"
@@ -112,6 +114,22 @@ protected:
         const QString t = fontMetrics().elidedText(text(), Qt::ElideRight, r.width());
         p.drawText(r, int(alignment()), t);
         if (t != text() && toolTip().isEmpty()) setToolTip(text());
+    }
+};
+
+// Az idővonal fejléce: ha a cím és az eszközök egy sorban nem férnek el, az eszközök külön sorba kerülnek.
+class WrapHeader : public QFrame {
+public:
+    QBoxLayout *box = nullptr;
+    QWidget *tools = nullptr;
+
+protected:
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QFrame::resizeEvent(e);
+        if (!box || !tools) return;
+        const auto dir = width() < tools->sizeHint().width() + 260 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        if (box->direction() != dir) box->setDirection(dir);
     }
 };
 
@@ -965,18 +983,24 @@ MixEditorPage::MixEditorPage(Database *db, eter::Engine *engine, QWidget *parent
     auto *tv = new QVBoxLayout(tl);
     tv->setContentsMargins(1, 1, 1, 1);
     tv->setSpacing(0);
-    auto *head = new QFrame;
+    auto *head = new WrapHeader;
     head->setObjectName("panelHeader");
     auto *h = new QHBoxLayout(head);
     h->setContentsMargins(10, 8, 10, 8);
     h->setSpacing(8);
+    auto *nav = new QHBoxLayout;
+    auto *tools = new FlowBox;
+    auto *th = tools->flow;
+    th->setSpacing(8);
+    head->box = h;
+    head->tools = tools;
     auto *prev = new QPushButton(QStringLiteral("‹"));
     prev->setAccessibleName(TR("Előző átmenet"));
     prev->setToolTip(TR("Előző átmenet"));
     auto *nextBtn = new QPushButton(QStringLiteral("›"));
     nextBtn->setAccessibleName(TR("Következő átmenet"));
     nextBtn->setToolTip(TR("Következő átmenet"));
-    title_ = new QLabel;
+    title_ = new ElideLabel;
     title_->setObjectName("panelTitle");
     title_->setTextFormat(Qt::PlainText);
     title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -997,21 +1021,22 @@ MixEditorPage::MixEditorPage(Database *db, eter::Engine *engine, QWidget *parent
     zoomIn->setAccessibleName(TR("Nagyítás"));
     auto *zoomLabel = new QLabel;
     zoomLabel->setObjectName("mono");
-    h->addWidget(prev);
-    h->addWidget(nextBtn);
-    h->addWidget(title_, 1);
+    nav->addWidget(prev);
+    nav->addWidget(nextBtn);
+    nav->addWidget(title_, 1);
+    h->addLayout(nav, 1);
+    h->addWidget(tools);
     envBtn_ = new QPushButton(TR("Hangerőgörbe"));
     envBtn_->setCheckable(true);
     envBtn_->setToolTip(TR("Az elemek hangerejének szerkesztése a hullámformán: pontok letétele és húzása. A görbe az elemhez "
                            "tartozik, bárhol szól, így szól."));
-    h->addWidget(triple_);
-    h->addWidget(envBtn_);
-    h->addWidget(previewBtn_);
-    h->addWidget(loop_);
-    h->addSpacing(4);
-    h->addWidget(zoomOut);
-    h->addWidget(zoomLabel);
-    h->addWidget(zoomIn);
+    th->addWidget(triple_);
+    th->addWidget(envBtn_);
+    th->addWidget(previewBtn_);
+    th->addWidget(loop_);
+    th->addWidget(zoomOut);
+    th->addWidget(zoomLabel);
+    th->addWidget(zoomIn);
     tv->addWidget(head);
     autoBanner_ = new QLabel(TR("Automatikus mix van bekapcsolva: a két zene közti átmeneteket a program keveri, az itt mentett "
                                 "beállításuk most nem érvényes (a voice track igen). A nem zenei elemek (jingle, hírek, reklám) "
@@ -1479,7 +1504,7 @@ MixParams MixEditorPage::resolveMix(const MixPair &pair, int *kind) const
         const eter::SmartMixSettings &sm = smartFor(pair.from);
         if (autoActive_ && !bothMusic && sm.allItems && !(sm.savedWins && savedHere) && wo.ready && wo.profile.valid) {
             const eter::SmartMixPlan sp = eter::planAutoMix(wo.profile, wi.profile, music(pair.from), music(pair.to), pair.from.bpm,
-                                                            pair.to.bpm, pair.from.musicKey, pair.to.musicKey, sm);
+                                                            pair.to.bpm, pair.from.musicKey, pair.to.musicKey, eter::withEnding(sm, pair.from.ending));
             if (sp.valid) {
                 if (kind) *kind = 0;
                 p.mixOutMs = sp.mixOutMs;
@@ -1518,7 +1543,7 @@ MixParams MixEditorPage::resolveMix(const MixPair &pair, int *kind) const
     if (autoActive_ && smartFor(pair.from).enabled && isMusic(pair.from) && isMusic(pair.to) && w.ready && w.profile.valid) {
         const Wave wi = waves_.value(pair.to.id);
         const eter::SmartMixPlan sp = eter::planAutoMix(w.profile, wi.profile, true, true, pair.from.bpm, pair.to.bpm,
-                                                        pair.from.musicKey, pair.to.musicKey, smartFor(pair.from));
+                                                        pair.from.musicKey, pair.to.musicKey, eter::withEnding(smartFor(pair.from), pair.from.ending));
         if (sp.valid) {
             if (kind) *kind = 0;
             p.mixOutMs = sp.mixOutMs;
@@ -1610,6 +1635,7 @@ void MixEditorPage::loadCurrent()
 void MixEditorPage::requestWave(const Item &item)
 {
     if (!item.id || waves_.contains(item.id)) return;
+    if (audioProvider_ && !audioProvider_(item)) return;
     // A tár ne nőjön a végtelenségig (hetekig futó adás): a már nem a playlistben lévő elemek hullámképe kikerül.
     if (waves_.size() >= kMaxWaves) pruneWaves();
     waves_.insert(item.id, Wave());
@@ -2080,6 +2106,21 @@ void MixEditorPage::setRemoteMode(bool on)
     vtFile_->setVisible(!on);
 }
 
+void MixEditorPage::fileArrived(int itemId)
+{
+    if (const auto w = waves_.constFind(itemId); w != waves_.constEnd()) {
+        if (w->ready) return;
+        waves_.remove(itemId);
+    }
+    const Item it = db_->item(itemId);
+    for (const Item &x : std::as_const(shownItems_))
+        if (x.id == itemId) requestWave(it);
+    for (int j = 0; j < shown(); ++j) {
+        if (timeline_->params(j).vtItemId == itemId) applyVt(j);
+        if (timeline_->params(j).ovlItemId == itemId) applyOvl(j);
+    }
+}
+
 void MixEditorPage::setVtUploader(VtUploader uploader, bool allowed)
 {
     vtUploader_ = std::move(uploader);
@@ -2257,7 +2298,7 @@ void MixEditorPage::finishRecording()
 
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/voicetracks");
     QDir().mkpath(dir);
-    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime now = eter::wallNow();
     const QString path = dir + QStringLiteral("/vt-%1.wav").arg(now.toString("yyyyMMdd-HHmmss"));
     if (!writeMonoWav(path, cut, eter::kRate)) {
         showParams();
@@ -2761,7 +2802,7 @@ QString MixEditorPage::smartPlanText() const
     const Wave wo = waves_.value(pr.from.id), wi = waves_.value(pr.to.id);
     if (!wo.ready || !wo.profile.valid) return TR("Okos mix: a kimenő elem elemzése még folyik…");
     const eter::SmartMixPlan sp = eter::planAutoMix(wo.profile, wi.profile, music(pr.from), music(pr.to), pr.from.bpm,
-                                                    pr.to.bpm, pr.from.musicKey, pr.to.musicKey, smart_);
+                                                    pr.to.bpm, pr.from.musicKey, pr.to.musicKey, eter::withEnding(smart_, pr.from.ending));
     if (!sp.valid) return {};
     QString hidden;
     if (sp.hiddenAtMs > 0)

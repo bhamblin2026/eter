@@ -1,6 +1,11 @@
 // A főablak: pontos időre igazítás. A fix idejű elemek (például az óra eleji hírek) előtt kiszámolja, mennyit késik
 // vagy siet hozzájuk a playlist, és kitöltést vagy rövidítést javasol, beállítástól függően végre is hajtja.
+#include "core/StationTime.h"
 #include "MainWindow.h"
+#include "PlaylistEditorPage.h"
+#include "net/Webhooks.h"
+#include "stream/StreamManager.h"
+#include "ui/StreamPage.h"
 #include "PlayerWidget.h"
 #include "core/ArtistSplit.h"
 #include "core/MusicKey.h"
@@ -11,6 +16,7 @@
 
 #include <QCheckBox>
 #include "SchedulerPage.h"
+#include "TimedEventsPage.h"
 #include "core/ErrorLog.h"
 #include <QComboBox>
 #include <QDialog>
@@ -21,6 +27,16 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QFile>
+#include <QEventLoop>
+#include <QKeySequence>
+#include <QTimer>
+#include <QLocale>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QTimeEdit>
+#include <random>
 #include <QRandomGenerator>
 #include <QStatusBar>
 #include <QTableWidget>
@@ -46,7 +62,11 @@ static QString diffText(qint64 d)
 qint64 MainWindow::rowAirMs(const Row &r)
 {
     // Ugyanígy számol a kezdési idők becslése is: a mix pontig, ennek híján a teljes hossz.
-    return r.item.mixOutMs > 0 ? r.item.mixOutMs : r.frames * 1000 / eter::kRate;
+    // A kezdőponttól: a jelölőpontok a fájl elejétől mért helyek.
+    const qint64 fileMs = r.frames * 1000 / eter::kRate;
+    const qint64 end = r.item.mixOutMs > 0 ? r.item.mixOutMs
+                       : r.item.cueOutMs > 0 ? (fileMs > 0 ? std::min(r.item.cueOutMs, fileMs) : r.item.cueOutMs) : fileMs;
+    return std::max<qint64>(0, end - r.item.cueInMs);
 }
 
 const MainWindow::FixInfo *MainWindow::nextFix() const
@@ -103,6 +123,16 @@ void MainWindow::updateFixBar()
             tip += QStringLiteral("\n%1 · %2").arg(f2.fixedAt.toString("HH:mm:ss"), r2->item.title);
         }
     }
+    // Időnyújtás: ennyivel lett pontosabb; kézi módban csak javaslat.
+    if (f->stretchSongs > 0) {
+        const qint64 left = f->diffMs - f->stretchMs;     // kézi módban a diffMs a nyújtás nélküli eltérés
+        const QString sum = QStringLiteral("%1%2").arg(f->stretchMs < 0 ? QStringLiteral("−") : QStringLiteral("+"), mmssText(f->stretchMs));
+        text += QStringLiteral(" <span style=\"color:#9aa3af\">·</span> <span style=\"color:#8fe3ff\">%1</span>")
+                    .arg(mode_ == Auto ? TR("időnyújtással: %1 zene, összesen %2").arg(f->stretchSongs).arg(sum) : std::llabs(left) < 1000 ? TR("időnyújtással pontos lenne (%1)").arg(sum)
+                                                 : TR("időnyújtással %1 maradna (%2)").arg(mmssText(left), sum));
+        tip += QLatin1Char('\n') + (mode_ == Auto ? TR("A fix pont előtti zenék kissé gyorsabban vagy lassabban szólnak, változatlan hangmagassággal.")
+                                                 : TR("Az időnyújtást a program csak Automata módban alkalmazza."));
+    }
     // Túllógás a HARD pont előtt: hány sor marad ki előreláthatóan, és mennyi szól a belelógó utolsóból.
     {
         int skips = 0, pct = -1;
@@ -154,6 +184,8 @@ void MainWindow::updateFixBar()
     fixBar_->show();
 }
 
+QString MainWindow::fixBarTextForTest() const { return fixText_ ? fixText_->text() : QString(); }
+
 int MainWindow::defaultFillCategory(int fixRowId) const
 {
     // A fix pont előtti zene órájának sémája: annak saját beállítása, ha van, különben az általános.
@@ -163,7 +195,7 @@ int MainWindow::defaultFillCategory(int fixRowId) const
         const Row *fixRow = const_cast<MainWindow *>(this)->rowById(fixRowId);
         QDateTime t = fixRow && fixRow->fixedAt.isValid() ? fixRow->fixedAt : plannedStart_.value(fixRowId, eter::now());
         t = t.addSecs(-1);
-        clockId = const_cast<Database *>(db_)->clockAt(t.date(), t.time().hour());
+        clockId = const_cast<Database *>(db_)->clockAt(t);
     }
     QString setting = clockId ? db_->setting(QStringLiteral("fix_fill_category_clock_%1").arg(clockId), QString()) : QString();
     if (setting.isEmpty()) setting = db_->setting("fix_fill_category", "0");
@@ -233,9 +265,10 @@ QVector<Item> MainWindow::fillPool(int fixRowId, int categoryId, const QSet<int>
         }
         struct Cand { Item item; qint64 nearest; };
         QVector<Cand> all;
+        const QDateTime fixT = eter::local(fixS);
         const QSet<int> branch = const_cast<Database *>(db_)->categoryBranch(categoryId);   // az alkategóriákkal együtt
         for (const Item &it : const_cast<Database *>(db_)->items()) {
-            if (!it.inAnyCategory(branch) || !it.enabled || it.airMs() <= 0 || missingItems_.contains(it.id) || avoidItems.contains(it.id)) continue;
+            if (!it.inAnyCategory(branch) || !it.enabled || !it.validAt(fixT) || it.airMs() <= 0 || missingItems_.contains(it.id) || avoidItems.contains(it.id)) continue;
             if (const qint64 t = removedByHand_.value(it.id); t && QDateTime::currentMSecsSinceEpoch() - t < 2 * 3600 * 1000LL) continue;
             if (const QStringList names = artists::split(it.artist, seps, groups);
                 std::any_of(names.begin(), names.end(), [&](const QString &a) { return nearArtists.contains(a); }))
@@ -243,6 +276,7 @@ QVector<Item> MainWindow::fillPool(int fixRowId, int categoryId, const QSet<int>
             qint64 nearest = std::numeric_limits<qint64>::max();
             for (qint64 t : times.value(it.id)) nearest = std::min(nearest, std::llabs(t - fixS));
             if (it.lastPlayedAt > 0) nearest = std::min(nearest, std::llabs(fixS - it.lastPlayedAt));
+            if (it.restHours > 0 && nearest < it.restHours * 3600LL) continue;          // saját rotáció
             all.push_back({it, nearest});
         }
         for (qint64 gap : {titleGap, titleGap / 2, qint64(1800)}) {
@@ -251,10 +285,13 @@ QVector<Item> MainWindow::fillPool(int fixRowId, int categoryId, const QSet<int>
                 if (c.nearest >= gap) pool << c.item;
             if (pool.size() >= 8) break;
         }
-        // A fix ponttól legtávolabb szólók előnyben (órás pontossággal; azon belül véletlenszerűen).
+        // A fix ponttól legtávolabb szólók előnyben (órás pontossággal; azon belül a fix pontból számolt, állandó sorrendben).
         QHash<int, qint64> dist;
         for (const Cand &c : all) dist.insert(c.item.id, std::min<qint64>(c.nearest, 48 * 3600) / 3600);
-        std::shuffle(pool.begin(), pool.end(), *QRandomGenerator::global());
+        // Ismételhető: ugyanahhoz a fix ponthoz ugyanabból a hangtárból mindig ugyanaz a sorrend (és így a javaslat).
+        std::sort(pool.begin(), pool.end(), [](const Item &a, const Item &b) { return a.id < b.id; });
+        std::mt19937 order(quint32(fixS / 60) * 2654435761u + quint32(categoryId));
+        std::shuffle(pool.begin(), pool.end(), order);
         std::stable_sort(pool.begin(), pool.end(), [&](const Item &a, const Item &b) { return dist.value(a.id) > dist.value(b.id); });
         if (pool.size() > 120) pool.resize(120);
     }
@@ -295,10 +332,18 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
     const int at = indexOfRow(fixRowId);
     if (at < 0) return best;
 
-    struct Removable { int rowId; qint64 ms; };
+    struct Removable { int rowId; qint64 ms; qint64 cost; };
     QVector<Removable> removable;
-    if (allowRemove)
-        for (int i : removableBeforeFix(at)) removable.push_back({rows_[i].id, rowAirMs(rows_[i])});
+    // Számot csak túllógásnál vesz ki: hiánynál a lista marad, a töltelék csak a hiányt tölti ki.
+    if (allowRemove && diffMs < 0)
+        for (int i : removableBeforeFix(at)) removable.push_back({rows_[i].id, rowAirMs(rows_[i]), 4000});
+    // „Elsőként marad ki” elem mellett a többi kivétele drágább: csak akkor kerül rájuk sor, ha az előbbiek nem elegek.
+    const bool anyFirst = std::any_of(removable.begin(), removable.end(), [&](const Removable &m) {
+        const int i = indexOfRow(m.rowId);
+        return i >= 0 && rows_[i].trans.drop == 2;
+    });
+    if (anyFirst)
+        for (Removable &m : removable) m.cost = rows_[indexOfRow(m.rowId)].trans.drop == 2 ? 1000 : 20000;
 
     const QVector<Item> pool = fillPool(fixRowId, categoryId, avoidItems);
     const int n = int(pool.size()), n3 = std::min(n, 40);
@@ -339,7 +384,8 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
     auto evaluate = [&](const QVector<int> &removeIdx) {
         qint64 gap = diffMs;
         for (int k : removeIdx) gap += removable[k].ms;
-        const qint64 base = 4000 * removeIdx.size();
+        qint64 base = 0;
+        for (int k : removeIdx) base += removable[k].cost;
         // A kivétel után megmaradó zenei sorrend: az új szomszédságok szintje, és az utolsó megmaradó zene.
         QSet<int> removedIds;
         for (int k : removeIdx) removedIds.insert(removable[k].rowId);
@@ -364,7 +410,10 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
             qint64 sum = 0, rank = 0;
             for (int i : add) { sum += pool[i].airMs(); rank += i; }
             const qint64 d = gap - sum;
-            const qint64 c = costOf(d) + base + 1500 * qint64(add.size()) + rank * 20;
+            // Ha az utolsó betett elem túllóg: töltelékként csak a hiányt tölti ki, a fix pontnál kiúszik. Ez jobb, mint még
+            // egy számot kivenni, de a pontosan illő szám jobb nála.
+            const qint64 trim = add.size() && d < 0 ? -d : 0;
+            const qint64 c = (trim ? std::min<qint64>(costOf(d), 3000 + trim / 100) : costOf(d)) + base + 1500 * qint64(add.size()) + rank * 20;
             int tier = removeTier;
             if (flow.active()) {
                 const Item *p = last;
@@ -378,7 +427,8 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
             if (c >= b.cost) return;
             b.cost = c;
             b.tier = tier;
-            b.afterMs = d;
+            b.afterMs = trim ? 0 : d;
+            b.trimMs = trim;
             b.remove.clear();
             for (int k : removeIdx) b.remove << removable[k].rowId;
             b.add.clear();
@@ -389,7 +439,7 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
         for (int a = 0; a < n; ++a) take({a});
         for (int a = 0; a < n; ++a)
             for (int b = a + 1; b < n; ++b) {
-                if (pool[a].airMs() + pool[b].airMs() > gap + 120000 || !distinct(a, b)) continue;
+                if (pool[a].airMs() >= gap || pool[a].airMs() + pool[b].airMs() > gap + 120000 || !distinct(a, b)) continue;
                 take({a, b});
                 if (a < n3 && b < n3)
                     for (int c = b + 1; c < n3; ++c)
@@ -414,8 +464,9 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
 void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
 {
     // A kivett elemek nem törlődnek: „kihagyva” állapotú sorként a listában maradnak (szürkítve, nem számítanak az időbe).
+    // Egy tranzakció: a csere vagy egészben megtörténik, vagy sehogy (és egy lemezírás a sok kis módosítás helyett).
+    Database::Batch batch(db_);
     bool skippedAny = false;
-    db_->beginBatch();                  // egy tranzakció: egy lemezírás a sok kis módosítás helyett
     for (int id : plan.remove) {
         Row *r = nullptr;
         for (Row &x : rows_)
@@ -433,7 +484,6 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
         dropOrphanJingles(fixRowId, QSet<int>(plan.remove.begin(), plan.remove.end()));
         persistOrder();
     }
-    db_->endBatch();
     if (skippedAny) {
         reconcile();
         refreshTable();
@@ -441,7 +491,29 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
     QVector<int> ids;
     for (const Item &it : plan.add) ids << it.id;
     const int at = indexOfRow(fixRowId);
-    if (!ids.isEmpty() && at >= 0) appendItems(ids, at, 0, {}, QStringLiteral("scheduler"));
+    if (!ids.isEmpty() && at >= 0) {
+        appendItems(ids, at, 0, {}, QStringLiteral("scheduler"));
+        // Ha az utolsó túllógna a fix ponton: töltelék, csak a hiányt tölti ki.
+        const int fix = indexOfRow(fixRowId);
+        if (plan.trimMs > 0 && fix > 0 && rows_[fix - 1].item.id == ids.last()) markFiller(rows_[fix - 1].id);
+    }
+}
+
+// A töltelék csak közvetlenül a fix pont előtt töltelék: ha közé került valami (beszúrás), kimarad, és ha még van hiány,
+// a kitöltés újat keres. Igaz, ha volt ilyen.
+bool MainWindow::dropMisplacedFillers(int fixIndex)
+{
+    AdjustPlan p;
+    for (int i = fixIndex - 1; i >= 0; --i) {
+        const Row &r = rows_[i];
+        if (r.state == Row::Playing || r.state == Row::Played) break;
+        if (!r.live() || !r.trans.filler) continue;
+        const int n = nextLiveAfter(i);
+        if (n >= 0 && n < fixIndex && !rows_[n].trans.filler) p.remove << r.id;
+    }
+    if (p.remove.isEmpty()) return false;
+    applyAdjust(rows_[fixIndex].id, p);
+    return true;
 }
 
 // A kivett zenék körül maradt jinglik (sweeper, drop, ID, ráfektetés) se szóljanak egymás után: ami a kivett szám
@@ -454,7 +526,7 @@ void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
     auto isMusic = [](const Row &r) { return r.item.kind == QLatin1String("music"); };
     auto droppable = [&](const Row &r) {
         return r.item.kind == QLatin1String("jingle") && r.live() && r.groupId == 0 && !r.fixedAt.isValid() && r.timed == 0
-               && r.id != fixRowId;
+               && r.trans.drop != 1 && r.id != fixRowId;
     };
     // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
     // kihagyottak átugorva).
@@ -548,7 +620,12 @@ void MainWindow::autoAdjustFixes()
     const QString softHow = db_->setting("soft_adjust", "shorten");   // none, shorten, hard
     const bool gapFill = db_->setting("fix_gap_fill", "0") == QLatin1String("1");
     if (how == QLatin1String("manual") && !gapFill && softHow != QLatin1String("shorten")) return;
-    const FixInfo *f = nextFix();
+    // „Csak a maradékra”: a kitöltés és a csere a nyújtás nélküli eltérésből indul ki, a nyújtás a végén simít. „Előbb nyújt”: ami
+    // nyújtással pontos, ahhoz nem nyúl.
+    QVector<FixInfo> fixes = fixes_;
+    if (!stretchCfg().first)
+        for (FixInfo &x : fixes) x.diffMs = x.rawDiffMs;
+    const FixInfo *f = fixes.isEmpty() ? nullptr : &fixes.first();
     if (!f) return;
     // A soft pont az ablakán belül rendben van; azon túl a hiány az ablak elejéig számít (addig korábban is indulhat).
     auto acceptable = [this](const FixInfo &g) {
@@ -557,7 +634,7 @@ void MainWindow::autoAdjustFixes()
     };
     // Egymás után álló fix elemek közt (például negyedóránként egy azonosító) a következő fix pont előtti hiány már akkor
     // látszik, amikor az előző fix elem még csak vár: ezt is előre tölti, hogy a fix elem lejátszása után ne maradjon csend.
-    for (const FixInfo &g : fixes_) {
+    for (const FixInfo &g : fixes) {
         if (g.diffMs > 0 && eter::now().secsTo(g.arrive) < 180 && !acceptable(g)) { f = &g; break; }
     }
     const qint64 secs = eter::now().secsTo(f->fixedAt);
@@ -569,6 +646,7 @@ void MainWindow::autoAdjustFixes()
     const qint64 diff = f->diffMs;
     const qint64 softMs = f->softMs;                  // később ennyit érkezhet
     const qint64 softEarly = f->softEarlyMs;          // korábban ennyivel indulhat
+    if (const int fi = indexOfRow(rowId); fi > 0 && dropMisplacedFillers(fi)) return;
     if (acceptable(*f)) return;
     // A soft pont igazítása: „mint a hard pontok” (a fenti beállítás), „csak rövidítés” vagy semmi.
     const bool soft = f->soft;
@@ -641,13 +719,13 @@ void MainWindow::autoAdjustFixes()
     }
     // Hiány (csend lenne a fix pont előtt): egy szám, amely kitölti; kicsit túllóghat, azt a fix időpontban a
     // kiúsztatás elintézi. Percenként legfeljebb egyszer (ha egy szám nem elég, a következő körben jön még egy).
-    // Soft pontnál csak az ablak elejéig kell kitölteni: onnan a pont már indulhat.
+    // Soft pontnál csak az ablakon túli hiánynál; akkor a pont idejéig tölt ki.
     if (gapFill && diff > (soft ? softEarly : 0)) {
         if (st.lastGapTry && nowMs - st.lastGapTry < 60000) return;
         st.lastGapTry = nowMs;
         // Egy körben több számot is betesz (a hiány nagy lehet, például két fix elem közt negyedóra), hogy a fix elem
         // elérésekor ne hiányozzon még a lista.
-        qint64 left = diff - (soft ? softEarly : 0);
+        qint64 left = diff;
         QSet<int> used;
         for (int n = 0; n < 8 && left > 5000 && st.applied < 20; ++n) {
             int picked = 0;
@@ -662,20 +740,28 @@ QVector<int> MainWindow::removableBeforeFix(int at) const
 {
     // Kivehető sorok: a fix pont előtt, zene, az ütemező tette be (a kézzel betett elemhez nem nyúlunk), nem blokk
     // része, nem ráfektetés szomszédja, és legalább másfél perc múlva indulna (a betöltött lejátszó még cserélhető).
-    QVector<int> out;
+    // Az óraséma „elsőként marad ki” elemei előre kerülnek (bármilyen fajtájúak), a „soha nem marad ki” elemek nem.
+    QVector<int> first, out;
     const QDateTime now = eter::now();
-    for (int i = at - 1; i >= 0 && out.size() < 6; --i) {
+    for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
         if (r.state == Row::Playing || r.state == Row::Played) break;
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
-        if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.item.kind != QLatin1String("music")) continue;
+        if (r.trans.filler) continue;             // a töltelék nem számít az időbe: a kivétele nem segítene
+        const bool dropFirst = r.trans.drop == 2;
+        if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.trans.drop == 1
+            || (r.item.kind != QLatin1String("music") && !dropFirst)) continue;
         if (i + 1 < rows_.size() && rows_[i + 1].overlay) continue;
         if (i > 0 && rows_[i - 1].overlay) continue;
         const QDateTime start = plannedStart_.value(r.id);
         if (!start.isValid() || now.msecsTo(start) < 90000) continue;
-        out.push_back(i);
+        if (dropFirst) {
+            if (first.size() < 6) first.push_back(i);
+        } else if (out.size() < 6) {
+            out.push_back(i);
+        }
     }
-    return out;
+    return first + out;
 }
 
 MainWindow::AdjustPlan MainWindow::planSoftShorten(int fixRowId, qint64 diffMs, qint64 earlyMs, qint64 lateMs) const
@@ -693,6 +779,8 @@ MainWindow::AdjustPlan MainWindow::planSoftShorten(int fixRowId, qint64 diffMs, 
         const qint64 after = diffMs + rowAirMs(rows_[i]);
         if (after > earlyMs) continue;
         const bool in = after >= -lateMs;
+        // „Elsőként marad ki” elem (a lista elején vannak): ha az egyikük az ablakba hozza, más nem marad ki.
+        if (pickIn && rows_[pick].trans.drop == 2 && rows_[i].trans.drop != 2) break;
         if (pick < 0 || (in && !pickIn) || (in == pickIn && std::llabs(after) < std::llabs(pickAfter))) {
             pick = i;
             pickAfter = after;
@@ -772,8 +860,11 @@ bool MainWindow::gapFillOne(int fixRowId, qint64 gapMs, qint64 *left, const QSet
     appendItems({it.id}, at, 0, {}, QStringLiteral("scheduler"));
     if (left) *left = std::max<qint64>(0, gapMs - it.airMs());
     if (picked) *picked = it.id;
-    say(over >= 0 ? TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); %4-vel túllóg, a fix időpontban kiúszik.")
-                        .arg(mmssText(gapMs), it.title, mmssText(it.airMs()), mmssText(over))
+    // Csak a hiányt tölti ki: a fix pontnál kiúszik, és az időszámításban sem számít többet.
+    if (over > 0)
+        if (const int fix = indexOfRow(fixRowId); fix > 0 && rows_[fix - 1].item.id == it.id) markFiller(rows_[fix - 1].id);
+    say(over >= 0 ? TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); csak a hiányt tölti ki, a fix időpontban kiúszik.")
+                        .arg(mmssText(gapMs), it.title, mmssText(it.airMs()))
                   : TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); még %4 hiányzik.")
                         .arg(mmssText(gapMs), it.title, mmssText(it.airMs()), mmssText(-over)),
         20000);
@@ -815,10 +906,13 @@ QString MainWindow::skipUntilFixForTest()
         .arg(g ? diffText(g->diffMs) : QStringLiteral("-")).arg(out.join(", "));
 }
 
-void MainWindow::openFixDialog()
+void MainWindow::openFixDialog(int fixRowId)
 {
     if (fixDialog_) fixDialog_->close();
     const FixInfo *f0 = nextFix();
+    int fixPos = 0;
+    for (int i = 0; fixRowId && i < fixes_.size(); ++i)
+        if (fixes_[i].rowId == fixRowId) { f0 = &fixes_[i]; fixPos = i; }
     if (!f0) return;
     const FixInfo f = *f0;
     const Row *fixRow = rowById(f.rowId);
@@ -835,6 +929,30 @@ void MainWindow::openFixDialog()
     info->setText(TR("<b>%1</b> – %2: a playlist magától <b>%3</b>-kor érne ide, azaz %4.")
                       .arg(f.fixedAt.toString("HH:mm:ss"), fixRow->item.title.toHtmlEscaped(), f.arrive.toString("HH:mm:ss"),
                            diffText(f.diffMs)));
+    // Léptetés a fix pontok között: a párbeszéd a választott pontra nyílik újra, és a playlist is odaáll.
+    auto *nav = new QHBoxLayout;
+    auto *navPrev = new QPushButton(TR("‹ Előző fix pont"));
+    navPrev->setObjectName("fixPrev");
+    auto *navNext = new QPushButton(TR("Következő fix pont ›"));
+    navNext->setObjectName("fixNext");
+    navPrev->setEnabled(fixPos > 0);
+    navNext->setEnabled(fixPos + 1 < fixes_.size());
+    auto *navPos = new QLabel(QStringLiteral("%1 / %2").arg(fixPos + 1).arg(fixes_.size()));
+    navPos->setAlignment(Qt::AlignCenter);
+    nav->addWidget(navPrev);
+    nav->addWidget(navPos, 1);
+    nav->addWidget(navNext);
+    auto step = [this, dlg](int target) {
+        const QRect geo = dlg->geometry();
+        QTimer::singleShot(0, this, [this, target, geo] {
+            selectRowId(target);
+            openFixDialog(target);
+            if (fixDialog_) fixDialog_->setGeometry(geo);
+        });
+    };
+    if (fixPos > 0) connect(navPrev, &QPushButton::clicked, dlg, [step, id = fixes_[fixPos - 1].rowId] { step(id); });
+    if (fixPos + 1 < fixes_.size()) connect(navNext, &QPushButton::clicked, dlg, [step, id = fixes_[fixPos + 1].rowId] { step(id); });
+    v->addLayout(nav);
     v->addWidget(info);
     auto *catRow = new QHBoxLayout;
     auto *cat = new QComboBox;
@@ -844,6 +962,10 @@ void MainWindow::openFixDialog()
     allowRemove->setChecked(true);
     allowRemove->setToolTip(TR("Az ütemező által betett, még el nem indult zenéket kiveheti, és jobban illő számokat tehet a helyükre"));
     auto *again = new QPushButton(TR("Másik javaslat"));
+    again->setToolTip(TR("A mostani elemek nélküli következő legjobb javaslat. A sorrend állandó: ugyanabból a helyzetből mindig ugyanazok a javaslatok jönnek."));
+    auto *firstAgain = new QPushButton(TR("Első javaslat"));
+    firstAgain->setObjectName("fixFirstPlan");
+    firstAgain->setEnabled(false);
     // Nagy túllógás: ami a fix időpontig már nem fér el, egy lépésben „kihagyva” állapotba kerül (visszaállítható).
     const QVector<int> past = f.diffMs < 0 ? rowsPastFix(f.rowId, f.fixedAt) : QVector<int>();
     auto *skipAll = new QPushButton(TR("Kihagyás a fix pontig (%1 elem)").arg(past.size()));
@@ -856,6 +978,7 @@ void MainWindow::openFixDialog()
     catRow->addWidget(cat, 1);
     catRow->addWidget(allowRemove);
     catRow->addWidget(again);
+    catRow->addWidget(firstAgain);
     v->addLayout(catRow);
     auto *table = new QTableWidget(0, 4);
     table->setHorizontalHeaderLabels({QString(), TR("Cím"), TR("Előadó"), TR("Hossz")});
@@ -894,7 +1017,11 @@ void MainWindow::openFixDialog()
         };
         for (int id : plan->remove)
             if (const Row *r = rowById(id)) addRow(TR("− kimarad"), theme::c("#ffb4ae"), r->item, rowAirMs(*r));
-        for (const Item &it : plan->add) addRow(TR("+ bekerül"), theme::c("#9be8b8"), it, it.airMs());
+        for (const Item &it : plan->add) {
+            addRow(TR("+ bekerül"), theme::c("#9be8b8"), it, it.airMs());
+            if (plan->trimMs > 0 && it.id == plan->add.last().id)      // töltelék: ennyi szól belőle
+                table->item(table->rowCount() - 1, 3)->setText(mmssText(it.airMs() - plan->trimMs) + QStringLiteral(" / ") + mmssText(it.airMs()));
+        }
         if (!plan->changes())
             sum->setText(diff < 0 ? TR("Nincs kivehető szám a fix pont előtt: csak az ütemező által betett, ráfektetés nélküli, "
                                        "legalább másfél perc múlva induló zenét vesz ki, és legfeljebb kettőt. Nagy túllógásnál "
@@ -907,8 +1034,14 @@ void MainWindow::openFixDialog()
     };
     connect(cat, &QComboBox::activated, dlg, refill);
     connect(allowRemove, &QCheckBox::toggled, dlg, refill);
-    connect(again, &QPushButton::clicked, dlg, [plan, avoid, refill] {
+    connect(again, &QPushButton::clicked, dlg, [plan, avoid, refill, firstAgain] {
         for (const Item &it : plan->add) avoid->insert(it.id);
+        firstAgain->setEnabled(!avoid->isEmpty());
+        refill();
+    });
+    connect(firstAgain, &QPushButton::clicked, dlg, [avoid, refill, firstAgain] {
+        avoid->clear();
+        firstAgain->setEnabled(false);
         refill();
     });
     // Ha az automatikus igazítás ki van kapcsolva: innen egy lépésben bekapcsolható.
@@ -928,7 +1061,11 @@ void MainWindow::openFixDialog()
             updateFixBar();
         }
         if (!plan->changes() || indexOfRow(rowId) < 0) return;
-        applyAdjust(rowId, *plan);
+        {
+            PlaylistUndo undo(this, TR("igazítás a fix ponthoz"));
+            applyAdjust(rowId, *plan);
+        }
+        say(TR("Igazítva a fix ponthoz. Visszavonás: %1").arg(undoAction_ ? undoAction_->shortcut().toString(QKeySequence::NativeText) : QString()), 6000);
         dlg->close();
     });
     connect(skipAll, &QPushButton::clicked, dlg, [this, dlg, rowId, fixedAt = f.fixedAt] {
@@ -936,6 +1073,7 @@ void MainWindow::openFixDialog()
         AdjustPlan p;
         p.remove = rowsPastFix(rowId, fixedAt);
         if (p.remove.isEmpty()) return;
+        PlaylistUndo undo(this, TR("kihagyás a fix pontig"));
         applyAdjust(rowId, p);
         say(TR("%1 elem kihagyva a fix pontig; a listában maradnak, visszaállíthatók.").arg(p.remove.size()), 8000);
         dlg->close();
@@ -962,4 +1100,566 @@ QString MainWindow::fixDebug() const
                                                                                : QString());
     }
     return out.join(QStringLiteral(" | "));
+}
+
+// ---- HARD pontok be- és kikapcsolása időrend szerint („Hard Time ON / OFF”)
+// Kikapcsolt időszakban a HARD (és az általános szabály szerint pontos) fix elem egyszerűen a sorára szól: nem szakít meg
+// semmit, és a program nem igazít hozzá. A soft pontokra és az időzített eseményekre nem vonatkozik.
+
+void MainWindow::loadHardTime()
+{
+    hardEvents_.clear();
+    hardSig_ = db_->setting(QStringLiteral("hard_time_events")) + db_->setting(QStringLiteral("hard_time_manual"));
+    for (const QJsonValue &v : QJsonDocument::fromJson(db_->setting(QStringLiteral("hard_time_events")).toUtf8()).array()) {
+        const QJsonObject o = v.toObject();
+        hardEvents_.push_back({o.value("t").toInt(), o.value("days").toInt(), o.value("on").toBool()});
+    }
+    const QStringList m = db_->setting(QStringLiteral("hard_time_manual")).split(QLatin1Char(':'));   // „0:Unix idő” vagy „1:Unix idő”
+    hardManual_ = m.size() == 2 ? m[0].toInt() : -1;
+    hardManualAt_ = m.size() == 2 ? m[1].toLongLong() : 0;
+}
+
+bool MainWindow::hardActiveAt(const QDateTime &t) const
+{
+    qint64 last = 0;
+    bool on = true;
+    for (int back = 0; back <= 7 && !last; ++back) {
+        const QDate d = t.date().addDays(-back);
+        for (const HardEvent &e : hardEvents_) {
+            if (!(e.days & (1 << (d.dayOfWeek() - 1)))) continue;
+            const QDateTime at = eter::at(d, QTime(0, 0).addSecs(e.timeS));
+            if (at > t || at.toSecsSinceEpoch() < last) continue;
+            last = at.toSecsSinceEpoch();
+            on = e.on;
+        }
+    }
+    // A kézi kapcsolás a következő időzített váltásig él.
+    if (hardManual_ >= 0 && t.toSecsSinceEpoch() >= hardManualAt_ && hardManualAt_ >= last) on = hardManual_ == 1;
+    return on;
+}
+
+void MainWindow::applyHardTime(Row &r) const
+{
+    if (!r.fixedRaw.isValid()) return;
+    r.fixedAt = r.timed || r.trans.fixedMode == QLatin1String("soft") || hardActiveAt(r.fixedRaw) ? r.fixedRaw : QDateTime();
+}
+
+void MainWindow::hardTimeChanged()
+{
+    loadHardTime();
+    int off = 0;
+    for (Row &r : rows_) {
+        if (r.state != Row::Pending && r.state != Row::Cued) continue;
+        applyHardTime(r);
+        if (r.fixedRaw.isValid() && !r.fixedAt.isValid()) ++off;
+    }
+    autoFixed_.clear();
+    if (hardAction_) {
+        const QSignalBlocker b(hardAction_);
+        hardAction_->setChecked(hardActiveAt(eter::now()));
+    }
+    updateStartTimes();
+    refreshTable();
+    remoteDaysSoon();
+    if (plPage_) plPage_->dayDataChanged();
+    say(off ? TR("HARD pontok: %1 fix idejű elem most nem pontos időben, hanem a sorára szól.").arg(off) : TR("HARD pontok: mind a pontos idejében szól."), 8000);
+}
+
+void MainWindow::setHardTimeManual(bool on)
+{
+    db_->setSetting(QStringLiteral("hard_time_manual"), QStringLiteral("%1:%2").arg(on ? 1 : 0).arg(eter::now().toSecsSinceEpoch()));
+    elog::info(QStringLiteral("Pontos idő"), on ? TR("A HARD pontok bekapcsolva.") : TR("A HARD pontok kikapcsolva."));
+    hardTimeChanged();
+}
+
+void MainWindow::openHardTimeDialog()
+{
+    QDialog dlg(this);
+    dlg.setObjectName("hardTimeDialog");
+    dlg.setWindowTitle(TR("HARD pontok be- és kikapcsolása"));
+    dlg.resize(620, 360);
+    auto *v = new QVBoxLayout(&dlg);
+    auto *info = new QLabel(TR("A megadott időponttól a következő váltásig érvényes. Kikapcsolva a HARD fix elem a sorára szól: nem szakítja meg az előtte "
+                               "szólót, és a program nem igazít hozzá. A soft pontokra és az Időzítések elemeire nem vonatkozik."));
+    info->setWordWrap(true);
+    v->addWidget(info);
+    auto *table = new QTableWidget(0, 9);
+    QStringList head{TR("Időpont"), TR("Váltás")};
+    for (int d = 1; d <= 7; ++d) head << QLocale().dayName(d, QLocale::ShortFormat);
+    table->setHorizontalHeaderLabels(head);
+    table->verticalHeader()->hide();
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    for (int c = 2; c < 9; ++c) table->setColumnWidth(c, 46);
+    table->setColumnWidth(0, 100);
+    table->setColumnWidth(1, 130);
+    v->addWidget(table, 1);
+    auto addRow = [table](const HardEvent &e) {
+        const int r = table->rowCount();
+        table->insertRow(r);
+        auto *time = new QTimeEdit(QTime(0, 0).addSecs(e.timeS));
+        time->setDisplayFormat(QStringLiteral("HH:mm:ss"));
+        table->setCellWidget(r, 0, time);
+        auto *onOff = new QComboBox;
+        onOff->addItem(TR("HARD be"), true);
+        onOff->addItem(TR("HARD ki"), false);
+        onOff->setCurrentIndex(e.on ? 0 : 1);
+        table->setCellWidget(r, 1, onOff);
+        for (int d = 0; d < 7; ++d) {
+            auto *it = new QTableWidgetItem;
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
+            it->setCheckState(e.days & (1 << d) ? Qt::Checked : Qt::Unchecked);
+            table->setItem(r, 2 + d, it);
+        }
+    };
+    for (const HardEvent &e : std::as_const(hardEvents_)) addRow(e);
+    auto *buttons = new QHBoxLayout;
+    auto *add = new QPushButton(TR("Új váltás"));
+    auto *del = new QPushButton(TR("Törlés"));
+    auto *ok = new QPushButton(TR("Mentés"));
+    ok->setProperty("accent", true);
+    auto *cancel = new QPushButton(TR("Mégse"));
+    buttons->addWidget(add);
+    buttons->addWidget(del);
+    buttons->addStretch(1);
+    buttons->addWidget(ok);
+    buttons->addWidget(cancel);
+    v->addLayout(buttons);
+    connect(add, &QPushButton::clicked, &dlg, [addRow, table] { addRow({table->rowCount() % 2 ? 6 * 3600 : 22 * 3600, 127, table->rowCount() % 2 == 1}); });
+    connect(del, &QPushButton::clicked, &dlg, [table] { if (table->currentRow() >= 0) table->removeRow(table->currentRow()); });
+    connect(cancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, &dlg, &QDialog::accept);
+    if (dlg.exec() != QDialog::Accepted) return;
+    QJsonArray a;
+    for (int r = 0; r < table->rowCount(); ++r) {
+        int days = 0;
+        for (int d = 0; d < 7; ++d)
+            if (table->item(r, 2 + d)->checkState() == Qt::Checked) days |= 1 << d;
+        if (!days) continue;
+        a.append(QJsonObject{{"t", QTime(0, 0).secsTo(qobject_cast<QTimeEdit *>(table->cellWidget(r, 0))->time())}, {"days", days},
+                             {"on", qobject_cast<QComboBox *>(table->cellWidget(r, 1))->currentData().toBool()}});
+    }
+    db_->setSetting(QStringLiteral("hard_time_events"), QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
+    hardTimeChanged();
+}
+
+// A playlistben az előző vagy a következő fix pontra áll (a kijelölt sorhoz képest).
+void MainWindow::jumpFix(int dir)
+{
+    if (fixes_.isEmpty()) {
+        say(TR("Nincs fix pont a playlistben."), 4000);
+        return;
+    }
+    const int cur = indexOfRow(selectedRowId());
+    int target = -1;
+    for (const FixInfo &f : std::as_const(fixes_)) {
+        const int i = indexOfRow(f.rowId);
+        if (dir > 0 && i > cur) { target = i; break; }
+        if (dir < 0 && i < cur) target = i;
+    }
+    if (target < 0) {
+        say(dir > 0 ? TR("Nincs több fix pont.") : TR("Nincs korábbi fix pont."), 4000);
+        return;
+    }
+    selectRowId(rows_[target].id);
+    for (const FixInfo &f : std::as_const(fixes_))
+        if (f.rowId == rows_[target].id) say(QStringLiteral("%1 · %2 · %3").arg(f.fixedAt.toString(QStringLiteral("HH:mm:ss")), rows_[target].item.title, diffText(f.diffMs)), 6000);
+}
+
+// Biztonságos csere: az eredeti a helyén marad kihagyva („parkolva”), az új elem a helyére áll, a fix idejével, az
+// átmenetével és a jegyzetével. Egy tranzakció, egy lépésben visszavonható.
+bool MainWindow::swapRow(int rowId, int itemId)
+{
+    const int i = indexOfRow(rowId);
+    if (i < 0 || itemId <= 0 || rows_[i].state != Row::Pending || rows_[i].parked) return false;
+    {
+        PlaylistUndo undo(this, TR("csere"));
+        Database::Batch batch(db_);
+        const Row old = rows_[i];
+        int fixedS = -1;
+        if (old.fixedRaw.isValid()) {
+            fixedS = int(eter::keyStart(old.playlistKey).secsTo(old.fixedRaw));
+        }
+        const Entry e = db_->addEntry(old.playlistId, itemId, old.scheduled ? QStringLiteral("scheduler") : QStringLiteral("manual"), fixedS, old.groupId, old.groupName);
+        if (!e.id) return false;
+        if (!old.trans.isPlain()) db_->setEntryTrans(e.id, old.trans);
+        if (!old.note.isEmpty()) {
+            db_->setEntryNote(e.id, old.note);
+            db_->setEntryNote(old.id, QString());
+            rows_[i].note.clear();
+        }
+        if (old.overlay) db_->setEntryOverlay(e.id, true, old.overlayOffsetMs, old.overlayDuckDb);
+        if (old.timed) timedEntries_.insert(e.id, old.timed);
+        Row row = makeRow(e);
+        row.trans = old.trans;
+        row.note = old.note;
+        row.overlay = old.overlay;
+        row.overlayOffsetMs = old.overlayOffsetMs;
+        row.overlayDuckDb = old.overlayDuckDb;
+        applyHardTime(row);
+        rows_[i].parked = true;
+        db_->setEntryParked(old.id, true);
+        rows_.insert(i, row);
+        if (old.timed) saveTimedEntries();
+        persistOrder();
+        say(TR("„%1” helyett „%2” szól; az eredeti kihagyva a listában maradt.").arg(old.item.title, row.item.title), 8000);
+    }
+    reconcile();
+    refreshTable();
+    return true;
+}
+
+// ---- Óra másolása, beillesztése, törlése (Playlist szerkesztő → Generált napok)
+int MainWindow::copyHour(int playlistId)
+{
+    hourClip_.clear();
+    // Kampány reklámja nem másolódik: a teljesítés számolása és a kampány rácsa szerint a reklámtervező teszi be.
+    QSet<int> ads;
+    for (const Row &r : std::as_const(rows_))
+        if (r.groupId && r.item.kind == QLatin1String("ad")) ads.insert(r.groupId);
+    for (const Row &r : std::as_const(rows_)) {
+        if (r.playlistId != playlistId || (!r.live() && r.state != Row::Playing)) continue;
+        if (r.timed || (r.groupId && ads.contains(r.groupId))) continue;
+        UndoRow u;
+        u.itemId = r.item.id;
+        u.groupId = r.groupId;
+        u.groupName = r.groupName;
+        if (r.fixedRaw.isValid()) {
+            u.fixedStartS = int(eter::keyStart(r.playlistKey).secsTo(r.fixedRaw));
+        }
+        u.overlay = r.overlay;
+        u.overlayOffsetMs = r.overlayOffsetMs;
+        u.overlayDuckDb = r.overlayDuckDb;
+        u.note = r.note;
+        u.trans = r.trans;
+        u.scheduled = r.scheduled;
+        hourClip_.push_back(u);
+    }
+    return int(hourClip_.size());
+}
+
+int MainWindow::clearHour(int playlistId)
+{
+    QVector<int> ids;
+    for (const Row &r : std::as_const(rows_))
+        if (r.playlistId == playlistId && r.state == Row::Pending) ids << r.id;
+    if (ids.isEmpty()) return 0;
+    PlaylistUndo undo(this, TR("óra törlése"));
+    Database::Batch batch(db_);
+    autoRemoving_ = true;                     // nem „kézzel kivett szám”: a kitöltés később választhatja
+    removeRows(ids);
+    autoRemoving_ = false;
+    return int(ids.size());
+}
+
+int MainWindow::pasteHour(int playlistId, bool replace)
+{
+    if (hourClip_.isEmpty()) return 0;
+    PlaylistUndo undo(this, TR("óra beillesztése"));
+    Database::Batch batch(db_);
+    if (replace) clearHour(playlistId);
+    const int key = db_->playlistKeyOf(playlistId);
+    int at = int(rows_.size());
+    while (at > 0 && rows_[at - 1].playlistKey > key) --at;
+    at = std::max(at, firstMovable());
+    QHash<int, int> groups;
+    int n = 0;
+    for (const UndoRow &u : std::as_const(hourClip_)) {
+        if (!db_->item(u.itemId).id) continue;
+        int gid = 0;
+        if (u.groupId) {
+            if (!groups.contains(u.groupId)) groups.insert(u.groupId, db_->nextGroupId());
+            gid = groups.value(u.groupId);
+        }
+        const Entry e = db_->addEntry(playlistId, u.itemId, u.scheduled ? QStringLiteral("scheduler") : QStringLiteral("manual"), u.fixedStartS, gid, u.groupName);
+        if (!e.id) continue;
+        if (u.overlay) db_->setEntryOverlay(e.id, true, u.overlayOffsetMs, u.overlayDuckDb);
+        if (!u.trans.isPlain()) db_->setEntryTrans(e.id, u.trans);
+        if (!u.note.isEmpty()) db_->setEntryNote(e.id, u.note);
+        Row row = makeRow(e);
+        row.overlay = u.overlay;
+        row.overlayOffsetMs = u.overlayOffsetMs;
+        row.overlayDuckDb = u.overlayDuckDb;
+        row.trans = u.trans;
+        row.note = u.note;
+        applyHardTime(row);
+        rows_.insert(at++, row);
+        ++n;
+    }
+    // Kész órának számít: az automatikus generálás ne tegyen mellé egy másik órát.
+    if (n && !db_->playlistGenerated(playlistId))
+        db_->markGenerated(playlistId, db_->clockAt(eter::keyStart(key)));
+    persistOrder();
+    reconcile();
+    refreshTable();
+    return n;
+}
+
+void MainWindow::log121Test(const QString &dir, const QStringList &files)
+{
+    auto p = [](const QString &t) { std::printf("%s\n", qPrintable(t)); std::fflush(stdout); };
+    auto wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); };
+    const QDate tomorrow = eter::now().date().addDays(1);
+    const int music = db_->addCategory(QStringLiteral("T-Zene"), QStringLiteral("music"), QStringLiteral("#5cb0ff"));
+    const int jing = db_->addCategory(QStringLiteral("T-Promó"), QStringLiteral("jingle"), QStringLiteral("#f5a524"));
+    QVector<int> ms, js;
+    for (int i = 0; i < 30; ++i) {
+        Item it;
+        it.categoryId = i < 24 ? music : jing;
+        it.path = dir + QStringLiteral("/f%1.wav").arg(i);
+        QFile::copy(files.value(0), it.path);
+        it.title = (i < 24 ? QStringLiteral("Dal %1") : QStringLiteral("Promó %1")).arg(i);
+        it.artist = QStringLiteral("Előadó %1").arg(i);
+        it.durationMs = i < 24 ? 180000 + i * 3700 : 15000;
+        const int id = db_->addItem(it);
+        (i < 24 ? ms : js) << id;
+    }
+    db_->notifyItemsChanged();
+    // Óraséma: négy zene, három promó egymás után, zene.
+    auto dump = [&](int hour) {
+        QStringList out;
+        for (const Row &r : rows_)
+            if (r.playlistKey == tomorrow.toString("yyyyMMdd").toInt() * 100 + hour)
+                out << r.item.title + (r.parked ? "[parkolt]" : r.state == Row::Skipped ? "[kihagyva]" : "") + (r.fixedAt.isValid() ? r.fixedAt.toString("'@'HH:mm") : r.fixedRaw.isValid() ? "@KI" : "");
+        return QStringLiteral("%1 óra (%2): ").arg(hour).arg(out.size()) + out.join(QStringLiteral(", "));
+    };
+    const int p10 = db_->playlistFor(tomorrow, 10), p12 = db_->playlistFor(tomorrow, 12);
+    auto add = [&](int pl, int item, int fixed) {
+        const Entry e = db_->addEntry(pl, item, QStringLiteral("scheduler"), fixed);
+        return e.id;
+    };
+    add(p10, ms[0], 0); add(p10, ms[1], -1); add(p10, js[0], -1); const int fix30 = add(p10, ms[2], 1800); add(p10, ms[1], -1);
+    syncRowsFromDb(); reconcile(); updateStartTimes(); refreshTable();
+    p(QStringLiteral("kiinduló ") + dump(10));
+    plPage_->showDay(tomorrow);
+    p(QStringLiteral("ismétlődés: %1").arg(plPage_->duplicatesForTest()));
+    plPage_->dayHourForTest(QStringLiteral("copy"), 10);
+    plPage_->dayHourForTest(QStringLiteral("paste"), 12);
+    p(QStringLiteral("beillesztve ") + dump(12) + QStringLiteral("; generált: %1").arg(db_->playlistGenerated(p12)));
+    plPage_->dayHourForTest(QStringLiteral("replace"), 12);
+    p(QStringLiteral("cserélve ") + dump(12));
+    showPage(3); wait(400); grab().save(dir + "/nap.png");
+    plPage_->dayHourForTest(QStringLiteral("clear"), 12);
+    p(QStringLiteral("törölve ") + dump(12));
+    undoPlaylist();
+    p(QStringLiteral("visszavonva ") + dump(12));
+    // HARD ki holnap 9-től 11-ig
+    db_->setSetting("hard_time_events", QString::fromUtf8(QJsonDocument(QJsonArray{QJsonObject{{"t", 9 * 3600}, {"days", 127}, {"on", false}}, QJsonObject{{"t", 11 * 3600}, {"days", 127}, {"on", true}}}).toJson(QJsonDocument::Compact)));
+    hardTimeChanged();
+    p(QStringLiteral("HARD ki 9–11: ") + dump(10) + " | " + dump(12) + QStringLiteral(" | fix pont: %1").arg(fixes_.size()));
+    showPage(0); wait(300); grab().save(dir + "/hardki.png");
+    db_->setSetting("hard_time_events", ""); hardTimeChanged();
+    p(QStringLiteral("HARD vissza: ") + dump(10) + QStringLiteral(" | fix pont: %1").arg(fixes_.size()));
+    // léptetés
+    selectRowId(rows_.first().id); QStringList at;
+    for (int k = 0; k < 3; ++k) { jumpFix(1); const Row *r = rowById(selectedRowId()); at << (r ? r->fixedRaw.toString("HH:mm") : QString("?")); }
+    jumpFix(-1); { const Row *r = rowById(selectedRowId()); at << (r ? r->fixedRaw.toString("HH:mm") : QString("?")); }
+    p(QStringLiteral("léptetés: ") + at.join(' '));
+    openFixDialog(fix30); wait(300);
+    if (fixDialog_) { fixDialog_->grab().save(dir + "/fix.png"); fixDialog_->close(); }
+    // ismételhető javaslat és visszavonás
+    auto planText = [&] {
+        const FixInfo *f = nullptr;
+        for (const FixInfo &x : fixes_) if (x.rowId == fix30) f = &x;
+        if (!f) return QStringLiteral("nincs");
+        QStringList t;
+        for (const Item &it : planAdjust(fix30, f->diffMs, music, true).add) t << it.title;
+        return diffText(f->diffMs) + " → " + t.join('+');
+    };
+    const QString a = planText(), b = planText(), c = planText();
+    p(QStringLiteral("javaslat háromszor: %1 | egyezik: %2").arg(a).arg(a == b && b == c));
+    {
+        AdjustPlan pl; pl.remove << rows_[1].id; pl.add << db_->item(ms[9]);
+        const QString before = dump(10);
+        { PlaylistUndo u(this, "igazítás"); applyAdjust(fix30, pl); }
+        const QString mid = dump(10);
+        undoPlaylist();
+        p(QStringLiteral("igazítás: %1\n  visszavonva: %2 | azonos: %3").arg(mid, dump(10)).arg(before == dump(10)));
+    }
+    // csere
+    swapRow(fix30, ms[20]);
+    p(QStringLiteral("csere: ") + dump(10));
+    undoPlaylist();
+    p(QStringLiteral("csere vissza: ") + dump(10));
+    // ütemező: lejárat és halmozódás
+    for (int i = 0; i < 20; ++i) db_->setItemValidity(ms[i], 0, Item::dayKey(eter::now().date()));
+    Clock ck; ck.name = QStringLiteral("T"); ck.id = db_->addClock(ck.name, QStringLiteral("#5cb0ff"));
+    QVector<ClockSlot> sl;
+    for (int k = 0; k < 6; ++k) { ClockSlot s; s.type = "category"; s.categoryId = k >= 1 && k <= 4 ? jing : music; s.kind = k >= 1 && k <= 4 ? "jingle" : "music"; s.count = 1; sl << s; }
+    { ClockSlot s; s.type = "item"; s.itemId = ms[0]; sl << s; }
+    for (ClockSlot &s : sl) { s.clockId = ck.id; db_->addSlot(s); }
+    for (int d = 0; d < 7; ++d) for (int h = 0; h < 24; ++h) db_->setGrid(d, h, ck.id);
+    for (int rule : {0, 2}) {
+        db_->setSetting("rule_jingle_max", QString::number(rule));
+        const GenerateResult g = scheduler_.generateHours({eter::at(tomorrow, QTime(15, 0))}, eter::now(), true);
+        syncRowsFromDb();
+        p(QStringLiteral("jingle legfeljebb %1: ").arg(rule) + dump(15) + QStringLiteral(" | halmozódás %1, lejárt %2").arg(g.crowded).arg(g.expired));
+    }
+    // múlt
+    db_->setSetting("teszt", "1");
+    const qint64 y = eter::at(tomorrow.addDays(-2), QTime(8, 0)).toSecsSinceEpoch();
+    QSqlQuery q;
+    for (int k = 0; k < 5; ++k)
+        q.exec(QStringLiteral("INSERT INTO play_log (started_at, ended_at, item_id, kind, title, artist, player, mode, end_reason) VALUES (%1, %2, %3, 'music', 'Múlt %4', 'X', 1, 'auto', 'finished')").arg(y + k * 200).arg(y + k * 200 + 195).arg(ms[k]).arg(k));
+    plPage_->goToDayForTest(tomorrow.addDays(-2));
+    showPage(3); wait(400); grab().save(dir + "/mult.png");
+    p(QStringLiteral("tegnap:\n  ") + plPage_->dayLinesForTest().join(QStringLiteral("\n  ")));
+}
+
+void MainWindow::sys122Test(const QString &dir, const QStringList &files)
+{
+    auto p = [](const QString &t) { std::printf("%s\n", qPrintable(t)); std::fflush(stdout); };
+    auto wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); };
+    p(QStringLiteral("frissítési jelentés:\n") + db_->lastMigrationReport());
+    // Külön előhallgatás
+    QStringList devs = deviceNames();
+    p(QStringLiteral("kimenetek: ") + devs.join(QStringLiteral(" | ")) + QStringLiteral("; közös az adással: %1").arg(previewShared()));
+    if (!devs.isEmpty()) {
+        changeRoute(eter::Engine::Pfl, devs.first());
+        for (int preset : {0, 4}) {
+            setPreviewPreset(preset);
+            QString err; std::string e2;
+            eter::Source &src = engine_.source(eter::Engine::Pfl);
+            src.load(files.value(0).toStdString(), &e2);
+            src.play();
+            wait(6000);
+            const auto m = engine_.outputProcMeters(devs.first().toStdString());
+            const auto a = engine_.outputProcMeters(std::string());
+            p(QStringLiteral("előhallgatás készlet %1: közös=%2 feldolgoz=%3 LUFS=%4 erősítés=%5; adás kimenete feldolgoz=%6").arg(preset).arg(previewShared()).arg(m.active).arg(m.lufs).arg(m.gainDb).arg(a.active));
+            src.stop();
+        }
+    }
+    // Stream: nem létező szerver, 1 mp, egyre ritkábban, legfeljebb 3 próba; értesítés 2 mp után; webhook a helyi szerverre
+    QVector<Webhooks::Hook> hooks;
+    for (auto ev : {Webhooks::StreamDown, Webhooks::StreamUp}) {
+        Webhooks::Hook h = Webhooks::newHook(ev);
+        h.url = QStringLiteral("http://127.0.0.1:8799/hook");
+        h.bodyType = Webhooks::Text;
+        h.body = QStringLiteral("%event% | %stream% | %reason%");
+        hooks << h;
+    }
+    webhooks_->setHooks(hooks);
+    streams_->setNotifySec(2);
+    stream::Encoder *enc = streams_->add();
+    stream::Config c = enc->config();
+    c.name = QStringLiteral("Próba"); c.host = QStringLiteral("127.0.0.1"); c.port = 8798; c.retrySec = 1; c.retryGrow = true; c.retryMax = 3;
+    streams_->update(c);
+    connect(streams_, &StreamManager::encoderDown, this, [p](const QString &n, const QString &r) { p(QStringLiteral("KIESETT: %1 – %2").arg(n, r)); });
+    connect(streams_, &StreamManager::encoderUp, this, [p](const QString &n) { p(QStringLiteral("ÚJRA AD: %1").arg(n)); });
+    enc->start();
+    wait(12000);
+    p(QStringLiteral("állapot: %1; napló:\n  ").arg(stream::stateLabel(enc->state())) + enc->events().join(QStringLiteral("\n  ")));
+    for (const Webhooks::LogEntry &e : webhooks_->log()) p(QStringLiteral("webhook: %1 %2 %3 ok=%4").arg(e.name, e.what, e.result).arg(e.ok));
+    if (auto *sp = findChild<StreamPage *>()) sp->selectEncoder(c.id);
+    showStreamPage(); resize(1400, 1100); wait(500); grab().save(dir + QStringLiteral("/stream.png"));
+}
+
+// Fejlesztéshez (ETER_DST_TEST: a hangfájlok mappája; ETER_DST_SPRING, ETER_DST_RULES, ETER_DST_TZ, ETER_DST_SHOT): az átállítás éjszakája.
+void MainWindow::dstTest(const QString &dir)
+{
+    auto p = [](const QString &t) { std::printf("%s\n", qPrintable(t)); std::fflush(stdout); };
+    auto wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); };
+    const bool spring = qEnvironmentVariableIsSet("ETER_DST_SPRING");
+    db_->setSetting("station_tz", qEnvironmentVariable("ETER_DST_TZ", QStringLiteral("Europe/Budapest")));
+    db_->setSetting("dst_rules", qEnvironmentVariable("ETER_DST_RULES"));
+    db_->applyStationTime();
+    const QDate d = spring ? QDate(2027, 3, 28) : QDate(2027, 10, 31);
+    auto jump = [&](const QDateTime &t) { eter::setClockOffsetMs(t.toMSecsSinceEpoch() - QDateTime::currentMSecsSinceEpoch()); updateClock(); };
+    jump(eter::at(d, QTime(0, 40)));
+    stationTimeChanged();
+    const int music = db_->addCategory(QStringLiteral("Zene"), "music", "#5cb0ff"), news = db_->addCategory(QStringLiteral("Hírek"), "news", "#ff0000"),
+              ad = db_->addCategory(QStringLiteral("Spot"), "ad", "#00ff00");
+    auto add = [&](int cat, const QString &title, const QString &file, qint64 ms) {
+        Item it;
+        it.categoryId = cat; it.path = dir + file; it.title = title; it.artist = title; it.durationMs = ms;
+        return db_->addItem(it);
+    };
+    for (int i = 0; i < 60; ++i) add(music, QStringLiteral("Szám %1").arg(i), QStringLiteral("/s%1.wav").arg(i % 6 + 1), 200000);
+    const int n = add(news, QStringLiteral("HÍREK"), QStringLiteral("/h1.wav"), 20000), a = add(ad, QStringLiteral("SPOT"), QStringLiteral("/h2.wav"), 20000);
+    const int ev = add(news, QStringLiteral("ESEMÉNY"), QStringLiteral("/h3.wav"), 20000), ev2 = add(news, QStringLiteral("ESEMÉNY2"), QStringLiteral("/h4.wav"), 20000);
+    const int clock = db_->addClock(QStringLiteral("Óra"), "#f5a524");
+    ClockSlot s;
+    s.clockId = clock; s.type = "item"; s.itemId = n; s.fixedOffsetS = 0;
+    db_->addSlot(s);
+    s = {}; s.clockId = clock; s.type = "fill"; s.categoryId = music;
+    db_->addSlot(s);
+    for (int w = 0; w < 7; ++w) for (int h = 0; h < 24; ++h) db_->setGrid(w, h, clock);
+    QHash<int, QVector<int>> places;
+    for (int h = 0; h < 24; ++h) places[h] = {20, 40};
+    db_->setAdPlaces(0, places);
+    AdCampaign c;
+    c.name = QStringLiteral("K"); c.client = QStringLiteral("C"); c.startDate = d.addDays(-2); c.endDate = d.addDays(2); c.spots = {a};
+    for (int h = 1; h < 5; ++h) c.set(6, h, h == 2 ? 2 : 1);
+    db_->saveAdCampaign(c);
+    for (int k : {ev, ev2}) {
+        TimedEvent e;
+        e.weekdays = 0x7f; e.itemId = k; e.timeS = 9000 + (k == ev2 ? 600 : 0); e.action = QStringLiteral("next");
+        db_->saveTimedEvent(e);
+    }
+    events_ = db_->timedEvents();
+    db_->setSetting("generate_ahead_hours", "6");
+    db_->setSetting("artist_separation_min", "0");
+    db_->setSetting("title_separation_min", "0");
+    db_->notifyItemsChanged();
+    p(QStringLiteral("most: %1 | zóna %2 | eltér a géptől %3").arg(eter::iso(eter::now()), QString::fromLatin1(eter::effectiveZone())).arg(eter::differsFromComputer(eter::now())));
+    for (const TimedEvent &e : std::as_const(events_)) {
+        QStringList l;
+        QDateTime t = eter::now();
+        for (int i = 0; i < 3; ++i) { t = TimedEventsPage::nextOccurrence(e, t); l << TimedEventsPage::occurrenceText(e, t, QStringLiteral("MM-dd HH:mm")); }
+        p(QStringLiteral("%1: %2").arg(e.label, l.join(QStringLiteral(" | "))));
+    }
+    const GenerateResult g = scheduler_.generate(eter::now(), 6, true);
+    syncRowsFromDb(); reconcile(); refreshTable(); updateStartTimes();
+    p(QStringLiteral("generálva: %1 óra, %2 elem, %3 reklámblokk").arg(g.hours).arg(g.entries).arg(g.adBlocks));
+    auto hours = [&] {
+        QMap<int, QVector<const Row *>> m;
+        for (const Row &r : std::as_const(rows_)) if (r.state == Row::Pending || r.state == Row::Cued || r.state == Row::Playing) m[r.playlistKey] << &r;
+        for (auto it = m.cbegin(); it != m.cend(); ++it) {
+            int ads = 0, nw = 0, evs = 0; qint64 ms = 0;
+            for (const Row *r : *it) { ads += r->item.id == a; nw += r->item.id == n; evs += r->item.id == ev || r->item.id == ev2; ms += r->item.airMs(); }
+            const QDateTime at = plannedStart_.value(it->first()->id);
+            p(QStringLiteral("  %1 (%2): %3 elem, %4 perc, hírek %5, spot %6, esemény %7, kezdés %8").arg(eter::keyHourName(it.key())).arg(it.key()).arg(it->size()).arg(ms / 60000).arg(nw).arg(ads).arg(evs)
+                  .arg(at.toString("HH:mm:ss") + eter::foldMark(at)));
+        }
+    };
+    hours();
+    if (const QString shot = qEnvironmentVariable("ETER_DST_SHOT"); !shot.isEmpty()) {
+        jump(spring ? eter::at(d, QTime(0, 41)) : eter::at(d, QTime(2, 41, 17)));
+        showPage(3);
+        for (auto *b : plPage_->findChildren<QAbstractButton *>()) if (b->text() == TR("Generált napok")) b->click();
+        plPage_->goToDayForTest(d);
+        wait(600);
+        grab().save(shot + QStringLiteral("-nap.png"));
+        showPage(4);
+        wait(300);
+        grab().save(shot + QStringLiteral("-idozites.png"));
+        return;
+    }
+    // Lejátszás az átállításon át, Automata módban.
+    auto onAir = [&] {
+        QStringList l;
+        for (const Row &r : std::as_const(rows_)) if (r.state == Row::Playing) l << QStringLiteral("%1 [%2]").arg(r.item.title, eter::keyHourName(r.playlistKey));
+        const QDateTime t = eter::now();
+        p(QStringLiteral("%1%2  szól: %3  | %4 | %5").arg(t.toString("HH:mm:ss"), eter::foldMark(t), l.join(QStringLiteral(", ")), clockNote_->text(), shiftStatus_->isHidden() ? QString() : shiftStatus_->text()));
+    };
+    setModeKind(2);
+    next();
+    wait(1200);
+    onAir();
+    QVector<QDateTime> stops{eter::at(d, QTime(1, 59, 57))};
+    if (spring) stops << eter::at(d, QTime(3, 59, 57));
+    else stops << eter::at(d, QTime(2, 29, 57)) << eter::at(d, QTime(2, 59, 57)) << eter::at(d, QTime(2, 29, 57), true) << eter::at(d, QTime(2, 59, 57), true);
+    for (const QDateTime &t : std::as_const(stops)) {
+        // Mintha addig rendben lement volna minden: a korábbi órák sorai lejátszva.
+        for (const Entry &e : db_->pendingEntries())
+            if (e.playlistKey <= eter::keyOf(t)) db_->setEntryStatus(e.id, QStringLiteral("played"));
+        syncRowsFromDb();
+        reconcile();
+        jump(t);
+        for (int k = 0; k < 4; ++k) { tick(); autoGenerate(); wait(500); }
+        onAir();
+        wait(4500);
+        onAir();
+        if (spring && t.time().hour() == 1) for (int k = 0; k < 16; ++k) { wait(5000); onAir(); p(QStringLiteral("      ") + playersForTest()); if (k == 3 || k == 8 || k == 0) for (const Row &r : std::as_const(rows_)) if (r.item.kind != QLatin1String("music")) p(QStringLiteral("        #%1 %2 k%3 st%4 fix %5").arg(r.id).arg(r.item.title).arg(r.playlistKey).arg(int(r.state)).arg(r.fixedAt.toString("HH:mm"))); }
+    }
+    hours();
 }

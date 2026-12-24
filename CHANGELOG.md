@@ -1,5 +1,412 @@
 # Changelog
 
+## 0.132.3
+
+### Fixed
+- **Unsaved work was lost without a question**: Éter now asks when you quit with an unsaved playlist in the editor or an unsaved mixdown,
+  when you open another mixdown project, and when you select another timed event while editing one. A timed event being edited is no
+  longer reset when the list refreshes.
+- Misleading error messages: with an unreachable database server Éter said that a category (clock, playlist, week grid) with that name
+  already exists. It now tells the real reason.
+- A saved playlist is stored completely or not at all when the database fails in the middle.
+- Queued play log entries could be lost if the database server stopped again, or a row was locked, while they were being sent. They stay
+  in the queue and are sent later.
+- "Coming up" on the website: replacing a song with another one that starts at the same time is sent at once.
+- Cut-off labels in small windows on the *Mixdown*, *Mix editor* and *Stream* pages. The controls wrap to a new line instead.
+
+### Changed
+- A local database made by a newer version of Éter is no longer opened by an older one (the external server already worked this way). The
+  message shows the folder of the backups made before updates.
+
+## 0.132.2
+
+### Fixed
+- **MySQL 8 as the external server did not work**: items could not be added to the playlist, and clock elements, cartwalls and week grids
+  could not be created. Only MariaDB was fine. Now tested with MySQL 8.0.46.
+- **Regenerating a single hour could repeat a song or an artist within minutes** when later hours were already generated. The separation
+  rules now look at the plays both before and after the hour, and the flow rules continue from the hour before it.
+- **Merging duplicates removed the spot from its campaign**, and the item lost its additional categories. The campaign, the airplay proof
+  and the categories now move to the item that is kept.
+- **Handing back the air from the backup machine** continued from where the item was when the question appeared, not when it was answered.
+- Memory errors on exit, present since 0.132.0 (remote microphone).
+- When a file is replaced by a shorter one (for example the news), markers that would fall outside the new file are removed. An item could
+  end up with no air time.
+- Watched folders: folders with an emoji in their name, and on Windows with a capital accented letter, were not recognised.
+- A note at the end of a clock was lost. It is now shown before the first item of the next hour.
+- Items started while the database server was unreachable had no end time in the play log.
+- The form of the *Timed events* page could not be used in a low window. It scrolls now, and *Save* and *Delete* are always visible.
+
+## 0.132.1
+
+### Fixed
+- **The program froze when a phone asked to go on air** (remote microphone), while playback went on. It happened with a window layout
+  saved by an earlier version: the request bar was placed beside the tabs instead of below them, and the two kept resizing each other
+  without end. The request bar and the database bar now always have a line of their own, with any saved layout.
+- Fitting the tabs to the window can no longer block the interface, whatever is shown beside them.
+
+## 0.132.0
+
+### Added
+- **Remote microphone** (*Settings → Remote microphone*, off by default): a phone or laptop on the station network or on Tailscale goes on air from its
+  browser. Guide: `docs/remote-microphone.md`.
+  - The speaker tests the level and asks to go on air. A bar at the top of Éter (also in the presenter view) shows the request; the studio can
+    listen on the preview output, accept or decline, and then opens the microphone.
+  - An open remote microphone works like the studio microphone: the music is lowered, *ON AIR* is shown, and the log and the webhook are written. The
+    microphone button closes it too.
+  - The voice is mixed into the program, so the stream, the recording and the monitor carry it. Volume per device; levelling, compressor and
+    limiter for speech.
+  - The phone hears the program without its own voice, and sees what is playing, when it ends, and the next fixed point.
+  - Up to four devices connected and two on air. If the connection is lost, the microphone closes and the music comes back.
+  - Pairing with a QR code. New rights: *Remote microphone* and *Open without the studio* (works only while *Remote live* is on).
+  - HTTPS with Éter's own certificate, a Tailscale address or your own certificate file.
+- New dockable panel: *Remote microphone*.
+
+### Changed
+- The *View* right of paired browsers can be left out for devices that only speak. Such a device does not get the playlist.
+
+## 0.131.1
+
+### Security
+- **Stored passwords and keys are now encrypted** in the settings: SQL server, stream encoders, Icecast titles, website key, remote access,
+  remembered stations, backup playout and webhook addresses. They were in plain text. The key is in a separate file that only the user
+  can read; on Windows it is also bound to the Windows user. Existing passwords are encrypted at the first start; nothing has to be entered
+  again.
+- **Settings backups and exports made "without passwords" still contained some of them**: the stream passwords, the website key, the
+  remote access keys and the webhook tokens. They are left out now, and Éter removes them from its existing automatic backups in the
+  current backup folder. Files you exported yourself, or copied elsewhere, are not changed: delete them, and change the passwords in
+  them if somebody else may have seen the file.
+- **The error report** could contain a stream password in its settings part. It is masked now.
+- The PIN of the presenter view is stored with Argon2id and a salt. The PIN itself stays the same.
+
+### Changed
+- Restoring settings without passwords on the same computer keeps the current passwords. On another computer they have to be entered
+  again, remote users have to be added again, and webhooks whose address contains a token stay switched off until the address is entered.
+- To move to another computer with passwords, use *Export settings* with the *Passwords and tokens too* box ticked.
+
+After going back to an older version the passwords have to be entered again.
+
+## 0.131.0
+
+### Added
+- **Time stretch before fixed points** (*Scheduler → Rules → Fixed times*, off by default). In Auto mode the last songs before a fixed
+  point play slightly faster or slower at the same pitch, so that the point comes on time.
+  - Limit per song: ±3 % by default (1–6 %), spread over the last 3 songs (1–6).
+  - Use it only for the difference that filling and swapping leave, or stretch first and swap only if that is not enough.
+  - If the limit is not enough to bring the point within tolerance, nothing is stretched.
+  - The amount is updated until the song starts; a song on air never changes. At soft points only the part outside the window counts.
+  - Jingles, ads, speech, streams and line inputs are never stretched. Songs can be excluded one by one, in bulk, by category, or for
+    one playlist row (*No time stretch*).
+  - The playlist (all three views), the player, the fixed point bar and the remote editor show the tempo and the real length. In
+    Manual and Live Assist the bar only says what time stretch would achieve.
+  - The *Auto timing* main switch turns it off too.
+
+## 0.130.0
+
+### Added
+- **Station time zone** (*Settings → Clock and time zone*). The programme, log, ads, reports and recordings follow the station's own time on
+  every computer. Without a setting Éter uses the computer's time zone, as before. The clock panel can show the computer's time too.
+- **Autumn clock change:** the repeated hour appears twice (02:00 A and 02:00 B) and each has its own playlist and recording file. Ads and
+  timed events are not repeated unless you ask for it. *Music only* is available for the second hour.
+- **Spring clock change:** timed events of the skipped hour start at the change (or are skipped), and its ads move to the hours next to it.
+- The day view, the clock panel and the status bar announce the clock change.
+- Remote editors show the time of the station, whatever time zone their computer is in.
+
+### Fixed
+- In autumn only one playlist was generated for the two identical hours, so the programme ran out of material and could run an hour ahead.
+- In spring a timed event in the skipped hour was silently lost; in autumn it could start twice.
+
+The database is upgraded (schema 36, with a backup first). Older versions cannot open it afterwards.
+
+## 0.129.0
+
+### Added
+- **Remote editor: live control.** *Next*, *Fade-out*, play, fade and CUE per player, mode, cartwall and *Stop*. Needs the new *Live control*
+  right, and *Remote live* must be on in the studio's status bar. The studio can cancel a remote *Stop* for five seconds.
+- **Remote editor: the *Settings* page** with the playout's *Automatic mix* settings, mix templates and *Playlist* settings. Needs the new *Settings*
+  right. Audio devices, network and passwords stay on the studio computer. Both rights are off for everyone until you tick them in
+  *Settings → Network*.
+- **Remote editor: playlist views.** *Normal*, *Compact* and *Cards*; each editor computer remembers its own.
+- The playout refuses a live command that arrives too late or that was meant for an item no longer in the player.
+- Live commands and changed settings are in the log of remote changes.
+
+### Changed
+- *Automatic mix* settings: *Apply* saves only the values you changed, so it cannot undo a change made on another computer.
+- The rights table in *Settings → Network* keeps its headings readable and scrolls sideways if it does not fit.
+- A disabled red button now looks disabled.
+
+## 0.128.0
+
+### Added
+- **Remote editor: the *Commercial* page.** Campaigns, break positions, break settings, what has aired, and the reports with CSV export. Needs
+  the new *Commercial* right.
+- **Remote editor: song requests.** Approve or reject requests from the website and clear the request alarm. Needs the new *Requests*
+  right. Both rights are off for everyone until you tick them in *Settings → Network*.
+- **A log of remote changes** on the playout: who, when, from where and what, with old and new values. Search it and save it as CSV: *Back Page* or *Settings → Network → Remote changes…*. Commands from the browser remote control are included. Entries are kept for two years.
+- Ad campaigns and break positions can also be edited while the connection is down.
+
+### Changed
+- The *Commercial* page in the studio refreshes by itself when a campaign is changed remotely.
+- The remote editor sends a scheduler or ad setting only if its value really changed, so it cannot undo someone else's change.
+
+## 0.127.0
+
+### Added
+- **Remote editor: the *Log* pages.** Playlist editor (saved playlists and generated days), scheduler (clocks, week grids, periods,
+  rules) and timed events of the playout, with the same pages as in the studio. Needs the new *Log* right, which is off for everyone
+  until you tick it in *Settings → Network*.
+- **Generate playlists from the remote editor.** The generation runs on the playout, after your changes have arrived there.
+- **Conflicts on the *Log* pages** wait in a bar until you decide, with a side-by-side comparison. In the week grid, changes to different
+  hours are merged.
+- *Undo* in the remote editor takes back your own last step on the generated days.
+- Clocks, week grids, saved playlists, timed events and rules can also be edited while the connection is down.
+
+### Changed
+- Playlist editor: a saved playlist that was changed on another computer is refreshed, and saving asks before it overwrites that change.
+- Deleting an item from a generated day in the playlist editor can now be undone.
+
+## 0.126.0
+
+### Added
+- **Remote editor: the *Prod* page and the library.** Edit items and spots, record, make new versions, upload and delete from another
+  computer, with the same windows as in the studio. Needs the new *library and Production* right, which is off for everyone until
+  you tick it in *Settings → Network*.
+- **Audio over the connection**: the editor gets audio files from the playout, so a shared folder is no longer needed. Downloaded files
+  are kept, up to a size you set.
+- **Work without a connection**: changes and recordings made on the *Prod* page while the connection is down are sent when it returns.
+  If the same details were changed in the studio in the meantime, the editor asks which version to keep.
+- The editor shows what is on air with the remaining time, and which other editors are connected. It remembers several stations.
+- A table of user rights in *Settings → Network*, also for the default password.
+
+### Changed
+- **The connection is encrypted.** Update the playout, the editors, the backup playout and computers that send items to each other
+  together: 0.126.0 cannot connect to older versions.
+- The remote editor has tabs: *Control room*, *Prod* and *Mix editor*.
+- The editor receives only what changed instead of the whole library after every change.
+
+## 0.125.0
+
+### Added
+- **Delete** (*Prod* page and library): from the library only, or the audio file to the Trash too. Items that are in the playlist or
+  in a running campaign cannot be deleted; the window says where they are used. Optional rule: delete expired items automatically,
+  a set number of days after they expire. Off by default.
+- **Packages**: save items with their audio and all their details (markers, dates, client, volume) to one `.eter.zip` file, and read
+  it on any Éter 0.125.0 or later. Damaged audio is detected and left out.
+- **Send to another Éter**: items go straight into the library of another computer, with all their details. Remote editing must be on
+  there, with the upload right. If the item already exists there: new version, replaced audio, or skipped.
+- **Monitor output** (*Settings → General and audio*): a separate device for the studio speaker. It plays the air signal, the preview or
+  an input, has its own volume, and mutes while the microphone is on.
+- **Headphones**: the preview output can also play the air signal while nothing is previewed.
+
+### Changed
+- *Delete from the library* in the library's menu opens the new window.
+
+### Fixed
+- *Ad editor…* in the menu of the Playlist editor's library did nothing.
+
+## 0.124.0
+
+**The database is updated (schema 35).** Éter backs it up first. With a shared SQL server, update every computer at the same time:
+older versions cannot open the updated database.
+
+### Added
+- **Prod page**: the library with number, title, type, length, start, end and state (valid, expires today, expired, not valid yet,
+  missing file, no audio, disabled), categories on the left, search by number, title or client, and preview.
+- **Ad editor**: number and version, client, campaign, talent, out cue, notes, co-op partner and share; waveform with cue in and
+  cue out, volume; start and end to the minute, days of the week; list of versions. Double click an ad on the *Prod* page.
+- **Versions**: *New version* keeps the number and the details, and joins the same campaign after the previous version. The versions
+  take turns there.
+- **Ads without audio**: create the record first, record or add the file later. It is not scheduled until it has audio.
+- **Recorder** for the library: any input, stereo or mono, trims silence, saves WAV. Can be used while on air.
+- **Item volume** in dB, for each item. Éter can measure loudness (LUFS, true peak) and set the volume to a target (−16 LUFS by
+  default, peak at most −1 dBTP). The files do not change. Off by default: *Settings → General and audio → Item volume*.
+- **Wizard** in the Ad editor: trim silence, set the volume, assign a number and take the dates from the campaign in one step.
+
+### Changed
+- The scheduler and the ad planner follow the start and end to the minute, and the days of the week.
+
+## 0.123.1
+
+### Fixed
+- After making the window small and large again, the playlist panel stayed narrow. The panels now return to the widths you left them
+  at, also when the window was resized on another page. Panels you move or resize yourself stay as you set them.
+
+## 0.123.0
+
+### Added
+- **Workspaces.** The *On air* page is now called *Control Room*. *Playlist editor* and *Scheduler* are together under *Log*, with a
+  switch at the top of the page. Pages can be reordered by dragging and switched off on the new *Back Page*.
+- **Back Page**: system state (playback, database, library, scheduler, streams, recording, backup computer, remote control), audio
+  devices with a test tone, workspaces, settings and backups.
+- **Emergency.** When Auto mode has been silent for 10 seconds (adjustable), when every stream is down, or by hand with the
+  *Emergency…* button of the playlist: the call sign flashes, the button turns red, a tone sounds on the preview output (only
+  when it is separate from the air output), and the browser remote shows it too. It only signals; the playlist does not change.
+- **Off air by hand** (*Playback* menu): this computer goes to Manual mode and starts no timed events.
+- **State colours** (*Settings → Appearance*): playing, next, played, selected, fixed time, ad, disabled, warning, emergency.
+
+### Changed
+- Pages that do not fit in the top bar move into a ⋯ menu; before, their names were cut off.
+- The window of the backup computer shows the station's name with STANDBY, NO SIGNAL or OFF AIR.
+
+### Fixed
+- In a narrow playlist panel the state of a row (*On air*, *Loaded*) was drawn over the title. It now takes the artist's place.
+
+## 0.122.0
+
+### Added
+- **Browser remote**: *Play*, *Fade* and *CUE* for each player. *Fade* needs the *Stop* right, because silence may follow.
+- **Browser remote, station state**: time left in the hour, the next fixed point and how far off it is, the players, the
+  streams, the recording, missing files and the database connection. The header shows the station's name.
+- **Streams, retry rule**: wait longer after each failed attempt (up to 5 minutes), and give up after a set number of attempts.
+- **Streams, notification**: when a stream that is switched on has been off air for 30 seconds (adjustable, or off), Éter shows a
+  message and a red badge, writes the error log and calls the new *Stream down* webhook. *Stream restored* follows when it is
+  back. Webhooks get `%stream%` and `%reason%`.
+- **Separate processing for the preview** (*Settings → Audio*), when it plays on its own output.
+- **For an external processor**: a new output preset with slow levelling to −20 LUFS, −6 dBTP headroom and no compressor.
+- **Backup before every database update.** Éter copies the database first (local or server), then updates it, then checks the
+  number of rows and the file. If the copy fails, nothing is changed and Éter asks what to do. The last three copies are kept.
+  Report: *Database → Report of the last database update*.
+
+## 0.121.0
+
+### Added
+- **Copy, paste and clear an hour** (*Playlist editor → Generated days*, the ⋯ button of the hour): with transitions, fixed times,
+  notes and blocks. Can be undone. Ad blocks of campaigns are not copied; the ad planner places those.
+- **Past days** in the same view, hour by hour, from the play log (read-only). *Played hours* shows what has already aired today.
+- **Duplicates** are marked there: the same song within the title separation time, the same item twice in a row, two fixed
+  points at the same time. A button steps through them.
+- **Validity dates** per item (from, until). The scheduler, the automatic fill and the ad planner do not choose an item outside
+  its dates.
+- **HARD points on/off** (*Playback* menu): by hand, or scheduled by time and weekday. While off, HARD items play in their
+  turn, interrupt nothing and cause no adjusting.
+- **Fixed points**: previous and next with Ctrl+Shift+Up and Ctrl+Shift+Down; also in the *Adjust* window. An adjustment is
+  one transaction and can be undone in one step.
+- **Swap for another item…** (playlist, right-click): the new item takes over the fixed time and the transition, the original
+  stays in the list, skipped. Can be undone.
+- **Jingles in a row** (*Scheduler → rules*): at most this many jingles, promos or liners chosen from categories follow each other.
+- **Missing ads**: spots with a missing file, expired or disabled spots are marked at the campaign; the list of missing files
+  shows the block too.
+- **External playlists**: expired, disabled and missing items are reported; they can be left out (*Settings → External
+  playlists*).
+
+### Changed
+- Suggestions for adjusting to a fixed point are repeatable: the same situation always gives the same suggestions in the same
+  order. *First suggestion* goes back to the first one.
+
+## 0.120.0
+
+### Added
+- **Replace the audio file** (library, right-click): the item keeps its title, category, history and place in the playlists;
+  only the file and the length change.
+- **Independent copy** (library, right-click → *Make an independent copy in*): copies the audio file and creates a new item with
+  all the data and markers in the category you choose.
+- **Ending** of a song (item editor → *Transition*): automatic, fade or cold. The automatic mix and the Mix editor use it
+  instead of the ending found in the waveform.
+- **Rotation** per item (item editor → *Scheduling and analysis*): at least this many hours between two plays. The scheduler
+  and the automatic fill keep to it.
+- **Comment** field for items, and the time an item was added and last modified.
+- Item editor: **Clear**, and **Save and add another…**, which adds new files to the same category and opens them one by one.
+- **NexGen set** in the *Categories* window: creates the missing ones of the usual NexGen categories.
+
+### Changed
+- Database schema 34. A local database is upgraded at the first start. **With a MariaDB/MySQL server, update Éter on every
+  computer together:** older versions cannot open the upgraded database.
+
+## 0.119.0
+
+### Added
+- **End warning** (*Settings → Appearance*): in the last seconds of a song (5–60 seconds, or off; 10 by default) the
+  remaining time and the progress bar turn red: steady, slow or fast flashing, in a colour you choose. It works in the main
+  window, on the A/B/C strip, in the presenter view and in the browser remote control. In Auto mode it counts to the start
+  of the next item.
+- **Progress bar colours**: the played and the remaining part (*Settings → Appearance*).
+- **Actual playing time**: the tooltip of a played row shows when it really started and ended, how long it played and how
+  far it was from the plan; the length column shows the actual time with the *actual run time* and *both* settings.
+- **Cartwall: fill a wall from a category** (right-click the wall's tab), by title, by artist or newest first; the wall can
+  follow the category. Existing buttons can be sorted by label or by category.
+- **Cartwall: missing files** are marked on the button (checked every minute, in the background).
+- **NexGen layout** in the *Layout* menu, with the clock at the top left.
+- **Full screen** (Ctrl+F11, or the *Layout* menu), remembered for the next start.
+- **Station accent colour** (*Settings → Station*), stored in the database, the same on every computer.
+- Background colour for the clock panel; separate font sizes for the library list and the cartwall buttons.
+
+### Changed
+- The date format set for the clock is used in the lists too: library, play log, ads, mixdowns, backups.
+
+## 0.118.0
+
+### Added
+- **Bigger picture and text in the player when there is room**: the artist picture, title, artist and remaining time grow
+  with the player panel, and shrink back when it is made smaller.
+- **Mode and transitions as a menu in the header**: in the clean view (when the control panel is hidden), and in the
+  classic view when the switches do not fit, a *Mode: … ▾* button opens both settings in one menu. It also asks for
+  confirmation at a critical moment.
+- **Library columns are remembered**: a column you set by hand keeps exactly that width, the columns can be rearranged by
+  dragging their headers, and the order and the sorting are restored at the next start.
+
+### Fixed
+- The blue *INTRO* box stayed in the player, empty, after the intro had ended.
+- The mode and transition switches in the header were squeezed until their labels disappeared.
+- Library column widths (title and artist above all) were lost at every start, because the narrow window during startup
+  squeezed them to the minimum. The same applies to the other tables with adjustable columns.
+- The caption above the remaining time was wrong in Portuguese ("ESQUERDO", the left side); it is now "RESTANTE".
+
+## 0.117.0
+
+### Added
+- **Clock rows: copy, paste, duplicate and delete** (*Scheduler → Clock*): right-click the rows or use the ⋯ button, or
+  Ctrl+C, Ctrl+V, Ctrl+D and Delete. Several rows can be selected (Ctrl or Shift + click) and dragged together, and
+  copied rows can be pasted into another clock.
+- **Can be dropped** for each clock element: *automatic* (the general rule, as before), *never dropped* (if it would not
+  finish before a HARD fixed point, it plays after it, like ads) or *dropped first* (when the list runs over, this goes
+  before anything else, whatever its type). Hours already generated change when you generate them again.
+- **Auto timing can follow the mode** (*Scheduler → Rules → Fixed times → Switching auto timing*): on in Auto, off in
+  Live Assist and Manual. The button in the playlist still switches it, until the next mode change. This is the default
+  for new installations; existing ones keep the manual switch.
+- **Duration in the playlist** (*Settings → Appearance*): full length (Cue In to Cue Out, as before), actual run time
+  (Cue In to the start of the outro) or both.
+
+### Fixed
+- For items with a Cue In point, the estimated start times and the timing of fixed points did not subtract the part
+  before Cue In, so everything after them was shown too late by that much.
+
+## 0.116.1
+
+### Fixed
+- **A filler no longer pushes songs out of the playlist.** When time was missing before a fixed point (30 seconds, one or
+  two minutes) and the fillers were longer than that (5 minutes, say), the whole length of the filler was counted: Éter
+  dropped songs already in the playlist to make room for it, or showed an overrun of several minutes. A filler now takes
+  only the length of the gap and fades out at the fixed time, at SOFT points and with *waits for the item on air to end*
+  too. Nothing already in the playlist is dropped when time is missing; songs are only taken out when the list really runs
+  over, and then as few as possible.
+- The playlist shows how long the filler will really play and its full length below it (0:48 / 4:59), with the status
+  *filler*. If the item before it runs longer and the fixed point can already start, the filler is skipped.
+- The same applies to the last item of a clock's *Fill* element when it would run well past the next fixed point.
+
+## 0.116.0
+
+### Added
+- **Manual | Live Assist | Auto**: the three playout modes have the same names in the main window, the presenter view,
+  the menus and settings, the remote playlist editor and the browser remote control. Only the labels changed: the
+  modes themselves, the saved settings and the database are the same as before.
+- **Protection against accidental mode changes** (*Settings → Appearance → Mode change*): at a critical moment (a
+  transition is running, the microphone is on, an ad is playing, the next item starts within 20 seconds or a fixed
+  time is due within a minute) the first press only turns the button into a red *Sure?*; press it again within 5
+  seconds to switch. A double click does not count as a confirmation. It can also ask whenever something is playing,
+  or never. The Mode menu and the keyboard shortcut are protected too.
+- Mode changes are written to the log with where they came from (button, menu, shortcut, presenter view, browser).
+- **Browser remote control**: all three modes can be chosen (until now only automatic on/off), with a confirmation at
+  a critical moment; low, normal or big buttons, remembered per browser; a better layout and larger touch targets on
+  phones; the keyboard focus stays on the button you used.
+
+### Fixed
+- The mode buttons at the top right were cut to "Ma… / A… / …" even where there was room for the whole label. They now
+  show the full names, on small screens and in the classic header too.
+- In the presenter view the *Assisted* button switched to Manual; it now has the same three buttons as the main window.
+
+### Changed
+- Remote control protocol: new live command `mode`; the state has `mode` and `modeGuard`. The old `auto` command still
+  works.
+
 ## 0.115.0
 
 ### Added

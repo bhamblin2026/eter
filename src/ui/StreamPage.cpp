@@ -1,3 +1,4 @@
+#include "Widgets.h"
 #include "ui/StreamPage.h"
 
 #include "audio/Engine.h"
@@ -352,7 +353,11 @@ StreamPage::StreamPage(StreamManager *mgr, eter::Engine *engine, QWidget *parent
     bwWarn_ = small(QString());
     bwWarn_->setStyleSheet(QStringLiteral("color: #ffb3ac;"));
     bl->addWidget(bwWarn_);
-    bl->addWidget(small(TR("A szerver felé minden enkóderből egy példány megy; a hallgatók forgalmát a szerver viseli.")));
+    auto *bwNote = new ElideLabel(TR("A szerver felé minden enkóderből egy példány megy; a hallgatók forgalmát a szerver viseli."));
+    bwNote->setObjectName("small");
+    bwNote->setToolTip(bwNote->text());
+    bwNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    bl->addWidget(bwNote);
     ll->addWidget(bwFrame_);
     root->addWidget(left);
 
@@ -820,11 +825,38 @@ StreamPage::StreamPage(StreamManager *mgr, eter::Engine *engine, QWidget *parent
         retry_ = new QSpinBox;
         retry_->setRange(1, 300);
         row->addWidget(retry_);
+        retryGrow_ = new QCheckBox(TR("egyre ritkábban"));
+        retryGrow_->setObjectName("retryGrow");
+        retryGrow_->setToolTip(TR("Minden sikertelen próbálkozás után kétszer annyit vár, legfeljebb 5 percet"));
+        row->addWidget(retryGrow_);
+        row->addWidget(new QLabel(TR("legfeljebb:")));
+        retryMax_ = new QSpinBox;
+        retryMax_->setObjectName("retryMax");
+        retryMax_->setRange(0, 999);
+        retryMax_->setSpecialValueText(TR("korlátlanul"));
+        retryMax_->setSuffix(TR(" próba"));
+        retryMax_->setToolTip(TR("Ennyi egymás utáni sikertelen próbálkozás után feladja, és hibára vált; sikeres kapcsolódás után a számolás elölről indul"));
+        row->addWidget(retryMax_);
         row->addStretch(1);
+        v->addLayout(row);
+        auto *nrow = new QHBoxLayout;
+        nrow->setSpacing(12);
+        nrow->addWidget(caption(TR("ÉRTESÍTÉS")));
+        nrow->addWidget(new QLabel(TR("ha egy bekapcsolt stream ennyi ideje nem ad:")));
+        notify_ = new QSpinBox;
+        notify_->setObjectName("streamNotify");
+        notify_->setRange(0, 3600);
+        notify_->setSpecialValueText(TR("nincs"));
+        notify_->setSuffix(TR(" mp"));
+        notify_->setValue(mgr_->notifySec());
+        notify_->setToolTip(TR("Minden streamre érvényes. Üzenet a stúdióban, piros jelvény, hibanapló, és a „Stream kiesett” webhook (Beállítások → Webhookok); a visszatérésről is szól."));
+        connect(notify_, &QSpinBox::valueChanged, this, [this](int v) { mgr_->setNotifySec(v); });
+        nrow->addWidget(notify_);
+        nrow->addStretch(1);
         auto *logNote = small(TR("A hibák a hibanaplóba is bekerülnek."));
         logNote->setWordWrap(false);
-        row->addWidget(logNote);
-        v->addLayout(row);
+        nrow->addWidget(logNote);
+        v->addLayout(nrow);
         log_ = new QPlainTextEdit;
         log_->setObjectName("streamLog");
         log_->setReadOnly(true);
@@ -891,9 +923,9 @@ StreamPage::StreamPage(StreamManager *mgr, eter::Engine *engine, QWidget *parent
 
     for (QLineEdit *e : {name_, host_, mount_, user_, password_, titleFormat_, station_, desc_, genre_, url_})
         connect(e, &QLineEdit::textEdited, this, &StreamPage::scheduleApply);
-    for (QCheckBox *c : {autoStart_, tls_, sendTitle_, likeNp_, public_, reconnect_})
+    for (QCheckBox *c : {autoStart_, tls_, sendTitle_, likeNp_, public_, reconnect_, retryGrow_})
         connect(c, &QCheckBox::toggled, this, &StreamPage::scheduleApply);
-    for (QSpinBox *s : {port_, sid_, retry_}) connect(s, &QSpinBox::valueChanged, this, &StreamPage::scheduleApply);
+    for (QSpinBox *s : {port_, sid_, retry_, retryMax_}) connect(s, &QSpinBox::valueChanged, this, &StreamPage::scheduleApply);
     for (QComboBox *c : {mode_, rateHz_, source_}) connect(c, &QComboBox::activated, this, &StreamPage::scheduleApply);
     connect(stereo_, &QRadioButton::toggled, this, &StreamPage::scheduleApply);
     for (QButtonGroup *g : {serverGroup_, formatGroup_, rateGroup_}) connect(g, &QButtonGroup::idClicked, this, &StreamPage::scheduleApply);
@@ -1174,6 +1206,8 @@ void StreamPage::loadEditor()
     public_->setChecked(c.isPublic);
     reconnect_->setChecked(c.reconnect);
     retry_->setValue(c.retrySec);
+    retryMax_->setValue(c.retryMax);
+    retryGrow_->setChecked(c.retryGrow);
     updateEditorState();
     // mode_ a formátum szerint töltődött; most a mentett értékre
     if (c.format == Format::Mp3) mode_->setCurrentIndex(c.abr ? 1 : 0);
@@ -1232,6 +1266,8 @@ Config StreamPage::editorConfig() const
     c.isPublic = public_->isChecked();
     c.reconnect = reconnect_->isChecked();
     c.retrySec = retry_->value();
+    c.retryMax = retryMax_->value();
+    c.retryGrow = retryGrow_->isChecked();
     return c;
 }
 

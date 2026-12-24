@@ -7,6 +7,7 @@
 #include "db/Database.h"
 #include "i18n.h"
 
+#include "core/Secrets.h"
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QGridLayout>
@@ -16,6 +17,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTimer>
+#include <QStyle>
 #include <QToolButton>
 #include <QLinearGradient>
 #include <QVBoxLayout>
@@ -25,6 +27,7 @@ class PresenterBar : public QWidget {
 public:
     using QWidget::QWidget;
     double pos = 0, mix = -1;
+    int warn = 0;
     QColor color, mixColor;
     QSize sizeHint() const override { return {200, 28}; }
 
@@ -41,8 +44,9 @@ protected:
         const double w = r.width() * std::clamp(pos, 0.0, 1.0);
         if (w > 0.5) {
             QLinearGradient g(r.topLeft(), QPointF(r.left() + std::max(1.0, w), r.top()));
-            g.setColorAt(0, theme::c("#3a6f8f"));
-            g.setColorAt(1, theme::c("#8fe0ff"));
+            const QColor own = warn == 2 ? theme::endWarn().color : theme::customProgress() ? theme::progressColor(0) : QColor();
+            g.setColorAt(0, own.isValid() ? own.darker(150) : theme::c("#3a6f8f"));
+            g.setColorAt(1, own.isValid() ? own : theme::c("#8fe0ff"));
             p.setBrush(g);
             p.drawRoundedRect(QRectF(r.left(), r.top(), std::max(12.0, w), r.height()), 6, 6);
             p.fillRect(QRectF(r.left() + w - 1, r.top(), 2, r.height()), theme::c("#ffffff"));
@@ -75,17 +79,12 @@ QLabel *capLabel(const QString &text)
     return l;
 }
 
-QString pinHash(const QString &pin)
-{
-    return QString::fromLatin1(QCryptographicHash::hash(("eter-presenter:" + pin).toUtf8(), QCryptographicHash::Sha256).toHex());
-}
-
 } // namespace
 
 bool PresenterView::locked() { return QSettings().value(QStringLiteral("presenter/locked"), false).toBool() && hasPin(); }
 bool PresenterView::hasPin() { return !QSettings().value(QStringLiteral("presenter/pin")).toString().isEmpty(); }
-bool PresenterView::checkPin(const QString &pin) { return hasPin() && pinHash(pin) == QSettings().value(QStringLiteral("presenter/pin")).toString(); }
-void PresenterView::setPin(const QString &pin) { QSettings().setValue(QStringLiteral("presenter/pin"), pin.isEmpty() ? QString() : pinHash(pin)); }
+bool PresenterView::checkPin(const QString &pin) { return secrets::checkPin(pin, QSettings().value(QStringLiteral("presenter/pin")).toString()); }
+void PresenterView::setPin(const QString &pin) { QSettings().setValue(QStringLiteral("presenter/pin"), secrets::hashPin(pin)); }
 
 PresenterView::PresenterView(MainWindow *main, Database *db, QWidget *parent) : QWidget(parent), main_(main), db_(db)
 {
@@ -114,17 +113,15 @@ PresenterView::PresenterView(MainWindow *main, Database *db, QWidget *parent) : 
         auto *ml = new QHBoxLayout(mode_);
         ml->setContentsMargins(2, 2, 2, 2);
         ml->setSpacing(2);
-        modeAuto_ = new QToolButton;
-        modeAuto_->setText(TR("Automata"));
-        modeAssist_ = new QToolButton;
-        modeAssist_->setText(TR("Asszisztált"));
-        for (QToolButton *b : {modeAuto_, modeAssist_}) {
+        for (int k = 0; k < 3; ++k) {
+            auto *b = new QToolButton;
+            b->setText(MainWindow::modeName(k));
             b->setCheckable(true);
             b->setFocusPolicy(Qt::NoFocus);
             ml->addWidget(b);
+            modeBtns_[k] = b;
+            connect(b, &QToolButton::clicked, this, [this, k, b] { main_->requestModeKind(k, TR("műsorvezetői nézet"), b); });
         }
-        connect(modeAuto_, &QToolButton::clicked, this, [this] { main_->setMode(MainWindow::Auto); });
-        connect(modeAssist_, &QToolButton::clicked, this, [this] { main_->setMode(MainWindow::Assist); });
     }
     fixedCaption_ = new QLabel(TR("Következő fix pont"));
     fixedCaption_->setObjectName("presenterMuted");
@@ -406,11 +403,19 @@ void PresenterView::refresh()
 {
     if (!isVisible()) return;
     const PresenterState st = main_->presenterState();
-    clock_->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
-    if (modeAuto_->isChecked() != st.autoMode) modeAuto_->setChecked(st.autoMode);
-    if (modeAssist_->isChecked() == st.autoMode) modeAssist_->setChecked(!st.autoMode);
+    clock_->setText(eter::now().toString(QStringLiteral("HH:mm:ss")) + eter::foldMark(eter::now()));
+    for (int k = 0; k < 3; ++k) {
+        QToolButton *b = modeBtns_[k];
+        if (b->isChecked() != (st.modeKind == k)) b->setChecked(st.modeKind == k);
+        const bool armed = st.modeArmed == k;
+        if (b->property("armed").toBool() == armed) continue;
+        b->setText(armed ? TR("Biztos?") : MainWindow::modeName(k));
+        b->setProperty("armed", armed);
+        b->style()->unpolish(b);
+        b->style()->polish(b);
+    }
     if (st.nextFixedAt.isValid()) {
-        const qint64 left = QDateTime::currentDateTime().msecsTo(st.nextFixedAt);
+        const qint64 left = eter::now().msecsTo(st.nextFixedAt);
         fixed_->setText(TR("%1 %2 · %3 múlva").arg(st.nextFixedTitle, st.nextFixedAt.toString(QStringLiteral("HH:mm")), mmss(left)));
     } else {
         fixed_->setText(TR("nincs"));
@@ -430,6 +435,11 @@ void PresenterView::refresh()
         nowTitle_->setText(st.now.title);
         const qint64 left = std::max<qint64>(0, st.now.durMs - st.now.posMs);
         nowLeft_->setText(mmss(left));
+        const int warn = theme::endWarnPhase(st.now.endLeftMs >= 0 ? st.now.endLeftMs : left);
+        bar_->warn = warn;
+        const QColor wc = theme::endWarn().color;
+        setSheet(nowLeft_, warn == 2 ? QStringLiteral("background: %1; color: %2; border-radius: 6px;").arg(wc.name(), theme::onColor(wc).name())
+                           : warn == 1 ? QStringLiteral("color: %1;").arg(theme::readable(wc, theme::panel, 3.0).name()) : QString());
         bar_->color = MainWindow::playerColor(st.now.player);
         bar_->pos = st.now.durMs > 0 ? double(st.now.posMs) / st.now.durMs : 0;
         bar_->mix = st.now.mixLeftMs >= 0 && st.now.durMs > 0 ? double(st.now.posMs + st.now.mixLeftMs) / st.now.durMs : -1;
@@ -456,6 +466,8 @@ void PresenterView::refresh()
         nowArtist_->clear();
         nowTitle_->setText(TR("Csend – nem szól semmi"));
         nowLeft_->setText(QStringLiteral("–"));
+        setSheet(nowLeft_, QString());
+        bar_->warn = 0;
         nowInfo_->clear();
         nowChip_->hide();
         bar_->pos = 0;

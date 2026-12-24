@@ -47,7 +47,7 @@ void AdPlanner::commitRotation()
         if (rot_.value(c.id) != c.rot) db_->setAdCampaignRot(c.id, rot_.value(c.id));
 }
 
-QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> &unavailable, bool keepEmpty)
+QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> &unavailable, bool keepEmpty, bool withSpots)
 {
     QVector<AdBlockPlan> blocks;
     const QDate day = hour.date();
@@ -55,11 +55,28 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
     const QVector<int> places = db_->adPlacesAt(day, h);
     for (int m : places) blocks.push_back(AdBlockPlan{m, {}});
     const qint64 base = hour.toSecsSinceEpoch();
+    if (!withSpots) return keepEmpty ? blocks : QVector<AdBlockPlan>{};
+    // A tavaszi óraátállításkor kimaradó óra adásai: fele az előtte, fele az utána lévő órába (ahol van blokkhely).
+    int moved = -1;                         // a kimaradó óra, ha ennek az órának jut belőle
+    bool before = false, both = false;
+    if (eter::dayHours(day) < 24 && eter::shiftRules().springAds) {
+        for (int g : {h + 1, h - 1})
+            if (g >= 0 && g < 24 && !eter::slotExists(day, g)) {
+                moved = g;
+                before = g > h;
+                const int other = before ? g + 1 : g - 1;
+                both = other >= 0 && other < 24 && eter::slotExists(day, other) && !db_->adPlacesAt(day, other).isEmpty();
+            }
+    }
     struct Want { const AdCampaign *c; int block; };
     QVector<Want> wants;
     for (const AdCampaign &c : std::as_const(camps_)) {
         if (!c.activeOn(day)) continue;
-        const int n = c.at(day.dayOfWeek() - 1, h);
+        int n = c.at(day.dayOfWeek() - 1, h);
+        if (moved >= 0 && !blocks.isEmpty()) {
+            const int m = c.at(day.dayOfWeek() - 1, moved);
+            n += !both ? m : before ? m / 2 : m - m / 2;
+        }
         if (n <= 0) continue;
         if (blocks.isEmpty()) {
             unplaced_ += n;
@@ -91,6 +108,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
     });
     QVector<QSet<QString>> clients(blocks.size()), sectors(blocks.size());
     QVector<QSet<int>> campsIn(blocks.size());
+    const int airDay = Item::dayKey(hour.date());
     for (const Want &w : std::as_const(wants)) {
         const AdCampaign &c = *w.c;
         int spot = 0;
@@ -98,7 +116,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             const int r = rot_.value(c.id);
             const int id = c.spots[r % c.spots.size()];
             rot_[c.id] = r + 1;
-            if (!unavailable.contains(id) && items_.value(id).id) spot = id;
+            if (!unavailable.contains(id) && items_.value(id).id && std::any_of(blocks.cbegin(), blocks.cend(), [&](const AdBlockPlan &b) { return items_.value(id).validAt(airDay, h * 60 + b.minute); })) spot = id;
         }
         if (!spot) {
             ++unplaced_;
@@ -121,6 +139,8 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             const int dx = std::abs(x - w.block), dy = std::abs(y - w.block);
             return dx != dy ? dx < dy : x < y;
         });
+        // A percre megadott érvényességen kívüli blokkhelyek kiesnek.
+        order.removeIf([&](int k) { return !items_.value(spot).validAt(airDay, h * 60 + blocks[k].minute); });
         for (int idx = 0; idx < order.size() && !done; ++idx) {
             const int k = order[idx];
             if (idx > 0 && !set_.carry) break;

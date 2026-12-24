@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "core/CrashReport.h"
 
 #include <QByteArray>
@@ -235,7 +236,7 @@ void install(const QString &path)
         std::snprintf(g_suspect, sizeof g_suspect, "%s", sp.constData());
     }
     std::snprintf(g_header, sizeof g_header, "verzió: %s · indítva: %s\n", ETER_VERSION,
-                  QDateTime::currentDateTime().toString(Qt::ISODate).toUtf8().constData());
+                  eter::isoWall(eter::wallNow()).toUtf8().constData());
 #ifndef _WIN32
     void *warm[2];
     backtrace(warm, 2);                       // a libgcc előre betöltődik (a jelkezelőben már nem foglalhat memóriát)

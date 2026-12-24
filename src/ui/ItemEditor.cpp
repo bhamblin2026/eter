@@ -1,5 +1,8 @@
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "ItemEditor.h"
+#include "DateText.h"
+#include <QDateEdit>
 #include "Widgets.h"
 #include "audio/FileTags.h"
 #include <QGroupBox>
@@ -37,6 +40,8 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QFileInfo>
+#include <QFileDialog>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -212,6 +217,7 @@ MarkerWave::Marker MarkerWave::hit(const QPointF &pos) const
     Marker best = None;
     double bestDist = 9.0;
     for (int m = 0; m < kMarkers; ++m) {
+        if (!shown(m)) continue;
         const QPointF p = markerPos(Marker(m));
         // A fogantyú címkéje a vonaltól jobbra (az outróé és a cue outé balra) nyúlik.
         const QRectF label = (m == Outro || m == CueOut) ? QRectF(p.x() - 78, p.y() - 8, 80, 16) : QRectF(p.x() - 2, p.y() - 8, 80, 16);
@@ -230,8 +236,8 @@ void MarkerWave::paintEvent(QPaintEvent *)
     const double top = kWaveTop, bottom = r.height() - 18;
     const double mid = (top + bottom) / 2, half = (bottom - top) / 2;
 
-    const qint64 cue = ms_[CueIn], intro = ms_[Intro];
-    const qint64 outro = ms_[Outro] > 0 ? ms_[Outro] : autoOutro_;
+    const qint64 cue = ms_[CueIn], intro = simple_ ? 0 : ms_[Intro];
+    const qint64 outro = simple_ ? 0 : ms_[Outro] > 0 ? ms_[Outro] : autoOutro_;
     // Tartományok: a kezdőpont előtti rész sötét, az intro kék, az outro borostyán árnyalatú.
     if (durMs_ > 0) {
         if (cue > 0) p.fillRect(QRectF(0, top, xOf(cue), bottom - top), QColor(0, 0, 0, 110));
@@ -300,6 +306,7 @@ void MarkerWave::paintEvent(QPaintEvent *)
     label.setWeight(QFont::DemiBold);
     p.setFont(label);
     for (int m = 0; m < kMarkers; ++m) {
+        if (!shown(m)) continue;
         const bool unset = m != CueIn && ms_[m] <= 0;
         if ((m == Intro || m == MixIn) && unset) continue;       // nincs megadva: nincs mit rajzolni
         const QPointF pos = markerPos(Marker(m));
@@ -594,6 +601,16 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     top->addLayout(form2, 1);
     pageData->addLayout(top);
     {
+        auto *cf = new QFormLayout;
+        cf->setHorizontalSpacing(10);
+        comment_ = new QLineEdit(item_.comment);
+        comment_->setObjectName("itemComment");
+        comment_->setMaxLength(1000);
+        comment_->setPlaceholderText(TR("szabad szöveg, például: csak élő műsorban"));
+        cf->addRow(TR("Megjegyzés"), comment_);
+        pageData->addLayout(cf);
+    }
+    {
         // A fájl címkéi (ID3 stb.): csak olvasható nézet a borítóval; az átvett értékek az űrlapba kerülnek, a Mentés írja
         // őket az adatbázisba. A hangfájlhoz az Éter nem nyúl. Kinyitáskor olvassa be (hálózati meghajtón lassú lehet).
         auto *box = new QGroupBox(TR("A fájl címkéi (csak olvasható)"));
@@ -761,6 +778,48 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     flow->addWidget(keyEstimate_);
     flow->addStretch(1);
     pageFlow->addLayout(flow);
+    // Rotáció: az elem saját ismétlési ideje.
+    {
+        auto *rot = new QHBoxLayout;
+        rot->setSpacing(8);
+        rest_ = new QSpinBox;
+        rest_->setObjectName("itemRest");
+        rest_->setRange(0, 8760);
+        rest_->setSpecialValueText(TR("az általános szabály"));
+        rest_->setSuffix(TR(" óra"));
+        rest_->setValue(item_.restHours);
+        rest_->setToolTip(TR("Legalább ennyi idő teljen el két lejátszása között, ha ez több az ütemező általános szabályánál. "
+                             "Például 24: naponta legfeljebb egyszer; 168: hetente. Ha a kategóriában nincs más választható elem, az ütemező ettől is eltér."));
+        auto *rotLabel = new QLabel(TR("Rotáció: két lejátszás között legalább"));
+        rotLabel->setBuddy(rest_);
+        rot->addWidget(rotLabel);
+        rot->addWidget(rest_);
+        rot->addStretch(1);
+        pageFlow->addLayout(rot);
+        // Érvényesség: ezen kívül az ütemező, a kitöltés és a reklámtervező nem választja.
+        auto *val = new QHBoxLayout;
+        val->setSpacing(8);
+        val->addWidget(new QLabel(TR("Érvényes")));
+        auto mk = [&](const QString &text, const char *name, int day, QCheckBox *&box, QDateEdit *&edit) {
+            box = new QCheckBox(text);
+            box->setObjectName(QLatin1String(name));
+            box->setChecked(day > 0);
+            edit = new QDateEdit(day ? QDate(day / 10000, day / 100 % 100, day % 100) : eter::now().date());
+            edit->setCalendarPopup(true);
+            edit->setDisplayFormat(TR("yyyy. MM. dd."));
+            edit->setAccessibleName(text);
+            edit->setEnabled(day > 0);
+            connect(box, &QCheckBox::toggled, edit, &QWidget::setEnabled);
+            val->addWidget(box);
+            val->addWidget(edit);
+        };
+        mk(TR("ettől:"), "validFrom", item_.validFrom, fromOn_, from_);
+        mk(TR("eddig:"), "validUntil", item_.validUntil, untilOn_, until_);
+        val->addStretch(1);
+        for (QCheckBox *b : {fromOn_, untilOn_})
+            b->setToolTip(TR("Az érvényességén kívül az ütemező, a kitöltés és a reklámok tervezése nem választja; ami már a playlistben van, az szól."));
+        pageFlow->addLayout(val);
+    }
     flow = new QHBoxLayout;
     flow->setSpacing(8);
     vocal_ = new QComboBox;
@@ -799,6 +858,31 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     flow->addWidget(transLabel);
     flow->addWidget(transOut_, 1);
     pageTrans->addLayout(flow);
+    {
+        auto *er = new QHBoxLayout;
+        er->setSpacing(8);
+        ending_ = new QComboBox;
+        ending_->setObjectName("itemEnding");
+        ending_->addItem(TR("automatikus (a hullámformából)"), 0);
+        ending_->addItem(TR("kiúszó"), 1);
+        ending_->addItem(TR("hirtelen"), 2);
+        ending_->setCurrentIndex(std::clamp(item_.ending, 0, 2));
+        ending_->setToolTip(TR("A szám befejezése. Az automatikus mix ezt használja a hullámformából felismert helyett: kiúszó végnél a "
+                               "következő korábban, a halkulásra indul, hirtelen végnél szorosan a végére."));
+        auto *el = new QLabel(TR("Befejezés"));
+        el->setBuddy(ending_);
+        er->addWidget(el);
+        er->addWidget(ending_);
+        noStretch_ = new QCheckBox(TR("Időnyújtás tiltva ennél az elemnél"));
+        noStretch_->setObjectName("itemNoStretch");
+        noStretch_->setToolTip(TR("A fix pontok előtti időnyújtás (Ütemező → Szabályok) ezt a számot nem gyorsítja és nem lassítja. Például élő felvételhez."));
+        noStretch_->setChecked(item_.trans.noStretch);
+        noStretch_->setVisible(item_.kind == QLatin1String("music") || item_.kind.isEmpty());
+        er->addSpacing(14);
+        er->addWidget(noStretch_);
+        er->addStretch(1);
+        pageTrans->addLayout(er);
+    }
     info_ = new QLabel;
     info_->setObjectName("small");
     info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1001,6 +1085,22 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     save_->setProperty("accent", true);
     save_->setMinimumWidth(96);
     save_->setDefault(true);
+    auto *clear = new QPushButton(TR("Ürítés"));
+    clear->setObjectName("itemClear");
+    clear->setToolTip(TR("Kiüríti a mezőket és a jelölőket. Mentésig az adatbázisban semmi nem változik."));
+    another_ = new QPushButton(TR("Mentés és új elem…"));
+    another_->setObjectName("itemAnother");
+    another_->setToolTip(TR("Elmenti ezt az elemet, majd egy vagy több új hangfájlt vesz fel ugyanebbe a kategóriába, és sorban megnyitja őket."));
+    connect(clear, &QPushButton::clicked, this, &ItemEditorDialog::clearFields);
+    connect(another_, &QPushButton::clicked, this, [this] {
+        if (dirty_ && !save()) return;
+        const QStringList paths = QFileDialog::getOpenFileNames(this, TR("Új elemek felvétele"), QFileInfo(item_.path).absolutePath(),
+                                                                TR("Hangfájlok") + QStringLiteral(" (*.mp3 *.wav *.flac *.ogg *.oga *.opus *.m4a *.aac *.mp2 *.aif *.aiff *.wma)"));
+        if (!paths.isEmpty()) addAnother(paths);
+    });
+    bottom->addWidget(clear);
+    bottom->addWidget(another_);
+    another_->setVisible(!db_->remoteHook);              // a távoli szerkesztő nem vesz fel fájlt a stúdió gépén
     bottom->addWidget(status_, 1);
     bottom->addWidget(cancel);
     bottom->addWidget(save_);
@@ -1025,7 +1125,11 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         }
     });
 
-    for (QLineEdit *e : {title_, artist_, album_, genre_}) connect(e, &QLineEdit::textEdited, this, [this] { markDirty(); });
+    connect(ending_, &QComboBox::activated, this, [this] { markDirty(); });
+    for (QCheckBox *b : {fromOn_, untilOn_}) connect(b, &QCheckBox::toggled, this, [this] { markDirty(); });
+    for (QDateEdit *d : {from_, until_}) connect(d, &QDateEdit::dateChanged, this, [this] { markDirty(); });
+    connect(rest_, &QSpinBox::valueChanged, this, [this] { if (!loading_) markDirty(); });
+    for (QLineEdit *e : {title_, artist_, album_, genre_, comment_}) connect(e, &QLineEdit::textEdited, this, [this] { markDirty(); });
     connect(year_, &QSpinBox::valueChanged, this, [this] { if (!loading_) markDirty(); });
     connect(category_, &QComboBox::activated, this, [this] { markDirty(); });
     connect(energy_, &QComboBox::activated, this, [this] { markDirty(); });
@@ -1033,6 +1137,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     connect(key_, &QComboBox::activated, this, [this] { markDirty(); });
     connect(vocal_, &QComboBox::activated, this, [this] { markDirty(); });
     connect(transOut_, &TransOutEdit::changed, this, [this] { if (!loading_) markDirty(); });
+    connect(noStretch_, &QCheckBox::toggled, this, [this] { if (!loading_) markDirty(); });
     connect(keyEstimate_, &QPushButton::clicked, this, [this] {
         if (keyThread_.joinable()) return;
         keyEstimate_->setEnabled(false);
@@ -1170,9 +1275,12 @@ qint64 ItemEditorDialog::markerMs(int m) const { return qint64(std::llround(spin
 void ItemEditorDialog::updateInfo()
 {
     const QString last = item_.lastPlayedAt > 0
-        ? i18n::locale().toString(QDateTime::fromSecsSinceEpoch(item_.lastPlayedAt), TR("yyyy. MMM d. HH:mm"))
+        ? i18n::locale().toString(eter::local(item_.lastPlayedAt), TR("yyyy. MMM d. HH:mm"))
         : TR("még nem szólt");
-    info_->setText(TR("Hossz: %1   ·   Utoljára adásban: %2   ·   Fájl: %3").arg(clock(durMs_), last, item_.path));
+    const auto when = [](qint64 t) { return datetext::dateTime(eter::local(t)); };
+    info_->setText(TR("Hossz: %1   ·   Utoljára adásban: %2   ·   Fájl: %3").arg(clock(durMs_), last, item_.path) + QLatin1Char('\n')
+                   + TR("Felvéve: %1   ·   Módosítva: %2").arg(item_.addedAt > 0 ? when(item_.addedAt) : QStringLiteral("–"),
+                                                               item_.modifiedAt > 0 ? when(item_.modifiedAt) : TR("még nem")));
     if (!playing_)
         pos_->setText(cursorMs_ >= 0 ? QStringLiteral("%1 / %2").arg(clock(cursorMs_), clock(durMs_))
                                      : QStringLiteral("  –  / %1").arg(clock(durMs_)));
@@ -1436,6 +1544,12 @@ bool ItemEditorDialog::save()
         std::sort(before.begin(), before.end());
         if (extra != before) db_->setItemExtraCategories(item_.id, extra);
     }
+    if (comment_->text().trimmed() != item_.comment || ending_->currentData().toInt() != item_.ending || rest_->value() != item_.restHours)
+        db_->setItemNotes(item_.id, comment_->text(), ending_->currentData().toInt(), rest_->value());
+    if (const int f = fromOn_->isChecked() ? Item::dayKey(from_->date()) : 0, u = untilOn_->isChecked() ? Item::dayKey(until_->date()) : 0;
+        f != item_.validFrom || u != item_.validUntil)
+        db_->setItemValidity(item_.id, f, u, f == item_.validFrom ? item_.validFromMin : 0, u == item_.validUntil ? item_.validUntilMin : 1439);
+    db_->touchItems({item_.id});
     if (genre_->text().simplified() != item_.genre) db_->setItemGenre({item_.id}, genre_->text());
     db_->setItemMarkers(item_.id, cue, intro, outro);
     if (cueOut != item_.cueOutMs || mixIn != item_.mixInMs) db_->setItemEnds(item_.id, cueOut, mixIn);
@@ -1448,7 +1562,9 @@ bool ItemEditorDialog::save()
     db_->setItemFlow({item_.id}, energy_->currentData().toInt(), bpm_->value(), mask);
     if (key_->currentData().toInt() != item_.musicKey) db_->setItemKey({item_.id}, key_->currentData().toInt());
     if (vocal_->currentData().toInt() != item_.vocal) db_->setItemVocal({item_.id}, vocal_->currentData().toInt());
-    if (transOut_->trans().toString() != item_.trans.toString()) db_->setItemTrans({item_.id}, transOut_->trans());
+    ClockTrans trans = transOut_->trans();
+    trans.noStretch = noStretch_->isChecked();
+    if (trans.toString() != item_.trans.toString()) db_->setItemTrans({item_.id}, trans);
     item_ = db_->item(item_.id);
     dirty_ = false;
     save_->setEnabled(false);
@@ -1456,10 +1572,66 @@ bool ItemEditorDialog::save()
     setWindowTitle(TR("Elem szerkesztése – %1").arg(item_.title));
     wave_->setAutoOutro(item_.userMixOutMs > 0 ? 0 : item_.mixOutMs);
     status_->setText(TR("Elmentve."));
+    updateInfo();
     emit db_->categoriesChanged();             // a kategóriák elemszáma változhatott
     db_->notifyItemsChanged();
     emit saved(item_.id);
     return true;
+}
+
+void ItemEditorDialog::clearFields()
+{
+    title_->setText(QFileInfo(item_.path).completeBaseName());       // cím nélkül nem menthető: a fájl neve
+    for (QLineEdit *e : {artist_, album_, genre_, comment_}) e->clear();
+    year_->setValue(0);
+    energy_->setCurrentIndex(0);
+    bpm_->setValue(0);
+    key_->setCurrentIndex(0);
+    vocal_->setCurrentIndex(std::max(0, vocal_->findData(0)));
+    ending_->setCurrentIndex(0);
+    rest_->setValue(0);
+    fromOn_->setChecked(false);
+    untilOn_->setChecked(false);
+    for (QCheckBox *d : dayparts_) d->setChecked(false);
+    for (QDoubleSpinBox *s : spin_)
+        if (s) s->setValue(0);
+    markDirty();
+    title_->setFocus();
+    title_->selectAll();
+}
+
+void ItemEditorDialog::addAnother(const QStringList &paths)
+{
+    QVector<int> ids;
+    QStringList bad;
+    for (const QString &path : paths) {
+        if (const int have = db_->itemIdByPath(path)) {
+            ids << have;
+            continue;
+        }
+        eter::Decoder dec;
+        if (!dec.open(path.toStdString())) {
+            bad << QFileInfo(path).fileName();
+            continue;
+        }
+        Item it;
+        it.categoryId = category_->currentData().toInt();
+        it.path = path;
+        it.title = QString::fromStdString(dec.title()).trimmed();
+        if (it.title.isEmpty()) it.title = QFileInfo(path).completeBaseName();
+        it.artist = QString::fromStdString(dec.artist()).trimmed();
+        it.genre = QString::fromStdString(dec.genre()).simplified().left(80);
+        it.durationMs = dec.durationFrames() * 1000 / eter::kRate;
+        if (const int id = db_->addItem(it)) ids << id;
+        else bad << QFileInfo(path).fileName();
+    }
+    if (!bad.isEmpty()) QMessageBox::warning(this, TR("Új elemek felvétele"), TR("Nem vehető fel: %1").arg(bad.join(QStringLiteral(", "))));
+    if (ids.isEmpty()) return;
+    emit db_->categoriesChanged();
+    db_->notifyItemsChanged();
+    const QVector<int> next = ids;
+    dirty_ = false;
+    emit nextRequested(next);
 }
 
 void ItemEditorDialog::setEnvelopeEditing(bool on)

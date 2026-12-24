@@ -17,7 +17,7 @@ class QTcpSocket;
 
 namespace remotectl {
 
-enum Right { View = 1, Playlist = 2, Live = 4, Stop = 8 };
+enum Right { View = 1, Playlist = 2, Live = 4, Stop = 8, Mic = 16, MicSelf = 32, AllRights = 63 };   // MicSelf: a stúdió nélkül is adásba kapcsolhat
 
 struct Device {
     QString id, name, pub;          // id: a kulcs SHA-256-jának első 12 hexa jegye; pub: base64url
@@ -46,6 +46,25 @@ struct Pairing {
     int rights = View;
     qint64 expires = 0;             // unix mp
 };
+
+// Egy HTTP-kérés és -válasz (a böngészős távvezérlő és a távoli mikrofon szervere közösen használja).
+struct HttpRequest {
+    QString method, path, query;
+    QHash<QByteArray, QByteArray> headers;   // kisbetűs nevek
+    QByteArray body;
+    QHostAddress peer;
+    bool secure = false;                     // HTTPS-címen érkezett
+};
+struct HttpResponse {
+    int status = 200;
+    QByteArray type = "application/json; charset=utf-8";
+    QByteArray body;
+    bool html = false;
+};
+inline constexpr int kMaxHttpHeader = 8192, kMaxHttpBody = 8192;
+// Egy kérés kiolvasása a pufferből: 0 = kész (used: ennyi bájt volt), −1 = még nem jött meg, egyébként a hibakód.
+int parseHttp(const QByteArray &buf, HttpRequest *rq, qsizetype *used, const std::function<int(const QString &path)> &maxBody);
+QByteArray httpBytes(const HttpResponse &r, bool keepAlive);
 
 QString rightsText(int rights);
 QString formatCode(const QString &code);   // ABCD-EFGH-JKMN-PQRS
@@ -107,6 +126,18 @@ public:
     QString publicKey() const;              // az Éter nyilvános kulcsa (base64url)
     bool renewKey(QString *error);          // új Éter kulcs: minden eszközt újra kell párosítani
 
+    // A távoli mikrofon szervere (net/RemoteMic): a HTTPS-címen jövő kérések ide futnak be; a párosítás, az eszközök és a
+    // jogok közösek. micService: amíg fut, a párosítás a böngészős távvezérlő nélkül is működik.
+    bool setMicService(bool on, QString *error);
+    void setMicHosts(const QStringList &names) { micHosts_ = names; }     // a tanúsítvány és a Tailscale nevei
+    remotectl::HttpResponse handleSecure(const remotectl::HttpRequest &rq);
+    std::function<remotectl::HttpResponse(const remotectl::HttpRequest &)> micOpen;     // POST /api/mic/open
+    std::function<void()> micKill;          // „minden távoli vezérlés letiltása”
+    // A párosított, nem letiltott eszköz, ha az aláírás jó; különben nullptr.
+    const remotectl::Device *verified(const QString &id, const QByteArray &message, const QString &sig);
+    QString signText(const QByteArray &message) const;
+    void note(const QString &device, const QString &what, bool ok) { addLog(device, what, ok); }
+
     // Fejlesztői ellenőrzéshez: egy parancs feldolgozása, mintha a böngészőtől jött volna.
     remotectl::Result handleForTest(const QString &payload, const QString &sig) { return handleCommand(payload, sig); }
 
@@ -119,18 +150,8 @@ signals:
     void liveChanged(bool on);
 
 private:
-    struct Request {
-        QString method, path, query;
-        QHash<QByteArray, QByteArray> headers;   // kisbetűs nevek
-        QByteArray body;
-        QHostAddress peer;
-    };
-    struct Response {
-        int status = 200;
-        QByteArray type = "application/json; charset=utf-8";
-        QByteArray body;
-        bool html = false;
-    };
+    using Request = remotectl::HttpRequest;
+    using Response = remotectl::HttpResponse;
     void onConnection();
     void onReadable(QTcpSocket *s);
     void send(QTcpSocket *s, const Response &r);
@@ -139,8 +160,9 @@ private:
     Response apiPairStatus(const Request &rq);
     Response apiCmd(const Request &rq);
     Response apiState(const Request &rq);
+    int refused(const Request &rq);
     bool allowedPeer(const QHostAddress &a) const;
-    bool allowedHost(const QByteArray &host) const;
+    bool allowedHost(const QByteArray &host, bool secure) const;
     bool rateOk(const QString &key, int perMinute);
 
     bool loadKey(QString *error);
@@ -168,5 +190,6 @@ private:
     qint64 stateSeq_ = 0;
     QJsonObject stateCache_;
     QElapsedTimer stateAge_;
-    bool live_ = false, dirty_ = true;
+    bool live_ = false, dirty_ = true, micService_ = false;
+    QStringList micHosts_;
 };

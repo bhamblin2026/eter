@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "core/BadFiles.h"
 
 #include "audio/Decoder.h"
@@ -91,7 +92,7 @@ void init()
             e.path = path;
             e.size = fi.exists() ? fi.size() : -1;
             e.mtime = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : 0;
-            e.at = QDateTime::currentDateTime().toString(Qt::ISODate);
+            e.at = eter::isoWall(eter::wallNow());
             {
                 QMutexLocker lk(&g_mutex);
                 g_entries.insert(path, e);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.115.0 LANGUAGES C CXX)
+project(eter VERSION 0.132.3 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -58,6 +58,12 @@ add_executable(eter
     src/core/TagSync.cpp
     src/ui/TagRereadDialog.cpp
     src/audio/Source.cpp
+    src/audio/MicChannel.cpp
+    src/audio/Stretch.cpp
+    third_party/qrcodegen/qrcodegen.cpp
+    third_party/soundtouch/TDStretch.cpp
+    third_party/soundtouch/FIFOSampleBuffer.cpp
+    third_party/soundtouch/cpu_detect_x86.cpp
     src/audio/Stream.cpp
     src/audio/Engine.cpp
     src/ui/Theme.cpp
@@ -78,6 +84,7 @@ add_executable(eter
     src/ui/MainWindowShortcuts.cpp
     src/ui/SettingsShortcuts.cpp
     src/ui/CommandPalette.cpp
+    src/net/SelfCert.cpp src/net/MicServer.cpp src/net/RemoteMic.cpp src/ui/MainWindowRemoteMic.cpp src/ui/SettingsRemoteMic.cpp src/ui/RemoteMicPanel.cpp
     src/ui/SettingsTransfer.cpp
     src/net/RemoteControl.cpp
     src/ui/MainWindowRemote.cpp
@@ -125,10 +132,11 @@ add_executable(eter
     src/core/Diag.cpp
     src/core/Autostart.cpp
     src/core/ExternalEditor.cpp
-    src/core/ErrorLog.cpp
+    src/core/StationTime.cpp src/core/Secrets.cpp src/core/ErrorLog.cpp
     src/core/BadFiles.cpp
     src/ui/MainWindowFiles.cpp
     src/ui/MainWindowTiming.cpp
+    src/ui/MainWindowStretch.cpp
     src/ui/MainWindowMic.cpp
     src/ui/QuickVtDialog.cpp
     src/ui/TransOutEdit.cpp
@@ -146,10 +154,36 @@ add_executable(eter
     src/stream/StreamManager.cpp
     src/stream/Processor.cpp
     src/ui/StreamPage.cpp
+    src/ui/SystemPage.cpp
+    src/ui/MainWindowSystem.cpp
+    src/ui/MainWindowProduction.cpp
+    src/ui/MainWindowTransfer.cpp
+    src/ui/ItemTransferDialogs.cpp
+    src/core/ItemPackage.cpp
+    src/net/ItemSender.cpp
+    src/net/RemoteSync.cpp
+    src/net/AudioFetcher.cpp
+    src/ui/MainWindowSync.cpp
+    src/ui/RemoteProduction.cpp
+    src/ui/RemoteSchedule.cpp
+    src/ui/MainWindowSchedule.cpp
+    src/ui/MainWindowAds.cpp
+    src/ui/MainWindowLive.cpp
+    src/ui/RemoteLive.cpp
+    src/ui/SettingsProgram.cpp
+    src/ui/RemoteAds.cpp
+    src/ui/RequestsPanel.cpp
+    src/ui/RemoteLogDialog.cpp
+    src/core/RemoteLog.cpp
+    src/ui/ProductionPage.cpp
+    src/ui/SpotEditor.cpp
+    src/ui/RecorderDialog.cpp
+    src/audio/Loudness.cpp
+    src/core/LoudnessScanner.cpp
     src/ui/SettingsExternal.cpp
     src/ui/SettingsWebhooks.cpp
     src/ui/SettingsDiag.cpp
-    src/ui/SettingsStation.cpp
+    src/ui/SettingsStation.cpp src/ui/SettingsTime.cpp
     src/ui/NotesPanel.cpp
     src/ui/DockPanels.cpp
     src/ui/MainWindowDocks.cpp
@@ -163,10 +197,12 @@ if(NOT SODIUM_INCLUDE_DIR OR NOT SODIUM_LIBRARY)
     message(FATAL_ERROR "libsodium kell (Debian/Ubuntu: libsodium-dev; MSYS2: mingw-w64-ucrt-x86_64-libsodium; Homebrew: libsodium)")
 endif()
 
-target_include_directories(eter PRIVATE src third_party "${FFMPEG_ROOT}/include" "${LAME_INCLUDE_DIR}" "${VORBIS_INCLUDE_DIR}" "${SODIUM_INCLUDE_DIR}")
-target_compile_definitions(eter PRIVATE ETER_VERSION="${PROJECT_VERSION}")
+target_include_directories(eter PRIVATE src third_party third_party/soundtouch "${FFMPEG_ROOT}/include" "${LAME_INCLUDE_DIR}" "${VORBIS_INCLUDE_DIR}" "${SODIUM_INCLUDE_DIR}")
+target_compile_definitions(eter PRIVATE ETER_VERSION="${PROJECT_VERSION}" SOUNDTOUCH_DISABLE_X86_OPTIMIZATIONS=1 SOUNDTOUCH_FLOAT_SAMPLES=1)
 target_compile_options(eter PRIVATE -Wall -Wextra)
 set_source_files_properties(src/audio/Engine.cpp PROPERTIES COMPILE_OPTIONS "-w")  # miniaudio figyelmeztetései
+set_source_files_properties(third_party/soundtouch/TDStretch.cpp third_party/soundtouch/FIFOSampleBuffer.cpp third_party/soundtouch/cpu_detect_x86.cpp
+    PROPERTIES COMPILE_OPTIONS "-w" SKIP_AUTOMOC ON)
 
 target_link_libraries(eter PRIVATE
     Qt6::Widgets
@@ -190,7 +226,7 @@ if(WIN32)
     target_compile_definitions(eter PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     configure_file(packaging/eter.rc.in "${CMAKE_BINARY_DIR}/eter.rc" @ONLY)
     target_sources(eter PRIVATE "${CMAKE_BINARY_DIR}/eter.rc")
-    target_link_libraries(eter PRIVATE bcrypt ole32 winmm psapi)   # a statikus FFmpeg és a miniaudio rendszerkönyvtárai
+    target_link_libraries(eter PRIVATE bcrypt crypt32 ole32 winmm psapi)   # a statikus FFmpeg és a miniaudio rendszerkönyvtárai
     # Az MSYS2 újabb LAME csomagja a beépített MP3 dekódolója helyett az mpg123-at használja: a statikus libmp3lame.a
     # mellé ez is kell (különben „undefined reference to mpg123_init”). Statikusan, ha van; különben a DLL-je.
     find_library(MPG123_LIBRARY NAMES libmpg123.a mpg123)

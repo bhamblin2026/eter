@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "core/ExternalEditor.h"
 #include "i18n.h"
 #include "core/ErrorLog.h"
@@ -19,6 +20,7 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include "Theme.h"
+#include "DateText.h"
 #include "audio/Decoder.h"
 #include "audio/Stream.h"
 #include "net/StreamFetcher.h"
@@ -47,6 +49,8 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMenu>
+#include <QDir>
+#include <QEventLoop>
 #include <QApplication>
 #include <thread>
 #include <QPointer>
@@ -108,13 +112,17 @@ QColor readableOn(const QColor &bg)
     return lum > 0.5 ? theme::c("#121418") : theme::c("#e8eaed");
 }
 
+static int g_listMonoPx = 12;          // a számoszlopok betűje (Megjelenés → A hangtár listája)
+
 static QString formatLastPlayed(qint64 secs)
 {
     if (secs <= 0) return QStringLiteral("–");
-    const QDateTime t = QDateTime::fromSecsSinceEpoch(secs);
-    const QDate today = QDate::currentDate();
+    const QDateTime t = eter::local(secs);
+    const QDate today = eter::today();
     if (t.date() == today) return TR("ma ") + t.toString("HH:mm");
     if (t.date() == today.addDays(-1)) return TR("tegnap ") + t.toString("HH:mm");
+    if (QSettings().value(QStringLiteral("ui/dateFormat"), QStringLiteral("lang")).toString() != QLatin1String("lang"))
+        return t.date().year() == today.year() ? datetext::shortDateTime(t) : datetext::date(t.date());
     return i18n::locale().toString(t, t.date().year() == today.year() ? TR("MMM d. HH:mm") : TR("yyyy. MMM d."));
 }
 
@@ -561,7 +569,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
             return QStringLiteral("–");
         default:
             if (disabledView_)
-                return (it->disabledAt > 0 ? QDateTime::fromSecsSinceEpoch(it->disabledAt).toString("yyyy-MM-dd HH:mm") + QStringLiteral(" · ") : QString())
+                return (it->disabledAt > 0 ? datetext::dateTime(eter::local(it->disabledAt)) + QStringLiteral(" · ") : QString())
                        + it->disabledReason;
             return formatLastPlayed(it->lastPlayedAt);
         }
@@ -569,7 +577,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
     if (disabledView_ && c == 4) {
         if (role == Qt::ToolTipRole)
             return TR("Kikapcsolva: %1\nOk: %2\n%3")
-                .arg(it->disabledAt > 0 ? QDateTime::fromSecsSinceEpoch(it->disabledAt).toString("yyyy-MM-dd HH:mm:ss") : QStringLiteral("–"),
+                .arg(it->disabledAt > 0 ? datetext::dateTime(eter::local(it->disabledAt), true) : QStringLiteral("–"),
                      it->disabledReason.isEmpty() ? QStringLiteral("–") : it->disabledReason, it->path);
         if (role == Qt::ForegroundRole) return theme::c("#ff8f85");
         if (role == Qt::TextAlignmentRole) return int(Qt::AlignLeft | Qt::AlignVCenter);
@@ -580,7 +588,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
         if (role == Qt::ForegroundRole) return theme::c("#8a93a0");
         if (role == Qt::FontRole && it->autoIntroMs > 0) {
             QFont mono(theme::baseFamily());
-            mono.setPixelSize(12);
+            mono.setPixelSize(g_listMonoPx);
             mono.setItalic(true);
             return mono;
         }
@@ -590,7 +598,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
     if (role == Qt::TextAlignmentRole && c >= 3) return int((c >= 7 && c != 9 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
     if (role == Qt::FontRole && c >= 3) {
         QFont mono(theme::baseFamily());
-        mono.setPixelSize(12);
+        mono.setPixelSize(g_listMonoPx);
         return mono;
     }
     if (role == Qt::ForegroundRole && (c == 2 || c == 4)) return theme::c("#c9ced6");
@@ -607,11 +615,11 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
     if (role == Qt::ForegroundRole && c == 8) return vocal::color(it->vocal);
     // Ma adásba ment: piros háttér (éjfélkor magától lekerül).
     if (role == Qt::BackgroundRole && it->lastPlayedAt > 0
-        && it->lastPlayedAt >= QDateTime(QDate::currentDate(), QTime(0, 0)).toSecsSinceEpoch())
+        && it->lastPlayedAt >= eter::dayStart(eter::today()).toSecsSinceEpoch())
         return theme::c("#5a1f24");
     if (role == Qt::ToolTipRole && it->lastPlayedAt > 0
-        && it->lastPlayedAt >= QDateTime(QDate::currentDate(), QTime(0, 0)).toSecsSinceEpoch())
-        return TR("Ma adásba ment: %1\n%2").arg(QDateTime::fromSecsSinceEpoch(it->lastPlayedAt).toString("HH:mm"), it->path);
+        && it->lastPlayedAt >= eter::dayStart(eter::today()).toSecsSinceEpoch())
+        return TR("Ma adásba ment: %1\n%2").arg(eter::local(it->lastPlayedAt).toString("HH:mm"), it->path);
     if (role == Qt::ToolTipRole) return it->path;
     return {};
 }
@@ -692,6 +700,10 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     rightLay->setSpacing(0);
     QWidget *split = buildTree(right);
     top->addWidget(title);
+    remoteTitle_ = new QLabel(TR("Hangtár a playouton"));
+    remoteTitle_->setObjectName("panelTitle");
+    remoteTitle_->hide();
+    top->addWidget(remoteTitle_);
     top->addStretch(1);
     h->addWidget(treeBtn_);
     h->addWidget(crumbBtn_);
@@ -758,6 +770,27 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     view_->setColumnWidth(9, 64);
     view_->setColumnWidth(10, 120);
     makeColumnsResizable(view_, QStringLiteral("library"));
+    applyFont();
+    // Az oszlopok sorrendje (a fejléc húzásával) és a rendezés is megmarad.
+    hh->setSectionsMovable(true);
+    {
+        QSettings s;
+        const QStringList order = s.value(QStringLiteral("ui/columnOrder/library")).toStringList();
+        for (int v = 0; v < order.size() && order.size() <= hh->count(); ++v)
+            if (const int from = hh->visualIndex(order[v].toInt()); from >= 0 && from != v) hh->moveSection(from, v);
+        const QStringList sort = s.value(QStringLiteral("ui/columnSort/library")).toStringList();
+        if (sort.size() == 2 && sort[0].toInt() >= 0 && sort[0].toInt() < hh->count())
+            view_->sortByColumn(sort[0].toInt(), sort[1] == QLatin1String("desc") ? Qt::DescendingOrder : Qt::AscendingOrder);
+    }
+    connect(hh, &QHeaderView::sectionMoved, this, [hh] {
+        QStringList order;
+        for (int v = 0; v < hh->count(); ++v) order << QString::number(hh->logicalIndex(v));
+        QSettings().setValue(QStringLiteral("ui/columnOrder/library"), order);
+    });
+    connect(hh, &QHeaderView::sortIndicatorChanged, this, [](int column, Qt::SortOrder o) {
+        QSettings().setValue(QStringLiteral("ui/columnSort/library"),
+                             QStringList{QString::number(column), o == Qt::DescendingOrder ? QStringLiteral("desc") : QStringLiteral("asc")});
+    });
     view_->installEventFilter(this);
     setAcceptDrops(true);
     installEventFilter(this);
@@ -965,6 +998,7 @@ bool LibraryPanel::eventFilter(QObject *obj, QEvent *ev)
         }
         if (key == Qt::Key_Delete) {
             if (!remote_) deleteSelected();
+            else if (const QVector<int> ids = selectedItemIds(); remoteEdit_ && !ids.isEmpty()) emit deleteRequested(ids);
             return true;
         }
     }
@@ -1005,6 +1039,12 @@ void LibraryPanel::contextMenu(const QPoint &pos)
     menu.addAction(TR("Hozzáadás a playlisthez"), this, [this, ids] { emit addToPlaylist(ids); });
     menu.addAction(TR("Előhallgatás"), this, [this] { emit previewRequested(); });
     if (remote_) {
+        if (remoteEdit_) {
+            menu.addSeparator();
+            menu.addAction(TR("Szerkesztés… (adatok, intro, outro)"), this, [this, ids] { emit editRequested(ids.first()); });
+            menu.addSeparator();
+            menu.addAction(TR("Törlés…"), this, [this, ids] { emit deleteRequested(ids); });
+        }
         menu.exec(view_->viewport()->mapToGlobal(pos));
         return;
     }
@@ -1026,6 +1066,15 @@ void LibraryPanel::contextMenu(const QPoint &pos)
         ext->setEnabled(exted::configured());
         if (!exted::configured()) ext->setToolTip(TR("Beállítások → Állomás és rendszer → Külső hangszerkesztő"));
     }
+    if (ids.size() == 1 && !eter::isLineUrl(db_->item(ids.first()).path.toStdString()) && !eter::isStreamUrl(db_->item(ids.first()).path.toStdString()))
+        menu.addAction(TR("Hangfájl cseréje…"), this, [this, id = ids.first()] {
+            const Item it = db_->item(id);
+            const QString path = QFileDialog::getOpenFileName(window(), TR("Hangfájl cseréje: %1").arg(it.title), QFileInfo(it.path).absolutePath(),
+                                                              TR("Hangfájlok") + QStringLiteral(" (*.mp3 *.wav *.flac *.ogg *.oga *.opus *.m4a *.aac *.mp2 *.aif *.aiff *.wma)"));
+            if (!path.isEmpty()) replaceAudio(id, path);
+        });
+    if (ids.size() == 1 && db_->item(ids.first()).kind == QLatin1String("ad"))
+        menu.addAction(TR("Reklámszerkesztő…"), this, [this, id = ids.first()] { emit spotEditorRequested(id); });
     menu.addAction(TR("Időzítés…"), this, [this, ids] { emit scheduleRequested(ids.first()); });
     menu.addSeparator();
     QMenu *move = menu.addMenu(TR("Áthelyezés másik kategóriába"));
@@ -1057,6 +1106,13 @@ void LibraryPanel::contextMenu(const QPoint &pos)
         a->setCheckable(inIt + main == sel.size() && main < sel.size());
         a->setChecked(inIt + main == sel.size() && main < sel.size());
         if (main == sel.size()) a->setToolTip(TR("Ez a fő kategóriája"));
+    }
+    // Önálló másolat: új fájl és új elem, minden adattal; utána a kettő külön szerkeszthető.
+    QMenu *dup = menu.addMenu(TR("Önálló másolat készítése ide"));
+    dup->setToolTipsVisible(true);
+    for (const Category &c : db_->itemCategories()) {
+        QAction *a = dup->addAction(swatch(QColor(c.color)), c.name, this, [this, ids, c] { copyItems(ids, c.id); });
+        a->setToolTip(TR("A hangfájl is lemásolódik, az eredeti mellé; az új elem az összes adatot és jelölőt megkapja."));
     }
     if (!extraUsed.isEmpty()) {
         QMenu *remove = menu.addMenu(TR("Kivétel a további kategóriából"));
@@ -1105,10 +1161,32 @@ void LibraryPanel::contextMenu(const QPoint &pos)
                                                 TR("Műfaj (üresen hagyva: nincs megadva):"), all, std::max<int>(0, int(all.indexOf(cur))), true, &ok);
         if (!ok) return;
         db_->setItemGenre(ids, g);
+        db_->touchItems(ids);
         db_->notifyItemsChanged();
         emit message(g.simplified().isEmpty() ? TR("%1 elem műfaja törölve").arg(ids.size())
                                              : TR("%1 elem műfaja: %2").arg(ids.size()).arg(g.simplified()));
     });
+    {
+        // Időnyújtás tiltása a kijelölt zenéknél (egyszerre többnél is).
+        QVector<Item> songs;
+        for (int id : ids)
+            if (const Item it = db_->item(id); it.kind == QLatin1String("music")) songs << it;
+        if (!songs.isEmpty()) {
+            const bool allOff = std::all_of(songs.cbegin(), songs.cend(), [](const Item &it) { return it.trans.noStretch; });
+            QAction *a = menu.addAction(songs.size() == 1 ? TR("Időnyújtás tiltva") : TR("Időnyújtás tiltva (%1 elem)").arg(songs.size()), this, [this, songs, allOff] {
+                db_->beginBatch();
+                for (const Item &it : songs) {
+                    ClockTrans t = it.trans;
+                    t.noStretch = !allOff;
+                    db_->setItemTrans({it.id}, t);
+                }
+                db_->endBatch();
+                db_->notifyItemsChanged();
+            });
+            a->setCheckable(true);
+            a->setChecked(allOff);
+        }
+    }
     if (ArtistInfoService *info = ArtistInfoService::instance(); info && info->anyEnabled())
         menu.addAction(ids.size() == 1 ? TR("Előadói adatok lekérése") : TR("Előadói adatok lekérése (%1 elem)").arg(ids.size()),
                        this, [info, ids] { info->requestItems(ids, true); });
@@ -1125,33 +1203,85 @@ void LibraryPanel::contextMenu(const QPoint &pos)
     else
         menu.addAction(ids.size() == 1 ? TR("Kikapcsolás (az ütemező nem választja)") : TR("Kikapcsolás (%1 elem)").arg(ids.size()), this,
                        [this, ids] { setItemsEnabled(ids, false); });
-    menu.addAction(TR("Törlés a hangtárból"), this, &LibraryPanel::deleteSelected);
+    menu.addAction(TR("Mentés csomagba…"), this, [this, ids] { emit packageRequested(ids); });
+    menu.addAction(TR("Küldés másik Éternek…"), this, [this, ids] { emit sendRequested(ids); });
+    menu.addAction(TR("Törlés…"), this, &LibraryPanel::deleteSelected);
     menu.exec(view_->viewport()->mapToGlobal(pos));
+}
+
+// A hang cseréje: ugyanaz az elem marad (cím, kategória, előzmények, playlistek), csak a fájlja és a hossza változik.
+bool LibraryPanel::replaceAudio(int id, const QString &path)
+{
+    const Item it = db_->item(id);
+    if (const int other = db_->itemIdByPath(path); other && other != id) {
+        emit message(TR("Ez a fájl már egy másik elemé a hangtárban: %1").arg(db_->item(other).title));
+        return false;
+    }
+    eter::Decoder dec;
+    if (!dec.open(path.toStdString()) || dec.durationFrames() <= 0) {
+        emit message(TR("Nem hangfájl, vagy nem olvasható: %1").arg(QFileInfo(path).fileName()));
+        return false;
+    }
+    const qint64 ms = dec.durationFrames() * 1000 / eter::kRate;
+    const QFileInfo fi(path);
+    QString err;
+    if (!db_->refreshItemFile(id, path, fi.size(), fi.lastModified().toSecsSinceEpoch(), ms, it.durationMs, &err)) {
+        emit message(TR("A hangfájl nem cserélhető: %1").arg(err));
+        return false;
+    }
+    db_->touchItems({id});
+    elog::info(QStringLiteral("Hangtár"), QStringLiteral("„%1” hangja lecserélve: %2 → %3").arg(it.title, it.path, path));
+    db_->notifyItemAnalyzed(id);
+    db_->notifyItemsChanged();
+    emit message(TR("„%1” hangja lecserélve (hossz: %2 → %3). A jelölőket érdemes átnézni.").arg(it.title, formatMs(it.durationMs), formatMs(ms)));
+    return true;
+}
+
+QVector<int> LibraryPanel::copyItems(const QVector<int> &ids, int categoryId)
+{
+    QVector<int> out;
+    QStringList failed;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    for (int id : ids) {
+        const Item it = db_->item(id);
+        const QFileInfo fi(it.path);
+        if (it.path.contains(QLatin1String("://")) || !fi.exists()) { failed << it.title; continue; }
+        QString target;
+        for (int n = 1; n < 1000; ++n) {
+            const QString suffix = n == 1 ? TR("másolat") : TR("másolat") + QLatin1Char(' ') + QString::number(n);
+            target = fi.dir().filePath(QStringLiteral("%1 - %2.%3").arg(fi.completeBaseName(), suffix, fi.suffix()));
+            if (!QFileInfo::exists(target) && !db_->itemIdByPath(target)) break;
+        }
+        // Nagy fájl vagy hálózati mappa: a másolás külön szálon, közben a felület él (a kezelés tiltva).
+        bool ok = false;
+        QEventLoop loop;
+        std::thread copy([&] {
+            ok = QFile::copy(it.path, target);
+            QMetaObject::invokeMethod(&loop, "quit", Qt::QueuedConnection);
+        });
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+        copy.join();
+        QString err;
+        const int n = ok ? db_->duplicateItem(id, target, categoryId, &err) : 0;
+        if (n) out << n;
+        else {
+            if (ok) QFile::remove(target);
+            failed << it.title;
+        }
+    }
+    QApplication::restoreOverrideCursor();
+    if (!out.isEmpty()) {
+        emit db_->categoriesChanged();
+        db_->notifyItemsChanged();
+    }
+    emit message(failed.isEmpty() ? TR("%1 önálló másolat készült.").arg(out.size())
+                                  : TR("%1 önálló másolat készült; nem sikerült: %2").arg(out.size()).arg(failed.join(QStringLiteral(", "))));
+    return out;
 }
 
 void LibraryPanel::deleteSelected()
 {
-    const QVector<int> ids = selectedItemIds();
-    if (ids.isEmpty()) return;
-    // A törléssel az elem beállításai (intro, outro, mixek) is elvesznek: rákérdezünk.
-    const QString what = ids.size() == 1 ? TR("Törlöd a kijelölt elemet a hangtárból?")
-                                         : TR("Törlöd a kijelölt %1 elemet a hangtárból?").arg(ids.size());
-    if (QMessageBox::question(this, TR("Törlés a hangtárból"),
-                              what + QStringLiteral("\n\n") + TR("A fájlok a lemezen megmaradnak, de az elemek beállításai (intro, outro, egyedi mixek) elvesznek."),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
-        return;
-    int removed = 0, blocked = 0;
-    db_->beginBatch();
-    for (int id : ids) {
-        if (db_->deleteItem(id)) ++removed;
-        else ++blocked;
-    }
-    db_->endBatch();
-    db_->notifyItemsChanged();
-    emit db_->categoriesChanged();
-    QString msg = TR("%1 elem törölve a hangtárból (a fájlok a lemezen megmaradnak).").arg(removed);
-    if (blocked) msg += TR(" %1 elem a playlistben szerepel, ezért megmaradt.").arg(blocked);
-    emit message(msg);
+    if (const QVector<int> ids = selectedItemIds(); !ids.isEmpty()) emit deleteRequested(ids);
 }
 
 void LibraryPanel::chooseFiles()
@@ -1752,6 +1882,19 @@ CategoriesDialog::CategoriesDialog(Database *db, QWidget *parent) : QDialog(pare
     addSub_->setToolTip(TR("Új kategória a kijelölt kategória alá"));
     addRow->addWidget(add);
     addRow->addWidget(addSub_);
+    auto *nexgen = new QPushButton(TR("NexGen-készlet"));
+    nexgen->setObjectName("nexgenCategories");
+    nexgen->setToolTip(TR("Létrehozza a hiányzókat ezek közül: %1. A meglévő kategóriákhoz nem nyúl.").arg([] {
+        QStringList n;
+        for (const auto &c : Database::nexgenCategories()) n << c.name;
+        return n.join(QStringLiteral(", "));
+    }()));
+    connect(nexgen, &QPushButton::clicked, this, [this] {
+        const int n = db_->addNexgenCategories();
+        reload();
+        QMessageBox::information(this, TR("NexGen-készlet"), n ? TR("%1 új kategória készült.").arg(n) : TR("Már minden kategória megvan."));
+    });
+    addRow->addWidget(nexgen);
     addRow->addStretch(1);
     auto *dragHint = new QLabel(TR("Húzd a kategóriát egy másik alá (vagy a típus sorára), így áthelyezed az elemeivel és alkategóriáival együtt."));
     dragHint->setObjectName("small");
@@ -1790,6 +1933,11 @@ CategoriesDialog::CategoriesDialog(Database *db, QWidget *parent) : QDialog(pare
     transOut_ = new TransOutEdit(TR("Automatikus"));
     transOut_->setObjectName("categoryTransOut");
     form->addRow(TR("Utána"), transOut_);
+    noStretch_ = new QCheckBox(TR("Időnyújtás tiltva ebben a kategóriában"));
+    noStretch_->setObjectName("categoryNoStretch");
+    noStretch_->setToolTip(TR("A fix pontok előtti időnyújtás (Ütemező → Szabályok) a kategória számait nem gyorsítja és nem lassítja; az alkategóriákra is érvényes. "
+                              "A jingle, a reklám és a beszéd eleve kimarad."));
+    form->addRow(QString(), noStretch_);
     right->addLayout(form);
     auto *kindHint = new QLabel(TR("A típus azt mondja meg a programnak, mire való a kategória "
                                    "(az ütemező ez alapján különbözteti meg például a zenét a reklámtól). "
@@ -1835,6 +1983,7 @@ CategoriesDialog::CategoriesDialog(Database *db, QWidget *parent) : QDialog(pare
         kind_->setEnabled(parentId == 0);
         fillTemplates(0, parentId);
         transOut_->setTrans(ClockTrans());
+        noStretch_->setChecked(false);
         if (parentId)
             for (const Category &c : db_->categories())
                 if (c.id == parentId) setComboColor(color_, c.color);
@@ -1989,6 +2138,7 @@ void CategoriesDialog::showCurrent()
         setComboColor(color_, c.color);
         fillTemplates(categoryOwnMixTemplate(db_, c.id), c.parentId);
         transOut_->setTrans(categoryOwnTrans(db_, c.id));
+        noStretch_->setChecked(categoryOwnTrans(db_, c.id).noStretch);
         save_->setText(TR("Mentés"));
         path_->setText(kindLabel(c.kind) + QStringLiteral(" › ") + c.label());
         int kids = 0;
@@ -2017,7 +2167,9 @@ void CategoriesDialog::save()
     const int tpl = mixTpl_->currentData().toInt();
     if (editingId_) {
         setCategoryMixTemplate(db_, editingId_, tpl);
-        setCategoryTrans(db_, editingId_, transOut_->trans());
+        ClockTrans trans = transOut_->trans();
+        trans.noStretch = noStretch_->isChecked();
+        setCategoryTrans(db_, editingId_, trans);
         int oldParent = 0;
         for (const Category &c : db_->categories())
             if (c.id == editingId_) oldParent = c.parentId;
@@ -2036,7 +2188,9 @@ void CategoriesDialog::save()
             info_->setText(err);
             return;
         }
-        setCategoryTrans(db_, id, transOut_->trans());
+        ClockTrans trans = transOut_->trans();
+        trans.noStretch = noStretch_->isChecked();
+        setCategoryTrans(db_, id, trans);
         if (tpl) setCategoryMixTemplate(db_, id, tpl);
         emit db_->categoriesChanged();
         reload(id);
@@ -2141,7 +2295,7 @@ void LogDialog::reload()
     for (int r = 0; r < rows_.size(); ++r) {
         const LogRow &l = rows_[r];
         const QString cells[7] = {
-            QDateTime::fromSecsSinceEpoch(l.startedAt).toString(TR("yyyy.MM.dd. HH:mm:ss")),
+            datetext::dateTime(eter::local(l.startedAt), true),
             l.endedAt > 0 ? formatMs((l.endedAt - l.startedAt) * 1000) : QString(),
             l.title, l.artist, kindLabel(l.kind), QString::number(l.player), reasonLabel(l.endReason)};
         for (int c = 0; c < 7; ++c) table_->setItem(r, c, new QTableWidgetItem(cells[c]));
@@ -2151,7 +2305,7 @@ void LogDialog::reload()
 void LogDialog::exportCsv()
 {
     auto *dlg = new QFileDialog(this, TR("Adásnapló exportálása"),
-                                QDir::homePath() + QStringLiteral("/adasnaplo-%1.csv").arg(QDate::currentDate().toString(Qt::ISODate)),
+                                QDir::homePath() + QStringLiteral("/adasnaplo-%1.csv").arg(eter::today().toString(Qt::ISODate)),
                                 TR("CSV (*.csv)"));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setAcceptMode(QFileDialog::AcceptSave);
@@ -2165,8 +2319,8 @@ void LogDialog::exportCsv()
         auto q = [](QString s) { return '"' + s.replace('"', "\"\"") + '"'; };
         out << "kezdes;vege;cim;eloado;tipus;lejatszo;befejezes\n";
         for (const LogRow &l : rows_) {
-            out << QDateTime::fromSecsSinceEpoch(l.startedAt).toString(Qt::ISODate) << ';'
-                << (l.endedAt > 0 ? QDateTime::fromSecsSinceEpoch(l.endedAt).toString(Qt::ISODate) : QString()) << ';'
+            out << eter::isoWall(eter::local(l.startedAt)) << ';'
+                << (l.endedAt > 0 ? eter::isoWall(eter::local(l.endedAt)) : QString()) << ';'
                 << q(l.title) << ';' << q(l.artist) << ';' << q(kindLabel(l.kind)) << ';' << l.player << ';'
                 << q(reasonLabel(l.endReason)) << '\n';
         }
@@ -2442,11 +2596,11 @@ void LibraryPanel::reloadLog()
         if (q.isEmpty() || l.title.contains(q, Qt::CaseInsensitive) || l.artist.contains(q, Qt::CaseInsensitive)) shown << &l;
     const int keepRow = log_->currentRow();
     log_->setRowCount(shown.size());
-    const QDate today = QDate::currentDate();
+    const QDate today = eter::today();
     for (int r = 0; r < shown.size(); ++r) {
         const LogRow &l = *shown[r];
-        const QDateTime at = QDateTime::fromSecsSinceEpoch(l.startedAt);
-        const QString when = at.date() == today ? at.toString("HH:mm:ss") : at.toString(TR("MM.dd. HH:mm"));
+        const QDateTime at = eter::local(l.startedAt);
+        const QString when = at.date() == today ? at.toString("HH:mm:ss") : datetext::shortDateTime(at);
         const QString len = l.endedAt > 0 ? formatMs((l.endedAt - l.startedAt) * 1000) : (r == 0 ? TR("szól") : QString());
         const QString cells[5] = {when, l.title, l.artist, kindLabel(l.kind), len};
         for (int c = 0; c < 5; ++c) {
@@ -2468,6 +2622,9 @@ void LibraryPanel::reloadLog()
 void LibraryPanel::setRemoteMode(bool on)
 {
     remote_ = on;
+    remoteTitle_->setVisible(on);
+    viewMode_->setVisible(!on);                              // a cartwall és az adásnapló a stúdióé
+    infoBtn_->setMaximumWidth(on ? 0 : QWIDGETSIZE_MAX);     // a testreszabás a láthatóságát állítja
     importBtn_->setVisible(!on);
     catBtn_->setVisible(!on);
     if (tree_) tree_->setAcceptItems(!on);
@@ -2729,4 +2886,14 @@ void LibraryPanel::focusSearch()
     if (!search_) return;
     search_->setFocus(Qt::ShortcutFocusReason);
     search_->selectAll();
+}
+
+// A hangtár listájának saját betűmérete (0 = a program betűjével együtt); a sorok magassága követi.
+void LibraryPanel::applyFont()
+{
+    const int px = QSettings().value(QStringLiteral("ui/libraryFontPx"), 0).toInt();
+    g_listMonoPx = px > 0 ? std::max(9, px - 1) : 12;
+    view_->setStyleSheet(px > 0 ? QStringLiteral("QTableView { font-size: %1px; }").arg(px) : QString());
+    view_->verticalHeader()->setDefaultSectionSize(px > 0 ? std::max(24, px + 17) : 30);
+    view_->viewport()->update();
 }

@@ -50,6 +50,8 @@ struct Config {
     bool isPublic = false;
     bool reconnect = true;
     int retrySec = 5;
+    int retryMax = 0;              // ennyi sikertelen próbálkozás után feladja; 0: soha
+    bool retryGrow = false;        // egyre ritkábban próbálkozik (kétszeres várakozás, legfeljebb 5 perc)
 
     QJsonObject toJson() const;
     static Config fromJson(const QJsonObject &o);

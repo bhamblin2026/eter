@@ -16,6 +16,7 @@ public:
     explicit StreamManager(QObject *parent = nullptr);
     ~StreamManager() override;
 
+    void save();
     const QVector<stream::Encoder *> &encoders() const { return encoders_; }
     stream::Encoder *find(const QString &id) const;
     stream::Encoder *add();                            // új enkóder az alapértékekkel
@@ -39,6 +40,10 @@ public:
     int onAirCount() const;
     bool anyError() const;
     int totalKbps() const;                             // a bekapcsolt enkóderek bitrátájának összege
+    // Értesítés, ha egy bekapcsolt enkóder ennyi másodperce nem ad (0: nincs), és amikor újra ad.
+    int notifySec() const { return notifySec_; }
+    void setNotifySec(int sec);
+    QStringList downNames() const;                     // amelyekről már ment értesítés, és még nem adnak
     int uploadLimitKbps() const { return limit_; }     // 0: nincs megadva
     void setUploadLimitKbps(int kbps);
 
@@ -46,9 +51,10 @@ signals:
     void listChanged();
     void statusChanged();
     void event(const QString &encoderId, const QString &line);
+    void encoderDown(const QString &name, const QString &reason);
+    void encoderUp(const QString &name);
 
 private:
-    void save();
     void attach(stream::Encoder *e);
     void refreshTitles(bool force);
 
@@ -58,4 +64,8 @@ private:
     bool everPlayed_ = false;
     QHash<QString, QString> sentTitle_;
     int limit_ = 0;
+    void watch();
+    int notifySec_ = 30;
+    QHash<QString, qint64> downSince_;                 // enkóder → mióta nem ad (ms)
+    QSet<QString> notified_;
 };

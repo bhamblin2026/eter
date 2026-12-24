@@ -12,6 +12,7 @@ class QLabel;
 // A kategória alapbeállítása (a beállítások között tárolva); auto = nincs.
 ClockTrans categoryTrans(Database *db, int categoryId);      // az érvényes (a szülőtől örökölve, ha nincs saját)
 ClockTrans categoryOwnTrans(Database *db, int categoryId);   // csak a saját beállítása
+bool categoryNoStretch(Database *db, int categoryId);         // az időnyújtás tiltva (a szülőtől örökölve is)
 void setCategoryTrans(Database *db, int categoryId, const ClockTrans &trans);
 
 class TransOutEdit : public QWidget {

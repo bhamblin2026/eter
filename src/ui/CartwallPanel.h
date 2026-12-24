@@ -23,6 +23,8 @@ public:
     void setPlaying(bool playing, qint64 posMs);
     bool playing() const { return playing_; }
     int slot() const { return slot_; }
+    void setMissing(bool on);                  // a hangfájl nem érhető el
+    bool missing() const { return missing_; }
 
 signals:
     void triggered(int slot);
@@ -44,6 +46,7 @@ private:
     int slot_;
     Cart cart_;
     QColor color_;
+    bool missing_ = false;
     bool playing_ = false, hover_ = false, pressed_ = false, dropping_ = false;
     qint64 posMs_ = 0;
 };
@@ -80,6 +83,10 @@ public:
     void assignItems(int slot, const QVector<int> &itemIds);
     void assignPaths(int slot, const QStringList &paths);
     void trigger(int slot);
+    // Feltöltés kategóriából. order: "title", "artist", "new" (a legújabb elöl); follow: a fal követi a kategóriát.
+    void fillFromCategory(int wallId, int categoryId, const QString &order, bool follow);
+    void sortWall(int wallId, bool byCategory);
+    void checkFiles();                         // a gombok hangfájljainak megléte, háttérszálon
     QString debugState() const;
 
 signals:
@@ -96,6 +103,12 @@ private:
     void assign(int slot, const QVector<Cart> &carts);
     void cartMenu(int slot, const QPoint &globalPos);
     void wallMenu(int wallId, const QPoint &globalPos);
+    void fillDialog(int wallId);
+    void refillFollowing();                    // a kategóriát követő falak frissítése (a hangtár változott)
+    bool fillWall(int wallId, int categoryId, const QString &order);
+    QString fillSetting(int wallId) const { return QStringLiteral("cartwall_fill_%1").arg(wallId); }
+    int checkGeneration_ = 0;
+    bool filling_ = false;
     void pickFromLibrary(int slot);
     void browse(int slot);
     void renameWall(int wallId);

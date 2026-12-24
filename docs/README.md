@@ -11,6 +11,7 @@ Start with the guide that matches what you want to do:
 - [Backup playout](backup-playout.md) — prepare a second computer to take over if the main playout fails.
 - [Connect a website](website-integration.md) — choose the WordPress plugin or Éter Web.
 - [Browser remote control](browser-remote.md) — pair a browser and control the playout on a station network or VPN.
+- [Remote microphone](remote-microphone.md) — speak on air from the browser of a phone or laptop.
 - [Feature overview and screenshots](../README.md#features) — what Éter can do.
 
 ## Technical and project documentation

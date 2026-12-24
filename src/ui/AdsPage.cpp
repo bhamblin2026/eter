@@ -1,4 +1,5 @@
 #include "AdsPage.h"
+#include "DateText.h"
 
 #include "i18n.h"
 #include "sched/AdPlanner.h"
@@ -12,6 +13,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QApplication>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
@@ -20,6 +22,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -306,7 +309,7 @@ QWidget *AdsPage::buildCampaigns()
     connect(search_, &QLineEdit::textChanged, this, &AdsPage::fillList);
     connect(filter_, &QComboBox::currentIndexChanged, this, &AdsPage::fillList);
     connect(list_, &QListWidget::currentRowChanged, this, [this](int row) {
-        if (loading_) return;
+        if (loading_ || keepEditor_) return;
         if (saveTimer_->isActive()) {
             saveTimer_->stop();
             saveCurrent();
@@ -316,8 +319,8 @@ QWidget *AdsPage::buildCampaigns()
     connect(add, &QPushButton::clicked, this, [this] {
         AdCampaign c;
         c.name = TR("Új kampány");
-        c.startDate = QDate::currentDate();
-        c.endDate = QDate::currentDate().addDays(30);
+        c.startDate = eter::now().date();
+        c.endDate = eter::now().date().addDays(30);
         c.grid = QByteArray(168, '0');
         const int id = db_->saveAdCampaign(c);
         reload();
@@ -529,12 +532,61 @@ void AdsPage::reload()
     fillList();
 }
 
+void AdsPage::countsChanged()
+{
+    keepEditor_ = true;
+    fillList();
+    keepEditor_ = false;
+    if (cur_.id) updateSummary();
+    if (views_->currentIndex() == 1) refreshReport();
+}
+
+void AdsPage::changedElsewhere()
+{
+    if (QApplication::activePopupWidget()) {               // egy lenyitott lista ne csukódjon be
+        QTimer::singleShot(1000, this, &AdsPage::changedElsewhere);
+        return;
+    }
+    if (saveTimer_->isActive()) saveTimer_->stop(), saveCurrent();      // az itteni módosítás előbb
+    const AdCampaign was = cur_;
+    camps_ = db_->adCampaigns();
+    bool same = false;
+    for (const AdCampaign &c : std::as_const(camps_))
+        if (c.id == was.id)
+            same = c.name == was.name && c.client == was.client && c.color == was.color && c.sector == was.sector && c.startDate == was.startDate && c.endDate == was.endDate
+                   && c.position == was.position && c.enabled == was.enabled && c.grid == was.grid && c.spots == was.spots && c.minGapMin == was.minGapMin;
+    keepEditor_ = same;
+    fillList();
+    keepEditor_ = false;
+    if (same) updateSummary();
+    if (views_->currentIndex() == 1) showViewForTest(1);
+}
+
+// A playout végleges azonosítót adott egy itt felvett kampánynak, illetve elemnek.
+void AdsPage::rowRenumbered(const QString &table, int before, int now)
+{
+    if (table != QLatin1String("ad_campaigns")) return;
+    if (cur_.id == before) cur_.id = now;
+    for (AdCampaign &c : camps_)
+        if (c.id == before) c.id = now;
+    for (int i = 0; i < list_->count(); ++i)
+        if (list_->item(i)->data(Qt::UserRole).toInt() == before) list_->item(i)->setData(Qt::UserRole, now);
+}
+
+void AdsPage::itemRenumbered(int before, int now)
+{
+    for (AdCampaign &c : camps_) std::replace(c.spots.begin(), c.spots.end(), before, now);
+    std::replace(cur_.spots.begin(), cur_.spots.end(), before, now);
+    for (int i = 0; i < spots_->count(); ++i)
+        if (spots_->item(i)->data(Qt::UserRole).toInt() == before) spots_->item(i)->setData(Qt::UserRole, now);
+}
+
 void AdsPage::fillList()
 {
     loading_ = true;
     const int keep = cur_.id;
     list_->clear();
-    const QDate today = QDate::currentDate();
+    const QDate today = eter::now().date();
     const QString q = search_->text().trimmed();
     const QHash<int, int> aired = db_->adPlayedCounts(0, std::numeric_limits<qint64>::max());
     int sel = -1;
@@ -543,10 +595,14 @@ void AdsPage::fillList()
         const bool running = c.startDate <= today && c.endDate >= today, future = c.startDate > today, past = c.endDate < today;
         if ((f == 0 && !running) || (f == 1 && !future) || (f == 2 && !past)) continue;
         if (!q.isEmpty() && !c.name.contains(q, Qt::CaseInsensitive) && !c.client.contains(q, Qt::CaseInsensitive)) continue;
-        const QString range = QStringLiteral("%1 – %2").arg(c.startDate.toString(QStringLiteral("MM.dd")), c.endDate.toString(QStringLiteral("MM.dd")));
+        const QString range = QStringLiteral("%1 – %2").arg(datetext::shortDate(c.startDate), datetext::shortDate(c.endDate));
         QString line2 = c.client.isEmpty() ? range : QStringLiteral("%1 · %2").arg(c.client, range);
         line2 += QStringLiteral("\n") + TR("%1 / %2 adás").arg(aired.value(c.id)).arg(c.totalOrdered());
         if (!c.enabled) line2 += QStringLiteral(" · ") + TR("szünetel");
+        int bad = 0;
+        if (running || future)
+            for (int sid : c.spots) bad += !spotProblem(sid, std::max(today, c.startDate)).isEmpty();
+        if (bad) line2 += QStringLiteral(" · ⚠ ") + TR("%1 hiányzó hang").arg(bad);
         auto *it = new QListWidgetItem(dot(QColor(c.color)), c.name + QStringLiteral("\n") + line2);
         it->setData(Qt::UserRole, c.id);
         if (!c.enabled || past) it->setForeground(theme::c("#8a93a0"));
@@ -557,6 +613,21 @@ void AdsPage::fillList()
     if (sel >= 0) list_->setCurrentRow(sel);
     else if (list_->count() > 0) list_->setCurrentRow(0);
     else showCampaign(0);
+}
+
+// Miért nem kerülhet adásba a spot; üres = rendben. A fájl megléte fél percig a gyorsítótárból (hálózati mappa).
+QString AdsPage::spotProblem(int itemId, const QDate &day) const
+{
+    const Item it = db_->item(itemId);
+    if (!it.id) return TR("törölve a hangtárból");
+    if (!it.enabled) return TR("letiltva");
+    if (!it.validOn(Item::dayKey(day))) return TR("lejárt vagy még nem érvényes");
+    if (it.path.contains(QLatin1String("://"))) return {};
+    if (audioOk_) return audioOk_(itemId) ? QString() : TR("hiányzó fájl");
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    auto &c = fileSeen_[it.path];
+    if (now - c.first > 30000) c = {now, QFileInfo::exists(it.path)};
+    return c.second ? QString() : TR("hiányzó fájl");
 }
 
 void AdsPage::showCampaign(int id)
@@ -588,6 +659,11 @@ void AdsPage::showCampaign(int id)
         auto *li = new QListWidgetItem(QStringLiteral("▶ %1   %2").arg(it.title, mmss(it.durationMs)));
         li->setData(Qt::UserRole, sid);
         li->setToolTip(it.path);
+        if (const QString why = spotProblem(sid, std::max(eter::now().date(), cur_.startDate)); !why.isEmpty()) {
+            li->setText(QStringLiteral("⚠ %1   %2").arg(it.title, why));
+            li->setForeground(theme::c("#ff8f85"));
+            li->setToolTip(TR("Nem kerül a reklámblokkokba: %1").arg(why) + QLatin1Char('\n') + it.path);
+        }
         spots_->addItem(li);
     }
     loading_ = false;
@@ -657,7 +733,7 @@ void AdsPage::saveCurrent()
         }
     // A lista felirata is frissül (név, megrendelő, dátum), a kijelölés marad.
     if (auto *it = list_->currentItem(); it && it->data(Qt::UserRole).toInt() == cur_.id) {
-        const QString range = QStringLiteral("%1 – %2").arg(cur_.startDate.toString(QStringLiteral("MM.dd")), cur_.endDate.toString(QStringLiteral("MM.dd")));
+        const QString range = QStringLiteral("%1 – %2").arg(datetext::shortDate(cur_.startDate), datetext::shortDate(cur_.endDate));
         const QStringList lines = it->text().split(QLatin1Char('\n'));
         it->setText(cur_.name + QStringLiteral("\n") + (cur_.client.isEmpty() ? range : QStringLiteral("%1 · %2").arg(cur_.client, range))
                     + (lines.size() > 2 ? QStringLiteral("\n") + lines[2] : QString()));
@@ -672,7 +748,7 @@ void AdsPage::updateSummary()
     c.grid = grid_->grid();
     c.startDate = from_->date();
     c.endDate = to_->date();
-    const QDate today = QDate::currentDate();
+    const QDate today = eter::now().date();
     const bool running = c.startDate <= today && c.endDate >= today;
     state_->setText(!c.enabled ? TR("SZÜNETEL") : running ? TR("FUT") : c.startDate > today ? TR("JÖVŐBELI") : TR("LEJÁRT"));
     state_->setStyleSheet(QStringLiteral("QLabel { border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: 600; %1 }")
@@ -688,6 +764,17 @@ void AdsPage::updateSummary()
     QString text = TR("Hetente <b>%1</b> adás · a kampány alatt összesen <b>%2</b> · eddig lement <b>%3</b> · ma: <b>%4</b> / %5")
                        .arg(c.weekTotal()).arg(c.totalOrdered()).arg(airedAll).arg(airedToday).arg(todayPlan);
     if (spots_->count() == 0) text += QStringLiteral("<br><span style=\"color:#ff8f85\">") + TR("Még nincs spot: adj hozzá egyet a hangtárból.") + QStringLiteral("</span>");
+    {
+        QStringList bad;
+        for (int i = 0; i < spots_->count(); ++i) {
+            const int sid = spots_->item(i)->data(Qt::UserRole).toInt();
+            if (!spotProblem(sid, std::max(today, c.startDate)).isEmpty()) bad << db_->item(sid).title.toHtmlEscaped();
+        }
+        if (!bad.isEmpty())
+            text += QStringLiteral("<br><span style=\"color:#ff8f85\">")
+                    + (bad.size() == spots_->count() ? TR("Egyik spot hangja sem játszható le, a kampány nem kerül adásba: %1").arg(bad.join(QStringLiteral(", ")))
+                                                     : TR("Hiányzó hang, helyette a többi spot szól: %1").arg(bad.join(QStringLiteral(", ")))) + QStringLiteral("</span>");
+    }
     // Ahol a rács adást kér, de az órában nincs blokkhely: figyelmeztetés.
     int noPlace = 0;
     for (int d = 0; d < 7; ++d)
@@ -890,7 +977,7 @@ QWidget *AdsPage::buildPlaces()
     auto *prev = new QToolButton;
     prev->setText(QStringLiteral("◀"));
     prev->setAccessibleName(TR("Előző nap"));
-    day_ = new QDateEdit(QDate::currentDate());
+    day_ = new QDateEdit(eter::now().date());
     day_->setCalendarPopup(true);
     day_->setDisplayFormat(QStringLiteral("yyyy-MM-dd, dddd"));
     auto *next = new QToolButton;
@@ -905,7 +992,7 @@ QWidget *AdsPage::buildPlaces()
     rv->addLayout(dh);
     connect(prev, &QToolButton::clicked, this, [this] { day_->setDate(day_->date().addDays(-1)); });
     connect(next, &QToolButton::clicked, this, [this] { day_->setDate(day_->date().addDays(1)); });
-    connect(todayBtn, &QPushButton::clicked, this, [this] { day_->setDate(QDate::currentDate()); });
+    connect(todayBtn, &QPushButton::clicked, this, [this] { day_->setDate(eter::now().date()); });
     connect(day_, &QDateEdit::dateChanged, this, &AdsPage::refreshReport);
     report_ = new QTableWidget(0, 5);
     report_->setObjectName("adsReport");
@@ -946,9 +1033,12 @@ void AdsPage::loadPlaces()
     const int wd = weekday_->currentData().toInt();
     own_->setVisible(wd > 0);
     const bool own = db_->adPlacesOwn(wd);
+    const bool same = own_->isChecked() == own && shownDay_ == wd && places_ == db_->adPlaces(own ? wd : 0);
     own_->setChecked(own);
-    places_ = db_->adPlaces(own ? wd : 0);
     loading_ = false;
+    if (same) return;
+    shownDay_ = wd;
+    places_ = db_->adPlaces(own ? wd : 0);
     rebuildPlaceRows();
 }
 
@@ -968,7 +1058,7 @@ void AdsPage::savePlaces()
 void AdsPage::rebuildPlaceRows()
 {
     while (QLayoutItem *it = placeLayout_->takeAt(0)) {
-        if (it->widget()) it->widget()->deleteLater();
+        if (it->widget()) it->widget()->hide(), it->widget()->deleteLater();
         delete it;
     }
     const int wd = weekday_->currentData().toInt();
@@ -1072,10 +1162,10 @@ void AdsPage::refreshReport()
         QString state;
         QColor sc("#7be3a1");
         if (!c.enabled) { state = TR("szünetel"); sc = QColor("#9aa3af"); }
-        else if (day < c.startDate) { state = TR("%1-tól").arg(c.startDate.toString(QStringLiteral("MM.dd"))); sc = QColor("#9aa3af"); }
+        else if (day < c.startDate) { state = TR("%1-tól").arg(datetext::shortDate(c.startDate)); sc = QColor("#9aa3af"); }
         else if (day > c.endDate) { state = TR("lejárt"); sc = QColor("#9aa3af"); }
-        else if (day == QDate::currentDate() && airedDay.value(c.id) >= plan && plan > 0) state = TR("mai kész");
-        else if (day <= QDate::currentDate() && behind > plan) { state = TR("−%1 lemaradás").arg(behind - plan); sc = QColor("#ff8f85"); }
+        else if (day == eter::now().date() && airedDay.value(c.id) >= plan && plan > 0) state = TR("mai kész");
+        else if (day <= eter::now().date() && behind > plan) { state = TR("−%1 lemaradás").arg(behind - plan); sc = QColor("#ff8f85"); }
         else state = TR("tervben");
         const int r = report_->rowCount();
         report_->insertRow(r);
@@ -1094,7 +1184,7 @@ void AdsPage::refreshReport()
     for (const Database::AdBlockInfo &b : db_->adBlocksOn(day)) {
         const int r = blocks_->rowCount();
         blocks_->insertRow(r);
-        const QString cells[4] = {QStringLiteral("%1:00").arg(b.hour, 2, 10, QLatin1Char('0')), b.name, QString::number(b.spots), mmss(b.ms)};
+        const QString cells[4] = {eter::slotName(day, b.hour), b.name, QString::number(b.spots), mmss(b.ms)};
         for (int k = 0; k < 4; ++k) blocks_->setItem(r, k, new QTableWidgetItem(cells[k]));
     }
     if (blocks_->rowCount() == 0) {

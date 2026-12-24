@@ -25,7 +25,7 @@ void PlayerStrip::setTiles(const QVector<Tile> &tiles)
     bool same = tiles.size() == tiles_.size();
     for (int i = 0; same && i < tiles.size(); ++i) {
         const Tile &a = tiles[i], &b = tiles_[i];
-        same = a.state == b.state && a.title == b.title && a.time == b.time && a.output == b.output && a.shown == b.shown;
+        same = a.state == b.state && a.title == b.title && a.time == b.time && a.output == b.output && a.shown == b.shown && a.warn == b.warn;
     }
     if (same) return;
     tiles_ = tiles;
@@ -83,7 +83,7 @@ void PlayerStrip::paintEvent(QPaintEvent *)
     mono.setPixelSize(13);
 
     auto drawTile = [&](const QRect &r, const QString &letter, const QColor &c, bool lit, bool shown, const QString &state,
-                        const QString &extra, const QString &title, const QString &time, bool dim) {
+                        const QString &extra, const QString &title, const QString &time, bool dim, int warn) {
         p.setPen(QPen(lit ? c : shown ? mixc(border, c, 0.6) : border, 1));
         p.setBrush(lit ? mixc(panel, c, 0.16) : panel);
         p.drawRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5));
@@ -102,8 +102,14 @@ void PlayerStrip::paintEvent(QPaintEvent *)
         const int tx = b.right() + 10;
         p.setFont(mono);
         const int timeW = time.isEmpty() ? 0 : QFontMetrics(mono).horizontalAdvance(time) + 10;
-        p.setPen(dim ? muted : text);
-        p.drawText(QRect(r.right() - timeW - 2, r.top(), timeW, r.height()), Qt::AlignVCenter | Qt::AlignRight, time);
+        const QRect timeBox(r.right() - timeW - 2, r.top(), timeW, r.height());
+        if (warn == 2) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(theme::endWarn().color);
+            p.drawRoundedRect(QRectF(timeBox.adjusted(4, 12, 3, -12)), 3, 3);
+        }
+        p.setPen(warn == 2 ? theme::onColor(theme::endWarn().color) : dim ? muted : text);
+        p.drawText(timeBox, Qt::AlignVCenter | Qt::AlignRight, time);
         const int tw = std::max(10, r.right() - timeW - tx - 6);
         p.setFont(small);
         p.setPen(lit ? c : theme::c("#c9cdd3"));
@@ -119,10 +125,10 @@ void PlayerStrip::paintEvent(QPaintEvent *)
     for (int i = 0; i < tiles_.size(); ++i) {
         const Tile &t = tiles_[i];
         drawTile(tileRect(i), t.letter, t.color, t.state == OnAir, t.shown, stateText(t.state), t.output, t.title, t.time,
-                 t.state == Empty);
+                 t.state == Empty, t.warn);
     }
     if (!vtTitle_.isEmpty())
-        drawTile(tileRect(tiles_.size()), QStringLiteral("VT"), kVt, true, false, vtState_, {}, vtTitle_, vtTime_, false);
+        drawTile(tileRect(tiles_.size()), QStringLiteral("VT"), kVt, true, false, vtState_, {}, vtTitle_, vtTime_, false, 0);
 }
 
 void PlayerStrip::mousePressEvent(QMouseEvent *e)

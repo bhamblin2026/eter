@@ -14,7 +14,7 @@
 namespace stream {
 
 struct ProcConfig {
-    enum Preset { Off = 0, Light = 1, Medium = 2, Strong = 3, Custom = 4 };
+    enum Preset { Off = 0, Light = 1, Medium = 2, Strong = 3, Custom = 4, External = 5 };   // External: külső hangprocesszor elé
     int preset = Light;
     bool agc = true;
     double targetLufs = -16;

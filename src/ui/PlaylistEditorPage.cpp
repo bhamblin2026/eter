@@ -124,6 +124,7 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     category_->setAccessibleName(TR("Playlist kategória"));
     category_->setToolTip(TR("Ebbe a playlist típusú kategóriába kerül mentéskor"));
     auto *cats = new QPushButton(TR("Kategóriák…"));
+    cats_ = cats;
     cats->setToolTip(TR("Kategóriák kezelése; a playlistekhez „Playlist” típusú kategória kell"));
     mh->addWidget(title_);
     mh->addWidget(name_, 1);
@@ -222,7 +223,7 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     connect(table_, &PlaylistTable::itemsDropped, this, [this](const QVector<int> &ids, int at) { addItems(ids, at); });
     connect(table_, &PlaylistTable::pathsDropped, this, [this](const QStringList &paths, int at) {
         // A fájlkezelőből húzott fájlok előbb a hangtárba kerülnek (kategóriával), utána ide.
-        library_->importPaths(paths, [this, at](const QVector<int> &ids) { addItems(ids, at); });
+        addPaths(paths, [this, at](const QVector<int> &ids) { addItems(ids, at); });
     });
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { updateState(); });
     connect(library_, &LibraryPanel::addToPlaylist, this, [this](const QVector<int> &ids) {
@@ -232,7 +233,30 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     connect(library_, &LibraryPanel::message, this, &PlaylistEditorPage::message);
     connect(library_, &LibraryPanel::editRequested, this, &PlaylistEditorPage::editRequested);
     connect(db_, &Database::categoriesChanged, this, [this] { reloadCategories(); reloadSaved(); });
-    connect(db_, &Database::savedPlaylistsChanged, this, [this] { reloadSaved(); });
+    connect(db_, &Database::savedPlaylistsChanged, this, [this] {
+        // A megnyitott, itt nem módosított playlistet máshol átírták (másik gép, távoli szerkesztő): a friss tartalom látszik.
+        if (id_ && !dirty_) {
+            bool there = false;
+            for (const SavedPlaylist &p : db_->savedPlaylists()) there = there || p.id == id_;
+            QVector<int> ids;
+            for (const Item &it : db_->savedPlaylistItems(id_)) ids << it.id;
+            if (there && ids != openIds_) {
+                open(id_);
+                return;
+            }
+        }
+        if (id_) {
+            // Máshol törölték: ami itt nyitva van, új playlistként még elmenthető.
+            bool there = false;
+            for (const SavedPlaylist &p : db_->savedPlaylists()) there = there || p.id == id_;
+            if (!there) {
+                id_ = 0;
+                openIds_.clear();
+                dirty_ = !items_.isEmpty();
+            }
+        }
+        reloadSaved();
+    });
     connect(db_, &Database::itemsChanged, this, [this] {
         // Törölt vagy átnevezett hangtárelemek követése.
         QVector<Item> fresh;
@@ -290,6 +314,7 @@ void PlaylistEditorPage::reloadSaved()
 void PlaylistEditorPage::newPlaylist()
 {
     id_ = 0;
+    openIds_.clear();
     items_.clear();
     name_->clear();
     dirty_ = false;
@@ -304,6 +329,8 @@ void PlaylistEditorPage::open(int id)
         if (p.id != id) continue;
         id_ = id;
         items_ = db_->savedPlaylistItems(id);
+        openIds_.clear();
+        for (const Item &it : std::as_const(items_)) openIds_ << it.id;
         name_->setText(p.name);
         category_->setCurrentIndex(std::max(0, category_->findData(p.categoryId)));
         dirty_ = false;
@@ -379,9 +406,20 @@ bool PlaylistEditorPage::save()
     }
     QVector<int> ids;
     for (const Item &it : items_) ids << it.id;
+    if (id_) {
+        QVector<int> now;
+        for (const Item &it : db_->savedPlaylistItems(id_)) now << it.id;
+        if (now != openIds_ && now != ids
+            && QMessageBox::question(this, TR("Playlist mentése"),
+                                     TR("„%1”: ezt a playlistet közben máshol is módosították. Felülírod a te változatoddal?").arg(name),
+                                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return false;
+    }
     QString err;
+    const QVector<int> before = std::exchange(openIds_, ids);        // a mentés jelzése ne töltse újra
     const int id = db_->saveSavedPlaylist(id_, category, name, ids, &err);
     if (!id) {
+        openIds_ = before;
         emit message(err);
         return false;
     }
@@ -391,6 +429,28 @@ bool PlaylistEditorPage::save()
     reloadSaved();
     emit message(TR("Playlist elmentve: %1 (%2 elem)").arg(name).arg(ids.size()));
     return true;
+}
+
+void PlaylistEditorPage::addPaths(const QStringList &paths, std::function<void(const QVector<int> &)> done)
+{
+    if (upload_) upload_(paths, std::move(done));
+    else library_->importPaths(paths, std::move(done));
+}
+
+void PlaylistEditorPage::setRemoteMode(Uploader up)
+{
+    remote_ = true;
+    upload_ = std::move(up);
+    library_->setRemoteMode(true);
+    cats_->hide();                          // a kategóriák a playouton kezelhetők
+}
+
+// A playout végleges azonosítót adott az itt felvett playlistnek.
+void PlaylistEditorPage::rowRenumbered(const QString &table, int before, int now)
+{
+    if (table != QLatin1String("saved_playlists")) return;
+    if (id_ == before) id_ = now;
+    reloadSaved();
 }
 
 void PlaylistEditorPage::deleteCurrent()
@@ -460,7 +520,7 @@ void PlaylistEditorPage::updateState()
     title_->setText(id_ ? (dirty_ ? TR("Playlist •") : TR("Playlist")) : TR("Új playlist"));
     title_->setToolTip(dirty_ ? TR("Vannak nem mentett módosítások") : QString());
     save_->setEnabled(!items_.isEmpty() && (dirty_ || !id_));
-    insert_->setEnabled(!items_.isEmpty());
+    insert_->setEnabled(!items_.isEmpty() && online_);
     remove_->setEnabled(table_->currentRow() >= 0 && !items_.isEmpty());
     delete_->setEnabled(saved_->currentItem() != nullptr);
 }

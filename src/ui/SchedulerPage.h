@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QPointer>
 #include <QWidget>
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -25,11 +26,17 @@ public:
     void generateDialog();          // a „Playlistek generálása” gomb: melyik napok, melyik órák
     QString generateInfo() const;   // a legutóbbi generálás összegzése (fejlesztéshez)
     void refreshAll() { categoryAvgMs_.clear(); reloadGrid(); reloadClocks(); }   // kívülről változott adatok után
+    void reloadRules();             // a szabályok ablakának minden értéke (a beállításokat máshol írták át)
+    // Távoli szerkesztő: a generálás a playouton fut. Üres hours: mostantól a beállított óraszámra. Hamis: nem sikerült (már jelezte).
+    using Generator = std::function<bool(const QVector<QDateTime> &hours, bool replace, GenerateResult *result, FlowStats *flow)>;
+    void setGenerator(Generator g) { generator_ = std::move(g); }
+    void rowRenumbered(const QString &table, int before, int now);
     void refreshFixSettings();      // a fix pontok igazításának beállításai kívülről változtak
 
 signals:
     void generated(const GenerateResult &result);
     void message(const QString &text);
+    void fixAutoFollowChanged();              // „az üzemmódot követi” át lett állítva
     void fixAutoToggled(bool on);             // a fix pontok automatikus igazításának főkapcsolója
 
 protected:
@@ -40,7 +47,8 @@ private:
     QWidget *buildClockPanel();
     void reloadGrid();
     void reloadGridList();
-    void reportGenerated(const GenerateResult &r, int firstKey);                // a heti rácsok listája (előbeállítások)
+    Generator generator_;
+    void reportGenerated(const GenerateResult &r, int firstKey, const FlowStats *flow = nullptr);                // a heti rácsok listája (előbeállítások)
     void editPeriods();                   // időszakok: mikor melyik rács érvényes
     int editGrid_ = 1;                    // a szerkesztett heti rács
     class QComboBox *gridSel_ = nullptr;
@@ -54,8 +62,17 @@ private:
     void assignSelection(int clockId);
     int currentClockId() const;
     int currentSlotRow() const;
+    QVector<int> selectedSlotRows() const;    // a kijelölt sorok, növekvő sorrendben
+    void copySlots();
+    void pasteSlots();                        // a kijelölt sorok után (másik órasémába is)
+    void duplicateSlots();
+    void deleteSlots();
+    void insertSlots(const QVector<ClockSlot> &list, int at);
+    void slotMenu(const QPoint &globalPos);
+    static QVector<ClockSlot> slotClip_;      // a másolt sorok
     void pickItem();
     void moveSlot(int delta);
+    void moveSlotsTo(QVector<int> rows, int to);
     void moveSlotTo(int from, int to);     // húzással: a sor a „to” helyre kerül (a többi előtt)
 
     Database *db_;
@@ -73,6 +90,8 @@ private:
     class QPushButton *overflowFix_ = nullptr;
     QVector<int> overflowSlots_;          // ezek a sorok csordulnak túl
     class QCheckBox *slotUpToFit_ = nullptr;
+    class QComboBox *slotDrop_ = nullptr;         // kihagyható-e a fix pontokhoz igazításkor
+    class QLabel *slotDropLabel_ = nullptr;
     class QCheckBox *slotOwnOnly_ = nullptr;      // csak a kategória saját elemei (az alkategóriák nélkül)
     QPushButton *slotWeights_ = nullptr, *injectBtn_ = nullptr;   // arányok a nyíláson; beszórás az órasémán
     void editWeights();
@@ -110,6 +129,7 @@ private:
     bool loading_ = false;
 
     QSpinBox *artistGap_, *titleGap_, *ahead_;
+    std::function<void()> refreshStretch_;
     QComboBox *policy_, *fixAdjust_, *fixCategory_;
     void reloadFixCategories();
     void reloadClockFill();               // a kijelölt séma saját „Kitöltés ebből” beállítása

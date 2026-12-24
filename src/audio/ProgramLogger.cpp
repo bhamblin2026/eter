@@ -63,7 +63,7 @@ struct ProgramLogger::Worker {
     bool openFile(const Config &c)
     {
         const QDateTime now = eter::now();
-        hour = QDateTime(now.date(), QTime(now.time().hour(), 0));
+        hour = eter::hourStart(now);
         framesLeft = std::max<qint64>(1, now.msecsTo(hour.addSecs(3600))) * eter::kRate / 1000;
         QDir dir(c.folder);
         if (!dir.mkpath(QStringLiteral("."))) {
@@ -104,7 +104,7 @@ struct ProgramLogger::Worker {
     {
         // A megőrzési időnél régebbi saját fájlok törlése (csak a logger nevű fájlok, más nem). 0: örökre megőrzi.
         if (c.keepDays <= 0) return;
-        static const QRegularExpression re(QStringLiteral("^Eter-(\\d{4}-\\d{2}-\\d{2})-(\\d{2})00\\.mp3$"));
+        static const QRegularExpression re(QStringLiteral("^Eter-(\\d{4}-\\d{2}-\\d{2})-(\\d{2})00[AB]?\\.mp3$"));
         const QDate limit = eter::now().date().addDays(-c.keepDays);
         const QDir dir(c.folder);
         for (const QFileInfo &fi : dir.entryInfoList({QStringLiteral("Eter-*.mp3")}, QDir::Files)) {
@@ -158,7 +158,7 @@ struct ProgramLogger::Worker {
                     const QDateTime now = eter::now();
                     if (!c.activeAt(now)) {
                         // Heti időrenden kívüli óra: a hang az óra végéig eldobódik, utána újra dönt.
-                        const QDateTime hr(now.date(), QTime(now.time().hour(), 0));
+                        const QDateTime hr = eter::hourStart(now);
                         framesLeft = std::max<qint64>(1, now.msecsTo(hr.addSecs(3600))) * eter::kRate / 1000;
                         skipping = true;
                     } else {
@@ -238,7 +238,7 @@ bool ProgramLogger::Config::activeAt(const QDateTime &t) const
 QDateTime ProgramLogger::Config::nextStart(const QDateTime &t) const
 {
     if (!enabled) return {};
-    const QDateTime hr(t.date(), QTime(t.time().hour(), 0));
+    const QDateTime hr = eter::hourStart(t);
     for (int k = 1; k <= 168; ++k) {
         const QDateTime c = hr.addSecs(3600LL * k);
         if (activeAt(c)) return c;
@@ -248,7 +248,7 @@ QDateTime ProgramLogger::Config::nextStart(const QDateTime &t) const
 
 QDateTime ProgramLogger::Config::slotEnd(const QDateTime &t) const
 {
-    QDateTime c(t.date(), QTime(t.time().hour(), 0));
+    QDateTime c = eter::hourStart(t);
     for (int k = 0; k < 168 && activeAt(c); ++k) c = c.addSecs(3600);
     return c;
 }
@@ -303,5 +303,6 @@ QString ProgramLogger::defaultFolder()
 QString ProgramLogger::fileNameFor(const QDateTime &hour)
 {
     return QStringLiteral("Eter-") + hour.date().toString(Qt::ISODate) + QLatin1Char('-')
-           + QStringLiteral("%1").arg(hour.time().hour(), 2, 10, QLatin1Char('0')) + QStringLiteral("00.mp3");
+           + QStringLiteral("%1").arg(hour.time().hour(), 2, 10, QLatin1Char('0')) + QStringLiteral("00")
+           + eter::foldMark(hour).trimmed() + QStringLiteral(".mp3");           // ősszel a két azonos óra: 0200A, 0200B
 }

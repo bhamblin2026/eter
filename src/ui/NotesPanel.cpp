@@ -54,7 +54,7 @@ NotesPanel::NotesPanel(Database *db, QWidget *parent) : QWidget(parent), db_(db)
     connect(stamp, &QPushButton::clicked, this, [this] {
         QTextCursor c = edit_->textCursor();
         if (c.positionInBlock() > 0) c.insertText(QStringLiteral("\n"));
-        c.insertText(QLocale().toString(QDateTime::currentDateTime(), QStringLiteral("yyyy.MM.dd. HH:mm")) + QStringLiteral(" – "));
+        c.insertText(QLocale().toString(eter::wallNow(), QStringLiteral("yyyy.MM.dd. HH:mm")) + QStringLiteral(" – "));
         edit_->setTextCursor(c);
         edit_->setFocus();
     });
@@ -79,7 +79,7 @@ void NotesPanel::load()
 
 void NotesPanel::save()
 {
-    const QString at = QLocale().toString(QDateTime::currentDateTime(), QStringLiteral("yyyy.MM.dd. HH:mm"));
+    const QString at = QLocale().toString(eter::wallNow(), QStringLiteral("yyyy.MM.dd. HH:mm"));
     db_->setSetting("notes_text", edit_->toPlainText());
     db_->setSetting("notes_saved_at", at);
     status_->setText(TR("Mentve: %1").arg(at));

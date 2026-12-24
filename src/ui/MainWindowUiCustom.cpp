@@ -26,6 +26,7 @@ void MainWindow::setupUiCustom()
     const std::tuple<const char *, QToolButton *, bool> tabs[] = {
         {"tab.live", tabLive_, false},      {"tab.scheduler", tabSched_, true}, {"tab.mix", tabMix_, true},
         {"tab.playlists", tabPl_, true},    {"tab.mixdown", tabMixdown_, true}, {"tab.stream", tabStream_, true},
+        {"tab.log", tabLog_, true},         {"tab.system", tabSystem_, true}, {"tab.production", tabProd_, true},
         {"tab.events", tabEvents_, true},   {"tab.ads", tabAds_, true},         {"tab.settings", tabSettings_, true}};
     for (const auto &[key, b, simple] : tabs)
         if (b) tag(b, key, TR("„%1” fül").arg(b->text()), gh, (simple ? SimpleHidden : 0) | Textual);
@@ -57,6 +58,7 @@ void MainWindow::setupUiCustom()
     if (plMore_) tag(plMore_, "playlist.more", TR("⋯ (további műveletek)"), gp);
     if (fixBtn_) tag(fixBtn_, "playlist.fix", TR("Igazítás…"), gp, Textual);
     if (fixAutoBtn_) tag(fixAutoBtn_, "playlist.fixauto", TR("„Auto igazítás” kapcsoló"), gp, SimpleHidden);
+    if (emergencyBtn_) tag(emergencyBtn_, "playlist.emergency", TR("Vészhelyzet…"), gp, SimpleHidden);
     if (fixBar_) tag(fixBar_, "playlist.fixbar", TR("Fix pont jelzősáv"), gp);
     // Állapotsor
     tag(statusBar(), "status.bar", TR("Az egész állapotsor"), gs);

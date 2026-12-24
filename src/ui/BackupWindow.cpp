@@ -5,6 +5,7 @@
 #include "RemoteEditor.h"
 #include "Theme.h"
 
+#include "core/Secrets.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -44,7 +45,7 @@ BackupConfig BackupWindow::loadConfig()
     c.port = quint16(s.value("backup/port", remote::kDefaultPort).toUInt());
     c.user = s.value("backup/user").toString();
     c.salt = QByteArray::fromBase64(s.value("backup/salt").toByteArray());
-    c.key = QByteArray::fromBase64(s.value("backup/key").toByteArray());
+    c.key = QByteArray::fromBase64(secrets::revealBytes(s.value("backup/key").toByteArray()));
     c.pathFrom = s.value("backup/pathFrom").toString();
     c.pathTo = s.value("backup/pathTo").toString();
     c.autoTakeover = s.value("backup/auto", true).toBool();
@@ -65,7 +66,7 @@ void BackupWindow::saveConfig(const BackupConfig &c)
     s.setValue("backup/port", c.port);
     s.setValue("backup/user", c.user);
     s.setValue("backup/salt", c.salt.toBase64());
-    s.setValue("backup/key", c.key.toBase64());
+    s.setValue("backup/key", secrets::protectBytes(c.key.toBase64()));
     s.setValue("backup/pathFrom", c.pathFrom);
     s.setValue("backup/pathTo", c.pathTo);
     s.setValue("backup/auto", c.autoTakeover);
@@ -88,7 +89,15 @@ BackupWindow::BackupWindow(const QString &replicaPath, QWidget *parent)
     banner_->setWordWrap(true);
     banner_->setTextFormat(Qt::PlainText);
     banner_->setMinimumHeight(54);
-    v->addWidget(banner_);
+    station_ = new QLabel;
+    station_->setAlignment(Qt::AlignCenter);
+    station_->setTextFormat(Qt::RichText);
+    station_->hide();
+    auto *top = new QHBoxLayout;
+    top->setSpacing(10);
+    top->addWidget(station_);
+    top->addWidget(banner_, 1);
+    v->addLayout(top);
     now_ = new QLabel;
     now_->setTextFormat(Qt::PlainText);
     now_->setWordWrap(true);
@@ -196,11 +205,11 @@ void BackupWindow::stop()
 
 bool BackupWindow::hasReplica() const { return QFileInfo::exists(replica_) && QFileInfo(replica_).size() > 0; }
 
-void BackupWindow::onMessage(const QJsonObject &m)
+void BackupWindow::onMessage(const QJsonObject &m, const QByteArray &blob)
 {
     const QString t = m.value("t").toString();
     stateClock_.restart();                         // minden üzenet életjel
-    if (t == QLatin1String("snapshot")) storeSnapshot(m);
+    if (t == QLatin1String("snapshot")) storeSnapshot(m, blob);
     else if (t == QLatin1String("state")) {
         lastState_ = m;
         refresh();
@@ -210,9 +219,9 @@ void BackupWindow::onMessage(const QJsonObject &m)
     }
 }
 
-void BackupWindow::storeSnapshot(const QJsonObject &m)
+void BackupWindow::storeSnapshot(const QJsonObject &m, const QByteArray &blob)
 {
-    const QByteArray data = QByteArray::fromBase64(m.value("db").toString().toLatin1());
+    const QByteArray data = qUncompress(blob);
     if (data.size() < 512) return;
     QDir().mkpath(QFileInfo(replica_).absolutePath());
     const QString tmp = replica_ + QStringLiteral(".new");
@@ -269,7 +278,7 @@ void BackupWindow::storeSnapshot(const QJsonObject &m)
         refresh();
         return;
     }
-    snapshotAt_ = QDateTime::fromString(m.value("at").toString(), Qt::ISODate).toString(QStringLiteral("HH:mm:ss"));
+    snapshotAt_ = eter::fromIso(m.value("at").toString()).toString(QStringLiteral("HH:mm:ss"));
     loadTitles();
     refresh();
 }
@@ -289,6 +298,8 @@ void BackupWindow::loadTitles()
             q.exec(QStringLiteral("SELECT id, title, artist FROM items"));
             while (q.next()) titles_.insert(q.value(0).toInt(), {q.value(1).toString(), q.value(2).toString()});
             snapshotItems_ = int(titles_.size());
+            stationName_.clear();
+            if (q.exec(QStringLiteral("SELECT value FROM settings WHERE key = 'station_name'")) && q.next()) stationName_ = q.value(0).toString().trimmed();
             db.close();
         }
     }
@@ -335,6 +346,11 @@ void BackupWindow::refresh()
         style = QStringLiteral("#3a2c10");
     }
     banner_->setText(text);
+    // Az állomás neve és alatta az üzemállapot: KÉSZENLÉT, amíg a fő gép ad és a tartalék tükrözi.
+    station_->setVisible(!stationName_.isEmpty() && !cfg_.host.isEmpty());
+    station_->setText(QStringLiteral("<div style='font-size:20px; font-weight:700;'>%1</div><div style='font-weight:700;'>%2</div>")
+                          .arg(stationName_.toHtmlEscaped(), online_ ? TR("KÉSZENLÉT") : bye_ ? TR("ADÁS NINCS") : TR("NINCS JEL")));
+    station_->setStyleSheet(QStringLiteral("background: %1; color: #f3f4f6; border-radius: 6px; padding: 6px 16px;").arg(style));
     banner_->setStyleSheet(QStringLiteral("background: %1; color: #f3f4f6; font-weight: 600; border-radius: 6px; padding: 10px 14px;").arg(style));
 
     // Mi szól és mi következik a fő gépen
@@ -493,7 +509,7 @@ bool BackupWindow::applyLiveState(Database &db, const QJsonObject &state)
         e.item.id = o.value("item").toInt();
         if (!items.contains(e.item.id)) continue;       // a másolat óta került a hangtárba: ez az elem kimarad
         if (o.contains("fixed")) {
-            const QDateTime at = QDateTime::fromString(o.value("fixed").toString(), Qt::ISODate);
+            const QDateTime at = eter::fromIso(o.value("fixed").toString());
             if (at.isValid()) e.fixedStartS = at.time().minute() * 60 + at.time().second();
         }
         e.groupId = o.value("group").toInt();

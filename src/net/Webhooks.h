@@ -16,8 +16,8 @@ class QNetworkReply;
 class Webhooks : public QObject {
     Q_OBJECT
 public:
-    enum Event { Track, Cart, MicOn, MicOff, Stop };
-    static constexpr int kEvents = 5;
+    enum Event { Track, Cart, MicOn, MicOff, Stop, StreamDown, StreamUp };
+    static constexpr int kEvents = 7;
     enum BodyType { Json, Form, Text };
 
     struct Hook {

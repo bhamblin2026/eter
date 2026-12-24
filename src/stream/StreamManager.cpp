@@ -2,10 +2,14 @@
 
 #include "i18n.h"
 
+#include "core/Secrets.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
 #include <QUuid>
+#include <QDateTime>
+#include <QTimer>
+#include <algorithm>
 
 using stream::Config;
 using stream::Encoder;
@@ -15,13 +19,61 @@ StreamManager::StreamManager(QObject *parent) : QObject(parent)
 {
     QSettings s;
     limit_ = std::max(0, s.value(QStringLiteral("stream/uploadLimit"), 0).toInt());
-    const QJsonArray arr = QJsonDocument::fromJson(s.value(QStringLiteral("stream/encoders")).toByteArray()).array();
+    const QJsonArray arr = QJsonDocument::fromJson(secrets::convert(QStringLiteral("stream/encoders"), s.value(QStringLiteral("stream/encoders")), secrets::Mode::Reveal).toByteArray()).array();
     for (const QJsonValue &v : arr) {
         Config c = Config::fromJson(v.toObject());
         if (c.id.isEmpty()) c.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         attach(new Encoder(c, this));
     }
     np_ = NowPlaying::loadConfig();
+    notifySec_ = std::clamp(s.value(QStringLiteral("stream/notifySec"), 30).toInt(), 0, 3600);
+    auto *t = new QTimer(this);
+    connect(t, &QTimer::timeout, this, &StreamManager::watch);
+    t->start(1000);
+}
+
+void StreamManager::setNotifySec(int sec)
+{
+    notifySec_ = std::clamp(sec, 0, 3600);
+    QSettings().setValue(QStringLiteral("stream/notifySec"), notifySec_);
+}
+
+QStringList StreamManager::downNames() const
+{
+    QStringList out;
+    for (Encoder *e : encoders_)
+        if (notified_.contains(e->config().id)) out << (e->config().name.isEmpty() ? e->config().endpoint() : e->config().name);
+    return out;
+}
+
+// Másodpercenként: melyik bekapcsolt (vagy hibával leállt) enkóder nem ad, és mióta.
+void StreamManager::watch()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (Encoder *e : encoders_) {
+        const QString id = e->config().id, name = e->config().name.isEmpty() ? e->config().endpoint() : e->config().name;
+        const State st = e->state();
+        if (st == State::OnAir) {
+            downSince_.remove(id);
+            if (notified_.remove(id)) {
+                emit encoderUp(name);
+                emit statusChanged();
+            }
+            continue;
+        }
+        if (st == State::Off) {                       // kézzel leállítva: nem hiba
+            downSince_.remove(id);
+            notified_.remove(id);
+            continue;
+        }
+        if (!downSince_.contains(id)) downSince_.insert(id, now);
+        // A végleges hiba (rossz jelszó, feladott próbálkozás) azonnal értesít.
+        if (notifySec_ > 0 && !notified_.contains(id) && (st == State::Error || now - downSince_.value(id) >= qint64(notifySec_) * 1000)) {
+            notified_.insert(id);
+            emit encoderDown(name, e->status().message);
+            emit statusChanged();
+        }
+    }
 }
 
 StreamManager::~StreamManager()
@@ -42,7 +94,7 @@ void StreamManager::save()
 {
     QJsonArray arr;
     for (Encoder *e : encoders_) arr << e->config().toJson();
-    QSettings().setValue(QStringLiteral("stream/encoders"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    QSettings().setValue(QStringLiteral("stream/encoders"), secrets::convert(QStringLiteral("stream/encoders"), QJsonDocument(arr).toJson(QJsonDocument::Compact), secrets::Mode::Protect));
 }
 
 Encoder *StreamManager::find(const QString &id) const

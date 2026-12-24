@@ -48,8 +48,23 @@ CREATE TABLE items (
     disabled_at BIGINT,
     trans TEXT NOT NULL DEFAULT (''),
     genre TEXT NOT NULL DEFAULT (''),
+    comment TEXT NOT NULL DEFAULT (''),
+    ending BIGINT NOT NULL DEFAULT 0 CHECK (ending BETWEEN 0 AND 2),
+    rest_h BIGINT NOT NULL DEFAULT 0,
+    modified_at BIGINT,
     valid_from TEXT,
     valid_until TEXT,
+    cart_no BIGINT NOT NULL DEFAULT 0,
+    version BIGINT NOT NULL DEFAULT 0,
+    client TEXT NOT NULL DEFAULT (''),
+    talent TEXT NOT NULL DEFAULT (''),
+    out_cue TEXT NOT NULL DEFAULT (''),
+    coop_name TEXT NOT NULL DEFAULT (''),
+    coop_pct BIGINT NOT NULL DEFAULT 0,
+    valid_days BIGINT NOT NULL DEFAULT 0,
+    lufs DOUBLE,
+    peak_db DOUBLE,
+    gain_manual BIGINT NOT NULL DEFAULT 0,
     added_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP()),
     last_played_at BIGINT,
     play_count BIGINT NOT NULL DEFAULT 0,
@@ -59,6 +74,7 @@ CREATE INDEX idx_items_category ON items (category_id, enabled);
 CREATE INDEX idx_items_artist ON items (artist(100));
 CREATE INDEX idx_items_title ON items (title(100));
 CREATE INDEX idx_items_last_played ON items (last_played_at);
+CREATE INDEX idx_items_cart ON items (cart_no, version);
 CREATE TABLE waveforms (
     item_id BIGINT NOT NULL PRIMARY KEY,
     samples_per_px BIGINT NOT NULL,
@@ -130,7 +146,7 @@ CREATE TABLE grid_overrides (
 CREATE TABLE playlists (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     air_date VARCHAR(10) NOT NULL,
-    hour BIGINT NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    hour BIGINT NOT NULL CHECK (hour BETWEEN 0 AND 24),
     clock_id BIGINT,
     generated_at BIGINT,
     UNIQUE (air_date, hour),
@@ -270,6 +286,7 @@ INSERT INTO settings (`key`, value) VALUES
     ('fixed_time_policy',     'fade'),       
     ('default_fade_out_ms',   '2500'),
     ('default_fade_curve',    'linear'),
+    ('fix_auto_follow',       '1'),          
     ('auto_mix_threshold_db', '-24');
 INSERT INTO week_grids (id, name, position) VALUES (1, '', 1);
 CREATE TABLE item_categories (
@@ -357,4 +374,4 @@ CREATE TABLE ad_schedule_hist (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '33');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '36');

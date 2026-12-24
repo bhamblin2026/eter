@@ -1,14 +1,18 @@
 // Távoli vezérlés böngészőből: a főablak oldala (a parancsok végrehajtása, a feltöltött állapot, az állapotsor
 // „Távoli élő” kapcsolója és a távoli megállítás visszaszámlálása). A protokoll és az ellenőrzések: net/RemoteControl.
 #include "i18n.h"
+#include "stream/StreamManager.h"
+#include "audio/ProgramLogger.h"
 #include "CartwallPanel.h"
 #include "PlayerWidget.h"
 #include "CommandPalette.h"
 #include "MainWindow.h"
+#include "core/RemoteLog.h"
 #include "Theme.h"
 #include "audio/Source.h"
 #include "core/ErrorLog.h"
 #include "db/Database.h"
+#include "net/RemoteMic.h"
 #include "net/RemoteControl.h"
 
 #include <QAction>
@@ -95,15 +99,19 @@ void MainWindow::setupRemoteControl()
     remoteLiveBtn_->setObjectName("remoteLive");
     remoteLiveBtn_->setCheckable(true);
     remoteLiveBtn_->setFocusPolicy(Qt::NoFocus);
-    remoteLiveBtn_->setToolTip(TR("Távoli élő: a párosított böngészők élő parancsai (Következő, automata, cartwall, megállítás) "
+    remoteLiveBtn_->setToolTip(TR("Távoli élő: a párosított böngészők és a távoli szerkesztők élő parancsai (Következő, üzemmód, cartwall, megállítás) "
                                   "csak ennek bekapcsolt állapotában működnek. Indításkor mindig ki van kapcsolva."));
     statusBar()->addPermanentWidget(remoteCtlStatus_);
     statusBar()->addPermanentWidget(remoteLiveBtn_);
     connect(remoteLiveBtn_, &QPushButton::toggled, remoteCtl_, &RemoteControl::setLive);
     auto refresh = [this] {
-        const bool on = remoteCtl_->config().enabled;
-        remoteCtlStatus_->setVisible(on);
-        remoteLiveBtn_->setVisible(on);
+        const bool on = remoteCtl_->config().enabled || (remoteMic_ && remoteMic_->config().enabled);
+        remoteCtlStatus_->setVisible(remoteCtl_->config().enabled);
+        remoteLiveBtn_->setVisible(on || remoteLiveUsers_);
+        if (!on && !remoteLiveUsers_ && remoteCtl_->live()) {        // nincs kinek: ne maradjon bekapcsolva
+            remoteCtl_->setLive(false);
+            return;
+        }
         remoteLiveBtn_->blockSignals(true);
         remoteLiveBtn_->setChecked(remoteCtl_->live());
         remoteLiveBtn_->blockSignals(false);
@@ -112,15 +120,20 @@ void MainWindow::setupRemoteControl()
         if (!remoteLastCmd_.isEmpty()) text += QStringLiteral(" · ") + remoteLastCmd_;
         remoteCtlStatus_->setText(text);
         remoteCtlStatus_->setToolTip(remoteCtl_->statusText());
-        if (remoteKill_) remoteKill_->setEnabled(on);
+        if (remoteKill_) remoteKill_->setEnabled(on || remoteLiveUsers_);
     };
     connect(remoteCtl_, &RemoteControl::statusChanged, this, refresh);
     connect(remoteCtl_, &RemoteControl::liveChanged, this, refresh);
+    connect(remoteCtl_, &RemoteControl::liveChanged, this, [this](bool on) {
+        remoteLiveSince_ = on ? eter::now() : QDateTime();
+        if (remote_ && remoteStateTimer_) remoteStateTimer_->start();          // a szerkesztők azonnal lássák
+    });
     connect(remoteCtl_, &RemoteControl::commandDone, this, [this, refresh](const QString &dev, const QString &what, bool ok) {
-        remoteLastCmd_ = QStringLiteral("%1: %2 · %3").arg(dev, what, QTime::currentTime().toString("HH:mm:ss"));
+        remoteLastCmd_ = QStringLiteral("%1: %2 · %3").arg(dev, what, eter::wallNow().time().toString("HH:mm:ss"));
         if (!ok) remoteLastCmd_.prepend(QStringLiteral("✕ "));
         refresh();
         say(TR("Távoli parancs – %1: %2").arg(dev, what), 6000);
+        if (ok && what != TR("keresés")) rmtlog::add(dev, TR("böngésző"), TR("Távvezérlő"), what);
     });
     refresh();
 }
@@ -129,6 +142,7 @@ void MainWindow::addRemoteKillAction(QMenu *menu)
 {
     remoteKill_ = menu->addAction(TR("Távoli vezérlés letiltása most"), this, [this] {
         remoteCtl_->disableAll();
+        remoteCtl_->setLive(false);
         say(TR("Minden távoli vezérlés letiltva."), 8000);
     });
     remoteKill_->setShortcutContext(Qt::ApplicationShortcut);
@@ -139,6 +153,7 @@ void MainWindow::addRemoteKillAction(QMenu *menu)
 void MainWindow::reconfigureRemoteControl()
 {
     remoteCtl_->configure();
+    if (remoteMic_->config().enabled) remoteMic_->configure();       // az engedélyezett hálózatok közösek
     applyShortcuts();
 }
 
@@ -148,8 +163,40 @@ QJsonObject MainWindow::remoteControlState()
     static const char *names[] = {"pending", "cued", "playing", "played", "skipped", "skipped"};
     auto letter = [](int p) { return p >= 0 && p < 3 ? QString(QLatin1Char(char('A' + p))) : QString(); };
     QJsonObject st;
-    st.insert("station", QSysInfo::machineHostName());
+    const QString stationId = db_->setting(QStringLiteral("station_name")).trimmed();
+    st.insert("station", stationId.isEmpty() ? QSysInfo::machineHostName() : stationId);
+    // Az állomás állapota: óraidőzítés, a lejátszók, stream, rögzítés, adatbázis, hiányzó fájlok.
+    {
+        const QDateTime t = eter::now();
+        QJsonObject h{{"leftMs", double(3600000 - (t.time().minute() * 60000 + t.time().second() * 1000 + t.time().msec()))}};
+        if (!fixes_.isEmpty()) {
+            const FixInfo &f = fixes_.first();
+            const Row *r = rowById(f.rowId);
+            h.insert("fix", QJsonObject{{"at", f.fixedAt.toString(QStringLiteral("HH:mm:ss"))}, {"inMs", double(t.msecsTo(f.fixedAt))},
+                                        {"title", r ? r->item.title : QString()}, {"diffMs", double(f.diffMs)}, {"soft", f.soft},
+                                        {"ok", f.soft ? f.inWindow() : adjustAcceptable(f.diffMs)}});
+        }
+        st.insert("hour", h);
+        QJsonArray pls;
+        for (int i = 0; i < activePlayers_ && i < kPlayers; ++i) {
+            const Row *r = players_[i]->isLoaded() ? rowById(players_[i]->rowId) : nullptr;
+            pls.append(QJsonObject{{"p", letter(i)}, {"title", r ? r->item.title : QString()},
+                                   {"st", QLatin1String(!players_[i]->isLoaded() ? "empty" : players_[i]->isPlaying() ? (leaving(i) ? "leaving" : "playing")
+                                                        : players_[i]->atCue() ? "ready" : "paused")}});
+        }
+        st.insert("players", pls);
+        QJsonObject health{{"missing", missingInPlaylist()}, {"db", !db_->isServer() || dbOnline_}};
+        if (streams_ && !streams_->encoders().isEmpty())
+            health.insert("stream", QJsonObject{{"on", streams_->onAirCount()}, {"active", streams_->activeCount()}, {"error", streams_->anyError() || !streams_->downNames().isEmpty()}});
+        if (logger_ && logger_->activeNow()) health.insert("rec", logger_->running());
+        if (emergencyOn_) health.insert("emergency", emergencyWhy_);
+        st.insert("state", QLatin1String(emergencyOn_ ? "emergency" : playoutHeld_ ? "offair" : anythingPlaying() ? "onair" : "idle"));
+        st.insert("health", health);
+    }
     st.insert("auto", mode_ == Auto);
+    static const char *kinds[] = {"manual", "assist", "auto"};
+    st.insert("mode", QLatin1String(kinds[modeKind()]));
+    st.insert("modeGuard", modeGuardAsks());          // a böngésző is rákérdez a módváltásra
     st.insert("fixAuto", fixAutoEnabled());
     int firstLive = 0;
     while (firstLive < rows_.size()
@@ -170,15 +217,19 @@ QJsonObject MainWindow::remoteControlState()
         }
         rows.append(o);
         if (r.state == Row::Playing && r.player >= 0 && now.isNull() && !leaving(r.player)) {
-            const qint64 pos = players_[r.player]->position() * 1000 / eter::kRate;
-            const qint64 dur = players_[r.player]->duration() * 1000 / eter::kRate;
+            const double tempo = players_[r.player]->tempo();       // nyújtásnál a tényleges idő
+            const qint64 pos = qint64(double(players_[r.player]->position()) / tempo) * 1000 / eter::kRate;
+            const qint64 dur = qint64(double(players_[r.player]->duration()) / tempo) * 1000 / eter::kRate;
             QJsonObject n{{"title", r.item.title}, {"artist", r.item.artist}, {"player", letter(r.player)},
                           {"durMs", double(dur)}, {"posMs", double(pos)}};
-            if (r.item.mixOutMs > 0) n.insert("mixOutMs", double(std::max<qint64>(0, r.item.mixOutMs - pos)));
+            if (r.item.mixOutMs > 0) n.insert("mixOutMs", double(std::max<qint64>(0, qint64(double(r.item.mixOutMs) / tempo) - pos)));
+            n.insert("endMs", double(onAirLeftMs()));      // automata módban a következő indulásáig
             now = n;
         }
     }
     st.insert("now", now);
+    const theme::EndWarn &ew = theme::endWarn();
+    st.insert("warn", QJsonObject{{"s", ew.secs}, {"p", ew.periodMs}, {"c", ew.color.name()}, {"t", theme::onColor(ew.color).name()}});
     st.insert("playlist", rows);
     // A cartwall ritkán változik: félpercenként olvassuk újra.
     if (!remoteCartsAge_.isValid() || remoteCartsAge_.elapsed() > 30000) {
@@ -221,6 +272,7 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         for (const QJsonValue &x : v.toArray()) ids << x.toInt();
         return ids;
     };
+    if (cmd == QLatin1String("micair")) return remoteMic_->selfAir(dev, args.value("on").toBool());
     if (cmd == QLatin1String("search")) {
         const QStringList words = CommandPalette::fold(args.value("q").toString()).split(QLatin1Char(' '), Qt::SkipEmptyParts);
         QJsonArray items;
@@ -287,10 +339,44 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         next();
         return Result{true, TR("Következő"), {}};
     }
+    // Külön parancsok egy lejátszóra, mint a stúdióban a gombjai: indítás, kiúsztatás, vissza a kezdőpontra (CUE).
+    if (cmd == QLatin1String("play") || cmd == QLatin1String("fade") || cmd == QLatin1String("cue")) {
+        const QString letterArg = args.value("player").toString();
+        const int i = letterArg.isEmpty() ? -1 : letterArg.at(0).unicode() - 'A';
+        if (i < 0 || i >= kPlayers || !players_[i]->isLoaded()) return Result{false, TR("a(z) %1 lejátszó üres").arg(letterArg), {}};
+        const bool playing = players_[i]->isPlaying();
+        if (cmd == QLatin1String("play")) {
+            if (playing) return Result{false, TR("a(z) %1 lejátszó már szól").arg(letterArg), {}};
+            players_[i]->play();
+            return Result{true, TR("%1: lejátszás").arg(letterArg), {}};
+        }
+        if (cmd == QLatin1String("fade")) {
+            if (!playing) return Result{false, TR("a(z) %1 lejátszó nem szól").arg(letterArg), {}};
+            players_[i]->fadeOut(fadeMs_);
+            return Result{true, TR("%1: kiúsztatás").arg(letterArg), {}};
+        }
+        if (playing) return Result{false, TR("a(z) %1 lejátszó szól: előbb úsztasd ki").arg(letterArg), {}};
+        players_[i]->heldByUser = true;
+        players_[i]->stop();                             // vissza a kezdőpontra, készenlétbe
+        return Result{true, TR("%1: a kezdőponton").arg(letterArg), {}};
+    }
     if (cmd == QLatin1String("auto")) {
         const bool on = args.value("on").toBool();
+        modeSource_ = TR("távvezérlés: %1").arg(dev.name);
         setMode(on ? Auto : Assist);
+        modeSource_.clear();
         return Result{true, on ? TR("automata be") : TR("automata ki"), {}};
+    }
+    if (cmd == QLatin1String("mode")) {
+        const QString k = args.value("kind").toString();
+        const int kind = k == QLatin1String("manual") ? 0 : k == QLatin1String("assist") ? 1 : 2;
+        QString why;
+        if (kind != modeKind() && !args.value("confirm").toBool() && modeGuardAsks(&why))
+            return Result{false, TR("a módváltást meg kell erősíteni: %1").arg(why), {}};
+        modeSource_ = TR("távvezérlés: %1").arg(dev.name);
+        setModeKind(kind);
+        modeSource_.clear();
+        return Result{true, TR("üzemmód: %1").arg(modeName(kind)), {}};
     }
     if (cmd == QLatin1String("fixauto")) {
         const bool on = args.value("on").toBool();

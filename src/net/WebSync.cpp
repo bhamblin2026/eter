@@ -1,5 +1,6 @@
 #include "core/ErrorLog.h"
 #include "core/Diag.h"
+#include "core/Secrets.h"
 #include <QElapsedTimer>
 #include <QSysInfo>
 #include <QUuid>
@@ -55,7 +56,7 @@ WebSync::Config WebSync::loadConfig()
     Config c;
     c.enabled = s.value("web/enabled", false).toBool();
     c.url = s.value("web/url").toString();
-    c.key = s.value("web/key").toString();
+    c.key = secrets::reveal(s.value("web/key").toString());
     c.nextCount = std::clamp(s.value("web/nextCount", 10).toInt(), 1, 20);
     c.musicOnly = s.value("web/musicOnly", true).toBool();
     c.requests = s.value("web/requests", false).toBool();
@@ -76,7 +77,7 @@ void WebSync::saveConfig(const Config &c)
     QSettings s;
     s.setValue("web/enabled", c.enabled);
     s.setValue("web/url", c.url);
-    s.setValue("web/key", c.key);
+    s.setValue("web/key", secrets::protect(c.key));
     s.setValue("web/nextCount", c.nextCount);
     s.setValue("web/musicOnly", c.musicOnly);
     s.setValue("web/requests", c.requests);
@@ -140,7 +141,8 @@ void WebSync::setTracks(const Track &now, bool hasNow, const QVector<Track> &nex
     };
     bool changed = hasNow != hasNow_ || (hasNow && !same(now, now_)) || next.size() != next_.size();
     for (int i = 0; !changed && i < next.size(); ++i)
-        changed = !same(next[i], next_[i]) && std::llabs(next[i].startMs - next_[i].startMs) > 5000;
+        changed = next[i].title != next_[i].title || next[i].artist != next_[i].artist || next[i].request != next_[i].request
+                  || std::llabs(next[i].startMs - next_[i].startMs) > 5000;          // a becsült idők apró csúszása nem számít
     // Számváltáskor a legtöbbet játszott lista is frissül (legfeljebb negyedpercenként).
     if (hasNow && (!hasNow_ || now.title != now_.title || now.startMs != now_.startMs)
         && QDateTime::currentSecsSinceEpoch() - topBuiltAt_ >= 15)
@@ -162,8 +164,8 @@ bool WebSync::requestsOpen() const
 {
     if (!cfg_.enabled || !cfg_.requests) return false;
     if (cfg_.always) return true;
-    const QDateTime t = QDateTime::currentDateTime();
-    const int clock = db_->clockAt(t.date(), t.time().hour());
+    const QDateTime t = eter::wallNow();
+    const int clock = db_->clockAt(t);
     return clock && cfg_.clocks.contains(clock);
 }
 
@@ -408,7 +410,7 @@ void WebSync::finished(QNetworkReply *reply, const QString &path)
     failures_ = 0;
     redirects_ = 0;
     timer_->setInterval(kIntervalMs);
-    lastOk_ = QDateTime::currentDateTime();
+    lastOk_ = eter::wallNow();
     if (path == QLatin1String("catalog")) {
         sendCatalog_ = false;
         catalogSentRev_ = catalogRev_;

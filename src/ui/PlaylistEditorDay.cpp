@@ -2,6 +2,7 @@
 // A szerkesztő nem tart saját másolatot: minden lépés a főablak műveletein át (DayBackend) azonnal az adás-playlistbe
 // kerül, és az adás-playlist minden változása után a nézet újraolvassa a napot. A lejátszott sorok nem látszanak;
 // a szóló és a betöltött (készenléti) sor zárolt.
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "Widgets.h"
 #include "PlaylistEditorPage.h"
@@ -9,7 +10,10 @@
 #include "PlaylistTable.h"
 #include "Theme.h"
 
+#include <QDateEdit>
 #include <QFrame>
+#include <QMenu>
+#include <QSignalBlocker>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -86,6 +90,12 @@ void PlaylistEditorPage::buildDayView()
     quick->addWidget(today);
     quick->addWidget(tomorrow);
     lbody->addLayout(quick);
+    dayPick_ = new QDateEdit(eter::now().date());
+    dayPick_->setCalendarPopup(true);
+    dayPick_->setDisplayFormat(TR("yyyy. MM. dd."));
+    dayPick_->setAccessibleName(TR("Ugrás egy napra"));
+    dayPick_->setToolTip(TR("Bármelyik nap: a jövőbeli generált napok szerkeszthetők, a múltbeliek az adásnaplóból látszanak"));
+    lbody->addWidget(dayPick_);
     auto *hl = new QLabel(TR("A nap órái"));
     hl->setObjectName("small");
     lbody->addWidget(hl);
@@ -109,10 +119,20 @@ void PlaylistEditorPage::buildDayView()
     dayTitle_ = new QLabel;
     dayTitle_->setObjectName("panelTitle");
     auto *live = new QLabel(TR("● Élő: azonnal az adásban"));
+    dayLive_ = live;
     live->setObjectName("small");
     live->setStyleSheet(QStringLiteral("color: #7fe0a0;"));
     live->setToolTip(TR("Nincs Mentés gomb: minden hozzáadás, törlés és áthúzás rögtön az adás-playlistbe kerül, "
                         "és az adás-playlist változásai itt is azonnal látszanak."));
+    dupBtn_ = new QPushButton;
+    dupBtn_->setObjectName("dayDuplicates");
+    dupBtn_->setToolTip(TR("Ugyanaz a szám a szám-ismétlési időn belül, ugyanaz az elem kétszer egymás után, vagy két fix pont ugyanarra az időre. Kattintás: a következőre ugrik."));
+    dupBtn_->hide();
+    showPast_ = new QPushButton(TR("Lement órák"));
+    showPast_->setCheckable(true);
+    showPast_->setObjectName("dayShowPast");
+    showPast_->setToolTip(TR("A mai nap már lement elemei is, az adásnaplóból (nem szerkeszthetők)"));
+    mh->addWidget(dupBtn_);
     auto *openAll = new QPushButton(TR("Mind kinyit"));
     auto *jump = new QPushButton(TR("Ugrás most"));
     jump->setToolTip(TR("A mostani órához görget (ma)"));
@@ -121,10 +141,17 @@ void PlaylistEditorPage::buildDayView()
     mh->addWidget(dayTitle_);
     mh->addWidget(live);
     mh->addStretch(1);
+    mh->addWidget(showPast_);
     mh->addWidget(openAll);
     mh->addWidget(jump);
     mh->addWidget(del);
     mv->addWidget(mhead);
+    shiftBar_ = new QLabel;
+    shiftBar_->setObjectName("shiftBar");
+    shiftBar_->setWordWrap(true);
+    shiftBar_->setStyleSheet(QStringLiteral("QLabel#shiftBar { background: %1; color: %2; padding: 7px 12px; }").arg(theme::c("#17263a").name(), theme::text.name()));
+    shiftBar_->hide();
+    mv->addWidget(shiftBar_);
     dayTable_ = new PlaylistTable;
     dayTable_->setObjectName("dayTable");
     dayTable_->setColumnCount(ColCount);
@@ -145,8 +172,8 @@ void PlaylistEditorPage::buildDayView()
     dayTable_->setColumnWidth(ColStart, 80);
     dayTable_->setColumnWidth(ColCat, 140);
     dayTable_->setColumnWidth(ColLen, 64);
-    dayTable_->setColumnWidth(ColState, 150);
-    makeColumnsResizable(dayTable_, QStringLiteral("playlistEditorDay"));
+    dayTable_->setColumnWidth(ColState, 200);
+    makeColumnsResizable(dayTable_, QStringLiteral("playlistEditorDay2"));
     mv->addWidget(dayTable_, 1);
     auto *mfoot = dayBar("panelFooter");
     auto *mf = new QHBoxLayout(mfoot);
@@ -177,11 +204,10 @@ void PlaylistEditorPage::buildDayView()
         if (daySignature() != daySig_) refreshDay();
     });
 
-    auto go = [this](const QDate &d) {
-        dayDate_ = std::max(d, eter::now().date());
-        refreshDay();
-        scrollToFirstContent();
-    };
+    auto go = [this](const QDate &d) { goToDay(d); };
+    connect(dayPick_, &QDateEdit::dateChanged, this, [this](const QDate &d) { if (d != dayDate_) goToDay(d); });
+    connect(showPast_, &QPushButton::toggled, this, [this] { refreshDay(); });
+    connect(dupBtn_, &QPushButton::clicked, this, &PlaylistEditorPage::nextDuplicate);
     connect(prev, &QToolButton::clicked, this, [this, go] { go(dayDate_.addDays(-1)); });
     connect(next, &QToolButton::clicked, this, [this, go] { go(dayDate_.addDays(1)); });
     connect(today, &QPushButton::clicked, this, [go] { go(eter::now().date()); });
@@ -206,14 +232,16 @@ void PlaylistEditorPage::buildDayView()
             dayDate_ = eter::now().date();
             refreshDay();
         }
-        dayTable_->scrollToTop();
+        const int h = eter::slotOf(eter::now());
+        for (int r = 0; r < dayView_.size(); ++r)
+            if (dayView_[r].kind == DayCell::Header && dayView_[r].hour == h) dayTable_->scrollToItem(dayTable_->item(r, 0), QAbstractItemView::PositionAtTop);
     });
     connect(del, &QPushButton::clicked, this, &PlaylistEditorPage::dayRemoveSelected);
     connect(dayTable_, &PlaylistTable::deletePressed, this, &PlaylistEditorPage::dayRemoveSelected);
     connect(dayTable_, &PlaylistTable::rowMoved, this, &PlaylistEditorPage::dayMove);
     connect(dayTable_, &PlaylistTable::itemsDropped, this, &PlaylistEditorPage::dayInsert);
     connect(dayTable_, &PlaylistTable::pathsDropped, this, [this](const QStringList &paths, int at) {
-        library_->importPaths(paths, [this, at](const QVector<int> &ids) { dayInsert(ids, at); });
+        addPaths(paths, [this, at](const QVector<int> &ids) { dayInsert(ids, at); });
     });
     connect(dayTable_, &QTableWidget::cellClicked, this, [this](int row, int col) {
         if (row < 0 || row >= dayView_.size() || dayView_[row].kind != DayCell::Header || col == ColState) return;
@@ -247,7 +275,7 @@ void PlaylistEditorPage::setDayMode(bool on)
 
 void PlaylistEditorPage::showDay(const QDate &date)
 {
-    dayDate_ = std::max(date, eter::now().date());
+    dayDate_ = date;
     setDayMode(true);
     scrollToFirstContent();
 }
@@ -276,8 +304,8 @@ void PlaylistEditorPage::dayDataChanged()
 int PlaylistEditorPage::firstDayHour() const
 {
     const QDateTime now = eter::now();
-    if (dayDate_ < now.date()) return 24;
-    return dayDate_ == now.date() ? now.time().hour() : 0;
+    if (dayDate_ < now.date()) return eter::daySlots(dayDate_);
+    return dayDate_ == now.date() ? eter::slotOf(now) : 0;
 }
 
 int PlaylistEditorPage::playlistOf(int hour)
@@ -293,19 +321,53 @@ QString PlaylistEditorPage::daySignature() const
     QList<int> g = db_->generatedHours(dayDate_).values();
     std::sort(g.begin(), g.end());
     for (int h : g) parts << QString::number(h);
+    if (showPast_ && showPast_->isChecked()) parts << QStringLiteral("lement");
     return parts.join(QLatin1Char('|'));
+}
+
+// Óraátállítás napján a nap fölött egy sor mondja el, melyik óra van kétszer, vagy melyik marad ki.
+void PlaylistEditorPage::updateShiftBar()
+{
+    if (!shiftBar_) return;
+    const int hours = eter::dayHours(dayDate_);
+    shiftBar_->setVisible(hours != 24);
+    if (hours == 24) return;
+    const eter::Shift s = eter::nextShift(eter::dayStart(dayDate_));
+    if (!s.at.isValid()) return;
+    const QString from = s.from.toString(QStringLiteral("H:mm")), to = s.to.toString(QStringLiteral("H:mm"));
+    shiftBar_->setText(hours > 24 ? TR("Óraátállítás, 25 órás nap: %1-kor az óra visszaáll %2-ra. Az ismétlődő óra kétszer van: A (nyári idő), majd B (téli idő).").arg(from, to)
+                                  : TR("Óraátállítás, 23 órás nap: %1-kor az óra %2-ra ugrik, a közte lévő óra kimarad.").arg(from, to));
 }
 
 void PlaylistEditorPage::refreshDay()
 {
     if (!dayTable_) return;
-    if (dayDate_ < eter::now().date()) dayDate_ = eter::now().date();
+    const bool pastDay = dayDate_ < eter::now().date();
+    {
+        const QSignalBlocker b(dayPick_);
+        dayPick_->setDate(dayDate_);
+    }
+    dayLive_->setVisible(!pastDay && online_);
+    showPast_->setVisible(dayDate_ == eter::now().date());
     daySig_ = daySignature();
     const QVector<DayRow> rows = day_.rows ? day_.rows(dayDate_) : QVector<DayRow>();
     const QSet<int> generated = db_->generatedHours(dayDate_);
     const int first = firstDayHour();
+    const int slots_ = eter::daySlots(dayDate_);     // 24, óraátállításkor 23 vagy 25 óra
+    auto hourText = [this](int h) { return eter::slotName(dayDate_, h); };
+    auto hourSpan = [this](int h) { return QStringLiteral("%1 – %2:59").arg(eter::slotName(dayDate_, h)).arg(eter::slotHour(dayDate_, h), 2, 10, QLatin1Char('0')); };
+    updateShiftBar();
+    QVector<int> gapHours;
+    for (int h = 0; h < slots_; ++h)
+        if (!eter::slotExists(dayDate_, h)) gapHours << h;
     QHash<int, QVector<const DayRow *>> byHour;
     for (const DayRow &r : rows) byHour[r.hour].push_back(&r);
+    // A lement órák az adásnaplóból: múltbeli napnál az egész nap, ma csak kérésre.
+    QHash<int, QVector<LogRow>> logs;
+    if (pastDay || (dayDate_ == eter::now().date() && showPast_->isChecked()))
+        for (const LogRow &l : day_.log ? day_.log(dayDate_) : db_->logBetween(eter::dayStart(dayDate_).toSecsSinceEpoch(), eter::dayStart(dayDate_.addDays(1)).toSecsSinceEpoch()))
+            if (l.endedAt > 0 || pastDay) logs[eter::slotOf(eter::local(l.startedAt))].push_back(l);
+    auto logMs = [](const LogRow &l) { return l.endedAt > l.startedAt ? (l.endedAt - l.startedAt) * 1000 : 0; };
     QHash<int, Category> cats;
     for (const Category &c : db_->itemCategories()) cats.insert(c.id, c);
     QHash<int, QString> clockNames;
@@ -315,9 +377,10 @@ void PlaylistEditorPage::refreshDay()
     const QString dateText = loc.toString(dayDate_, QStringLiteral("yyyy. MMMM d., dddd"));
     const bool isToday = dayDate_ == eter::now().date();
     dayDate2_->setText(isToday ? TR("Ma") + QStringLiteral(" · ") + loc.toString(dayDate_, QStringLiteral("MMM d."))
+                               : dayDate_ == eter::now().date().addDays(-1) ? TR("Tegnap") + QStringLiteral(" · ") + loc.toString(dayDate_, QStringLiteral("MMM d."))
                                : dayDate_ == eter::now().date().addDays(1) ? TR("Holnap") + QStringLiteral(" · ") + loc.toString(dayDate_, QStringLiteral("MMM d."))
                                                                             : loc.toString(dayDate_, QStringLiteral("MMM d., ddd")));
-    dayTitle_->setText(TR("%1 – adás-playlist").arg(dateText));
+    dayTitle_->setText(pastDay ? TR("%1 – adásnapló (nem szerkeszthető)").arg(dateText) : TR("%1 – adás-playlist").arg(dateText));
 
     // A bal oldali óralista és az állapotok
     const int keepHour = hourList_->currentItem() ? hourList_->currentItem()->data(Qt::UserRole).toInt() : -1;
@@ -325,14 +388,36 @@ void PlaylistEditorPage::refreshDay()
     QVector<int> missing;
     int total = 0;
     qint64 totalMs = 0;
-    for (int h = first; h < 24; ++h) {
+    auto addHour = [&](int h, const QString &info) {
+        auto *it = new QListWidgetItem(hourText(h) + QStringLiteral("   ") + info);
+        it->setData(Qt::UserRole, h);
+        it->setForeground(QColor("#8a93a0"));
+        hourList_->addItem(it);
+        if (h == keepHour) hourList_->setCurrentItem(it);
+    };
+    int logTotal = 0;
+    for (int h = 0; h < std::min(first, slots_); ++h) {
+        const auto l = logs.value(h);
+        if (l.isEmpty() && !pastDay) continue;
+        qint64 ms = 0;
+        for (const LogRow &r : l) ms += logMs(r);
+        logTotal += l.size();
+        totalMs += pastDay ? ms : 0;
+        addHour(h, l.isEmpty() ? TR("üres") : TR("lement · %1 elem · %2").arg(l.size()).arg(formatMs(ms)));
+    }
+    for (int h = first; h < slots_; ++h) {
+        if (!eter::slotExists(dayDate_, h)) {              // tavasszal kimaradó óra
+            addHour(h, TR("nincs ilyen óra"));
+            hourList_->item(hourList_->count() - 1)->setFlags(Qt::NoItemFlags);
+            continue;
+        }
         const auto &list = byHour.value(h);
         qint64 ms = 0;
         for (const DayRow *r : list) ms += r->lenMs;
         total += list.size();
         totalMs += ms;
         const bool gen = generated.contains(h);
-        const bool hasClock = db_->clockAt(dayDate_, h) > 0;
+        const bool hasClock = db_->clockAt(dayDate_, eter::slotHour(dayDate_, h)) > 0;
         QString info;
         if (isToday && h == first) info = TR("most szól · %1 elem").arg(list.size());
         else if (!gen && list.isEmpty()) {
@@ -340,18 +425,20 @@ void PlaylistEditorPage::refreshDay()
             if (hasClock) missing << h;
         } else if (list.isEmpty()) info = TR("üres");
         else info = TR("%1 elem · %2").arg(list.size()).arg(formatMs(ms));
-        auto *it = new QListWidgetItem(QStringLiteral("%1:00   %2").arg(h, 2, 10, QLatin1Char('0')).arg(info));
+        auto *it = new QListWidgetItem(hourText(h) + QStringLiteral("   ") + info);
         it->setData(Qt::UserRole, h);
         if (!gen && list.isEmpty()) it->setForeground(QColor(hasClock ? "#f5a524" : "#6b7380"));
         hourList_->addItem(it);
         if (h == keepHour) hourList_->setCurrentItem(it);
     }
     genMissing_->setText(TR("Hiányzó órák generálása (%1)").arg(missing.size()));
-    genMissing_->setEnabled(!missing.isEmpty() && bool(day_.generate));
+    genMissing_->setEnabled(!missing.isEmpty() && bool(day_.generate) && online_);
     genMissing_->setProperty("missing", QVariant::fromValue(missing));
-    dayInfo_->setText(first >= 24 ? TR("Ez a nap már elmúlt.")
+    dayInfo_->setText(pastDay ? (logTotal ? TR("%1 lejátszott elem · %2 · a múltbeli nap nem szerkeszthető").arg(logTotal).arg(formatMs(totalMs))
+                                          : TR("Erre a napra nincs adásnapló."))
+                      : first >= slots_ ? TR("Ez a nap már elmúlt.")
                                   : TR("%1 óra · %2 elem · %3 · %4 óra nincs generálva · ⊘ zárolt: a szóló és a betöltött sor nem mozgatható, nem törölhető")
-                                        .arg(24 - first).arg(total).arg(formatMs(totalMs)).arg(missing.size()));
+                                        .arg(slots_ - first - (int(std::count_if(gapHours.cbegin(), gapHours.cend(), [&](int g) { return g >= first; })))).arg(total).arg(formatMs(totalMs)).arg(missing.size()));
 
     // A középső lista
     const int keepEntry = [this] {
@@ -360,7 +447,15 @@ void PlaylistEditorPage::refreshDay()
     }();
     const int scroll = dayTable_->verticalScrollBar()->value();
     dayView_.clear();
-    for (int h = first; h < 24; ++h) {
+    for (int h = 0; h < std::min(first, slots_); ++h) {
+        const int n = int(logs.value(h).size());
+        if (!n) continue;
+        dayView_.push_back({DayCell::Header, h, 0, 0});
+        if (!collapsed_.contains(h))
+            for (int k = 0; k < n; ++k) dayView_.push_back({DayCell::Log, h, k, 1});
+    }
+    for (int h = first; h < slots_; ++h) {
+        if (!eter::slotExists(dayDate_, h)) continue;
         const auto &list = byHour.value(h);
         dayView_.push_back({DayCell::Header, h, 0, 0});
         if (list.isEmpty()) {
@@ -372,6 +467,32 @@ void PlaylistEditorPage::refreshDay()
     }
     QHash<int, const DayRow *> byId;
     for (const DayRow &r : rows) byId.insert(r.entryId, &r);
+    // Ismétlődő és ütköző események.
+    QHash<int, QString> dups;                 // sor → miért
+    {
+        const qint64 gap = db_->setting("title_separation_min", "240").toLongLong() * 60;
+        QHash<int, QDateTime> last;
+        QHash<qint64, int> fixAt;
+        const DayRow *prev = nullptr;
+        for (const DayRow &r : rows) {
+            if (r.fixedAt.isValid()) {
+                if (fixAt.contains(r.fixedAt.toSecsSinceEpoch())) dups.insert(r.entryId, TR("ütköző fix pont: %1").arg(r.fixedAt.toString(QStringLiteral("HH:mm:ss"))));
+                fixAt.insert(r.fixedAt.toSecsSinceEpoch(), r.entryId);
+            }
+            if (prev && prev->item.id == r.item.id) dups.insert(r.entryId, TR("kétszer egymás után"));
+            else if (r.item.kind == QLatin1String("music") && r.start.isValid()) {
+                const QDateTime before = last.value(r.item.id);
+                if (before.isValid() && before.secsTo(r.start) < gap) dups.insert(r.entryId, TR("ismétlés: %1-kor is").arg(before.toString(QStringLiteral("HH:mm"))));
+            }
+            if (r.start.isValid()) last.insert(r.item.id, r.start);
+            prev = &r;
+        }
+    }
+    dupRows_.clear();
+    for (int v = 0; v < dayView_.size(); ++v)
+        if (dayView_[v].kind == DayCell::Row && dups.contains(dayView_[v].entryId)) dupRows_ << v;
+    dupBtn_->setVisible(!dups.isEmpty());
+    dupBtn_->setText(TR("⚠ %1 ismétlődés").arg(dups.size()));
 
     dayTable_->setUpdatesEnabled(false);
     dayTable_->clearSpans();
@@ -388,15 +509,44 @@ void PlaylistEditorPage::refreshDay()
             dayTable_->setItem(v, col, it);
             return it;
         };
+        if (c.kind == DayCell::Header && c.hour < first) {
+            const auto l = logs.value(c.hour);
+            qint64 ms = 0;
+            for (const LogRow &r : l) ms += logMs(r);
+            auto *it = put(ColStart, (collapsed_.contains(c.hour) ? QStringLiteral("▸ ") : QStringLiteral("▾ ")) + hourSpan(c.hour) + QStringLiteral("   ")
+                                         + TR("lement · %1 elem · %2").arg(l.size()).arg(formatMs(ms)));
+            it->setFont(bold);
+            it->setFlags(Qt::ItemIsEnabled);
+            it->setForeground(QColor("#8a93a0"));
+            it->setBackground(QColor("#1b1e24"));
+            dayTable_->setSpan(v, 0, 1, ColCount);
+            continue;
+        }
+        if (c.kind == DayCell::Log) {
+            const LogRow l = logs.value(c.hour).value(c.entryId);
+            put(ColStart, eter::local(l.startedAt).toString(QStringLiteral("HH:mm:ss")) + eter::foldMark(eter::local(l.startedAt)))->setFont(mono);
+            put(ColTitle, l.title);
+            put(ColArtist, l.artist);
+            put(ColCat, kindLabel(l.kind));
+            auto *li = put(ColLen, l.endedAt > 0 ? formatMs(logMs(l)) : QStringLiteral("–"));
+            li->setFont(mono);
+            li->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            put(ColState, l.endReason == QLatin1String("error") ? TR("hiba") : l.endReason == QLatin1String("stopped") ? TR("leállítva") : TR("lejátszva"));
+            for (int col = 0; col < ColCount; ++col)
+                if (auto *x = dayTable_->item(v, col)) {
+                    x->setForeground(QColor("#8a93a0"));
+                    x->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+                }
+            continue;
+        }
         if (c.kind == DayCell::Header) {
             const auto &list = byHour.value(c.hour);
             qint64 ms = 0;
             for (const DayRow *r : list) ms += r->lenMs;
             const bool gen = generated.contains(c.hour);
-            const int clock = db_->clockAt(dayDate_, c.hour);
+            const int clock = db_->clockAt(dayDate_, eter::slotHour(dayDate_, c.hour));
             QStringList parts;
-            parts << QStringLiteral("%1 %2:00 – %2:59").arg(list.isEmpty() ? QStringLiteral("·") : collapsed_.contains(c.hour) ? QStringLiteral("▸") : QStringLiteral("▾"))
-                         .arg(c.hour, 2, 10, QLatin1Char('0'));
+            parts << (list.isEmpty() ? QStringLiteral("· ") : collapsed_.contains(c.hour) ? QStringLiteral("▸ ") : QStringLiteral("▾ ")) + hourSpan(c.hour);
             parts << (clock ? clockNames.value(clock) : TR("nincs óraséma"));
             if (!list.isEmpty()) parts << TR("%1 elem · %2 · %3").arg(list.size()).arg(formatMs(ms)).arg(signedMs(ms - 3600000));
             else parts << (gen ? TR("üres") : TR("nincs generálva"));
@@ -410,8 +560,36 @@ void PlaylistEditorPage::refreshDay()
             auto *st = put(ColState, QString());
             st->setFlags(Qt::ItemIsEnabled);
             st->setBackground(QColor("#1b1e24"));
-            const bool started = isToday && c.hour <= eter::now().time().hour();
-            if (day_.generate && clock && !started) {
+            const bool started = isToday && c.hour <= eter::slotOf(eter::now());
+            auto *cell = new QWidget;
+            auto *cl = new QHBoxLayout(cell);
+            cl->setContentsMargins(0, 0, 0, 0);
+            cl->setSpacing(2);
+            cl->addStretch(1);
+            if (day_.copyHour && online_) {
+                auto *more = new QToolButton;
+                more->setText(QStringLiteral("⋯"));
+                more->setObjectName("hourMenu");
+                more->setAccessibleName(TR("Az óra műveletei"));
+                more->setToolTip(TR("Óra másolása, beillesztése, törlése"));
+                connect(more, &QToolButton::clicked, this, [this, more, hour = c.hour, n = list.size()] {
+                    QMenu m;
+                    m.addAction(TR("Óra másolása"), this, [this, hour] { dayCopyHour(hour); })->setEnabled(n > 0);
+                    m.addAction(hourClipText_.isEmpty() ? TR("Óra beillesztése") : TR("Beillesztés a meglévők mögé: %1").arg(hourClipText_), this,
+                                [this, hour] { dayPasteHour(hour, false); })->setEnabled(!hourClipText_.isEmpty());
+                    m.addAction(TR("Beillesztés a meglévők helyére"), this, [this, hour] { dayPasteHour(hour, true); })->setEnabled(!hourClipText_.isEmpty() && n > 0);
+                    m.addSeparator();
+                    m.addAction(TR("Óra törlése…"), this, [this, hour, n] {
+                        if (QMessageBox::question(this, TR("Óra törlése"), TR("Kiveszed a playlistből a(z) %1 óra elemeit (%2)? A szóló és a betöltött sor marad. "
+                                                                              "A lépés visszavonható.").arg(eter::slotName(dayDate_, hour)).arg(n)) == QMessageBox::Yes)
+                            dayClearHour(hour);
+                    })->setEnabled(n > 0);
+                    m.exec(more->mapToGlobal(QPoint(0, more->height())));
+                });
+                cl->addWidget(more);
+            }
+            dayTable_->setCellWidget(v, ColState, cell);
+            if (day_.generate && online_ && clock && !started) {
                 auto *btn = new QPushButton(!gen && list.isEmpty() ? TR("Generálás") : TR("Újragenerálás…"));
                 if (!gen && list.isEmpty()) btn->setProperty("accent", true);
                 btn->setToolTip(!gen && list.isEmpty() ? TR("Az óra elkészítése az óraséma szerint")
@@ -420,19 +598,19 @@ void PlaylistEditorPage::refreshDay()
                 const bool regen = gen || !list.isEmpty();
                 connect(btn, &QPushButton::clicked, this, [this, hour, regen] {
                     if (regen && QMessageBox::question(this, TR("Újragenerálás"),
-                                                       TR("A(z) %1:00 óra újra elkészül az óraséma szerint. Az ütemező által betett sorai (a kézi "
+                                                       TR("A(z) %1 óra újra elkészül az óraséma szerint. Az ütemező által betett sorai (a kézi "
                                                           "módosításaikkal együtt) kicserélődnek, a kézzel betett sorok maradnak. Folytatod?")
-                                                           .arg(hour, 2, 10, QLatin1Char('0'))) != QMessageBox::Yes)
+                                                           .arg(eter::slotName(dayDate_, hour))) != QMessageBox::Yes)
                         return;
                     dayGenerate({hour}, regen);
                 });
-                dayTable_->setCellWidget(v, ColState, btn);
+                cl->insertWidget(0, btn, 1);
             }
             continue;
         }
         if (c.kind == DayCell::Empty) {
             const bool gen = generated.contains(c.hour);
-            const bool hasClock = db_->clockAt(dayDate_, c.hour) > 0;
+            const bool hasClock = db_->clockAt(dayDate_, eter::slotHour(dayDate_, c.hour)) > 0;
             auto *it = put(ColStart, gen || !hasClock ? TR("Üres óra – húzz ide elemeket a hangtárból.")
                                                       : TR("Még nincs legenerálva: Generálás az óraséma szerint, vagy húzz ide elemeket a hangtárból."));
             QFont f = dayTable_->font();
@@ -445,7 +623,7 @@ void PlaylistEditorPage::refreshDay()
         }
         const DayRow *r = byId.value(c.entryId);
         if (!r) continue;
-        put(ColStart, r->start.isValid() ? r->start.toString(QStringLiteral("HH:mm:ss")) : QStringLiteral("–"))->setFont(mono);
+        put(ColStart, r->start.isValid() ? r->start.toString(QStringLiteral("HH:mm:ss")) + eter::foldMark(r->start) : QStringLiteral("–"))->setFont(mono);
         put(ColTitle, (r->lock ? QStringLiteral("⊘  ") : QString()) + r->item.title)->setToolTip(r->item.path);
         put(ColArtist, r->item.artist);
         const Category cat = cats.value(r->item.categoryId);
@@ -468,7 +646,13 @@ void PlaylistEditorPage::refreshDay()
             state = TR("kézzel hozzáadva");
             stateColor = QColor("#5cb0ff");
         }
-        put(ColState, state)->setForeground(stateColor);
+        if (const QString why = dups.value(r->entryId); !why.isEmpty()) {
+            state = state.isEmpty() ? why : state + QStringLiteral(" · ") + why;
+            stateColor = QColor("#f5a524");
+        }
+        auto *stateItem = put(ColState, state);
+        stateItem->setForeground(stateColor);
+        stateItem->setToolTip(state);
         if (r->lock) {
             const QColor bg(r->lock == 1 ? "#5a1f1f" : "#173a26");
             for (int col = 0; col < ColCount; ++col)
@@ -514,6 +698,71 @@ PlaylistEditorPage::Target PlaylistEditorPage::targetFor(int tableRow) const
     return t;
 }
 
+void PlaylistEditorPage::goToDay(const QDate &d)
+{
+    if (!d.isValid()) return;
+    dayDate_ = d;
+    collapsed_.clear();
+    dupAt_ = -1;
+    refreshDay();
+    scrollToFirstContent();
+}
+
+void PlaylistEditorPage::nextDuplicate()
+{
+    if (dupRows_.isEmpty()) return;
+    dupAt_ = (dupAt_ + 1) % int(dupRows_.size());
+    const int r = dupRows_[dupAt_];
+    dayTable_->setCurrentCell(r, ColTitle);
+    dayTable_->scrollToItem(dayTable_->item(r, ColTitle), QAbstractItemView::PositionAtCenter);
+}
+
+// A lement órák az adásnaplóból jönnek: oda nem kerülhet elem.
+bool PlaylistEditorPage::editableTarget(const Target &t)
+{
+    if (!online_) {
+        emit message(TR("Nincs kapcsolat a playouttal – a generált napok most nem szerkeszthetők."));
+        return false;
+    }
+    if (dayDate_ >= eter::now().date() && t.hour >= firstDayHour()) return true;
+    emit message(TR("A lement óra nem szerkeszthető."));
+    return false;
+}
+
+void PlaylistEditorPage::dayCopyHour(int hour)
+{
+    const int n = day_.copyHour ? day_.copyHour(playlistOf(hour)) : 0;
+    if (n < 0) return;
+    hourClipText_ = n ? QStringLiteral("%1 %2 · %3").arg(dayDate_.toString(Qt::ISODate), eter::slotName(dayDate_, hour), TR("%1 elem").arg(n)) : QString();
+    emit message(n ? TR("Óra másolva: %1. A reklámblokkok nem másolódnak, azokat a reklámtervező teszi be.").arg(hourClipText_) : TR("Ebben az órában nincs másolható elem."));
+}
+
+void PlaylistEditorPage::dayPasteHour(int hour, bool replace)
+{
+    if (!editableTarget({0, hour})) return;
+    const int n = day_.pasteHour ? day_.pasteHour(playlistOf(hour), replace) : 0;
+    if (n < 0) return;                      // nem sikerült: a hibát már jelezte, aki végrehajtotta
+    emit message(TR("%1 elem beillesztve a(z) %2 órába. A lépés visszavonható.").arg(n).arg(eter::slotName(dayDate_, hour)));
+    refreshDay();
+}
+
+void PlaylistEditorPage::dayClearHour(int hour)
+{
+    if (!editableTarget({0, hour})) return;
+    const int n = day_.clearHour ? day_.clearHour(playlistOf(hour)) : 0;
+    if (n < 0) return;
+    emit message(TR("%1 elem törölve a(z) %2 órából. A lépés visszavonható.").arg(n).arg(eter::slotName(dayDate_, hour)));
+    refreshDay();
+}
+
+void PlaylistEditorPage::dayHourForTest(const QString &op, int hour)
+{
+    if (op == QLatin1String("copy")) dayCopyHour(hour);
+    else if (op == QLatin1String("paste")) dayPasteHour(hour, false);
+    else if (op == QLatin1String("replace")) dayPasteHour(hour, true);
+    else dayClearHour(hour);
+}
+
 void PlaylistEditorPage::dayMove(int from, int to)
 {
     if (!day_.move || from < 0 || from >= dayView_.size()) return;
@@ -524,7 +773,7 @@ void PlaylistEditorPage::dayMove(int from, int to)
         return;
     }
     const Target t = targetFor(to);
-    if (t.before == c.entryId) return;
+    if (t.before == c.entryId || !editableTarget(t)) return;
     day_.move({c.entryId}, t.before, playlistOf(t.hour));
     refreshDay();
 }
@@ -533,6 +782,7 @@ void PlaylistEditorPage::dayInsert(const QVector<int> &itemIds, int toTableRow)
 {
     if (!day_.insert || itemIds.isEmpty() || dayView_.isEmpty()) return;
     const Target t = targetFor(toTableRow);
+    if (!editableTarget(t)) return;
     day_.insert(itemIds, t.before, playlistOf(t.hour));
     refreshDay();
 }
@@ -561,7 +811,7 @@ void PlaylistEditorPage::dayInsertAfterSelection(const QVector<int> &itemIds)
 void PlaylistEditorPage::dayRemoveSelected()
 {
     const int r = dayTable_->currentRow();
-    if (!day_.remove || r < 0 || r >= dayView_.size() || dayView_[r].kind != DayCell::Row) return;
+    if (!day_.remove || !online_ || r < 0 || r >= dayView_.size() || dayView_[r].kind != DayCell::Row) return;
     if (dayView_[r].lock) {
         emit message(TR("A szóló és a betöltött sor nem törölhető."));
         return;
@@ -574,10 +824,20 @@ void PlaylistEditorPage::dayGenerate(const QVector<int> &hours, bool replace)
 {
     if (!day_.generate || hours.isEmpty()) return;
     QVector<QDateTime> list;
-    for (int h : hours) list << QDateTime(dayDate_, QTime(h, 0));
+    for (int h : hours) list << eter::slotStart(dayDate_, h);
     const QString msg = day_.generate(list, replace);
     if (!msg.isEmpty()) emit message(msg);
     refreshDay();
+}
+
+QString PlaylistEditorPage::generatedText(const GenerateResult &r)
+{
+    QStringList parts{TR("%1 órára %2 elem készült").arg(r.hours).arg(r.entries)};
+    if (r.adBlocks) parts << TR("%1 reklámblokk").arg(r.adBlocks);
+    if (r.expired) parts << TR("%1 lejárt elem kimaradt").arg(r.expired);
+    if (r.crowded) parts << TR("%1 jingle kimaradt (halmozódás)").arg(r.crowded);
+    if (r.empty) parts << TR("%1 hely üresen maradt (üres kategória)").arg(r.empty);
+    return parts.join(QStringLiteral(" · "));
 }
 
 // ---- fejlesztéshez
@@ -589,7 +849,7 @@ QStringList PlaylistEditorPage::dayLinesForTest() const
         QStringList cells;
         for (int c = 0; c < ColCount; ++c)
             if (auto *it = dayTable_->item(r, c); it && !it->text().isEmpty()) cells << it->text();
-        if (auto *w = qobject_cast<QPushButton *>(dayTable_->cellWidget(r, ColState))) cells << QStringLiteral("[%1]").arg(w->text());
+        if (auto *w = dayTable_->cellWidget(r, ColState) ? dayTable_->cellWidget(r, ColState)->findChild<QPushButton *>() : nullptr) cells << QStringLiteral("[%1]").arg(w->text());
         out << cells.join(QStringLiteral(" | "));
     }
     return out;

@@ -1,8 +1,10 @@
 // A Mikrofon (ON AIR) gomb és a webhookok eseményei (Beállítások → Mikrofon, Beállítások → Webhookok).
+#include "core/StationTime.h"
 #include "ui/MainWindow.h"
 #include "ui/Shortcuts.h"
 
 #include "i18n.h"
+#include "net/RemoteMic.h"
 #include "net/Webhooks.h"
 #include "ui/CartwallPanel.h"
 #include "ui/PlayerWidget.h"
@@ -58,12 +60,13 @@ void MainWindow::setupMic()
     micAutoOff_ = new QTimer(this);
     micAutoOff_->setSingleShot(true);
     connect(micAutoOff_, &QTimer::timeout, this, [this] {
+        if (remoteMic_) remoteMic_->closeAllAir(TR("automatikus kikapcsolás"));
         setMic(false, TR("A mikrofon %1 perc után magától kikapcsolt (Beállítások → Mikrofon).").arg(micCfg_.autoOffMin));
     });
     if (cartPanel_) {
         connect(cartPanel_, &CartwallPanel::started, this, [this](int slot, const QString &label) {
             QHash<QString, QString> v{{"event", Webhooks::eventKey(Webhooks::Cart)},
-                                      {"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                                      {"time", eter::isoWall(eter::wallNow())},
                                       {"cart_slot", QString::number(slot + 1)},
                                       {"cart_title", label},
                                       {"mic", micOn_ ? "on" : "off"}};
@@ -84,7 +87,8 @@ void MainWindow::reloadMicSettings()
     micCfg_.autoOffMin = std::clamp(s.value("mic/autoOffMin", 10).toInt(), 0, 240);
     micCfg_.log = s.value("mic/log", true).toBool();
     if (micOn_) {
-        micTarget_ = float(std::pow(10.0, micCfg_.duckDb / 20.0));
+        const bool duck = micLocal_ || !remoteMic_ || remoteMic_->config().duck;
+        micTarget_ = duck ? float(std::pow(10.0, micCfg_.duckDb / 20.0)) : 1.f;
         if (micRamp_) micRamp_->start();
         if (micAutoOff_) {
             if (micCfg_.autoOffMin > 0) micAutoOff_->start(micCfg_.autoOffMin * 60000);
@@ -94,8 +98,36 @@ void MainWindow::reloadMicSettings()
     updateMicView();
 }
 
+void MainWindow::toggleMic()
+{
+    if (!micOn_) return setMic(true);
+    if (remoteMic_) remoteMic_->closeAllAir(TR("a stúdióból"));
+    setMic(false);
+}
+
 void MainWindow::setMic(bool on, const QString &reason)
 {
+    micLocal_ = on;
+    applyMonitorLevel();                       // a monitor elnémul, amíg a stúdió mikrofonja él (gerjedés ellen)
+    updateMicState(reason);
+}
+
+// ON AIR: a stúdió mikrofonja vagy egy távoli mikrofon él.
+void MainWindow::updateMicState(const QString &reason)
+{
+    const int remote = remoteMic_ ? remoteMic_->onAirCount() : 0;
+    const bool on = micLocal_ || remote > 0;
+    const bool duck = on && (micLocal_ || remoteMic_->config().duck);
+    const float target = duck ? float(std::pow(10.0, micCfg_.duckDb / 20.0)) : 1.f;
+    if (target != micTarget_) {
+        micTarget_ = target;
+        if (micCfg_.rampMs <= 0) {
+            micGain_ = micTarget_;
+            applyMixerGains();
+        } else {
+            micRamp_->start();
+        }
+    }
     if (on == micOn_) {
         updateMicView();
         return;
@@ -104,23 +136,16 @@ void MainWindow::setMic(bool on, const QString &reason)
     const QString mode = mode_ == Auto ? QStringLiteral("auto") : QStringLiteral("assist");
     if (on) {
         micSince_ = QDateTime::currentMSecsSinceEpoch();
-        if (micCfg_.log) micLogId_ = db_->logMic(TR("Mikrofon"), mode);
+        if (micCfg_.log) micLogId_ = db_->logMic(remote ? TR("Távoli mikrofon: %1").arg(remoteMic_->onAirNames()) : TR("Mikrofon"), mode);
         if (micCfg_.autoOffMin > 0) micAutoOff_->start(micCfg_.autoOffMin * 60000);
     } else {
         if (micLogId_) db_->logEnd(micLogId_, QStringLiteral("stopped"));
         micLogId_ = 0;
         micAutoOff_->stop();
     }
-    micTarget_ = on ? float(std::pow(10.0, micCfg_.duckDb / 20.0)) : 1.f;
-    if (micCfg_.rampMs <= 0) {
-        micGain_ = micTarget_;
-        applyMixerGains();
-    } else {
-        micRamp_->start();
-    }
     // A webhookban az épp szóló elem is (például „a mikrofon a … után szólt”).
     QHash<QString, QString> v{{"event", Webhooks::eventKey(on ? Webhooks::MicOn : Webhooks::MicOff)},
-                              {"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                              {"time", eter::isoWall(eter::wallNow())},
                               {"mic", on ? "on" : "off"}};
     if (const int p = onAirPlayer(); p >= 0)
         if (const Row *row = rowById(players_[p]->rowId)) {
@@ -137,12 +162,16 @@ void MainWindow::updateMicView()
     if (!micBtn_) return;
     const QString key = micCfg_.ptt ? TR("%1 (nyomva)").arg(Shortcuts::display(micCfg_.key)) : Shortcuts::display(micCfg_.key);
     const QString elapsed = mmss(QDateTime::currentMSecsSinceEpoch() - micSince_);
+    // Ha csak távoli mikrofon él, a gomb azt mutatja; a kattintás azt is zárja.
+    const QString remote = remoteMic_ && !micLocal_ ? remoteMic_->onAirNames() : QString();
     micBtn_->setVisible(micCfg_.button);
     micBtn_->setChecked(micOn_);
-    micBtn_->setText(micOn_ ? QStringLiteral("ON AIR\n") + elapsed
+    micBtn_->setText(!remote.isEmpty() ? micBtn_->fontMetrics().elidedText(remote, Qt::ElideRight, 88) + QLatin1Char('\n') + elapsed
+                    : micOn_ ? QStringLiteral("ON AIR\n") + elapsed
                             : TR("Mikrofon") + (key.isEmpty() ? QString() : QLatin1Char('\n') + key));
     micBtn_->setToolTip(TR("Mikrofon (ON AIR): jelez (webhook, adásnapló), és amíg be van kapcsolva, halkítja a zenét. "
-                           "A mikrofon hangja nem megy át a programon. (Beállítások → Mikrofon)"));
+                           "A mikrofon hangja nem megy át a programon. (Beállítások → Mikrofon)")
+                        + (remote.isEmpty() ? QString() : QStringLiteral("\n") + TR("Most távoli mikrofon szól: %1. A gomb azt is kikapcsolja.").arg(remote)));
     const QString style = micOn_ ? QStringLiteral("QPushButton#micButton { background: #e5484d; color: #ffffff; border: 1px solid #e5484d;"
                                                   " font-weight: 600; }")
                                  : QString();
@@ -190,7 +219,7 @@ void MainWindow::fireTrackHooks()
         if (row->id == hookRowId_) return;
         hookRowId_ = row->id;
         QHash<QString, QString> v{{"event", Webhooks::eventKey(Webhooks::Track)},
-                                  {"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                                  {"time", eter::isoWall(eter::wallNow())},
                                   {"artist", row->item.artist},
                                   {"title", row->item.title},
                                   {"category", row->item.categoryName},
@@ -217,7 +246,7 @@ void MainWindow::fireTrackHooks()
     if (now - hookIdleSince_ < 3000) return;
     hookRowId_ = 0;
     webhooks_->fire(Webhooks::Stop,
-                    {{"event", Webhooks::eventKey(Webhooks::Stop)}, {"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                    {{"event", Webhooks::eventKey(Webhooks::Stop)}, {"time", eter::isoWall(eter::wallNow())},
                      {"mic", micOn_ ? "on" : "off"}},
                     QString(), TR("szünet"));
 }

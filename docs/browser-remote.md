@@ -2,7 +2,7 @@
 
 The browser remote provides a small control page served by Éter itself. Paired browsers can view the current item and
 playlist, make permitted playlist changes, and use live controls when the studio allows them. It does not carry
-audio.
+audio; for speaking on air from a phone see [Remote microphone](remote-microphone.md).
 
 ## Keep access on a trusted network
 
@@ -24,7 +24,8 @@ device. **New Éter key** replaces the server key and means every browser must p
 ## Live controls
 
 Viewing and playlist permissions are separate from live-control permissions. Even a paired device with live rights
-cannot use live commands until the studio turns on **Remote live** in the status bar. This switch is off every time
+cannot use live commands until the studio turns on **Remote live** in the status bar. The same switch also allows the live
+controls of the [remote editor](remote-editing.md#live-control). This switch is off every time
 Éter starts.
 
 A remote Stop includes a warning signal and a five-second cancellation period. **Disable all remote control now**

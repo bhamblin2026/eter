@@ -63,14 +63,26 @@ header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; min-hei
 .artist { color: var(--muted); font-size: 15px; }
 .remain { display: flex; flex-direction: column; align-items: flex-end; }
 .count { font-variant-numeric: tabular-nums; font-size: 36px; line-height: 1; font-weight: 600; color: var(--amber); }
+.count.warn { border-radius: 4px; padding: 0 6px; margin-right: -6px; }
 .bar { position: relative; height: 12px; border-radius: 6px; background: #0b0c0f; overflow: hidden; }
 .bar span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #3a6f8f, #8fe0ff); }
 .bar i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--red); }
 .nextbtn { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 60px; font-size: 17px; }
 .nextbtn small { font-weight: 500; font-size: 12px; opacity: .85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seg { display: flex; border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; background: var(--bg); padding: 2px; gap: 2px; }
-.seg button { flex: 1; border: 0; border-radius: 6px; background: transparent; color: var(--soft); padding: 6px 10px; font-size: 13px; }
+.seg button { flex: 1 1 auto; border: 0; border-radius: 6px; background: transparent; color: var(--soft); padding: 6px 4px; font-size: 13px; white-space: nowrap; }
 .seg button.on { background: var(--amber); color: var(--on-amber); font-weight: 600; }
+/* Gombméret (böngészőnként): alacsony = a Következő kb. 40 %-kal alacsonyabb, a szélessége marad; nagy = érintőképernyőre */
+.nextbtn { width: 100%; }
+.ctl-low .nextbtn { flex-direction: row; gap: 10px; min-height: 36px; padding-top: 4px; padding-bottom: 4px; font-size: 15px; }
+.ctl-low .now-side { gap: 5px; }
+.ctl-low .now-side button { padding-top: 4px; padding-bottom: 4px; }
+.ctl-low .cart { height: 38px; }
+.ctl-big .now-side .nextbtn { min-height: 92px; font-size: 21px; }
+.ctl-big .now-side button, .ctl-big .selbar button { min-height: 48px; font-size: 16px; }
+.ctl-big .seg button { font-size: 14px; }
+.ctl-big .cart { height: 76px; font-size: 15px; }
+select.size { font-size: 12px; padding: 5px 8px; }
 .confirm { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 8px; background: #2a1715; border: 1px solid #8a3a3a; color: #ffd0cc; flex-basis: 100%; }
 
 /* Playlist: kétsoros sorok, mint a főablakban */
@@ -119,5 +131,20 @@ form.pair .note { min-height: 1.4em; color: var(--soft); }
   .plrow { grid-template-columns: 58px 10px minmax(0, 1fr) 70px; }
   .plrow > :nth-child(3), .plrow > :nth-child(5) { display: none; }
   .count { font-size: 30px; }
-  .now-side { max-width: none; }
+  .now-side { max-width: none; flex-basis: 100%; }
+  .grid { padding: 10px; gap: 10px; }
+  .grid > .col:first-child, .grid > aside.col { flex-basis: 100%; max-width: none; }
+}
+.statline { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
+.statline .okc { color: #7fe0a0; } .statline .badc { color: #ffb3a5; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pill { font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 10px; border: 1px solid #4a515c; }
+.pill.good { border-color: #2f7a52; color: #8ff0bb; } .pill.bad { border-color: #8a3a35; color: #ffb3ac; }
+.pill.solid { background: #b4141a; color: #fff; border-color: #b4141a; }
+.players { margin-top: 12px; display: grid; gap: 4px; }
+.prow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.prow .ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Érintőképernyőn ujjal is eltalálható gombok (az alacsony méret itt is választható) */
+@media (pointer: coarse) {
+  body:not(.ctl-low) .now-side button:not(.nextbtn), body:not(.ctl-low) .confirm button { min-height: 44px; }
 }

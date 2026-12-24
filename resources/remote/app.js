@@ -23,20 +23,24 @@
     clock: (s) => `A gép órája ${s} mp-cel eltér az Éterétől – a parancsok elutasítódhatnak`,
     lock: 'Zárolás', unlock: 'Feloldás', locked: 'Zárolva: a gombok nem működnek, amíg fel nem oldod.',
     forget: 'Eszköz elfelejtése', forgetAsk: 'Elfelejtsem ezt az eszközt? Utána újra párosítani kell.',
-    onAir: 'ADÁSBAN', idle: 'Nem szól semmi', next: 'Következő', auto: (on) => `Automata: ${on ? 'be' : 'ki'}`,
+    onAir: 'ADÁSBAN', idle: 'Nem szól semmi', next: 'Következő',
     stop: 'Megállítás…', stopAsk: 'Minden lejátszó leáll, az adásban csend lesz (a stúdióban 5 mp-ig még visszavonható). Biztosan?',
     stopYes: 'Igen, megállítom', cancel: 'Mégse', mixOut: 'Mix out', upNext: 'Következik',
     liveOff: 'A stúdióban a „Távoli élő” ki van kapcsolva: élő parancs most nem megy.',
-    liveOffHint: 'A Következő, az automata, a cartwall és a megállítás most nem használható: a stúdióban, az Éter állapotsorában a „Távoli élő: KI” gombbal lehet bekapcsolni (az Éter minden indulásakor kikapcsol).',
+    liveOffHint: 'A Következő, az üzemmód, a cartwall és a megállítás most nem használható: a stúdióban, az Éter állapotsorában a „Távoli élő: KI” gombbal lehet bekapcsolni (az Éter minden indulásakor kikapcsol).',
     noRight: 'Ehhez az eszköznek nincs joga.',
     playlist: 'Playlist', waiting: (n, t) => `${n} vár · ${t}`, plHelp: 'húzással rendezhető · Ctrl/Shift + kattintás: több sor · Delete: törlés',
     selected: (n) => `${n} kijelölve`, toNext: 'Következőnek', toEnd: 'A végére', remove: 'Törlés', undo: 'Visszavonás',
     cmds: 'PARANCSOK', sent: 'elküldve…', got: 'az Éter megkapta', done: 'végrehajtva', refused: 'elutasítva: ', failed: 'nem ment el: ',
     library: 'HANGTÁR', search: 'Keresés a hangtárban', searching: 'Keresés…', noHit: 'Nincs találat', addEnd: '+ Végére',
     cartwall: 'CARTWALL', played: 'lement', playing: 'ADÁSBAN', cued: 'kész', skipped: 'kihagyva', fixed: 'fix',
-    rights: { view: 'Nézés', playlist: 'Playlist', live: 'Élő vezérlés', stop: 'Megállítás' },
-    remaining: 'HÁTRA', mode: 'ÜZEMMÓD', modeAuto: 'Automata', modeAssist: 'Asszisztált', fixAuto: 'AUTO IGAZÍTÁS', fixOn: 'Be', fixOff: 'Ki',
-    cmdNames: { next: 'Következő', auto: 'Automata', fixauto: 'Auto igazítás', stop: 'Megállítás', cart: 'Cartwall', add: 'Hozzáadás', move: 'Áthelyezés', remove: 'Törlés', undo: 'Visszavonás', search: 'Keresés' },
+    rights: { view: 'Nézés', playlist: 'Playlist', live: 'Élő vezérlés', stop: 'Megállítás', mic: 'Távoli mikrofon', micself: 'Megnyitás a stúdió nélkül' },
+    remaining: 'HÁTRA', mode: 'ÜZEMMÓD', modeManual: 'Manuális', modeAssist: 'Live Assist', modeAuto: 'Automata',
+    modeAsk: (m) => `Átváltasz erre: ${m}? A stúdióban most kockázatos a módváltás.`, modeYes: 'Igen, átváltom', btnSize: 'Gombok mérete', sizes: { low: 'Alacsony gombok', normal: 'Normál gombok', big: 'Nagy gombok' },
+    fixAuto: 'AUTO IGAZÍTÁS', fixOn: 'Be', fixOff: 'Ki',
+    players: 'LEJÁTSZÓK', play: 'Lejátszás', fade: 'Kiúsztatás', cue: 'CUE', cueHelp: 'Vissza a kezdőpontra, készenlétbe', pst: { empty: 'üres', ready: 'kész', paused: 'megállítva', playing: 'szól', leaving: 'kiúszik' },
+    emergency: 'VÉSZHELYZET', hourEnd: 'Óra vége', fixPt: 'Fix pont', missing: 'hiányzik', over: 'túl', exact: 'pontos', dbOff: 'Az adatbázis-szerver nem érhető el', files: (n) => `${n} hiányzó fájl`, rec: 'Rögzítés', recOff: 'A rögzítés áll',
+    cmdNames: { play: 'Lejátszás', fade: 'Kiúsztatás', cue: 'CUE', next: 'Következő', mode: 'Üzemmód', fixauto: 'Auto igazítás', stop: 'Megállítás', cart: 'Cartwall', add: 'Hozzáadás', move: 'Áthelyezés', remove: 'Törlés', undo: 'Visszavonás', search: 'Keresés' },
   };
   const EN = Object.assign({}, HU, {
     title: 'Éter remote control',
@@ -55,20 +59,24 @@
     clock: (s) => `This computer's clock is ${s} s off from Éter's – commands may be refused`,
     lock: 'Lock', unlock: 'Unlock', locked: 'Locked: the buttons do nothing until you unlock.',
     forget: 'Forget this device', forgetAsk: 'Forget this device? It will have to be paired again.',
-    onAir: 'ON AIR', idle: 'Nothing is playing', next: 'Next', auto: (on) => `Auto: ${on ? 'on' : 'off'}`,
+    onAir: 'ON AIR', idle: 'Nothing is playing', next: 'Next',
     stop: 'Stop…', stopAsk: 'Every player stops and there will be silence on air (the studio can still cancel it for 5 s). Are you sure?',
     stopYes: 'Yes, stop', cancel: 'Cancel', mixOut: 'Mix out', upNext: 'Up next',
     liveOff: 'Remote live is off in the studio: live commands do not work now.',
-    liveOffHint: 'Next, auto, the cartwall and stop are not available now: turn them on in the studio with the “Remote live: OFF” button in Éter\'s status bar (it is switched off every time Éter starts).',
+    liveOffHint: 'Next, the mode, the cartwall and stop are not available now: turn them on in the studio with the “Remote live: OFF” button in Éter\'s status bar (it is switched off every time Éter starts).',
     noRight: 'This device has no right for this.',
     playlist: 'Playlist', waiting: (n, t) => `${n} waiting · ${t}`, plHelp: 'drag to reorder · Ctrl/Shift + click: several rows · Delete: remove',
     selected: (n) => `${n} selected`, toNext: 'Play next', toEnd: 'To the end', remove: 'Remove', undo: 'Undo',
     cmds: 'COMMANDS', sent: 'sent…', got: 'Éter received it', done: 'done', refused: 'refused: ', failed: 'not sent: ',
     library: 'LIBRARY', search: 'Search the library', searching: 'Searching…', noHit: 'No results', addEnd: '+ To the end',
     cartwall: 'CARTWALL', played: 'played', playing: 'ON AIR', cued: 'ready', skipped: 'skipped', fixed: 'fixed',
-    rights: { view: 'View', playlist: 'Playlist', live: 'Live control', stop: 'Stop' },
-    remaining: 'REMAINING', mode: 'MODE', modeAuto: 'Automatic', modeAssist: 'Assisted', fixAuto: 'AUTO TIMING', fixOn: 'On', fixOff: 'Off',
-    cmdNames: { next: 'Next', auto: 'Auto', fixauto: 'Auto timing', stop: 'Stop', cart: 'Cartwall', add: 'Add', move: 'Move', remove: 'Remove', undo: 'Undo', search: 'Search' },
+    rights: { view: 'View', playlist: 'Playlist', live: 'Live control', stop: 'Stop', mic: 'Remote microphone', micself: 'Open without the studio' },
+    remaining: 'REMAINING', mode: 'MODE', modeManual: 'Manual', modeAssist: 'Live Assist', modeAuto: 'Auto',
+    modeAsk: (m) => `Switch to ${m}? Changing the mode is risky in the studio right now.`, modeYes: 'Yes, switch', btnSize: 'Button size', sizes: { low: 'Low buttons', normal: 'Normal buttons', big: 'Large buttons' },
+    fixAuto: 'AUTO TIMING', fixOn: 'On', fixOff: 'Off',
+    players: 'PLAYERS', play: 'Play', fade: 'Fade', cue: 'CUE', cueHelp: 'Back to the cue point, ready', pst: { empty: 'empty', ready: 'ready', paused: 'paused', playing: 'playing', leaving: 'fading' },
+    emergency: 'EMERGENCY', hourEnd: 'End of hour', fixPt: 'Fixed point', missing: 'short', over: 'over', exact: 'on time', dbOff: 'The database server is not available', files: (n) => `${n} missing files`, rec: 'Recording', recOff: 'Recording is stopped',
+    cmdNames: { play: 'Play', fade: 'Fade', cue: 'CUE', next: 'Next', mode: 'Mode', fixauto: 'Auto timing', stop: 'Stop', cart: 'Cartwall', add: 'Add', move: 'Move', remove: 'Remove', undo: 'Undo', search: 'Search' },
   });
   const DE = Object.assign({}, EN, {
     title: 'Éter Fernsteuerung',
@@ -87,20 +95,24 @@
     clock: (s) => `Die Uhr dieses Computers weicht um ${s} s von der von Éter ab – Befehle können abgelehnt werden`,
     lock: 'Sperren', unlock: 'Entsperren', locked: 'Gesperrt: die Tasten tun nichts, bis du entsperrst.',
     forget: 'Dieses Gerät vergessen', forgetAsk: 'Dieses Gerät vergessen? Es muss dann neu gekoppelt werden.',
-    onAir: 'ON AIR', idle: 'Es läuft nichts', next: 'Weiter', auto: (on) => `Automatik: ${on ? 'an' : 'aus'}`,
+    onAir: 'ON AIR', idle: 'Es läuft nichts', next: 'Weiter',
     stop: 'Stopp…', stopAsk: 'Alle Player stoppen und auf Sendung ist Stille (das Studio kann es noch 5 s lang abbrechen). Bist du sicher?',
     stopYes: 'Ja, stoppen', cancel: 'Abbrechen', mixOut: 'Mix out', upNext: 'Als Nächstes',
     liveOff: 'Fern-Live ist im Studio aus: Live-Befehle funktionieren jetzt nicht.',
-    liveOffHint: 'Weiter, Automatik, Cartwall und Stopp sind jetzt nicht verfügbar: schalte sie im Studio mit der Taste „Fern-Live: AUS“ in der Statusleiste von Éter ein (sie wird bei jedem Start von Éter ausgeschaltet).',
+    liveOffHint: 'Weiter, Modus, Cartwall und Stopp sind jetzt nicht verfügbar: schalte sie im Studio mit der Taste „Fern-Live: AUS“ in der Statusleiste von Éter ein (sie wird bei jedem Start von Éter ausgeschaltet).',
     noRight: 'Dieses Gerät hat dafür keine Berechtigung.',
     playlist: 'Playlist', waiting: (n, t) => `${n} wartend · ${t}`, plHelp: 'zum Umsortieren ziehen · Strg/Umschalt + Klick: mehrere Zeilen · Entf: entfernen',
     selected: (n) => `${n} ausgewählt`, toNext: 'Als nächstes', toEnd: 'Ans Ende', remove: 'Entfernen', undo: 'Rückgängig',
     cmds: 'BEFEHLE', sent: 'gesendet…', got: 'Éter hat ihn erhalten', done: 'ausgeführt', refused: 'abgelehnt: ', failed: 'nicht gesendet: ',
     library: 'BIBLIOTHEK', search: 'In der Bibliothek suchen', searching: 'Suche…', noHit: 'Keine Treffer', addEnd: '+ Ans Ende',
     cartwall: 'CARTWALL', played: 'gespielt', playing: 'ON AIR', cued: 'bereit', skipped: 'übersprungen', fixed: 'fest',
-    rights: { view: 'Ansehen', playlist: 'Playlist', live: 'Live-Steuerung', stop: 'Stopp' },
-    remaining: 'VERBLEIBEND', mode: 'MODUS', modeAuto: 'Automatik', modeAssist: 'Assistiert', fixAuto: 'AUTO-ANPASSUNG', fixOn: 'An', fixOff: 'Aus',
-    cmdNames: { next: 'Weiter', auto: 'Automatik', fixauto: 'Auto-Anpassung', stop: 'Stopp', cart: 'Cartwall', add: 'Hinzufügen', move: 'Verschieben', remove: 'Entfernen', undo: 'Rückgängig', search: 'Suche' },
+    rights: { view: 'Ansehen', playlist: 'Playlist', live: 'Live-Steuerung', stop: 'Stopp', mic: 'Fernmikrofon', micself: 'Öffnen ohne das Studio' },
+    remaining: 'VERBLEIBEND', mode: 'MODUS', modeManual: 'Manuell', modeAssist: 'Live Assist', modeAuto: 'Automatik',
+    modeAsk: (m) => `Zu ${m} wechseln? Ein Moduswechsel ist im Studio gerade riskant.`, modeYes: 'Ja, wechseln', btnSize: 'Tastengröße', sizes: { low: 'Niedrige Tasten', normal: 'Normale Tasten', big: 'Große Tasten' },
+    fixAuto: 'AUTO-ANPASSUNG', fixOn: 'An', fixOff: 'Aus',
+    players: 'PLAYER', play: 'Start', fade: 'Ausblenden', cue: 'CUE', cueHelp: 'Zurück zum Startpunkt, bereit', pst: { empty: 'leer', ready: 'bereit', paused: 'angehalten', playing: 'läuft', leaving: 'blendet aus' },
+    emergency: 'NOTFALL', hourEnd: 'Stundenende', fixPt: 'Fixpunkt', missing: 'fehlen', over: 'zu lang', exact: 'pünktlich', dbOff: 'Der Datenbankserver ist nicht erreichbar', files: (n) => `${n} fehlende Dateien`, rec: 'Aufzeichnung', recOff: 'Die Aufzeichnung steht',
+    cmdNames: { play: 'Start', fade: 'Ausblenden', cue: 'CUE', next: 'Weiter', mode: 'Modus', fixauto: 'Auto-Anpassung', stop: 'Stopp', cart: 'Cartwall', add: 'Hinzufügen', move: 'Verschieben', remove: 'Entfernen', undo: 'Rückgängig', search: 'Suche' },
   });
   const NL = Object.assign({}, EN, {
     title: 'Éter bediening op afstand',
@@ -119,20 +131,24 @@
     clock: (s) => `De klok van deze computer wijkt ${s} s af van die van Éter – opdrachten kunnen worden geweigerd`,
     lock: 'Vergrendelen', unlock: 'Ontgrendelen', locked: 'Vergrendeld: de knoppen doen niets tot je ontgrendelt.',
     forget: 'Dit apparaat vergeten', forgetAsk: 'Dit apparaat vergeten? Het moet dan opnieuw worden gekoppeld.',
-    onAir: 'ON AIR', idle: 'Er speelt niets', next: 'Volgende', auto: (on) => `Automaat: ${on ? 'aan' : 'uit'}`,
+    onAir: 'ON AIR', idle: 'Er speelt niets', next: 'Volgende',
     stop: 'Stop…', stopAsk: 'Alle spelers stoppen en er is stilte in de uitzending (de studio kan het nog 5 s annuleren). Weet je het zeker?',
     stopYes: 'Ja, stoppen', cancel: 'Annuleren', mixOut: 'Mix out', upNext: 'Hierna',
     liveOff: 'Live op afstand staat uit in de studio: liveopdrachten werken nu niet.',
-    liveOffHint: 'Volgende, automaat, de cartwall en stop zijn nu niet beschikbaar: zet ze in de studio aan met de knop “Live op afstand: UIT” in de statusbalk van Éter (hij gaat bij elke start van Éter uit).',
+    liveOffHint: 'Volgende, de modus, de cartwall en stop zijn nu niet beschikbaar: zet ze in de studio aan met de knop “Live op afstand: UIT” in de statusbalk van Éter (hij gaat bij elke start van Éter uit).',
     noRight: 'Dit apparaat heeft hiervoor geen recht.',
     playlist: 'Playlist', waiting: (n, t) => `${n} wachtend · ${t}`, plHelp: 'slepen om te ordenen · Ctrl/Shift + klik: meerdere rijen · Delete: verwijderen',
     selected: (n) => `${n} geselecteerd`, toNext: 'Als volgende', toEnd: 'Naar het einde', remove: 'Verwijderen', undo: 'Ongedaan maken',
     cmds: 'OPDRACHTEN', sent: 'verzonden…', got: 'Éter heeft het ontvangen', done: 'uitgevoerd', refused: 'geweigerd: ', failed: 'niet verzonden: ',
     library: 'BIBLIOTHEEK', search: 'Zoeken in de bibliotheek', searching: 'Zoeken…', noHit: 'Geen resultaten', addEnd: '+ Naar het einde',
     cartwall: 'CARTWALL', played: 'gespeeld', playing: 'ON AIR', cued: 'klaar', skipped: 'overgeslagen', fixed: 'vast',
-    rights: { view: 'Bekijken', playlist: 'Playlist', live: 'Livebesturing', stop: 'Stop' },
-    remaining: 'RESTEREND', mode: 'MODUS', modeAuto: 'Automaat', modeAssist: 'Geassisteerd', fixAuto: 'AUTO-AANPASSING', fixOn: 'Aan', fixOff: 'Uit',
-    cmdNames: { next: 'Volgende', auto: 'Automaat', fixauto: 'Auto-aanpassing', stop: 'Stop', cart: 'Cartwall', add: 'Toevoegen', move: 'Verplaatsen', remove: 'Verwijderen', undo: 'Ongedaan maken', search: 'Zoeken' },
+    rights: { view: 'Bekijken', playlist: 'Playlist', live: 'Livebesturing', stop: 'Stop', mic: 'Microfoon op afstand', micself: 'Openen zonder de studio' },
+    remaining: 'RESTEREND', mode: 'MODUS', modeManual: 'Handmatig', modeAssist: 'Live Assist', modeAuto: 'Automaat',
+    modeAsk: (m) => `Overschakelen naar ${m}? Van modus wisselen is nu riskant in de studio.`, modeYes: 'Ja, overschakelen', btnSize: 'Knopgrootte', sizes: { low: 'Lage knoppen', normal: 'Normale knoppen', big: 'Grote knoppen' },
+    fixAuto: 'AUTO-AANPASSING', fixOn: 'Aan', fixOff: 'Uit',
+    players: 'SPELERS', play: 'Afspelen', fade: 'Uitfaden', cue: 'CUE', cueHelp: 'Terug naar het startpunt, klaar', pst: { empty: 'leeg', ready: 'klaar', paused: 'gepauzeerd', playing: 'speelt', leaving: 'fadet uit' },
+    emergency: 'NOODGEVAL', hourEnd: 'Einde van het uur', fixPt: 'Vast punt', missing: 'tekort', over: 'te lang', exact: 'op tijd', dbOff: 'De databaseserver is niet bereikbaar', files: (n) => `${n} ontbrekende bestanden`, rec: 'Opname', recOff: 'De opname staat stil',
+    cmdNames: { play: 'Afspelen', fade: 'Uitfaden', cue: 'CUE', next: 'Volgende', mode: 'Modus', fixauto: 'Auto-aanpassing', stop: 'Stop', cart: 'Cartwall', add: 'Toevoegen', move: 'Verplaatsen', remove: 'Verwijderen', undo: 'Ongedaan maken', search: 'Zoeken' },
   });
   const LANGS = { hu: HU, en: EN, de: DE, nl: NL };
   const langCode = (navigator.language || '').toLowerCase().slice(0, 2);
@@ -274,8 +290,14 @@
 
   // ---- The control page ------------------------------------------------------------------------------------------
 
+  // Button size of this browser (low / normal / big), like Settings → Appearance → Playback buttons in Éter.
+  const SIZES = ['low', 'normal', 'big'];
+  let btnSize = 'normal';
+  try { const v = localStorage.getItem('eter-btn-size'); if (SIZES.includes(v)) btnSize = v; } catch (e) { /* storage is off */ }
+  function applySize() { document.body.classList.toggle('ctl-low', btnSize === 'low'); document.body.classList.toggle('ctl-big', btnSize === 'big'); }
+
   const S = { dev: null, ekey: null, state: null, gotAt: 0, lastSeq: -1, bad: false, error: '', cmdSeq: 0,
-    pending: [], sel: new Set(), anchor: null, locked: false, confirmStop: false, searchId: '', searchQ: '', wall: null, drag: null };
+    pending: [], sel: new Set(), anchor: null, locked: false, confirmStop: false, askMode: '', searchId: '', searchQ: '', wall: null, drag: null };
   const ui = {};
 
   async function start() {
@@ -300,6 +322,12 @@
     ui.conn = el('span', { class: 'conn', role: 'status' });
     ui.lockBtn = el('button', { onclick: () => { S.locked = !S.locked; render(); } });
     ui.devInfo = el('span', { class: 'devinfo' });
+    ui.size = el('select', { class: 'size', 'aria-label': L.btnSize, title: L.btnSize, onchange: (e) => {
+      btnSize = SIZES.includes(e.target.value) ? e.target.value : 'normal';
+      try { localStorage.setItem('eter-btn-size', btnSize); } catch (err) { /* storage is off */ }
+      applySize();
+    } }, ...SIZES.map((v) => el('option', { value: v, selected: v === btnSize, text: L.sizes[v] })));
+    applySize();
     ui.forget = el('button', { class: 'ghost', text: L.forget, onclick: async () => {
       if (confirm(L.forgetAsk)) { await kvDel('device'); location.reload(); }
     } });
@@ -314,12 +342,12 @@
     ui.carts = el('section', { class: 'card side' });
     app.replaceChildren(
       el('header', {}, el('strong', { class: 'brand', text: 'Éter' }), ui.station = el('span', { class: 'station' }), el('span', { class: 'grow' }),
-        ui.conn, ui.devInfo, ui.lockBtn, ui.forget),
+        ui.conn, ui.devInfo, ui.size, ui.lockBtn, ui.forget),
       ui.clock, ui.lockNote,
       el('main', { class: 'grid' }, el('div', { class: 'col' }, ui.now, ui.playlist), el('aside', { class: 'col' }, ui.cmds, ui.lib, ui.carts)));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Delete' && S.sel.size && document.activeElement && document.activeElement.closest('.pl')) removeSel();
-      if (e.key === 'Escape') { S.sel.clear(); S.confirmStop = false; render(); }
+      if (e.key === 'Escape') { S.sel.clear(); S.confirmStop = false; S.askMode = ''; render(); }
     });
     render();
   }
@@ -435,7 +463,8 @@
     const common = [fresh(), S.locked, [...rights()].join(), !!st2.live];
     const now = st2.now ? Object.assign({}, st2.now, { posMs: 0 }) : null;
     const nextTitles = (st2.playlist || []).filter((x) => x.st === 'pending' || x.st === 'cued').slice(0, 2).map((x) => x.title);
-    memo('now', [common, now, st2.auto, st2.fixAuto, S.confirmStop, nextTitles], renderNow);
+    const hh = st2.hour ? [st2.hour.fix && [st2.hour.fix.at, st2.hour.fix.title, Math.round(st2.hour.fix.diffMs / 1000), st2.hour.fix.ok]] : null;
+    memo('now', [common, now, hh, st2.players, st2.health, st2.mode, st2.fixAuto, S.confirmStop, S.askMode, nextTitles], renderNow);
     if (!S.drag) memo('pl', [common, st2.playlist, [...S.sel]], renderPlaylist);
     memo('cmds', S.pending.map((p) => [p.seq, p.st, p.msg]), renderCmds);
     memo('res', [common, S.searchId, st2.search && st2.search[S.dev.id]], renderResults);
@@ -477,16 +506,60 @@
       ui.count = ui.fill = null;
       main.push(el('div', { class: 'big muted', text: L.idle }));
     }
+    // Station state: end of the hour, the next fixed point, and what needs attention.
+    if (st.hour) {
+      ui.hourLeft = el('strong', {});
+      const bits = [el('span', {}, `${L.hourEnd}: `, ui.hourLeft)];
+      const f = st.hour.fix;
+      if (f) {
+        const d = Math.abs(f.diffMs) < 1500 ? L.exact : `${fmt(Math.abs(f.diffMs))} ${f.diffMs > 0 ? L.missing : L.over}`;
+        bits.push(el('span', { class: f.ok ? 'okc' : 'badc' }, `${L.fixPt}: ${f.at} ${f.title} · ${d}`));
+      }
+      main.push(el('div', { class: 'statline small', id: 'statline' }, ...bits));
+    }
+    const hl = st.health || {};
+    const alerts = [];
+    if (hl.emergency) alerts.push(el('span', { class: 'pill bad solid', text: `${L.emergency}: ${hl.emergency}` }));
+    if (hl.db === false) alerts.push(el('span', { class: 'pill bad', text: L.dbOff }));
+    if (hl.missing) alerts.push(el('span', { class: 'pill bad', text: L.files(hl.missing) }));
+    if (hl.stream) alerts.push(el('span', { class: `pill ${hl.stream.error ? 'bad' : hl.stream.active && hl.stream.on === hl.stream.active ? 'good' : ''}`, text: `STREAM ${hl.stream.on}/${hl.stream.active}` }));
+    if (hl.rec !== undefined) alerts.push(el('span', { class: `pill ${hl.rec ? 'good' : 'bad'}`, text: hl.rec ? L.rec : L.recOff }));
+    if (alerts.length) main.push(el('div', { class: 'pills', id: 'health' }, ...alerts));
+    // One row per player with its own commands, as on the players in the studio.
+    if ((st.players || []).length && (can('live') || can('stop'))) {
+      const rowsP = st.players.map((p) => {
+        const on = p.st === 'playing' || p.st === 'leaving';
+        const b = (cmd, text, right, title) => { const x = button(text, '', right, true, () => send(cmd, { player: p.p }, `${p.p}: ${L.cmdNames[cmd]}`), title); x.id = `p-${cmd}-${p.p}`; return x; };
+        const acts = p.st === 'empty' ? [] : on ? (p.st === 'playing' ? [b('fade', L.fade, 'stop')] : []) : [b('play', '▶ ' + L.play, 'live')].concat(p.st === 'paused' ? [b('cue', L.cue, 'live', L.cueHelp)] : []);
+        return el('div', { class: 'prow' }, el('span', { class: `chip ${p.p}`, text: p.p }), el('span', { class: 'grow ttl', text: p.title || '' }),
+          el('span', { class: 'muted small', text: L.pst[p.st] || p.st }), ...acts);
+      });
+      main.push(el('div', { class: 'players' }, el('span', { class: 'cap', text: L.players }), ...rowsP));
+    }
     if (!st.live && (can('live') || can('stop'))) main.push(el('div', { class: 'livehint', text: L.liveOffHint }));
     // Jobbra: a nagy Következő (a következő elem nevével), Megállítás, és az üzemmód kapcsolója, mint az Adásvezérlésben.
     const nextBtn = button('', 'primary nextbtn', 'live', true, () => send('next'));
     nextBtn.replaceChildren(document.createTextNode('▶ ' + L.next));
     if (nx.length) nextBtn.append(el('small', { text: nx[0].title || '' }));
-    const modeBtn = (on, text) => button(text, on === !!st.auto ? 'on' : '', 'live', true, () => { if (on !== !!st.auto) send('auto', { on }); });
-    const side = [nextBtn,
-      button(L.stop, 'danger', 'stop', true, () => { S.confirmStop = true; render(); }),
+    // The same three modes as in the studio; when the studio would ask back now (modeGuard), this page asks too.
+    const names = { manual: L.modeManual, assist: L.modeAssist, auto: L.modeAuto };
+    const setModeTo = (kind, confirm) => send('mode', { kind, confirm }, `${L.cmdNames.mode}: ${names[kind]}`);
+    if (S.askMode === st.mode) S.askMode = '';
+    const modeBtn = (kind) => {
+      const b = button(names[kind], kind === st.mode ? 'on' : '', 'live', true, () => {
+        if (kind === (S.state || {}).mode) return;
+        if ((S.state || {}).modeGuard) { S.confirmStop = false; S.askMode = kind; render(); } else setModeTo(kind, false);
+      });
+      b.id = 'mode-' + kind;
+      b.setAttribute('aria-pressed', String(kind === st.mode));
+      return b;
+    };
+    nextBtn.id = 'btn-next';
+    const stopBtn = button(L.stop, 'danger', 'stop', true, () => { S.askMode = ''; S.confirmStop = true; render(); });
+    stopBtn.id = 'btn-stop';
+    const side = [nextBtn, stopBtn,
       el('span', { class: 'cap', text: L.mode }),
-      el('div', { class: 'seg' }, modeBtn(true, L.modeAuto), modeBtn(false, L.modeAssist))];
+      el('div', { class: 'seg', role: 'group', 'aria-label': L.mode }, modeBtn('manual'), modeBtn('assist'), modeBtn('auto'))];
     // The fixed-point auto timing master switch (persistent; the same as the button in the studio).
     if (st.fixAuto !== undefined) {
       const fixBtn = (on, text) => button(text, on === !!st.fixAuto ? 'on' : '', 'live', true, () => { if (on !== !!st.fixAuto) send('fixauto', { on }); });
@@ -498,16 +571,36 @@
         el('button', { text: L.cancel, onclick: () => { S.confirmStop = false; render(); } }),
         el('button', { class: 'danger-solid', text: L.stopYes, onclick: () => { S.confirmStop = false; send('stop'); } })));
     }
+    if (S.askMode) {
+      kids.push(el('div', { class: 'confirm', role: 'alertdialog' }, el('span', { class: 'grow', text: L.modeAsk(names[S.askMode]) }),
+        el('button', { id: 'ask-no', text: L.cancel, onclick: () => { S.askMode = ''; render(); } }),
+        el('button', { id: 'ask-yes', class: 'danger-solid', text: L.modeYes, onclick: () => { const k = S.askMode; S.askMode = ''; setModeTo(k, true); render(); } })));
+    }
+    // Rebuilding the panel must not throw away the keyboard focus.
+    const focused = document.activeElement && ui.now.contains(document.activeElement) ? document.activeElement.id : '';
     ui.now.replaceChildren(...kids);
+    const back = focused && document.getElementById(focused);
+    if (back) back.focus({ preventScroll: true });
     tick();
   }
 
   function tick() {
+    if (S.state && S.state.hour && ui.hourLeft) ui.hourLeft.textContent = fmt(Math.max(0, S.state.hour.leftMs - (fresh() ? Date.now() - S.gotAt : 0)));
     const n = S.state && S.state.now;
     if (!n || !ui.count) return;
     const pos = Math.min(n.durMs, n.posMs + (fresh() && S.state.playing !== false ? Date.now() - S.gotAt : 0));
     ui.count.textContent = '-' + fmt(n.durMs - pos);
     ui.fill.style.width = `${n.durMs ? Math.min(100, (100 * pos) / n.durMs) : 0}%`;
+    // End warning, as in the studio: the last seconds before the end (in Auto mode before the next item starts).
+    const w = S.state.warn;
+    const left = (n.endMs >= 0 ? n.endMs : n.durMs - n.posMs) - (pos - n.posMs);
+    const warn = !!(w && w.s && left > 0 && left <= w.s * 1000);
+    const lit = warn && (!w.p || left % w.p >= w.p / 2);
+    ui.count.classList.toggle('warn', warn);
+    ui.count.style.color = lit ? w.t : warn ? w.c : '';
+    ui.count.style.backgroundColor = lit ? w.c : '';
+    ui.fill.style.backgroundImage = lit ? 'none' : '';
+    ui.fill.style.backgroundColor = lit ? w.c : '';
   }
 
   function renderPlaylist() {

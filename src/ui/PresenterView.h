@@ -16,7 +16,8 @@ class QGridLayout;
 
 // A nézet adatai: a főablak állítja össze (MainWindow::presenterState), a nézet 100 ms-onként kéri le.
 struct PresenterState {
-    bool autoMode = true;
+    int modeKind = 2;                 // 0 Manuális, 1 Live Assist, 2 Automata
+    int modeArmed = -1;               // rákérdezés alatt álló mód (−1: nincs)
     QString nextFixedTitle;         // üres: nincs fix pont a playlistben
     QDateTime nextFixedAt;
     struct Now {
@@ -25,6 +26,7 @@ struct PresenterState {
         QString artist, title;
         qint64 posMs = 0, durMs = 0;
         qint64 introLeftMs = -1;    // az intróból hátralévő idő (-1: nincs intró, vagy vége)
+        qint64 endLeftMs = -1;      // a végéig (automata módban a következő indulásáig): a vége-figyelmeztetéshez
         qint64 mixLeftMs = -1;      // a következő elem indulásáig (-1: nincs)
         int nextPlayer = -1;
     } now;
@@ -63,8 +65,8 @@ private:
     MainWindow *main_;
     Database *db_;
     QLabel *clock_, *fixedCaption_, *fixed_;
-    QWidget *mode_ = nullptr;                      // Automata / Asszisztált kapcsoló (mint a főablakban)
-    class QToolButton *modeAuto_ = nullptr, *modeAssist_ = nullptr;
+    QWidget *mode_ = nullptr;                      // Manuális / Live Assist / Automata (mint a főablakban)
+    class QToolButton *modeBtns_[3] = {};                // modeKind szerint
     QWidget *nowCard_, *nextCard_, *upcomingCard_, *notesCard_, *cartsCard_;
     QLabel *nowBadge_, *nowArtist_, *nowTitle_, *nowLeft_, *nowInfo_, *nowChip_, *duckChip_;
     class PresenterBar *bar_;

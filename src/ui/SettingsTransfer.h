@@ -18,6 +18,7 @@ bool isSecret(const QString &key);                     // jelszó, token: csak k
 
 QJsonObject exportSettings(const QStringList &groups, bool secrets, int *count = nullptr);
 // A fájl beállításai közül a megadott csoportokat beírja; hány kulcs lett.
+void cleanOldBackups();                                 // a régi automatikus mentésekből kiveszi a jelszavakat
 int importSettings(const QJsonObject &doc, const QStringList &groups);
 QHash<QString, int> countByGroup(const QJsonObject &doc);
 

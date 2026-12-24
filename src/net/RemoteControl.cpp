@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "RemoteControl.h"
 #include "core/ErrorLog.h"
@@ -29,7 +30,7 @@ using namespace remotectl;
 namespace {
 
 const QString kArea = QStringLiteral("Távoli vezérlés");
-constexpr int kMaxHeader = 8192, kMaxBody = 8192, kMaxConnections = 64, kMaxPerPeer = 16;
+constexpr int kMaxConnections = 64, kMaxPerPeer = 16;
 const char kAlphabet[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";   // 31 jel: nincs 0/O, 1/I/L
 constexpr int kAlphabetSize = 31;
 
@@ -60,9 +61,11 @@ int rightFor(const QString &cmd)
     if (cmd == QLatin1String("search")) return View;
     if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
         return Playlist;
-    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto"))
+    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("mode") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto")
+        || cmd == QLatin1String("play") || cmd == QLatin1String("cue"))
         return Live;
-    if (cmd == QLatin1String("stop")) return Stop;
+    if (cmd == QLatin1String("micair")) return MicSelf;
+    if (cmd == QLatin1String("stop") || cmd == QLatin1String("fade")) return Stop;      // a kiúsztatás után csend lehet
     return 0;
 }
 
@@ -108,8 +111,15 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         ok = keys({"rows"}) && rows(a.value("rows"));
     } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop")) {
         ok = a.isEmpty();
-    } else if (cmd == QLatin1String("auto") || cmd == QLatin1String("fixauto")) {
+    } else if (cmd == QLatin1String("play") || cmd == QLatin1String("fade") || cmd == QLatin1String("cue")) {
+        const QJsonValue p = a.value("player");
+        ok = keys({"player"}) && (p == QLatin1String("A") || p == QLatin1String("B") || p == QLatin1String("C"));
+    } else if (cmd == QLatin1String("auto") || cmd == QLatin1String("fixauto") || cmd == QLatin1String("micair")) {
         ok = keys({"on"}) && a.value("on").isBool();
+    } else if (cmd == QLatin1String("mode")) {
+        const QJsonValue k = a.value("kind");
+        ok = keys({"kind", "confirm"}) && a.value("confirm").isBool()
+             && (k == QLatin1String("manual") || k == QLatin1String("assist") || k == QLatin1String("auto"));
     } else if (cmd == QLatin1String("cart")) {
         ok = keys({"wall", "slot"}) && isInt(a.value("wall"), 1, INT_MAX) && isInt(a.value("slot"), 0, 255);
     }
@@ -126,6 +136,8 @@ QString remotectl::rightsText(int rights)
     if (rights & Playlist) out << TR("Playlist");
     if (rights & Live) out << TR("Élő vezérlés");
     if (rights & Stop) out << TR("Megállítás");
+    if (rights & Mic) out << TR("Távoli mikrofon");
+    if (rights & MicSelf) out << TR("Megnyitás a stúdió nélkül");
     return out.join(QStringLiteral(", "));
 }
 
@@ -231,8 +243,8 @@ void RemoteControl::configure()
         if (!serverError_.isEmpty()) elog::warning(kArea, serverError_);
     } else {
         if (was) elog::info(kArea, TR("Kikapcsolva."));
-        if (live_) setLive(false);
-        if (pairing_.state == Pairing::Open || pairing_.state == Pairing::Requested) cancelPairing();
+        if (live_ && !micService_) setLive(false);
+        if (!micService_ && (pairing_.state == Pairing::Open || pairing_.state == Pairing::Requested)) cancelPairing();
     }
     emit statusChanged();
 }
@@ -267,6 +279,7 @@ void RemoteControl::disableAll()
     configure();
     elog::warning(kArea, TR("Minden távoli vezérlés letiltva (a stúdióból)."));
     addLog(QString(), TR("minden távoli vezérlés letiltva"), true);
+    if (micKill) micKill();
 }
 
 void RemoteControl::setLive(bool on)
@@ -348,7 +361,7 @@ void RemoteControl::loadDevices()
         d.id = o.value("id").toString();
         d.name = o.value("name").toString();
         d.pub = o.value("pub").toString();
-        d.rights = o.value("rights").toInt(View) & (View | Playlist | Live | Stop);
+        d.rights = o.value("rights").toInt(View) & AllRights;
         d.seq = qint64(o.value("seq").toDouble());
         d.added = qint64(o.value("added").toDouble());
         d.lastSeen = qint64(o.value("seen").toDouble());
@@ -377,7 +390,7 @@ Device *RemoteControl::device(const QString &id)
 void RemoteControl::setRights(const QString &id, int rights)
 {
     if (Device *d = device(id)) {
-        d->rights = rights & (View | Playlist | Live | Stop);
+        d->rights = rights & AllRights;
         saveDevices();
         dirty_ = true;
         addLog(d->name, TR("jogok: %1").arg(rightsText(d->rights)), true);
@@ -420,7 +433,7 @@ int RemoteControl::activeDevices() const
 
 QString RemoteControl::openPairing(const QString &name, int rights, QString *error)
 {
-    if (!running()) {
+    if (!running() && !micService_) {
         if (error) *error = TR("Előbb kapcsold be a távoli vezérlést (és nyomd meg az Alkalmazást).");
         return {};
     }
@@ -479,7 +492,7 @@ bool RemoteControl::allowedPeer(const QHostAddress &a) const
 }
 
 // A DNS-átkötés ellen: csak IP-cím, localhost, a gép neve vagy a beállított név lehet a Host fejlécben.
-bool RemoteControl::allowedHost(const QByteArray &hostHeader) const
+bool RemoteControl::allowedHost(const QByteArray &hostHeader, bool secure) const
 {
     QString host = QString::fromLatin1(hostHeader).trimmed().toLower();
     if (host.startsWith(QLatin1Char('['))) host = host.mid(1, host.indexOf(QLatin1Char(']')) - 1);
@@ -488,6 +501,7 @@ bool RemoteControl::allowedHost(const QByteArray &hostHeader) const
     if (!QHostAddress(host).isNull() || host == QLatin1String("localhost")) return true;
     const QString me = QHostInfo::localHostName().toLower();
     if (host == me || host == me.section(QLatin1Char('.'), 0, 0) || host.section(QLatin1Char('.'), 0, 0) == me) return true;
+    if (secure && micHosts_.contains(host, Qt::CaseInsensitive)) return true;
     for (const QString &n : cfg_.hostNames)
         if (host == n.trimmed().toLower()) return true;
     return false;
@@ -536,6 +550,40 @@ void RemoteControl::onConnection()
     }
 }
 
+int remotectl::parseHttp(const QByteArray &buf, HttpRequest *rq, qsizetype *used, const std::function<int(const QString &path)> &maxBody)
+{
+    const qsizetype end = buf.indexOf("\r\n\r\n");
+    if (end < 0) return buf.size() > kMaxHttpHeader ? 431 : -1;
+    if (end > kMaxHttpHeader) return 431;
+    const QList<QByteArray> lines = buf.left(end).split('\n');
+    const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
+    if (first.size() != 3 || !first[2].startsWith("HTTP/1.")) return 400;
+    rq->method = QString::fromLatin1(first[0]);
+    const QByteArray target = first[1];
+    if (rq->method != QLatin1String("GET") && rq->method != QLatin1String("POST")) return 405;
+    if (!target.startsWith('/') || target.size() > 1024) return 400;
+    const qsizetype q = target.indexOf('?');
+    rq->path = QString::fromLatin1(q < 0 ? target : target.left(q));
+    rq->query = QString::fromLatin1(q < 0 ? QByteArray() : target.mid(q + 1));
+    rq->headers.clear();
+    for (int i = 1; i < lines.size(); ++i) {
+        const QByteArray line = lines[i].trimmed();
+        const qsizetype c = line.indexOf(':');
+        if (c <= 0) return 400;
+        const QByteArray name = line.left(c).trimmed().toLower();
+        if (rq->headers.contains(name)) return 400;   // kétszer ugyanaz a fejléc: gyanús
+        rq->headers.insert(name, line.mid(c + 1).trimmed());
+    }
+    if (rq->headers.contains("transfer-encoding")) return 501;
+    bool okLen = true;
+    const qint64 len = rq->headers.contains("content-length") ? rq->headers.value("content-length").toLongLong(&okLen) : 0;
+    if (!okLen || len < 0 || len > maxBody(rq->path)) return 413;
+    if (buf.size() < end + 4 + len) return -1;        // a törzs még jön
+    rq->body = buf.mid(end + 4, len);
+    *used = end + 4 + len;
+    return 0;
+}
+
 void RemoteControl::onReadable(QTcpSocket *s)
 {
     if (!buffers_.contains(s)) return;
@@ -547,47 +595,66 @@ void RemoteControl::onReadable(QTcpSocket *s)
         r.body = QJsonDocument(QJsonObject{{"error", status}}).toJson(QJsonDocument::Compact);
         send(s, r);
     };
-    const qsizetype end = buf.indexOf("\r\n\r\n");
-    if (end < 0) {
-        if (buf.size() > kMaxHeader) fail(431);
-        return;
-    }
-    if (end > kMaxHeader) return fail(431);
     Request rq;
+    qsizetype used = 0;
+    const int bad = parseHttp(buf, &rq, &used, [](const QString &) { return kMaxHttpBody; });
+    if (bad < 0) return;
+    if (bad > 0) return fail(bad);
     rq.peer = s->peerAddress();
-    const QList<QByteArray> lines = buf.left(end).split('\n');
-    const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
-    if (first.size() != 3 || !first[2].startsWith("HTTP/1.")) return fail(400);
-    rq.method = QString::fromLatin1(first[0]);
-    const QByteArray target = first[1];
-    if (rq.method != QLatin1String("GET") && rq.method != QLatin1String("POST")) return fail(405);
-    if (!target.startsWith('/') || target.size() > 1024) return fail(400);
-    const qsizetype q = target.indexOf('?');
-    rq.path = QString::fromLatin1(q < 0 ? target : target.left(q));
-    rq.query = QString::fromLatin1(q < 0 ? QByteArray() : target.mid(q + 1));
-    for (int i = 1; i < lines.size(); ++i) {
-        const QByteArray line = lines[i].trimmed();
-        const qsizetype c = line.indexOf(':');
-        if (c <= 0) return fail(400);
-        const QByteArray name = line.left(c).trimmed().toLower();
-        if (rq.headers.contains(name)) return fail(400);   // kétszer ugyanaz a fejléc: gyanús
-        rq.headers.insert(name, line.mid(c + 1).trimmed());
-    }
-    if (rq.headers.contains("transfer-encoding")) return fail(501);
-    bool okLen = true;
-    const qint64 len = rq.headers.contains("content-length") ? rq.headers.value("content-length").toLongLong(&okLen) : 0;
-    if (!okLen || len < 0 || len > kMaxBody) return fail(413);
-    if (buf.size() < end + 4 + len) return;   // a törzs még jön
-    rq.body = buf.mid(end + 4, len);
-    if (!allowedHost(rq.headers.value("host"))) return fail(421);
-    // Másik oldalról indított kérés (a böngésző az Origin fejlécben jelzi): elutasítva.
-    const QByteArray origin = rq.headers.value("origin");
-    if (!origin.isEmpty() && origin.toLower() != "http://" + rq.headers.value("host").toLower()) return fail(403);
-    if (!rateOk(QStringLiteral("ip:") + rq.peer.toString(), 600)) return fail(429);
+    if (const int st = refused(rq)) return fail(st);
     send(s, route(rq));
 }
 
-void RemoteControl::send(QTcpSocket *s, const Response &r)
+// A fejlécek és a darabszám ellenőrzése; 0 = rendben.
+int RemoteControl::refused(const Request &rq)
+{
+    if (!allowedHost(rq.headers.value("host"), rq.secure)) return 421;
+    // Másik oldalról indított kérés (a böngésző az Origin fejlécben jelzi): elutasítva.
+    const QByteArray origin = rq.headers.value("origin");
+    if (!origin.isEmpty() && origin.toLower() != (rq.secure ? "https://" : "http://") + rq.headers.value("host").toLower()) return 403;
+    if (!rateOk(QStringLiteral("ip:") + rq.peer.toString(), 600)) return 429;
+    return 0;
+}
+
+RemoteControl::Response RemoteControl::handleSecure(const Request &rq)
+{
+    if (const int st = refused(rq)) {
+        Response r;
+        r.status = st;
+        r.body = QJsonDocument(QJsonObject{{"error", st}}).toJson(QJsonDocument::Compact);
+        return r;
+    }
+    return route(rq);
+}
+
+bool RemoteControl::setMicService(bool on, QString *error)
+{
+    if (on && !loadKey(error)) return false;
+    micService_ = on;
+    if (!on && !cfg_.enabled) {
+        if (live_) setLive(false);
+        if (pairing_.state == Pairing::Open || pairing_.state == Pairing::Requested) cancelPairing();
+    }
+    emit statusChanged();
+    return true;
+}
+
+const Device *RemoteControl::verified(const QString &id, const QByteArray &message, const QString &sigText)
+{
+    Device *d = device(id);
+    const QByteArray sig = unb64u(sigText, crypto_sign_BYTES);
+    if (!d || d->blocked || sig.isEmpty()) return nullptr;
+    const QByteArray pub = unb64u(d->pub, crypto_sign_PUBLICKEYBYTES);
+    if (crypto_sign_verify_detached(reinterpret_cast<const unsigned char *>(sig.constData()), reinterpret_cast<const unsigned char *>(message.constData()),
+                                    quint64(message.size()), reinterpret_cast<const unsigned char *>(pub.constData())) != 0)
+        return nullptr;
+    d->lastSeen = nowMs();
+    return d;
+}
+
+QString RemoteControl::signText(const QByteArray &message) const { return QString::fromLatin1(b64u(sign(message))); }
+
+QByteArray remotectl::httpBytes(const HttpResponse &r, bool keepAlive)
 {
     static const QHash<int, QByteArray> reasons{{200, "OK"},          {400, "Bad Request"},     {403, "Forbidden"},
                                                 {404, "Not Found"},   {405, "Method Not Allowed"}, {409, "Conflict"},
@@ -597,12 +664,18 @@ void RemoteControl::send(QTcpSocket *s, const Response &r)
     QByteArray out = "HTTP/1.1 " + QByteArray::number(r.status) + ' ' + reasons.value(r.status, "Error") + "\r\n";
     out += "Content-Type: " + r.type + "\r\n";
     out += "Content-Length: " + QByteArray::number(r.body.size()) + "\r\n";
-    out += "Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+    out += "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
            "Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n";
+    out += keepAlive ? "Connection: keep-alive\r\nPermissions-Policy: microphone=(self), camera=(), geolocation=()\r\n" : "Connection: close\r\n";
     if (r.html)
         out += "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                "img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n";
-    out += "\r\n" + r.body;
+    return out + "\r\n" + r.body;
+}
+
+void RemoteControl::send(QTcpSocket *s, const Response &r)
+{
+    const QByteArray out = httpBytes(r, false);
     buffers_.remove(s);   // a további bájtok nem számítanak
     s->write(out);
     s->disconnectFromHost();
@@ -639,6 +712,22 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
                      "<div id=\"app\"><p class=\"boot\">Bet\xC3\xB6lt\xC3\xA9s\xE2\x80\xA6</p></div>\n</body>\n</html>\n";
             return r;
         }
+        // A távoli mikrofon oldala: csak HTTPS-címen, mert a böngésző máshol nem adja oda a mikrofont.
+        if (rq.secure && rq.path == QLatin1String("/mic")) {
+            Response r;
+            r.html = true;
+            r.type = "text/html; charset=utf-8";
+            r.body = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+                     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n"
+                     "<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"theme-color\" content=\"#121418\">\n<title>\xC3\x89ter</title>\n"
+                     "<link rel=\"stylesheet\" href=\"/mic.css?v=" ETER_VERSION "\">\n"
+                     "<script src=\"/eter-crypto.js?v=" ETER_VERSION "\" defer></script>\n"
+                     "<script src=\"/mic.js?v=" ETER_VERSION "\" defer></script>\n</head>\n<body>\n<div id=\"app\"></div>\n</body>\n</html>\n";
+            return r;
+        }
+        if (rq.secure && rq.path == QLatin1String("/mic.js")) return file(":/remote/mic.js", "text/javascript; charset=utf-8");
+        if (rq.secure && rq.path == QLatin1String("/mic-worklet.js")) return file(":/remote/mic-worklet.js", "text/javascript; charset=utf-8");
+        if (rq.secure && rq.path == QLatin1String("/mic.css")) return file(":/remote/mic.css", "text/css; charset=utf-8");
         if (rq.path == QLatin1String("/app.js")) return file(":/remote/app.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/eter-crypto.js")) return file(":/remote/eter-crypto.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/app.css")) {
@@ -651,6 +740,7 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
     } else {
         if (rq.path == QLatin1String("/api/pair")) return apiPair(rq);
         if (rq.path == QLatin1String("/api/cmd")) return apiCmd(rq);
+        if (rq.secure && rq.path == QLatin1String("/api/mic/open") && micOpen) return micOpen(rq);
     }
     Response r;
     r.status = rq.method == QLatin1String("POST") ? 405 : 404;
@@ -723,8 +813,9 @@ RemoteControl::Response RemoteControl::apiCmd(const Request &rq)
     const QJsonObject b = QJsonDocument::fromJson(rq.body).object();
     const Result res = handleCommand(b.value("payload").toString(), b.value("sig").toString());
     // A végleges eredmény az aláírt állapotban megy vissza; ez itt csak a gyors visszajelzés.
-    r.body = QJsonDocument(QJsonObject{{"received", true}}).toJson(QJsonDocument::Compact);
-    Q_UNUSED(res);
+    QJsonObject o{{"received", true}};
+    if (rq.secure) o = QJsonObject{{"received", true}, {"ok", res.ok}, {"msg", res.msg}};    // a mikrofon oldala az állapotot nem kéri le
+    r.body = QJsonDocument(o).toJson(QJsonDocument::Compact);
     return r;
 }
 
@@ -745,6 +836,11 @@ RemoteControl::Response RemoteControl::apiState(const Request &rq)
                                        reinterpret_cast<const unsigned char *>(unb64u(d->pub, crypto_sign_PUBLICKEYBYTES).constData())) != 0) {
         r.status = 403;
         r.body = QJsonDocument(QJsonObject{{"error", "device"}, {"message", TR("Ez az eszköz nincs párosítva (vagy letiltották).")}}).toJson(QJsonDocument::Compact);
+        return r;
+    }
+    if (!(d->rights & View)) {              // például csak távoli mikrofon: a playlist nem tartozik rá
+        r.status = 403;
+        r.body = QJsonDocument(QJsonObject{{"error", "view"}, {"message", TR("Ennek az eszköznek nincs „Nézés” joga.")}}).toJson(QJsonDocument::Compact);
         return r;
     }
     if (Device *dd = device(dev)) dd->lastSeen = nowMs();
@@ -771,6 +867,8 @@ QJsonObject RemoteControl::signedState()
             if (d.rights & Playlist) rights.append("playlist");
             if (d.rights & Live) rights.append("live");
             if (d.rights & Stop) rights.append("stop");
+            if (d.rights & Mic) rights.append("mic");
+            if (d.rights & MicSelf) rights.append("micself");
             devs.insert(d.id, QJsonObject{{"name", d.name}, {"rights", rights}});
         }
     st.insert("devices", devs);
@@ -844,7 +942,7 @@ Result RemoteControl::handleCommand(const QString &payload, const QString &sigTe
     while (!times.isEmpty() && times.first() < nowMs() - 60000) times.removeFirst();
     if (!right) r = refuse(name, TR("ismeretlen parancs"));
     else if (!(d->rights & right)) r = refuse(name, TR("ehhez nincs joga"));
-    else if ((right == Live || right == Stop) && !live_) r = refuse(name, TR("a stúdióban a Távoli élő ki van kapcsolva"));
+    else if ((right == Live || right == Stop || right == MicSelf) && !live_) r = refuse(name, TR("a stúdióban a Távoli élő ki van kapcsolva"));
     else if (times.size() >= cfg_.perMinute) r = refuse(name, TR("túl sok parancs egy percen belül"));
     else if (!validArgs(cmd, args, &why)) r = refuse(name, why);
     else if (!execute) r = refuse(name, TR("nem végrehajtható"));
@@ -865,7 +963,7 @@ Result RemoteControl::handleCommand(const QString &payload, const QString &sigTe
 }
 void RemoteControl::addLog(const QString &device, const QString &what, bool ok)
 {
-    log_.prepend({QDateTime::currentDateTime(), device, what, ok});
+    log_.prepend({eter::wallNow(), device, what, ok});
     while (log_.size() > 50) log_.removeLast();
     emit logChanged();
 }

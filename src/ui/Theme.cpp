@@ -60,6 +60,8 @@ QToolButton#rateBtn:disabled { color: #4a5160; }
 #viewSwitch QToolButton:hover:!checked { color: #ffffff; }
 #viewSwitch QToolButton:focus { border: 1px solid #5cb0ff; }
 #modeSwitch QToolButton { border: 0; border-radius: 3px; padding: 3px 12px; color: #c9ced6; font-size: 12px; font-weight: 400; }
+QToolButton#switchMenuBtn[armed="true"] { background: #d9443a; color: #ffffff; font-weight: 600; }
+#modeSwitch QToolButton[armed="true"] { background: #d9443a; color: #ffffff; font-weight: 600; }
 #modeSwitch QToolButton:checked { background: @ACC@; color: @ONACC@; font-weight: 600; border: 0; }
 QLineEdit { background: #121418; border: 1px solid #30353e; border-radius: 4px; padding: 0 8px; min-height: 26px; selection-background-color: #3a4150; }
 QLineEdit:focus { border-color: #5cb0ff; }
@@ -128,6 +130,7 @@ QPushButton[accent="true"]:hover:enabled { background: @ACCHOVER@; }
 QPushButton[accent="true"]:disabled { background: @ACCDIS@; color: #121418; }
 QPushButton[lit="true"], QPushButton[lit="true"]:disabled { background: @ACC@; border: 0; }
 QPushButton[danger="true"] { color: #ff8f85; font-weight: 600; }
+QPushButton[danger="true"]:disabled { color: #7a5450; }
 QPushButton[active="true"] { background: #14283d; border: 1px solid #5cb0ff; color: #bfe0ff; }
 QPushButton#nextButton { font-size: 16px; min-height: 56px; }
 
@@ -667,6 +670,38 @@ QColor playedColor()
     return QColor();
 }
 
+static QHash<QString, QColor> &stateColorCache()
+{
+    static QHash<QString, QColor> h;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        for (const auto &[k, label] : stateColorKeys())
+            if (k != QLatin1String("played")) h.insert(k, QColor(QSettings().value(QStringLiteral("ui/state/") + k).toString()));
+    }
+    return h;
+}
+
+QColor stateColor(const char *key)
+{
+    if (!qstrcmp(key, "played")) return playedColor();
+    return stateColorCache().value(QLatin1String(key));
+}
+
+void setStateColor(const QString &key, const QColor &c)
+{
+    const QString k = key == QLatin1String("played") ? QStringLiteral("ui/playedColor") : QStringLiteral("ui/state/") + key;
+    if (c.isValid()) QSettings().setValue(k, c.name());
+    else QSettings().remove(k);
+    if (key != QLatin1String("played")) stateColorCache().insert(key, c);
+}
+
+QList<QPair<QString, QString>> stateColorKeys()
+{
+    return {{"onair", TR("Szóló")}, {"next", TR("Következő, betöltött")}, {"played", TR("Lejátszott")}, {"selected", TR("Kijelölt")}, {"fixed", TR("Fix idejű")},
+            {"ad", TR("Reklám, reklámblokk")}, {"disabled", TR("Letiltott, kihagyott")}, {"warning", TR("Figyelmeztetés (hiányzó fájl)")}, {"emergency", TR("Vészhelyzet")}};
+}
+
 bool compactControls()
 {
     return QSettings().value(QStringLiteral("ui/compactControls"), false).toBool();
@@ -691,9 +726,41 @@ void setCurrentColors(const Colors &col, const QString &schemeId)
     reapply();
 }
 
+static QColor g_stationAccent, g_progressPlayed, g_progressIdle;
+static EndWarn g_endWarn;
+
+void setStationAccent(const QColor &col)
+{
+    if (col == g_stationAccent) return;
+    g_stationAccent = col;
+    reapply();
+}
+QColor stationAccent() { return g_stationAccent; }
+bool customProgress() { return g_progressPlayed.isValid(); }
+QColor progressColor(int player) { return g_progressPlayed.isValid() ? g_progressPlayed : playerColor(player); }
+QColor progressIdle() { return g_progressIdle.isValid() ? g_progressIdle : waveIdle; }
+const EndWarn &endWarn() { return g_endWarn; }
+
+int endWarnPhase(qint64 leftMs)
+{
+    if (g_endWarn.secs <= 0 || leftMs <= 0 || leftMs > g_endWarn.secs * 1000LL) return 0;
+    if (g_endWarn.periodMs <= 0) return 2;
+    return leftMs % g_endWarn.periodMs >= g_endWarn.periodMs / 2 ? 2 : 1;
+}
+
 void loadColors()
 {
     g_cur = currentColors();
+    if (g_stationAccent.isValid()) g_cur["accent"] = g_stationAccent;
+    {
+        QSettings s;
+        g_progressPlayed = QColor(s.value(QStringLiteral("ui/progress/played")).toString());
+        g_progressIdle = QColor(s.value(QStringLiteral("ui/progress/idle")).toString());
+        g_endWarn.secs = std::clamp(s.value(QStringLiteral("ui/endWarn/secs"), 10).toInt(), 0, 60);
+        g_endWarn.periodMs = std::clamp(s.value(QStringLiteral("ui/endWarn/period"), 1000).toInt(), 0, 4000);
+        const QColor w(s.value(QStringLiteral("ui/endWarn/color")).toString());
+        g_endWarn.color = w.isValid() ? w : QColor(QStringLiteral("#e5383b"));
+    }
     g_cache.clear();
     const Colors def = defaultColors();
     g_identity = true;

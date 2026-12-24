@@ -31,7 +31,7 @@ public:
     // A kampányok minimális távolsága óráról órára öröklődik (egy generálás alatt).
     // keepEmpty: az üres blokkhelyek is szerepelnek (a sorrendjük a blokkhelyek sorrendje: ezekre hivatkoznak az
     // órasémák reklámblokk elemei).
-    QVector<AdBlockPlan> planHour(const QDateTime &hour, const QSet<int> &unavailable, bool keepEmpty = false);
+    QVector<AdBlockPlan> planHour(const QDateTime &hour, const QSet<int> &unavailable, bool keepEmpty = false, bool withSpots = true);
     int unplaced() const { return unplaced_; }   // ennyi kért adás nem fért el (nincs blokkhely, távolság, hossz)
     void commitRotation();                       // a spotok forgatásának állása az adatbázisba
     const AdSettings &settings() const { return set_; }

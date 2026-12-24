@@ -1,5 +1,6 @@
 #include "i18n.h"
 #include "PlayerWidget.h"
+#include <QLocale>
 #include <QScreen>
 #include <QGuiApplication>
 #include "Theme.h"
@@ -64,6 +65,11 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     head->addWidget(pill_);
     head->addWidget(caption_);
     head->addWidget(vtChip_);
+    stretchChip_ = new QLabel;
+    stretchChip_->setObjectName("vtChip");
+    stretchChip_->setToolTip(TR("Időnyújtás: a szám tempója kissé eltér az eredetitől (a hangmagassága nem), hogy a fix pont pontos legyen"));
+    stretchChip_->hide();
+    head->addWidget(stretchChip_);
     head->addStretch(1);
     // A kimenet a Beállításokban választható; itt nem jelenik meg.
     outLabel->setParent(this);
@@ -82,12 +88,12 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     artist_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     artist_->setMinimumWidth(40);     // a hosszú előadónév se szélesítse ki a panelt (Preferred mellett is összehúzható)
     wave_ = new WaveformWidget;
-    wave_->setPlayedColor(theme::playerColor(index_));
+    wave_->setPlayedColor(theme::progressColor(index_));
 
     // Előadói adatok: fotó a cím mellett, a tények az előadó után, az életrajz egy gombnyomásra.
     artistPhoto_ = new QLabel;
     artistPhoto_->setObjectName("artistPhoto");
-    artistPhoto_->setFixedSize(48, 48);
+    artistPhoto_->setMinimumSize(48, 48);       // a panel mindig visszakicsinyíthető marad
     artistPhoto_->setScaledContents(false);
     artistPhoto_->hide();
     artistFacts_ = new QLabel;
@@ -110,8 +116,10 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
     artistRow->addWidget(bioBtn_);
     auto *names = new QVBoxLayout;
     names->setSpacing(2);
+    names->addStretch(1);                       // a cím és az előadó együtt marad, magas panelen is
     names->addWidget(title_);
     names->addLayout(artistRow);
+    names->addStretch(1);
     auto *top = new QHBoxLayout;
     top->setSpacing(10);
     top->addWidget(artistPhoto_, 0, Qt::AlignVCenter);
@@ -229,6 +237,12 @@ PlayerWidget::PlayerWidget(Engine *engine, Engine::Channel channel, QWidget *par
         emit outputChosen(output_->itemData(index).toString());
     });
 
+    // A nagyobb betűk se akadályozzák a panel kicsinyítését: a legkisebb magasság az alapméreté.
+    title_->setMinimumHeight(22);
+    remain_->setMinimumHeight(40);
+    artist_->setMinimumHeight(17);
+    artistFacts_->setMinimumHeight(16);
+    elapsed_->setMinimumHeight(17);
     applyPlayerSheet();
     refreshState();
 }
@@ -290,7 +304,7 @@ void PlayerWidget::startScan(const QString &path)
 void PlayerWidget::changeEvent(QEvent *e)
 {
     if (e->type() == QEvent::StyleChange && wave_) {
-        wave_->setPlayedColor(theme::playerColor(index_));
+        wave_->setPlayedColor(theme::progressColor(index_));
         applyPlayerSheet();
         refreshIcons();
     }
@@ -315,8 +329,12 @@ void PlayerWidget::applyPlayerSheet()
 {
     const QColor pc = theme::playerColor(index_);
     const QString sheet = QStringLiteral("QFrame#panel[onair=\"true\"] { border: 1px solid %1; } QLabel#bigTime[onair=\"true\"] { color: %2; } "
-                                         "QLabel#pill[state=\"onair\"] { border: 1px solid %1; background: %1; color: %3; }")
-                              .arg(pc.name(), theme::readable(pc, theme::panel, 3.0).name(), theme::onColor(pc).name());
+                                         "QLabel#pill[state=\"onair\"] { border: 1px solid %1; background: %1; color: %3; } "
+                                         "QLabel#bigTime[endwarn=\"1\"] { color: %4; } "
+                                         "QLabel#bigTime[endwarn=\"2\"] { background: %5; color: %6; border-radius: 4px; }")
+                              .arg(pc.name(), theme::readable(pc, theme::panel, 3.0).name(), theme::onColor(pc).name(),
+                                   theme::readable(theme::endWarn().color, theme::panel, 3.0).name(), theme::endWarn().color.name(),
+                                   theme::onColor(theme::endWarn().color).name());
     if (styleSheet() == sheet) return;
     theme::rawCss(this);
     setStyleSheet(sheet);
@@ -494,7 +512,7 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     }
     refreshState();
     if (!src_->loaded()) {
-        introLabel_->clear();
+        setIntroText({}, false);
         wave_->setMarker(-1);
         return;
     }
@@ -514,32 +532,95 @@ void PlayerWidget::tick(float *peakL, float *peakR)
         if (intro_ > cue_ && p < intro_) {
             const qint64 left = intro_ - p;
             const bool live = src_->playing();
-            introLabel_->setText(TR("INTRO %1:%2%3")
+            setIntroText(TR("INTRO %1:%2%3")
                                      .arg(left / eter::kRate / 60)
                                      .arg(left / eter::kRate % 60, 2, 10, QLatin1Char('0'))
-                                     .arg(live && left < 10 * eter::kRate ? QStringLiteral(".%1").arg(left * 10 / eter::kRate % 10) : QString()));
-            if (introLabel_->property("live").toBool() != live) {
-                introLabel_->setProperty("live", live);
-                introLabel_->style()->unpolish(introLabel_);
-                introLabel_->style()->polish(introLabel_);
-            }
+                                     .arg(live && left < 10 * eter::kRate ? QStringLiteral(".%1").arg(left * 10 / eter::kRate % 10) : QString()), live);
         } else {
-            introLabel_->clear();
+            setIntroText({}, false);
         }
         wave_->setMarker(intro_ > 0 && dur > 0 ? static_cast<double>(intro_) / dur : -1.0);
+    }
+    const double tempo = src_->tempo();
+    if (stretchChip_->isHidden() == (tempo != 1.0) || (tempo != 1.0 && std::fabs(stretchChip_->property("tempo").toDouble() - tempo) > 0.0001)) {
+        stretchChip_->setProperty("tempo", tempo);
+        stretchChip_->setText(TR("TEMPÓ %1 %").arg(QLocale().toString(tempo * 100, 'f', 1)));
+        stretchChip_->setVisible(tempo != 1.0);
     }
     const qint64 rawPos = src_->position();
     const qint64 pos = dur > 0 ? std::min(rawPos, dur) : rawPos;
     const bool running = src_->playing() || pos != cue_;
     if (dur > 0) {
-        remain_->setText(running ? QStringLiteral("−") + theme::formatTime(dur - pos + 47999)
-                                 : theme::formatTime(dur));
+        remain_->setText(running ? QStringLiteral("−") + theme::formatTime(qint64(double(dur - pos) / tempo) + 47999)
+                                 : theme::formatTime(qint64(double(dur) / tempo)));
         elapsed_->setText(theme::formatTime(pos) + QStringLiteral(" / ") + theme::formatTime(dur));
         wave_->setProgress(static_cast<double>(pos) / dur);
     } else {
         remain_->setText(theme::formatTime(pos));
         elapsed_->setText(TR("ismeretlen hossz"));
     }
+}
+
+// Az intro végén a kiemelés is eltűnik: szöveg nélkül a kék doboz ott maradna.
+void PlayerWidget::setIntroText(const QString &text, bool live)
+{
+    introLabel_->setText(text);
+    if (introLabel_->property("live").toBool() == live) return;
+    introLabel_->setProperty("live", live);
+    repolish(introLabel_);
+}
+
+void PlayerWidget::setEndWarning(int phase)
+{
+    if (phase == endWarn_) return;
+    endWarn_ = phase;
+    wave_->setWarn(phase);
+    remain_->setProperty("endwarn", phase);
+    repolish(remain_);
+}
+
+void PlayerWidget::resizeEvent(QResizeEvent *e)
+{
+    QFrame::resizeEvent(e);
+    fitToSize();
+}
+
+void PlayerWidget::fitToSize()
+{
+    if (!wave_ || !elapsed_) return;
+    // Ami a fejléc, a hullámforma, a gombsor és a térközök után a címnek és a képnek marad.
+    const int room = height() - 154;
+    const int side = std::clamp(std::min(room, width() / 4), 48, 260);
+    if (!photo_.isNull() && side != photoSide_) {
+        photoSide_ = side;
+        const qreal dpr = devicePixelRatioF();
+        const int px = qRound(side * dpr);
+        QPixmap round(px, px);
+        round.fill(Qt::transparent);
+        QPainter p(&round);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(0, 0, px, px), 6 * dpr, 6 * dpr);
+        p.setClipPath(path);
+        p.drawPixmap(0, 0, photo_.scaled(px, px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+        p.end();
+        round.setDevicePixelRatio(dpr);
+        artistPhoto_->setMaximumSize(side, side);
+        artistPhoto_->setPixmap(round);
+    }
+    // A betűk: legfeljebb kétszeresre, tizedes lépésekben (húzás közben ne formázzon minden képpontnál).
+    const int step = std::clamp(std::min(room * 10 / 70, width() * 10 / 560), 10, 20);
+    if (step == textStep_) return;
+    textStep_ = step;
+    auto px = [step](int base) { return QStringLiteral("font-size: %1px;").arg(base * step / 10); };
+    const int soft = 10 + (step - 10) / 2;         // a kisebb szövegek fele ennyit nőnek
+    auto pxSoft = [soft](int base) { return QStringLiteral("font-size: %1px;").arg(base * soft / 10); };
+    title_->setStyleSheet(step > 10 ? px(17) : QString());
+    remain_->setStyleSheet(step > 10 ? px(34) : QString());
+    artist_->setStyleSheet(step > 10 ? pxSoft(13) : QString());
+    elapsed_->setStyleSheet(step > 10 ? pxSoft(13) : QString());
+    artistFacts_->setStyleSheet(step > 10 ? pxSoft(12) : QString());
 }
 
 void PlayerWidget::setMeta(const QString &title, const QString &artist)
@@ -571,21 +652,13 @@ void PlayerWidget::updateArtistInfo()
     if (d.found && !d.imageFile.isEmpty() && pm.load(d.imageFile)) {
         // Négyzetesre vágva, lekerekítve.
         const int side = std::min(pm.width(), pm.height());
-        pm = pm.copy((pm.width() - side) / 2, (pm.height() - side) / 2, side, side)
-                 .scaled(96, 96, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        QPixmap round(96, 96);
-        round.fill(Qt::transparent);
-        QPainter p(&round);
-        p.setRenderHint(QPainter::Antialiasing);
-        QPainterPath path;
-        path.addRoundedRect(QRectF(0, 0, 96, 96), 12, 12);
-        p.setClipPath(path);
-        p.drawPixmap(0, 0, pm);
-        p.end();
-        round.setDevicePixelRatio(2.0);
-        artistPhoto_->setPixmap(round);
+        photo_ = pm.copy((pm.width() - side) / 2, (pm.height() - side) / 2, side, side);
+        if (side > 600) photo_ = photo_.scaled(600, 600, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        photoSide_ = 0;
+        fitToSize();
         artistPhoto_->show();
     } else {
+        photo_ = QPixmap();
         artistPhoto_->clear();
         artistPhoto_->hide();
     }

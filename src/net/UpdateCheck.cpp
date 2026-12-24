@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "net/UpdateCheck.h"
 
 #include "core/ErrorLog.h"
@@ -37,7 +38,7 @@ UpdateCheck::UpdateCheck(QObject *parent) : QObject(parent), net_(new QNetworkAc
 {
     timer_->setInterval(60 * 60 * 1000);
     connect(timer_, &QTimer::timeout, this, [this] {
-        if (enabled() && (!lastCheck().isValid() || lastCheck().secsTo(QDateTime::currentDateTime()) >= intervalSecs())) checkNow(false);
+        if (enabled() && (!lastCheck().isValid() || lastCheck().secsTo(eter::wallNow()) >= intervalSecs())) checkNow(false);
     });
 }
 
@@ -113,7 +114,7 @@ void UpdateCheck::fetch(const QStringList &urls, int index, bool manual)
             emit checked(false, TR("A keresés nem sikerült: %1").arg(why));
             return;
         }
-        QSettings().setValue("update/lastCheck", QDateTime::currentDateTime());
+        QSettings().setValue("update/lastCheck", eter::wallNow());
         const QJsonDocument doc = parsed;
         QJsonArray list = doc.array();
         if (doc.isObject()) list = QJsonArray{doc.object()};       // a /releases/latest válasza is jó
@@ -140,7 +141,7 @@ void UpdateCheck::fetch(const QStringList &urls, int index, bool manual)
         if (best.version.isEmpty() || !newer(best.version, current)) {
             has_ = false;
             emit checked(true, TR("Ez a legfrissebb verzió (%1) · ellenőrizve: %2")
-                                   .arg(current, QDateTime::currentDateTime().toString("HH:mm")));
+                                   .arg(current, eter::wallNow().toString("HH:mm")));
             return;
         }
         // Csak a GitHub kiadási oldalai nyithatók meg (a letöltés gomb ezt nyitja meg a böngészőben).

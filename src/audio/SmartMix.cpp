@@ -90,6 +90,13 @@ SmartMixPlan planSmartMix(const MixProfile &out, const MixProfile &in, double ou
         while (i < e && out.smoothDb[i] > out.bodyDb - s.fadeDepthDb) ++i;
         overlapFade = int(endMs - int64_t(i) * kStepMs);
     }
+    // Kézzel megadott befejezés: a hullámforma helyett ez dönt.
+    if (s.ending == 2) {
+        r.fadeEnding = false;
+    } else if (s.ending == 1 && !r.fadeEnding) {
+        r.fadeEnding = true;
+        overlapFade = std::max(r.fadeLenMs, 3000);
+    }
 
     // A bejövő szám eleje: az eleji csend vége, és mennyi idő alatt ér fel a szám szintjéhez (−6 dB).
     if (in.valid) {

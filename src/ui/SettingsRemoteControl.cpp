@@ -8,6 +8,10 @@
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 
+#include "qrcodegen/qrcodegen.hpp"
+#include <QImage>
+#include <QPainter>
+#include <QPixmap>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QDialog>
@@ -61,44 +65,60 @@ QString ago(qint64 ms)
 
 // A jogok jelölőnégyzetei (párosításkor és a Jogok… ablakban).
 struct RightsBoxes {
-    QCheckBox *view, *playlist, *live, *stop;
+    QCheckBox *view, *playlist, *live, *stop, *mic, *self;
     explicit RightsBoxes(QVBoxLayout *v, int rights)
     {
         view = new QCheckBox(TR("Nézés (most szól, playlist, keresés a hangtárban)"));
         playlist = new QCheckBox(TR("Playlist szerkesztése (hozzáadás, áthelyezés, törlés, visszavonás)"));
-        live = new QCheckBox(TR("Élő vezérlés (Következő, automata, cartwall)"));
+        live = new QCheckBox(TR("Élő vezérlés (Következő, üzemmód, cartwall)"));
         stop = new QCheckBox(TR("Megállítás (a stúdióban 5 mp-ig visszavonható)"));
         stop->setObjectName("danger");
-        view->setChecked(true);
-        view->setEnabled(false);   // nézés nélkül semmi sem működne
+        mic = new QCheckBox(TR("Távoli mikrofon (adásba kérhet; a mikrofont a stúdió nyitja meg)"));
+        mic->setObjectName("rightMic");
+        self = new QCheckBox(TR("Megnyitás a stúdió nélkül (maga is adásba kapcsolhat, ha a „Távoli élő” be van kapcsolva)"));
+        self->setObjectName("rightMicSelf");
+        view->setChecked(rights & View);
         playlist->setChecked(rights & Playlist);
         live->setChecked(rights & Live);
         stop->setChecked(rights & Stop);
-        for (QCheckBox *c : {view, playlist, live, stop}) v->addWidget(c);
+        mic->setChecked(rights & (Mic | MicSelf));
+        self->setChecked(rights & MicSelf);
+        for (QCheckBox *c : {view, playlist, live, stop, mic, self}) v->addWidget(c);
+        // Nézés nélkül a vezérlés nem használható; aki csak beszélni jön, annak viszont nem kell. Az önálló megnyitás a mikrofon joga.
+        auto sync = [this] {
+            const bool needs = playlist->isChecked() || live->isChecked() || stop->isChecked() || !mic->isChecked();
+            if (needs) view->setChecked(true);
+            view->setEnabled(!needs);
+            if (!mic->isChecked()) self->setChecked(false);
+            self->setEnabled(mic->isChecked());
+        };
+        for (QCheckBox *c : {playlist, live, stop, mic}) QObject::connect(c, &QCheckBox::toggled, view, sync);
+        sync();
     }
     int value() const
     {
-        return View | (playlist->isChecked() ? Playlist : 0) | (live->isChecked() ? Live : 0) | (stop->isChecked() ? Stop : 0);
+        return (view->isChecked() ? View : 0) | (playlist->isChecked() ? Playlist : 0) | (live->isChecked() ? Live : 0) | (stop->isChecked() ? Stop : 0)
+               | (mic->isChecked() ? Mic : 0) | (self->isChecked() ? MicSelf : 0);
     }
 };
 
 // Új eszköz párosítása: név és jogok → kód → a böngésző beírja → ellenőrző szám → jóváhagyás.
 class PairDialog : public QDialog {
 public:
-    PairDialog(RemoteControl *rc, QWidget *parent) : QDialog(parent), rc_(rc)
+    PairDialog(RemoteControl *rc, QWidget *parent, int rights, const QString &micUrl) : QDialog(parent), rc_(rc), micUrl_(micUrl)
     {
         setWindowTitle(TR("Új eszköz párosítása"));
-        setMinimumWidth(520);
+        setMinimumWidth(micUrl.isEmpty() ? 520 : 680);
         auto *v = new QVBoxLayout(this);
         v->setSpacing(10);
         v->addWidget(new QLabel(TR("Az eszköz neve")));
         name_ = new QLineEdit;
         name_->setObjectName("pairName");
         name_->setMaxLength(60);
-        name_->setPlaceholderText(TR("például Szerkesztő PC"));
+        name_->setPlaceholderText(micUrl.isEmpty() ? TR("például Szerkesztő PC") : TR("például Anna telefonja"));
         v->addWidget(name_);
         v->addWidget(caption(TR("JOGOK")));
-        rights_ = std::make_unique<RightsBoxes>(v, View | Playlist | Live);
+        rights_ = std::make_unique<RightsBoxes>(v, rights);
         start_ = new QPushButton(TR("Kód kérése"));
         start_->setObjectName("primary");
         v->addWidget(start_);
@@ -112,6 +132,11 @@ public:
         code_->setFont(f);
         code_->hide();
         v->addWidget(code_);
+        qr_ = new QLabel;
+        qr_->setObjectName("pairQr");
+        qr_->setAlignment(Qt::AlignCenter);
+        qr_->hide();
+        v->addWidget(qr_);
         info_ = small(QString());
         info_->setTextFormat(Qt::PlainText);
         v->addWidget(info_);
@@ -147,6 +172,11 @@ public:
             name_->setEnabled(false);
             code_->setText(code);
             code_->show();
+            // A kód a # után: a böngésző nem küldi el, csak az oldal tölti ki vele a mezőt.
+            if (!micUrl_.isEmpty()) {
+                qr_->setPixmap(qrPixmap(micUrl_ + QLatin1Char('#') + code, 220));
+                qr_->show();
+            }
             update();
         });
         connect(approve_, &QPushButton::clicked, this, [this] { rc_->approvePairing(true); });
@@ -171,6 +201,12 @@ private:
         case Pairing::None: break;
         case Pairing::Open: {
             const qint64 left = std::max<qint64>(0, p.expires - QDateTime::currentSecsSinceEpoch());
+            if (!micUrl_.isEmpty()) {
+                info_->setText(TR("Olvasd be a kódot a telefon kamerájával, vagy nyisd meg ezt a címet: %1. Ha a telefon a tanúsítványra figyelmeztet, "
+                                  "lépj tovább a webhelyre. Egyszer használható, még %2:%3-ig érvényes.")
+                                   .arg(micUrl_).arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
+                break;
+            }
             info_->setText(TR("Nyisd meg az eszköz böngészőjében ezt a címet: %1, és írd be a kódot. Egyszer használható, még "
                               "%2:%3-ig érvényes.")
                                .arg(rc_->urls().join(TR(" vagy ")))
@@ -180,16 +216,19 @@ private:
         }
         case Pairing::Requested:
             code_->hide();
+            qr_->hide();
             check_->setText(p.check);
             info_->setText(TR("A(z) „%1” párosítást kér. Ugyanez a szám látszik a böngészőben? Csak akkor engedélyezd, ha "
                               "pontosan egyezik.").arg(p.deviceName));
             break;
         case Pairing::Done:
             code_->hide();
-            info_->setText(TR("Párosítva. A böngészőben megjelenik a vezérlőfelület."));
+            qr_->hide();
+            info_->setText(micUrl_.isEmpty() ? TR("Párosítva. A böngészőben megjelenik a vezérlőfelület.") : TR("Párosítva. A telefonon be lehet kapcsolni a mikrofont."));
             break;
         case Pairing::Failed:
             code_->hide();
+            qr_->hide();
             info_->setText(p.error);
             break;
         }
@@ -199,10 +238,32 @@ private:
     QLineEdit *name_;
     std::unique_ptr<RightsBoxes> rights_;
     QPushButton *start_, *approve_, *reject_;
-    QLabel *code_, *info_, *check_;
+    QLabel *code_, *info_, *check_, *qr_;
+    QString micUrl_;
 };
 
 } // namespace
+
+QDialog *makePairDialog(RemoteControl *rc, QWidget *parent, int rights, const QString &micUrl)
+{
+    auto *d = new PairDialog(rc, parent, rights, micUrl);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    return d;
+}
+
+QPixmap qrPixmap(const QString &text, int pixels)
+{
+    const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(text.toUtf8().constData(), qrcodegen::QrCode::Ecc::MEDIUM);
+    const int n = qr.getSize() + 8, k = std::max(1, pixels / n);         // négy modulnyi világos keret kell köré
+    QImage im(n * k, n * k, QImage::Format_RGB32);
+    im.fill(Qt::white);
+    QPainter p(&im);
+    for (int y = 0; y < qr.getSize(); ++y)
+        for (int x = 0; x < qr.getSize(); ++x)
+            if (qr.getModule(x, y)) p.fillRect((x + 4) * k, (y + 4) * k, k, k, Qt::black);
+    p.end();
+    return QPixmap::fromImage(im);
+}
 
 void SettingsDialog::addRemoteControlPage(QVBoxLayout *root)
 {
@@ -335,7 +396,7 @@ void SettingsDialog::addRemoteControlPage(QVBoxLayout *root)
     prot->addWidget(small(TR("eszközönként")), 1, 2);
     prot->setColumnStretch(2, 1);
     root->addLayout(prot);
-    root->addWidget(small(TR("Élő parancs (Következő, automata, cartwall, megállítás) csak akkor megy, ha az állapotsoron a "
+    root->addWidget(small(TR("Élő parancs (Következő, üzemmód, cartwall, megállítás) csak akkor megy, ha az állapotsoron a "
                              "„Távoli élő” be van kapcsolva; az Éter indulásakor mindig kikapcsol. A távoli Megállítás előtt a "
                              "stúdióban hangjelzés szól, és 5 mp-ig visszavonható.")));
 
@@ -433,9 +494,7 @@ void SettingsDialog::addRemoteControlPage(QVBoxLayout *root)
         on->setChecked(false);
     });
     connect(pair, &QPushButton::clicked, this, [this, rc] {
-        auto *dlg = new PairDialog(rc, this);
-        dlg->setAttribute(Qt::WA_DeleteOnClose);
-        dlg->show();
+        makePairDialog(rc, this, View | Playlist | Live)->show();
     });
     connect(rightsBtn, &QPushButton::clicked, this, [this, rc, currentId] {
         const QString id = currentId();

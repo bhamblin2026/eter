@@ -124,6 +124,8 @@ static void enqueue(const QString &sql, const QVariantList &binds)
     saveQueueLocked();
 }
 
+static bool connectionLost(const QSqlError &e);
+
 int replayQueue(QSqlDatabase db, QString *err)
 {
     QMutexLocker l(&g_qMutex);
@@ -137,8 +139,14 @@ int replayQueue(QSqlDatabase db, QString *err)
         if (!ok) {
             const QString code = q.lastError().nativeErrorCode();
             // Kapcsolati hiba: később újra. Más hiba (például törölt sor): az írás elmarad, a sor megy tovább.
-            if (code == QLatin1String("2006") || code == QLatin1String("2013") || code == QLatin1String("2003") || code == QLatin1String("2002")) {
+            const bool lost = connectionLost(q.lastError());
+            // Átmeneti ok (foglalt sor, holtpont, épp leálló vagy túlterhelt szerver): szintén később.
+            if (lost || code == QLatin1String("1205") || code == QLatin1String("1213") || code == QLatin1String("1053") || code == QLatin1String("1040")) {
                 if (err) *err = q.lastError().text();
+                if (lost) {
+                    g_offline = true;
+                    g_lost = true;
+                }
                 saveQueueLocked();
                 return done;
             }

@@ -1,9 +1,11 @@
+#include "core/StationTime.h"
 #include "core/Diag.h"
 
 #include "core/CrashReport.h"
 #include "core/ErrorLog.h"
 #include "i18n.h"
 
+#include "core/Secrets.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -153,7 +155,7 @@ QString writeMiniDump()
     auto fn = reinterpret_cast<Fn>(reinterpret_cast<void *>(GetProcAddress(lib, "MiniDumpWriteDump")));
     if (!fn) return QString();
     QDir().mkpath(dumpsDir());
-    const QString path = QDir(dumpsDir()).filePath(QStringLiteral("eter-%1.dmp").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+    const QString path = QDir(dumpsDir()).filePath(QStringLiteral("eter-%1.dmp").arg(eter::wallNow().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
     HANDLE f = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return QString();
@@ -672,7 +674,7 @@ QString systemSummary()
 {
     QStringList l;
     l << QStringLiteral("Éter %1").arg(QStringLiteral(ETER_VERSION));
-    l << TR("Készült: %1").arg(QDateTime::currentDateTime().toString(Qt::ISODate));
+    l << TR("Készült: %1").arg(eter::isoWall(eter::wallNow()));
     l << TR("Rendszer: %1 (%2, %3), Qt %4").arg(QSysInfo::prettyProductName(), QSysInfo::kernelVersion(), QSysInfo::currentCpuArchitecture(),
                                                  QString::fromLatin1(qVersion()));
     l << TR("Processzormagok: %1 · memória a gépben: %2 MB").arg(QThread::idealThreadCount()).arg(totalRamMB());
@@ -730,7 +732,7 @@ public:
             deflated = false;
         }
         const quint32 crc = crc32(data);
-        const QDateTime t = QDateTime::currentDateTime();
+        const QDateTime t = eter::wallNow();
         const quint16 dosTime = quint16((t.time().hour() << 11) | (t.time().minute() << 5) | (t.time().second() / 2));
         const quint16 dosDate = quint16(((t.date().year() - 1980) << 9) | (t.date().month() << 5) | t.date().day());
         Entry e{nm, crc, quint32(body.size()), quint32(data.size()), quint32(f_->pos()), deflated, dosTime, dosDate};
@@ -812,7 +814,7 @@ QByteArray settingsText()
             || k.contains(QLatin1String("State"), Qt::CaseSensitive))
             continue;                          // ablakhelyek, elrendezés: nagyok és nem érdekesek
         QString v = s.value(k).toString();
-        if (secret.match(k).hasMatch() && !v.isEmpty()) v = QStringLiteral("***");
+        if ((secret.match(k).hasMatch() || secrets::keys().contains(k)) && !v.isEmpty()) v = QStringLiteral("***");
         if (v.size() > 300) v = v.left(300) + QStringLiteral("…");
         out << QStringLiteral("%1 = %2").arg(k, v);
     }
@@ -826,6 +828,11 @@ QStringList secretValues()
                                            QRegularExpression::CaseInsensitiveOption);
     QSettings s;
     QStringList out;
+    for (const QString &v : secrets::plainValues()) {
+        if (v.size() < 4) continue;
+        out << v;
+        if (const QUrl u(v); u.isValid() && u.host().size() >= 4) out << u.host();
+    }
     for (const QString &k : s.allKeys()) {
         if (!secret.match(k).hasMatch() || k.startsWith(QLatin1String("uiCustom/")) || k.contains(QLatin1String("Shortcut"), Qt::CaseInsensitive))
             continue;
@@ -851,7 +858,7 @@ QByteArray masked(const QByteArray &data, const QStringList &secrets)
 QFileInfoList logFiles(int days)
 {
     QFileInfoList out;
-    const QDate from = QDate::currentDate().addDays(-(std::max(1, days) - 1));
+    const QDate from = eter::today().addDays(-(std::max(1, days) - 1));
     for (const QFileInfo &fi : QDir(elog::directory()).entryInfoList({QStringLiteral("eter-*.txt")}, QDir::Files, QDir::Name)) {
         const QDate d = QDate::fromString(fi.completeBaseName().mid(5), Qt::ISODate);
         if (!d.isValid() || d >= from) out << fi;
@@ -876,7 +883,7 @@ QFileInfoList crashFiles()
 QFileInfoList dumpFiles(int days)
 {
     QFileInfoList out;
-    const QDateTime from = QDateTime::currentDateTime().addDays(-std::max(1, days));
+    const QDateTime from = eter::wallNow().addDays(-std::max(1, days));
     for (const QFileInfo &fi : QDir(dumpsDir()).entryInfoList({QStringLiteral("*.dmp")}, QDir::Files, QDir::Time))
         if (fi.lastModified() >= from) out << fi;
     return out;
@@ -946,5 +953,7 @@ QString selfTest()
     while (t.elapsed() < 2500) x = x + 1.0;
     return QStringLiteral("blokkolás kész (%1)").arg(double(x) > 0);
 }
+
+QByteArray settingsTextForTest() { return settingsText(); }
 
 } // namespace diag

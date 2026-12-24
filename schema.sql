@@ -80,8 +80,23 @@ CREATE TABLE items (
     disabled_at   INTEGER,                                               -- mikor (unix mp)
     trans         TEXT NOT NULL DEFAULT '',                              -- kilépés a következő elemre (ClockTrans; üres: a kategória szerint)
     genre         TEXT NOT NULL DEFAULT '',                              -- műfaj (szabad szöveg, a fájl címkéjéből vagy kézzel); üres = nincs megadva
-    valid_from    TEXT,
+    comment       TEXT NOT NULL DEFAULT '',                              -- megjegyzés (szabad szöveg)
+    ending        INTEGER NOT NULL DEFAULT 0 CHECK (ending BETWEEN 0 AND 2),   -- befejezés: 0 automatikus, 1 kiúszó, 2 hirtelen
+    rest_h        INTEGER NOT NULL DEFAULT 0,                            -- rotáció: legalább ennyi óra két lejátszás között; 0 = a szabály szerint
+    modified_at   INTEGER,                                               -- az adatainak utolsó kézi módosítása (unix mp)
+    valid_from    TEXT,                                                  -- „ÉÉÉÉ-HH-NN” vagy „ÉÉÉÉ-HH-NN ÓÓ:PP”; NULL = nincs korlát
     valid_until   TEXT,
+    cart_no       INTEGER NOT NULL DEFAULT 0,                            -- a szám (reklám, promó …); 0 = nincs
+    version       INTEGER NOT NULL DEFAULT 0,                            -- a szám változata (1, 2 …); 0 = nincs
+    client        TEXT NOT NULL DEFAULT '',                              -- ügyfél
+    talent        TEXT NOT NULL DEFAULT '',                              -- bemondó
+    out_cue       TEXT NOT NULL DEFAULT '',                              -- kimenő szöveg (az utolsó szavak)
+    coop_name     TEXT NOT NULL DEFAULT '',                              -- közös reklám: a partner; üres = nem közös
+    coop_pct      INTEGER NOT NULL DEFAULT 0,                            -- a partner része (%)
+    valid_days    INTEGER NOT NULL DEFAULT 0,                            -- a hét napjai bitmaszkként (1 = hétfő … 64 = vasárnap); 0 = minden nap
+    lufs          REAL,                                                  -- mért integrált hangosság (LUFS); NULL = nincs megmérve, -99 = végig csend
+    peak_db       REAL,                                                  -- mért true peak (dBTP)
+    gain_manual   INTEGER NOT NULL DEFAULT 0,                            -- 1: a gain_db kézi beállítás, a mérés nem írja át
 
     -- statisztika, az ismétlési szabályokhoz
     added_at       INTEGER NOT NULL DEFAULT (unixepoch()),
@@ -93,6 +108,7 @@ CREATE INDEX idx_items_category    ON items(category_id, enabled);
 CREATE INDEX idx_items_artist      ON items(artist COLLATE NOCASE);
 CREATE INDEX idx_items_title       ON items(title  COLLATE NOCASE);
 CREATE INDEX idx_items_last_played ON items(last_played_at);
+CREATE INDEX idx_items_cart        ON items(cart_no, version);
 
 -- Előre kiszámolt hullámforma, külön táblában, hogy az items könnyű maradjon
 CREATE TABLE waveforms (
@@ -174,7 +190,7 @@ CREATE TABLE grid_overrides (
 CREATE TABLE playlists (
     id           INTEGER PRIMARY KEY,
     air_date     TEXT NOT NULL,
-    hour         INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    hour         INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 24),   -- 24 csak az őszi óraátállítás napján
     clock_id     INTEGER REFERENCES clocks(id) ON DELETE SET NULL,  -- miből generálódott
     generated_at INTEGER,                    -- NULL = kézzel készült
     UNIQUE (air_date, hour)
@@ -345,6 +361,7 @@ INSERT INTO settings (key, value) VALUES
     ('fixed_time_policy',     'fade'),       -- 'fade' = futó elem kiúsztatása | 'wait' = megvárja a végét
     ('default_fade_out_ms',   '2500'),
     ('default_fade_curve',    'linear'),
+    ('fix_auto_follow',       '1'),          -- az Auto igazítás az üzemmódot követi (régebbi adatbázisban nincs: kézi kapcsoló)
     ('auto_mix_threshold_db', '-24');        -- automatikus mix pont: a szám vége előtt eddig halkul
 
 INSERT INTO week_grids (id, name, position) VALUES (1, '', 1);
@@ -396,6 +413,6 @@ CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at);
 CREATE TABLE ad_schedule_hist (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, air_date TEXT NOT NULL, hour INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', status TEXT NOT NULL) STRICT;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
 
-PRAGMA user_version = 33;
+PRAGMA user_version = 36;
 
 COMMIT;

@@ -1,4 +1,5 @@
 // Beállítások → Diagnosztika, és a Hibajelentés készítése ablak (core/Diag).
+#include "core/StationTime.h"
 #include "ui/SettingsDialog.h"
 
 #include "core/Diag.h"
@@ -270,7 +271,7 @@ void showDiagReport(QWidget *parent, MainWindow *mw)
     QObject::connect(saveBtn, &QPushButton::clicked, &dlg, [&dlg, options, mw] {
         QString dir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
         if (dir.isEmpty()) dir = QDir::homePath();
-        const QString name = QStringLiteral("eter-hibajelentes-%1.zip").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmm")));
+        const QString name = QStringLiteral("eter-hibajelentes-%1.zip").arg(eter::wallNow().toString(QStringLiteral("yyyyMMdd-HHmm")));
         const QString path = QFileDialog::getSaveFileName(&dlg, TR("Hibajelentés mentése"), QDir(dir).filePath(name), TR("ZIP fájl (*.zip)"));
         if (path.isEmpty()) return;
         diag::ReportOptions o = options();

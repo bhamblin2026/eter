@@ -62,6 +62,9 @@ struct ExtReport {
     int total = 0, fromLibrary = 0, added = 0, missing = 0;
     qint64 lengthMs = 0;
     QStringList missingPaths;
+    int expired = 0, disabled = 0, noFile = 0;   // a hangtárból: érvénytelen, letiltott, eltűnt fájlú elem
+    QStringList problems;
+    QString checkText() const;            // „, 1 lejárt, 2 letiltott”; üres, ha minden rendben
     QString error;
     bool fallback = false;                // nem volt fájl: a tartalék sémából
 };

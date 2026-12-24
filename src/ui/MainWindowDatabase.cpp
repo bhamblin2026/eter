@@ -2,6 +2,7 @@
 // Export: SQLite VACUUM INTO, így futó adás közben is konzisztens másolat készül.
 // Import: a kiválasztott fájl ellenőrzése, a jelenlegi adatbázis biztonsági mentése, majd újraindulás; az új
 // adatbázis az induláskor lép a régi helyére (applyPendingImport), a program a sémát magától frissíti.
+#include "core/StationTime.h"
 #include "MainWindow.h"
 #include "i18n.h"
 #include "db/DbMigrate.h"
@@ -162,7 +163,7 @@ bool MainWindow::exportDatabase(QWidget *parent)
 {
     const QString last = QSettings().value("database/exportDir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
     const QString suggested = QDir(last).filePath(QStringLiteral("eter-adatbazis-%1.sqlite")
-                                                     .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd-HHmm"))));
+                                                     .arg(eter::wallNow().toString(QStringLiteral("yyyy-MM-dd-HHmm"))));
     QString target = QFileDialog::getSaveFileName(parent, TR("Adatbázis exportálása"), suggested,
                                                   TR("Éter adatbázis (*.sqlite *.db);;Minden fájl (*)"));
     if (target.isEmpty()) return false;
@@ -256,7 +257,7 @@ bool MainWindow::stageDatabaseImport(const QString &source, QString *err, QStrin
     const QString backupDir = backupFolder(db_->path());
     QDir().mkpath(backupDir);
     const QString backup = QDir(backupDir).filePath(QStringLiteral("library-import-elott-%1.sqlite")
-                                                        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd-HHmmss"))));
+                                                        .arg(eter::wallNow().toString(QStringLiteral("yyyy-MM-dd-HHmmss"))));
     QString e;
     if (!vacuumInto(backup, &e)) {
         if (err) *err = TR("A mostani adatbázisról nem sikerült biztonsági mentést készíteni, ezért az importálás elmarad:\n%1").arg(e);
@@ -305,4 +306,13 @@ QString MainWindow::applyPendingImport(const QString &dbPath)
     }
     QFile::remove(old);
     return {};
+}
+
+void MainWindow::showMigrationReport()
+{
+    const QString text = db_->lastMigrationReport();
+    QMessageBox box(QMessageBox::Information, TR("Az adatbázis frissítése"),
+                    text.isEmpty() ? TR("Ezt az adatbázist még nem frissítette olyan Éter, amelyik jelentést készít.") : text, QMessageBox::Ok, this);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box.exec();
 }

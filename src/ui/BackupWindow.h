@@ -51,8 +51,8 @@ protected:
     void closeEvent(QCloseEvent *e) override;
 
 private:
-    void onMessage(const QJsonObject &m);
-    void storeSnapshot(const QJsonObject &m);
+    void onMessage(const QJsonObject &m, const QByteArray &blob);
+    void storeSnapshot(const QJsonObject &m, const QByteArray &blob);
     void loadTitles();
     void refresh();
     void check();
@@ -69,7 +69,8 @@ private:
     int snapshotItems_ = 0;
     bool everConnected_ = false, online_ = false, bye_ = false, takenOver_ = false, silentNoted_ = false;
     QString lastError_;
-    QLabel *banner_, *now_, *info_;
+    QLabel *banner_, *now_, *info_, *station_;
+    QString stationName_;                              // a fő gép állomásneve (a másolatból)
     QTableWidget *next_;
     QPushButton *takeBtn_;
 };

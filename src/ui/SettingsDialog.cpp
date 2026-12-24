@@ -1,7 +1,10 @@
 #include "i18n.h"
 #include "Widgets.h"
 #include "SettingsDialog.h"
+#include "SettingsProgram.h"
+#include "RemoteLogDialog.h"
 #include "net/UpdateCheck.h"
+#include "core/Secrets.h"
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QJsonDocument>
@@ -38,6 +41,7 @@
 #include "audio/ProgramLogger.h"
 #include "LoggerWeekGrid.h"
 #include "audio/TalkRecorder.h"
+#include "core/LoudnessScanner.h"
 #include "core/NowPlaying.h"
 #include "core/LibraryAnalyzer.h"
 #include "core/SmartMixConfig.h"
@@ -60,7 +64,9 @@
 #include <QDialogButtonBox>
 #include <QGridLayout>
 #include <QHash>
+#include <QDateTime>
 #include <QLabel>
+#include <QSlider>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
@@ -277,17 +283,22 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         grid->addWidget(device_[ch], ch, 2);
         grid->addWidget(test_[ch], ch, 3);
         grid->addWidget(state_[ch], ch, 4);
-        if (ch != 3) {
+        {
             // Kiegyenlítés a kimeneten: külső hangprocesszor (például Stereo Tool) elé egyenletes jelet ad.
             outProc_[ch] = new QComboBox;
-            outProc_[ch]->addItems({TR("Kiegyenlítés: ki"), TR("Kiegyenlítés: enyhe"), TR("Kiegyenlítés: közepes"), TR("Kiegyenlítés: erős")});
+            outProc_[ch]->addItems({TR("Kiegyenlítés: ki"), TR("Kiegyenlítés: enyhe"), TR("Kiegyenlítés: közepes"), TR("Kiegyenlítés: erős"), TR("Külső processzor elé")});
+            outProc_[ch]->setItemData(4, TR("Csak lassú szintezés −20 LUFS-re, −6 dBTP csúcstartalékkal, kompresszor nélkül: a hangzást a külső processzor adja"), Qt::ToolTipRole);
             outProc_[ch]->setAccessibleName(names[ch] + TR(" kimenetének kiegyenlítése"));
+            if (ch == 3)
+                outProc_[ch]->setToolTip(TR("Az előhallgatás saját feldolgozása, az adásétól függetlenül. Akkor állítható, ha az előhallgatás külön kimeneten szól."));
+            else
             outProc_[ch]->setToolTip(TR("Egyenletes hangerő ezen a kimeneten (AGC, kompresszor és limiter, a kimenet saját szálán). "
                                         "Az eszközre vonatkozik: ha több csatorna ugyanoda szól, közös a beállításuk. A rögzítés és a stream "
                                         "a feldolgozatlan jelet kapja."));
             grid->addWidget(outProc_[ch], ch, 5);
             connect(outProc_[ch], &QComboBox::activated, this, [this, ch](int index) {
-                main_->setOutputPreset(main_->outputDeviceOf(channelOf(ch)), index);
+                if (ch == 3) main_->setPreviewPreset(index);
+                else main_->setOutputPreset(main_->outputDeviceOf(channelOf(ch)), index);
                 reload();
             });
         }
@@ -334,6 +345,208 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         inNote->setObjectName("small");
         inNote->setWordWrap(true);
         root->addWidget(inNote);
+        root->addSpacing(8);
+    }
+
+    {
+        // Monitor (stúdió hangfal) és fejhallgató: az adás kimeneteit nem érintik.
+        const MainWindow::MonitorConfig cfg = MainWindow::monitorConfig();
+        auto *cap = new QLabel(TR("MONITOR ÉS FEJHALLGATÓ"));
+        cap->setObjectName("caption");
+        root->addWidget(cap);
+        auto *grid = new QGridLayout;
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(8);
+        grid->setColumnStretch(1, 1);
+        auto *dev = new QComboBox;
+        dev->setObjectName("monitorDevice");
+        dev->setAccessibleName(TR("Monitor kimenet"));
+        dev->addItem(TR("Nincs külön monitor"), QStringLiteral("@off"));
+        dev->addItem(TR("Alapértelmezett kimenet"), QString());
+        for (const auto &d : main_->engine()->devices()) dev->addItem(QString::fromStdString(d.name), QString::fromStdString(d.name));
+        if (cfg.on && dev->findData(cfg.device) < 0) dev->addItem(cfg.device + QStringLiteral(" (") + TR("nem található") + QLatin1Char(')'), cfg.device);
+        dev->setCurrentIndex(cfg.on ? std::max(1, dev->findData(cfg.device)) : 0);
+        auto *test = new QPushButton(TR("Teszthang"));
+        auto *mode = new QComboBox;
+        mode->setAccessibleName(TR("Mit hallgat"));
+        mode->addItems({TR("Adás"), TR("Előhallgatás"), TR("Mikrofon (bemenet)")});
+        mode->setCurrentIndex(cfg.mode);
+        auto *input = new QComboBox;
+        input->setAccessibleName(TR("A monitor bemenete"));
+        input->addItem(TR("Alapértelmezett bemenet"), QString());
+        for (const auto &d : main_->engine()->captureDevices()) input->addItem(QString::fromStdString(d.name), QString::fromStdString(d.name));
+        input->setCurrentIndex(std::max(0, input->findData(cfg.input)));
+        auto slider = [](double db, const QString &name) {
+            auto *s = new QSlider(Qt::Horizontal);
+            s->setRange(-60, 6);
+            s->setValue(int(std::lround(db)));
+            s->setMaximumWidth(260);
+            s->setAccessibleName(name);
+            return s;
+        };
+        auto *vol = slider(cfg.db, TR("A monitor hangereje")), *pvol = slider(cfg.phonesDb, TR("Az adás hangereje a fejhallgatóban"));
+        auto *volText = new QLabel, *pvolText = new QLabel;
+        auto *mute = new QCheckBox(TR("Bekapcsolt mikrofonnál a monitor elnémul"));
+        mute->setChecked(cfg.muteOnMic);
+        auto *phones = new QCheckBox(TR("A fejhallgatóban (az előhallgatás kimenetén) az adás is szól, ha nincs előhallgatás"));
+        phones->setObjectName("phonesProgram");
+        phones->setChecked(cfg.phones);
+        auto *state = new QLabel;
+        state->setObjectName("small");
+        state->setWordWrap(true);
+        auto *devRow = new QHBoxLayout;
+        devRow->addWidget(dev, 1);
+        devRow->addWidget(test);
+        auto *modeRow = new QHBoxLayout;
+        modeRow->addWidget(mode);
+        modeRow->addWidget(input, 1);
+        auto *volRow = new QHBoxLayout;
+        volRow->addWidget(vol, 1);
+        volRow->addWidget(volText);
+        volRow->addStretch(1);
+        auto *pvolRow = new QHBoxLayout;
+        pvolRow->addWidget(pvol, 1);
+        pvolRow->addWidget(pvolText);
+        pvolRow->addStretch(1);
+        grid->addWidget(new QLabel(TR("Monitor kimenet")), 0, 0);
+        grid->addLayout(devRow, 0, 1);
+        grid->addWidget(new QLabel(TR("Mit hallgat")), 1, 0);
+        grid->addLayout(modeRow, 1, 1);
+        grid->addWidget(new QLabel(TR("Hangerő")), 2, 0);
+        grid->addLayout(volRow, 2, 1);
+        grid->addWidget(mute, 3, 1);
+        grid->addWidget(new QLabel(TR("Fejhallgató")), 4, 0);
+        grid->addWidget(phones, 4, 1);
+        grid->addWidget(new QLabel(TR("Az adás hangereje")), 5, 0);
+        grid->addLayout(pvolRow, 5, 1);
+        root->addLayout(grid);
+        root->addWidget(state);
+        auto *note = new QLabel(TR("A monitor és a fejhallgató kb. 60 ms késéssel követi az adást, és nem hat rá. A „Mikrofon” a hangkártya bemenetét adja a "
+                                   "hangfalra: ha a mikrofon hallja a hangfalat, gerjedhet."));
+        note->setObjectName("small");
+        note->setWordWrap(true);
+        root->addWidget(note);
+        auto show = [this, dev, test, mode, input, vol, volText, mute, phones, pvol, pvolText, state] {
+            const bool on = dev->currentData().toString() != QLatin1String("@off");
+            for (QWidget *w : {static_cast<QWidget *>(mode), static_cast<QWidget *>(vol), static_cast<QWidget *>(mute)}) w->setEnabled(on);
+            test->setEnabled(on && main_->engine()->monitorOutputOn());
+            input->setVisible(mode->currentIndex() == 2);
+            pvol->setEnabled(phones->isChecked());
+            auto db = [](int v) { return v <= -60 ? TR("néma") : (v > 0 ? QStringLiteral("+") : QString()) + QString::number(v).replace(QLatin1Char('-'), QStringLiteral("−")) + QStringLiteral(" dB"); };
+            volText->setText(db(vol->value()));
+            pvolText->setText(db(pvol->value()));
+            QStringList t;
+            if (on && !main_->monitorError().isEmpty()) t << TR("A monitor nem szól: %1").arg(main_->monitorError());
+            else if (on && main_->programOn(dev->currentData().toString()))
+                t << TR("Ezen a kimeneten az adás is szól: a monitor hangereje és elnémítása arra nem hat. Külön eszközt válassz.");
+            if (phones->isChecked() && main_->programOn(main_->outputDeviceOf(eter::Engine::Pfl)))
+                t << TR("Az előhallgatás és az adás kimenete ugyanaz, így a fejhallgató beállításának nincs hatása.");
+            state->setText(t.join(QLatin1Char('\n')));
+            state->setVisible(!t.isEmpty());
+        };
+        auto store = [dev, mode, input, vol, mute, phones, pvol] {
+            MainWindow::MonitorConfig c;
+            c.on = dev->currentData().toString() != QLatin1String("@off");
+            c.device = c.on ? dev->currentData().toString() : QString();
+            c.mode = mode->currentIndex();
+            c.input = input->currentData().toString();
+            c.db = vol->value();
+            c.muteOnMic = mute->isChecked();
+            c.phones = phones->isChecked();
+            c.phonesDb = pvol->value();
+            MainWindow::setMonitorConfig(c);
+        };
+        for (QComboBox *c : {dev, mode, input})
+            connect(c, &QComboBox::activated, this, [this, store, show] { store(); main_->applyMonitor(); show(); });
+        for (QSlider *s : {vol, pvol})
+            connect(s, &QSlider::valueChanged, this, [this, store, show] { store(); main_->applyMonitorLevel(); show(); });
+        for (QCheckBox *c : {mute, phones})
+            connect(c, &QCheckBox::toggled, this, [this, store, show] { store(); main_->applyMonitorLevel(); show(); });
+        connect(test, &QPushButton::clicked, this, [this] { main_->engine()->testToneMonitor(); });
+        connect(main_, &MainWindow::devicesChanged, state, show);
+        show();
+        root->addSpacing(8);
+    }
+
+    {
+        // Elemek hangereje: mérés és beállítás a célhangosságra. A fájlokat nem módosítja, csak a lejátszás hangerejét.
+        LoudnessScanner *ls = main_->loudness();
+        const LoudnessScanner::Config cfg = ls->config();
+        auto *cap = new QLabel(TR("ELEMEK HANGEREJE"));
+        cap->setObjectName("caption");
+        root->addWidget(cap);
+        auto *autoNew = new QCheckBox(TR("Az új elemek mérése és beállítása magától"));
+        autoNew->setObjectName("loudnessNew");
+        autoNew->setChecked(cfg.measureNew);
+        root->addWidget(autoNew);
+        auto num = [](double min, double max, double v, const QString &unit) {
+            auto *s = new QDoubleSpinBox;
+            s->setRange(min, max);
+            s->setDecimals(1);
+            s->setSingleStep(0.5);
+            s->setSuffix(QLatin1Char(' ') + unit);
+            s->setValue(v);
+            return s;
+        };
+        auto *target = num(-30, -8, cfg.target, QStringLiteral("LUFS"));
+        auto *peak = num(-9, 0, cfg.maxPeak, QStringLiteral("dBTP"));
+        auto *row = new QHBoxLayout;
+        row->addWidget(new QLabel(TR("Célhangosság")));
+        row->addWidget(target);
+        row->addSpacing(14);
+        row->addWidget(new QLabel(TR("a csúcs legfeljebb")));
+        row->addWidget(peak);
+        row->addStretch(1);
+        root->addLayout(row);
+        auto *all = new QPushButton(TR("Az egész hangtár megmérése"));
+        auto *state = new QLabel;
+        state->setObjectName("small");
+        auto *run = new QHBoxLayout;
+        run->addWidget(all);
+        run->addWidget(state, 1);
+        root->addLayout(run);
+        auto *note = new QLabel(TR("A fájlok nem változnak: a program a lejátszáskor állítja be a hangerőt. A mérés a háttérben fut, egyszerre egy elemen. "
+                                   "Az egész hangtár megmérése után a zenék hangereje az adásban is megváltozik; a kézzel beállított hangerő marad."));
+        note->setObjectName("small");
+        note->setWordWrap(true);
+        root->addWidget(note);
+        auto show = [this, all, state] {
+            LoudnessScanner *l = main_->loudness();
+            if (!l) return;
+            const int n = l->pending();
+            all->setText(n ? TR("Leállítás") : TR("Az egész hangtár megmérése"));
+            state->setText(n ? TR("mérés: még %1 elem").arg(n) : QString());
+        };
+        auto store = [this, autoNew, target, peak] {
+            LoudnessScanner::Config c;
+            c.measureNew = autoNew->isChecked();
+            c.target = target->value();
+            c.maxPeak = peak->value();
+            LoudnessScanner::saveConfig(c);
+            main_->loudness()->configure(c);
+        };
+        connect(autoNew, &QCheckBox::toggled, this, [store](bool on) {
+            // Az „új” elem: ami a bekapcsolás után kerül a hangtárba.
+            if (on) QSettings().setValue(QStringLiteral("loudness/since"), QDateTime::currentSecsSinceEpoch());
+            store();
+        });
+        auto *later = new QTimer(this);                              // az új cél a mért elemekre is érvényes, ha megállt a léptetés
+        later->setSingleShot(true);
+        later->setInterval(900);
+        connect(later, &QTimer::timeout, this, [this, state] {
+            if (const int n = main_->loudness()->applyTarget()) state->setText(TR("%1 mért elem hangereje az új célhoz igazítva").arg(n));
+        });
+        for (QDoubleSpinBox *s : {target, peak}) connect(s, &QDoubleSpinBox::valueChanged, this, [store, later] { store(); later->start(); });
+        connect(all, &QPushButton::clicked, this, [this, show] {
+            LoudnessScanner *l = main_->loudness();
+            if (l->pending()) l->stop();
+            else if (QMessageBox::question(this, TR("Az egész hangtár megmérése"),
+                                           TR("A megmért elemek hangereje a célhangosságra áll be, és ez az adásban is hallható. Indulhat?")) == QMessageBox::Yes)
+                l->measureLibrary();
+            show();
+        });
+        connect(ls, &LoudnessScanner::statusChanged, all, show);
+        show();
         root->addSpacing(8);
     }
 
@@ -1577,6 +1790,80 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         small(TR("A visszaszámláló a lejátszó alján, piros sávban mutatja, mennyi van hátra az adásban lévő elemből (automata "
                  "módban a következő indulásáig)."));
 
+        // Folyamatsáv színei és a vége-figyelmeztetés.
+        auto themeColor = [this](const QString &key, const QString &title, const QColor &def) {
+            auto *w = new QWidget;
+            auto *l = new QHBoxLayout(w);
+            l->setContentsMargins(0, 0, 0, 0);
+            l->setSpacing(4);
+            auto *b = new QPushButton;
+            auto *x = new QPushButton(QStringLiteral("×"));
+            x->setToolTip(TR("Vissza a színsémából jövő színre"));
+            x->setFixedWidth(30);
+            x->setStyleSheet(QStringLiteral("QPushButton { padding: 4px 0; }"));
+            w->setMaximumWidth(200);
+            auto refresh = [key, b] {
+                const QColor c(QSettings().value(key).toString());
+                if (c.isValid()) {
+                    QPixmap pm(14, 14);
+                    pm.fill(c);
+                    b->setIcon(QIcon(pm));
+                    b->setText(c.name());
+                } else {
+                    b->setIcon(QIcon());
+                    b->setText(TR("Témából"));
+                }
+            };
+            refresh();
+            connect(b, &QPushButton::clicked, this, [=, this] {
+                const QColor cur(QSettings().value(key).toString());
+                const QColor c = pickCustomColor(this, cur.isValid() ? cur : def, title);
+                if (!c.isValid()) return;
+                QSettings().setValue(key, c.name());
+                refresh();
+                theme::reapply();
+            });
+            connect(x, &QPushButton::clicked, this, [=] {
+                QSettings().remove(key);
+                refresh();
+                theme::reapply();
+            });
+            l->addWidget(b, 1);
+            l->addWidget(x);
+            return w;
+        };
+        cap(TR("FOLYAMATSÁV ÉS VÉGE-FIGYELMEZTETÉS"));
+        small(TR("A lejátszók hullámformájának színei; „Témából”: a lejátszott rész a lejátszó színét kapja. A szám utolsó "
+                 "másodperceiben a hátralévő idő és a sáv a figyelmeztető színnel villog: a főablakban, az A/B/C sávon, a "
+                 "műsorvezetői nézetben és a böngészős távvezérlőben is."));
+        auto *wf = new QFormLayout;
+        wf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        wf->addRow(TR("Lejátszott rész"), themeColor(QStringLiteral("ui/progress/played"), TR("A folyamatsáv lejátszott része"), theme::playerColor(0)));
+        wf->addRow(TR("Hátralévő rész"), themeColor(QStringLiteral("ui/progress/idle"), TR("A folyamatsáv hátralévő része"), theme::waveIdle));
+        auto *warnSecs = new QComboBox;
+        warnSecs->setObjectName("endWarnSecs");
+        warnSecs->addItem(TR("ki"), 0);
+        for (int s : {5, 10, 15, 20, 30, 45, 60}) warnSecs->addItem(TR("az utolsó %1 mp-ben").arg(s), s);
+        warnSecs->setCurrentIndex(std::max(0, warnSecs->findData(theme::endWarn().secs)));
+        wf->addRow(TR("Figyelmeztetés a szám végén"), warnSecs);
+        auto *warnRate = new QComboBox;
+        warnRate->setObjectName("endWarnRate");
+        warnRate->addItem(TR("folyamatosan világít"), 0);
+        warnRate->addItem(TR("lassan villog"), 1000);
+        warnRate->addItem(TR("gyorsan villog"), 500);
+        warnRate->setCurrentIndex(std::max(0, warnRate->findData(theme::endWarn().periodMs)));
+        wf->addRow(TR("Villogás"), warnRate);
+        wf->addRow(TR("Figyelmeztető szín"), themeColor(QStringLiteral("ui/endWarn/color"), TR("A vége-figyelmeztetés színe"), theme::endWarn().color));
+        root->addLayout(wf);
+        connect(warnSecs, &QComboBox::activated, this, [warnSecs] {
+            QSettings().setValue(QStringLiteral("ui/endWarn/secs"), warnSecs->currentData().toInt());
+            theme::reapply();
+        });
+        connect(warnRate, &QComboBox::activated, this, [warnRate] {
+            QSettings().setValue(QStringLiteral("ui/endWarn/period"), warnRate->currentData().toInt());
+            theme::reapply();
+        });
+
         cap(TR("LEJÁTSZÓGOMBOK"));
         small(TR("Alacsony: a Következő gomb és a lejátszók gombjai kb. 40 %-kal alacsonyabbak (a szélességük marad), így több hely "
                  "jut a playlistnek és a hangtárnak."));
@@ -1594,6 +1881,93 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             theme::reapply();
             main_->applyControlSize();
         });
+
+        cap(TR("ÜZEMMÓDVÁLTÁS"));
+        small(TR("Védelem a véletlen módváltás ellen: ha rákérdez, a gomb „Biztos?” feliratra vált, és csak az 5 mp-en belüli "
+                 "második nyomásra vált át (a dupla kattintás nem számít). Kockázatos: átmenet közben, 20 mp-cel a következő elem "
+                 "előtt, reklám vagy élő mikrofon alatt, és egy perccel fix pont előtt. A böngészős távvezérlőre is érvényes."));
+        auto *guard = new QComboBox;
+        guard->setObjectName("modeGuard");
+        guard->addItem(TR("csak kockázatos helyzetben (alap)"), QStringLiteral("critical"));
+        guard->addItem(TR("mindig, ha szól valami"), QStringLiteral("playing"));
+        guard->addItem(TR("soha"), QStringLiteral("off"));
+        guard->setCurrentIndex(std::max(0, guard->findData(QSettings().value(QStringLiteral("ui/modeGuard"), QStringLiteral("critical")).toString())));
+        auto *gf = new QFormLayout;
+        gf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        gf->addRow(TR("Rákérdez"), guard);
+        root->addLayout(gf);
+        connect(guard, &QComboBox::activated, this, [guard] { QSettings().setValue(QStringLiteral("ui/modeGuard"), guard->currentData().toString()); });
+
+        cap(TR("HOSSZ A PLAYLISTBEN"));
+        small(TR("Teljes hossz: a kezdőponttól a végpontig (Cue In – Cue Out). Tényleges játékidő: a kezdőponttól az outro kezdetéig, "
+                 "vagyis amennyi után a következő elem indul; a becsült kezdési idők is ezzel számolnak."));
+        auto *lenMode = new QComboBox;
+        lenMode->setObjectName("playlistLength");
+        lenMode->addItem(TR("teljes hossz (alap)"), QStringLiteral("full"));
+        lenMode->addItem(TR("tényleges játékidő"), QStringLiteral("run"));
+        lenMode->addItem(TR("mindkettő"), QStringLiteral("both"));
+        lenMode->setCurrentIndex(std::max(0, lenMode->findData(QSettings().value(QStringLiteral("ui/playlistLength"), QStringLiteral("full")).toString())));
+        auto *lmf = new QFormLayout;
+        lmf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        lmf->addRow(TR("Hossz"), lenMode);
+        root->addLayout(lmf);
+        connect(lenMode, &QComboBox::activated, this, [this, lenMode] {
+            QSettings().setValue(QStringLiteral("ui/playlistLength"), lenMode->currentData().toString());
+            main_->applyLengthMode();
+        });
+
+        cap(TR("ÜZEMI SZÍNEK"));
+        small(TR("A playlist sorainak és az állomásállapotnak a színe állapotonként. „Alap”: a szokásos szín (a szóló és a betöltött soroknál a "
+                 "lejátszóé, a többinél a kategóriáé)."));
+        {
+            auto *g = new QGridLayout;
+            g->setHorizontalSpacing(10);
+            g->setVerticalSpacing(6);
+            int n = 0;
+            for (const auto &[key, label] : theme::stateColorKeys()) {
+                if (key == QLatin1String("played")) continue;          // külön, lent
+                auto *b = new QPushButton;
+                b->setObjectName(QStringLiteral("state_") + key);
+                auto *x = new QPushButton(QStringLiteral("×"));
+                x->setToolTip(TR("Vissza az alap színre"));
+                x->setAccessibleName(TR("%1: vissza az alap színre").arg(label));
+                x->setFixedWidth(30);
+                auto show = [b, x, key = key] {
+                    const QColor c = theme::stateColor(key.toLatin1().constData());
+                    QPixmap pm(14, 14);
+                    pm.fill(c.isValid() ? c : QColor(Qt::transparent));
+                    b->setIcon(c.isValid() ? QIcon(pm) : QIcon());
+                    b->setText(c.isValid() ? c.name() : TR("Alap"));
+                    x->setEnabled(c.isValid());
+                };
+                show();
+                connect(b, &QPushButton::clicked, this, [this, show, key = key, label = label] {
+                    const QColor cur = theme::stateColor(key.toLatin1().constData());
+                    const QColor c = QColorDialog::getColor(cur.isValid() ? cur : theme::amber, this, label);
+                    if (!c.isValid()) return;
+                    theme::setStateColor(key, c);
+                    show();
+                    main_->refreshPlaylistView();
+                    main_->syncEmergencyUi();
+                });
+                connect(x, &QPushButton::clicked, this, [this, show, key = key] {
+                    theme::setStateColor(key, QColor());
+                    show();
+                    main_->refreshPlaylistView();
+                    main_->syncEmergencyUi();
+                });
+                auto *lab = new QLabel(label);
+                lab->setBuddy(b);
+                const int col = n % 2 * 4;
+                g->addWidget(lab, n / 2, col);
+                g->addWidget(b, n / 2, col + 1);
+                g->addWidget(x, n / 2, col + 2);
+                ++n;
+            }
+            g->setColumnMinimumWidth(3, 24);
+            g->setColumnStretch(8, 1);
+            root->addLayout(g);
+        }
 
         cap(TR("LEJÁTSZOTT SOROK"));
         small(TR("A playlist lejátszott sorai alapból halványítva látszanak. Saját színnel (a NexGen sémában ciánkék) színezett "
@@ -1630,6 +2004,21 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         fpxRow->addStretch(1);
         auto *ff = new QFormLayout;
         ff->addRow(TR("Betűméret"), fpxRow);
+        // Elemenként: a hangtár és a cartwall betűje (0 = a program betűméretével együtt).
+        for (const auto &[key, label] : {std::pair{"ui/libraryFontPx", TR("A hangtár listája")}, std::pair{"ui/cartFontPx", TR("A cartwall gombjai")}}) {
+            auto *sb = new QSpinBox;
+            sb->setObjectName(QLatin1String(key));
+            sb->setRange(9, 30);
+            sb->setSpecialValueText(TR("alap"));
+            sb->setSuffix(QStringLiteral(" px"));
+            sb->setValue(QSettings().value(QLatin1String(key), 9).toInt());
+            ff->addRow(label, sb);
+            connect(sb, &QSpinBox::valueChanged, this, [this, k = QString::fromLatin1(key)](int v) {
+                if (v <= 9) QSettings().remove(k);
+                else QSettings().setValue(k, v);
+                main_->applyListFonts();
+            });
+        }
         root->addLayout(ff);
         connect(fpx, &QSpinBox::valueChanged, this, [](int v) {
             QSettings().setValue(QStringLiteral("ui/fontPx"), v);
@@ -2109,501 +2498,19 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         showStatus();
     }
 
-    root = newPage(TR("Automatikus mix"));
-    {
-        Database *db = main_->database();
-        auto caption = [&](const QString &t) {
-            auto *c = new QLabel(t);
-            c->setObjectName("caption");
-            root->addWidget(c);
-        };
-        auto note = [&](const QString &t) {
-            auto *l = new QLabel(t);
-            l->setObjectName("small");
-            l->setWordWrap(true);
-            root->addWidget(l);
-        };
-        auto *form = new QFormLayout;
-        auto dbSpin = [](double v, double lo, double hi, const QString &suffix, int decimals = 0) {
-            auto *s = new QDoubleSpinBox;
-            s->setRange(lo, hi);
-            s->setDecimals(decimals);
-            s->setSingleStep(decimals ? 0.5 : 1);
-            s->setSuffix(suffix);
-            s->setValue(v);
-            return s;
-        };
-        // Sablonok: az automatikus mix beállításainak elmentett változatai, a hangtár kategóriáihoz rendelhetők.
-        caption(TR("SABLON"));
-        note(TR("A lenti beállítások sablonként is elmenthetők, és a sablon a hangtár kategóriáihoz rendelhető (Hangtár → "
-                "Kategóriák…). Az ilyen kategóriájú elem utáni átmenetet a sablonja szerint keveri a program (a bejövő elem "
-                "kezdőpontjának küszöbét a bejövő elem sablonja szerint); sablon nélkül az alapbeállítás érvényes. Itt "
-                "választhatod ki, melyiket szerkeszted: az „Alkalmazás” abba ment."));
-        auto *tplRow = new QHBoxLayout;
-        tplRow->setSpacing(6);
-        auto *tplSel = new QComboBox;
-        tplSel->setObjectName("mixTemplate");
-        tplSel->setMinimumWidth(240);
-        auto *tplNew = new QPushButton(TR("Mentés új sablonként…"));
-        tplNew->setObjectName("mixTemplateNew");
-        auto *tplRename = new QPushButton(TR("Átnevezés…"));
-        auto *tplDelete = new QPushButton(TR("Törlés"));
-        tplDelete->setProperty("danger", true);
-        tplRow->addWidget(tplSel, 1);
-        tplRow->addWidget(tplNew);
-        tplRow->addWidget(tplRename);
-        tplRow->addWidget(tplDelete);
-        root->addLayout(tplRow);
-        auto *tplCats = new QLabel;
-        tplCats->setObjectName("small");
-        tplCats->setWordWrap(true);
-        root->addWidget(tplCats);
-
-        // Előnézet: két mintaelem átmenete a lapon éppen beállított értékekkel (az „Alkalmazás” előtt is).
-        caption(TR("ELŐNÉZET"));
-        auto *pvRow = new QHBoxLayout;
-        pvRow->setSpacing(8);
-        auto *pvLabel = new QLabel(TR("Példa átmenet"));
-        auto *pvScenario = new QComboBox;
-        pvScenario->setObjectName("mixPreviewScenario");
-        pvScenario->addItems(MixPreview::scenarioNames());
-        pvRow->addWidget(pvLabel);
-        pvRow->addWidget(pvScenario, 1);
-        root->addLayout(pvRow);
-        auto *preview = new MixPreview;
-        root->addWidget(preview);
-        auto *pvSummary = new QLabel;
-        pvSummary->setObjectName("mixPreviewSummary");
-        pvSummary->setWordWrap(true);
-        pvSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        root->addWidget(pvSummary);
-        connect(preview, &MixPreview::summaryChanged, pvSummary, &QLabel::setText);
-        connect(pvScenario, &QComboBox::currentIndexChanged, preview, &MixPreview::setScenario);
-
-        caption(TR("OKOS MIX"));
-        note(TR("Két zene között (automatikus mix módban) a program megnézi a kimenő szám végét és a következő elejét: "
-                "lassan elhalkuló végnél korábban keveri rá a következőt, hirtelen végnél szorosan illeszti; lágy, felfutó "
-                "intrónál hosszabb a ráúsztatás, erős kezdésnél rövid. A Mix editorban (automatikus mix módban) a "
-                "kiválasztott átmenetnél kiírja, mit tervezett."));
-        const eter::SmartMixSettings cur = loadSmartMix(db);
-        auto *smartOn = new QCheckBox(TR("Okos mix bekapcsolva"));
-        smartOn->setObjectName("smartMixOn");
-        smartOn->setChecked(cur.enabled);
-        root->addWidget(smartOn);
-        auto *endDepth = dbSpin(cur.endDepthDb, 6, 50, TR(" dB"));
-        endDepth->setToolTip(TR("A szám hallható vége ott van, ahol a jel ennyivel a szám átlagos szintje alá esik"));
-        auto *fadeDepth = dbSpin(cur.fadeDepthDb, 2, 30, TR(" dB"));
-        fadeDepth->setToolTip(TR("Lecsengő végnél: a következő szám akkor indul, amikor a kimenő ennyit halkult (nagyobb érték: később)"));
-        auto *introMax = dbSpin(cur.introMaxMs / 1000.0, 0, 30, TR(" mp"), 1);
-        introMax->setToolTip(TR("Lágy, felfutó intrónál a következő szám legfeljebb ennyivel indul a kimenő vége előtt"));
-        auto *tight = dbSpin(cur.tightMs / 1000.0, 0, 3, TR(" mp"), 2);
-        tight->setSingleStep(0.05);
-        tight->setToolTip(TR("Hirtelen véget érő szám és erős kezdés: ennyi az átfedés (0: pontosan a vége után)"));
-        auto *maxOverlap = dbSpin(cur.maxOverlapMs / 1000.0, 0, 30, TR(" mp"), 1);
-        maxOverlap->setToolTip(TR("Semmilyen esetben nem szól tovább együtt a két szám"));
-        form->addRow(TR("Hallható vég: a szám szintje alatt"), endDepth);
-        form->addRow(TR("Lecsengő végnél a következő indul, ha a kimenő ennyit halkult"), fadeDepth);
-        form->addRow(TR("Lágy intrónál legfeljebb ennyivel korábban indul"), introMax);
-        form->addRow(TR("Hirtelen vég, erős kezdés: átfedés"), tight);
-        form->addRow(TR("Leghosszabb átfedés"), maxOverlap);
-        root->addLayout(form);
-
-        caption(TR("TEMPÓ ÉS HANGNEM"));
-        auto *flowOn = new QCheckBox(TR("Tempó és hangnem figyelése"));
-        flowOn->setChecked(cur.flowAware);
-        root->addWidget(flowOn);
-        note(TR("Ha a két szám tempója eltér, vagy a hangnemük nem illik össze (Camelot-kerék), az átfedés rövidebb, és a "
-                "kimenő szám az átfedés alatt végig halkul – így nem csúszik szét az ütem, és nem szól össze két nem illő "
-                "hangnem. A fél- és a dupla tempó egyezőnek számít. Ismeretlen tempó vagy hangnem nem korlátoz."));
-        auto *form2 = new QFormLayout;
-        auto *tempoTol = dbSpin(cur.tempoTolPct, 0, 50, TR(" %"));
-        auto *clash = dbSpin(cur.clashOverlapMs / 1000.0, 0, 30, TR(" mp"), 1);
-        form2->addRow(TR("Egyezőnek számító tempóeltérés"), tempoTol);
-        form2->addRow(TR("Ütköző tempónál vagy hangnemnél az átfedés legfeljebb"), clash);
-        root->addLayout(form2);
-
-        caption(TR("MINDEN ELEM, REJTETT SZÁM, CSENDVÉDELEM"));
-        note(TR("Automatikus mix módban a jingle, reklám, hírek és voice track átmeneteit is a program kezelheti: levágja a "
-                "csendet a kimenő elem végéről és a következő elejéről, és szorosan egymás után indítja őket (átúsztatás "
-                "nélkül). A rejtett szám (a dal után hosszú csend, majd még valami) a csendnél véget ér. A csendvédelem "
-                "akkor is továbblép, ha bármi más miatt hosszabb ideig nem szól semmi."));
-        auto *allItems = new QCheckBox(TR("Automatikus mix a nem zenei elemeknél is (jingle, reklám, hírek, voice track)"));
-        allItems->setObjectName("smartAllItems");
-        allItems->setChecked(cur.allItems);
-        root->addWidget(allItems);
-        auto *savedWins = new QCheckBox(TR("A Mix editorban mentett átmenet és az elem saját mix pontja ilyenkor is érvényes"));
-        savedWins->setObjectName("smartSavedWins");
-        savedWins->setChecked(cur.savedWins);
-        savedWins->setToolTip(TR("Kikapcsolva automatikus mix módban minden átmenetet a program kever; a mentett voice track akkor is marad"));
-        root->addWidget(savedWins);
-        auto *hidden = new QCheckBox(TR("Rejtett szám felismerése"));
-        hidden->setObjectName("smartHidden");
-        hidden->setChecked(cur.hiddenTrack);
-        root->addWidget(hidden);
-        auto *deadOn = new QCheckBox(TR("Csendvédelem: ha a szóló elem hosszabb ideig néma, induljon a következő"));
-        deadOn->setObjectName("deadAirOn");
-        deadOn->setChecked(deadAirGuard(db));
-        root->addWidget(deadOn);
-        auto *form4 = new QFormLayout;
-        auto *gap = dbSpin(cur.segueGapMs / 1000.0, 0, 3, TR(" mp"), 2);
-        gap->setSingleStep(0.05);
-        gap->setToolTip(TR("Nem zenei elemnél ekkora szünet van az egyik hallható vége és a következő eleje között (0: azonnal)"));
-        auto *hiddenSil = dbSpin(cur.hiddenSilenceMs / 1000.0, 1, 30, TR(" mp"), 1);
-        hiddenSil->setToolTip(TR("Ilyen hosszú csend után a szám második felében a szám véget ér, ha utána még jön valami"));
-        auto *deadSec = dbSpin(deadAirMs(db) / 1000.0, 1, 30, TR(" mp"), 1);
-        deadSec->setToolTip(TR("Automata módban, ha a szóló elem második felében ennyi ideig −50 dB alatt van a jel"));
-        form4->addRow(TR("Szünet nem zenei elemnél"), gap);
-        form4->addRow(TR("Rejtett szám előtti csend legalább"), hiddenSil);
-        form4->addRow(TR("Csendvédelem ennyi néma idő után"), deadSec);
-        root->addLayout(form4);
-        auto syncEnabled = [=] {
-            gap->setEnabled(allItems->isChecked());
-            savedWins->setEnabled(allItems->isChecked());
-            hiddenSil->setEnabled(hidden->isChecked());
-            deadSec->setEnabled(deadOn->isChecked());
-        };
-        syncEnabled();
-        for (QCheckBox *c : {allItems, hidden, deadOn}) connect(c, &QCheckBox::toggled, this, syncEnabled);
-
-        caption(TR("EGYSZERŰ MÓD"));
-        note(TR("Ha az okos mix ki van kapcsolva (vagy a kimenő szám elemzése még nem készült el): a mix pont az utolsó "
-                "hely, ahol a jel még a küszöb fölött van, és a kimenő szám onnan úszik ki. A bejövő szám ott indul, ahol "
-                "a jel először a kezdőpont küszöbe fölé ér (a mentett kezdőpont ezt felülírja)."));
-        auto *form3 = new QFormLayout;
-        auto *thr = dbSpin(db->setting("auto_mix_threshold_db", "-24").toDouble(), -60, -3, TR(" dB"));
-        auto *cueThr = dbSpin(db->setting("auto_cue_threshold_db", "-45").toDouble(), -80, -10, TR(" dB"));
-        cueThr->setObjectName("autoCueThreshold");
-        auto *defFade = dbSpin(db->setting("default_fade_out_ms", "2500").toDouble() / 1000.0, 0.1, 15, TR(" mp"), 1);
-        form3->addRow(TR("Mix pont küszöbe"), thr);
-        form3->addRow(TR("Kezdőpont küszöbe"), cueThr);
-        auto *trimLead = new QCheckBox(TR("Az eleji csend levágása minden elemnél"));
-        trimLead->setObjectName("autoTrimLead");
-        trimLead->setToolTip(TR("Ha az elemnek nincs megadott kezdőpontja, a lejátszás ott indul, ahol a jel először a "
-                                "kezdőpont küszöbe fölé ér: zenénél, jinglénél, fix időpontban vagy kézzel indítva is. "
-                                "(Ha szinte az egész fájl csend, nem vág.)"));
-        trimLead->setChecked(db->setting("auto_trim_lead", "1") == QLatin1String("1"));
-        connect(trimLead, &QCheckBox::toggled, this, [db](bool on) { db->setSetting("auto_trim_lead", on ? "1" : "0"); });
-        form3->addRow(QString(), trimLead);
-        // Cue out küszöb: a „Csend levágása” a végpontot is kiszámolja (zenére és nem zenére külön küszöb); azonnal mentődik.
-        auto *outMusic = dbSpin(db->setting("cue_out_music_db", "-50").toDouble(), -90, -20, TR(" dB"));
-        outMusic->setObjectName("cueOutMusic");
-        outMusic->setToolTip(TR("A zene végén ennél halkabb szakasz kerül a cue out mögé. A fájl végén végleg a küszöb alá esik a hang."));
-        auto *outJingle = dbSpin(db->setting("cue_out_jingle_db", "-40").toDouble(), -90, -20, TR(" dB"));
-        outJingle->setObjectName("cueOutJingle");
-        outJingle->setToolTip(TR("Ugyanez a jingle-re, hangsávra és más nem zenei elemre."));
-        auto *outTail = dbSpin(db->setting("cue_out_tail_ms", "300").toDouble() / 1000.0, 0, 5, TR(" mp"), 1);
-        outTail->setObjectName("cueOutTail");
-        outTail->setToolTip(TR("A küszöb alá esés után ennyi halk lecsengés még megmarad a cue out előtt (0: éles vágás)."));
-        auto *outTrim = new QCheckBox(TR("A Csend levágása a cue outot is beállítja (ahol még nincs megadva)"));
-        outTrim->setObjectName("cueOutTrim");
-        outTrim->setChecked(db->setting("cue_out_trim", "1") == QLatin1String("1"));
-        auto *outImport = new QCheckBox(TR("A háttérelemzés is beállítja a cue outot a zenéknél (ahol még nincs megadva)"));
-        outImport->setObjectName("cueOutImport");
-        outImport->setChecked(db->setting("cue_out_import", "0") == QLatin1String("1"));
-        connect(outMusic, &QDoubleSpinBox::valueChanged, this, [db](double v) { db->setSetting("cue_out_music_db", QString::number(v)); });
-        connect(outJingle, &QDoubleSpinBox::valueChanged, this, [db](double v) { db->setSetting("cue_out_jingle_db", QString::number(v)); });
-        connect(outTail, &QDoubleSpinBox::valueChanged, this, [db](double v) { db->setSetting("cue_out_tail_ms", QString::number(qRound(v * 1000))); });
-        connect(outTrim, &QCheckBox::toggled, this, [db](bool on) { db->setSetting("cue_out_trim", on ? "1" : "0"); });
-        connect(outImport, &QCheckBox::toggled, this, [db](bool on) { db->setSetting("cue_out_import", on ? "1" : "0"); });
-        form3->addRow(TR("Cue out küszöb – zene"), outMusic);
-        form3->addRow(TR("Cue out küszöb – jingle és más nem zenei elem"), outJingle);
-        form3->addRow(TR("Lecsengés a küszöb után"), outTail);
-        form3->addRow(QString(), outTrim);
-        form3->addRow(QString(), outImport);
-        form3->addRow(TR("Alapértelmezett kiúsztatás"), defFade);
-        root->addLayout(form3);
-
-        auto *row = new QHBoxLayout;
-        auto *apply = new QPushButton(TR("Alkalmazás"));
-        apply->setObjectName("smartMixApply");
-        auto *defaults = new QPushButton(TR("Alapértékek"));
-        row->addWidget(apply);
-        row->addWidget(defaults);
-        row->addStretch(1);
-        root->addLayout(row);
-        root->addStretch(1);
-        connect(defaults, &QPushButton::clicked, this, [=] {
-            const eter::SmartMixSettings d;
-            smartOn->setChecked(d.enabled);
-            endDepth->setValue(d.endDepthDb);
-            fadeDepth->setValue(d.fadeDepthDb);
-            introMax->setValue(d.introMaxMs / 1000.0);
-            tight->setValue(d.tightMs / 1000.0);
-            maxOverlap->setValue(d.maxOverlapMs / 1000.0);
-            flowOn->setChecked(d.flowAware);
-            tempoTol->setValue(d.tempoTolPct);
-            clash->setValue(d.clashOverlapMs / 1000.0);
-            thr->setValue(-24);
-            cueThr->setValue(-45);
-            outMusic->setValue(-50);
-            outJingle->setValue(-40);
-            outTail->setValue(0.3);
-            outTrim->setChecked(true);
-            outImport->setChecked(false);
-            defFade->setValue(2.5);
-            allItems->setChecked(d.allItems);
-            savedWins->setChecked(d.savedWins);
-            hidden->setChecked(d.hiddenTrack);
-            deadOn->setChecked(true);
-            gap->setValue(d.segueGapMs / 1000.0);
-            hiddenSil->setValue(d.hiddenSilenceMs / 1000.0);
-            deadSec->setValue(3.0);
-        });
-        // A sablonba kerülő értékek az űrlapról (a csendvédelem minden elemre közös, az csak az alapbeállításban van).
-        auto collect = [=] {
-            auto ms = [](QDoubleSpinBox *s) { return QString::number(qRound(s->value() * 1000)); };
-            QJsonObject v{{"smart_mix", smartOn->isChecked() ? "1" : "0"},
-                          {"smart_end_depth_db", QString::number(endDepth->value())},
-                          {"smart_fade_depth_db", QString::number(fadeDepth->value())},
-                          {"smart_intro_max_ms", ms(introMax)},
-                          {"smart_tight_ms", ms(tight)},
-                          {"smart_max_overlap_ms", ms(maxOverlap)},
-                          {"smart_flow", flowOn->isChecked() ? "1" : "0"},
-                          {"smart_tempo_tol_pct", QString::number(qRound(tempoTol->value()))},
-                          {"smart_clash_overlap_ms", ms(clash)},
-                          {"auto_mix_threshold_db", QString::number(thr->value())},
-                          {"auto_cue_threshold_db", QString::number(cueThr->value())},
-                          {"default_fade_out_ms", ms(defFade)},
-                          {"smart_all_items", allItems->isChecked() ? "1" : "0"},
-                          {"smart_saved_wins", savedWins->isChecked() ? "1" : "0"},
-                          {"smart_hidden_track", hidden->isChecked() ? "1" : "0"},
-                          {"smart_segue_gap_ms", ms(gap)},
-                          {"smart_hidden_silence_ms", ms(hiddenSil)}};
-            return v;
-        };
-        // Az előnézet a lap aktuális értékeivel (minden változtatásra).
-        auto updatePreview = [=] {
-            const QJsonObject v = collect();
-            preview->setValues(loadSmartMix(db, &v), thr->value(), cueThr->value(), qRound(defFade->value() * 1000));
-        };
-        for (QDoubleSpinBox *sp : {endDepth, fadeDepth, introMax, tight, maxOverlap, tempoTol, clash, thr, cueThr, defFade, gap, hiddenSil})
-            connect(sp, &QDoubleSpinBox::valueChanged, this, updatePreview);
-        for (QCheckBox *c : {smartOn, flowOn, allItems, hidden}) connect(c, &QCheckBox::toggled, this, updatePreview);
-        updatePreview();
-        // Az űrlap kitöltése egy sablon (vagy az alapbeállítás) értékeivel.
-        auto fill = [=](const QJsonObject *tpl) {
-            const MixValues v{db, tpl};
-            const eter::SmartMixSettings c = loadSmartMix(db, tpl);
-            smartOn->setChecked(c.enabled);
-            endDepth->setValue(c.endDepthDb);
-            fadeDepth->setValue(c.fadeDepthDb);
-            introMax->setValue(c.introMaxMs / 1000.0);
-            tight->setValue(c.tightMs / 1000.0);
-            maxOverlap->setValue(c.maxOverlapMs / 1000.0);
-            flowOn->setChecked(c.flowAware);
-            tempoTol->setValue(c.tempoTolPct);
-            clash->setValue(c.clashOverlapMs / 1000.0);
-            allItems->setChecked(c.allItems);
-            savedWins->setChecked(c.savedWins);
-            hidden->setChecked(c.hiddenTrack);
-            gap->setValue(c.segueGapMs / 1000.0);
-            hiddenSil->setValue(c.hiddenSilenceMs / 1000.0);
-            thr->setValue(v.get("auto_mix_threshold_db", "-24").toDouble());
-            cueThr->setValue(v.get("auto_cue_threshold_db", "-45").toDouble());
-            defFade->setValue(v.get("default_fade_out_ms", "2500").toDouble() / 1000.0);
-        };
-        // A sablonválasztó: 0 = alapbeállítás; mellette, mely kategóriák használják.
-        auto refreshTemplates = [=](int select) {
-            const QVector<MixTemplate> list = loadMixTemplates(db);
-            QSignalBlocker b(tplSel);
-            tplSel->clear();
-            tplSel->addItem(TR("Alapbeállítás (minden kategória, amelyhez nincs sablon)"), 0);
-            for (const MixTemplate &t : list) tplSel->addItem(t.name, t.id);
-            tplSel->setCurrentIndex(std::max(0, tplSel->findData(select)));
-            const int id = tplSel->currentData().toInt();
-            QStringList cats;
-            for (const Category &c : db->categories())
-                if (categoryOwnMixTemplate(db, c.id) == id && id > 0) cats << c.label();
-            tplCats->setText(id == 0 ? QString()
-                             : cats.isEmpty() ? TR("Ehhez a sablonhoz még nincs kategória rendelve (Hangtár → Kategóriák…).")
-                                              : TR("Ezek a kategóriák használják: %1").arg(cats.join(QStringLiteral(", "))));
-            tplCats->setVisible(id != 0);
-            tplRename->setEnabled(id != 0);
-            tplDelete->setEnabled(id != 0);
-            deadOn->setEnabled(id == 0);
-            deadSec->setEnabled(id == 0 && deadOn->isChecked());
-            deadOn->setToolTip(id == 0 ? QString() : TR("A csendvédelem minden elemre közös: az alapbeállításban állítható"));
-        };
-        auto templateValues = [db](int id) {
-            for (const MixTemplate &t : loadMixTemplates(db))
-                if (t.id == id) return t.values;
-            return QJsonObject();
-        };
-        refreshTemplates(0);
-        connect(tplSel, &QComboBox::activated, this, [=] {
-            const int id = tplSel->currentData().toInt();
-            const QJsonObject vals = templateValues(id);
-            fill(id ? &vals : nullptr);
-            refreshTemplates(id);
-        });
-        connect(tplNew, &QPushButton::clicked, this, [=, this] {
-            bool ok = false;
-            QString name = qEnvironmentVariable("ETER_TEMPLATE_NAME");
-            if (name.isEmpty())
-                name = QInputDialog::getText(this, TR("Mix sablon"), TR("A sablon neve (például Dance, Ballada, Rock):"),
-                                             QLineEdit::Normal, QString(), &ok).trimmed();
-            if (name.isEmpty()) return;
-            QVector<MixTemplate> list = loadMixTemplates(db);
-            MixTemplate t;
-            for (const MixTemplate &x : list) t.id = std::max(t.id, x.id);
-            ++t.id;
-            t.name = name;
-            t.values = collect();
-            list.push_back(t);
-            saveMixTemplates(db, list);
-            refreshTemplates(t.id);
-            main_->reloadMixSettings();
-        });
-        connect(tplRename, &QPushButton::clicked, this, [=, this] {
-            const int id = tplSel->currentData().toInt();
-            if (!id) return;
-            bool ok = false;
-            const QString name = QInputDialog::getText(this, TR("Mix sablon"), TR("A sablon új neve:"), QLineEdit::Normal,
-                                                       tplSel->currentText(), &ok).trimmed();
-            if (!ok || name.isEmpty()) return;
-            QVector<MixTemplate> list = loadMixTemplates(db);
-            for (MixTemplate &t : list)
-                if (t.id == id) t.name = name;
-            saveMixTemplates(db, list);
-            refreshTemplates(id);
-        });
-        connect(tplDelete, &QPushButton::clicked, this, [=, this] {
-            const int id = tplSel->currentData().toInt();
-            if (!id) return;
-            if (QMessageBox::question(this, TR("Mix sablon"), TR("Törlöd a(z) „%1” sablont? Az ehhez rendelt kategóriák ezután az "
-                                                               "alapbeállítás szerint keverednek.").arg(tplSel->currentText()),
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
-                return;
-            QVector<MixTemplate> list = loadMixTemplates(db);
-            list.erase(std::remove_if(list.begin(), list.end(), [id](const MixTemplate &t) { return t.id == id; }), list.end());
-            saveMixTemplates(db, list);
-            for (const Category &c : db->categories())
-                if (categoryOwnMixTemplate(db, c.id) == id) setCategoryMixTemplate(db, c.id, 0);
-            fill(nullptr);
-            refreshTemplates(0);
-            main_->reloadMixSettings();
-        });
-        connect(apply, &QPushButton::clicked, this, [=, this] {
-            const int id = tplSel->currentData().toInt();
-            if (id) {
-                // Sablon: az űrlap értékei a sablonba kerülnek; az alapbeállítás nem változik.
-                QVector<MixTemplate> list = loadMixTemplates(db);
-                for (MixTemplate &t : list)
-                    if (t.id == id) t.values = collect();
-                saveMixTemplates(db, list);
-                main_->reloadMixSettings();
-                return;
-            }
-            const QJsonObject v = collect();
-            for (auto it = v.begin(); it != v.end(); ++it) db->setSetting(it.key(), it.value().toString());
-            auto ms = [](QDoubleSpinBox *s) { return QString::number(qRound(s->value() * 1000)); };
-            db->setSetting("dead_air_guard", deadOn->isChecked() ? "1" : "0");
-            db->setSetting("dead_air_ms", ms(deadSec));
-            main_->reloadMixSettings();
-        });
-
-        caption(TR("ASSZISZTÁLT MÓD"));
-        auto *assistAuto = new QCheckBox(TR("A kézzel beállított átmenet asszisztált módban is magától indul"));
-        assistAuto->setObjectName("assistAutoTransitions");
-        assistAuto->setChecked(db->setting("assist_auto_transitions", "0") == QLatin1String("1"));
-        root->addWidget(assistAuto);
-        note(TR("Ha két elem közé a Mix editorban vagy a playlist mini mix editorában átmenetet állítottál be, a következő "
-                "elem a mix pontnál magától indul, nem kell a jobb Ctrl. A többi elem továbbra is rád vár. A playlistben az "
-                "ilyen átmenet jele zöld „MIX ▶”. A fix időpontú elem asszisztált módban így sem indul magától."));
-        connect(assistAuto, &QCheckBox::toggled, this, [=, this](bool on) {
-            db->setSetting("assist_auto_transitions", on ? "1" : "0");
-            main_->reloadMixSettings();
-        });
-    }
+    const ProgramSettings program{main_->database(), main_->playerCount(), [this] { main_->reloadMixSettings(); }};
+    buildMixSettings(this, newPage(TR("Automatikus mix")), program);
 
     addExternalPage(newPage(TR("Külső playlistek")));
     addWatchPage(newPage(TR("Figyelt mappák")));
     addWebhooksPage(newPage(TR("Webhookok")));
     addMicPage(newPage(TR("Mikrofon")));
+    addRemoteMicPage(newPage(TR("Távoli mikrofon")));
 
-    root = newPage(TR("Playlist"));
-    {
-        Database *db = main_->database();
-        auto *cap = new QLabel(TR("LEJÁTSZOTT ELEMEK"));
-        cap->setObjectName("caption");
-        root->addWidget(cap);
-        auto *about = new QLabel(TR("Alapból az utolsó 30 lejátszott elem látszik a playlist tetején. Bekapcsolva a lejátszott elemek "
-                                    "magától eltűnnek a playlistből (a hangtárból nem), és csak a beállított számú marad látható."));
-        about->setObjectName("small");
-        about->setWordWrap(true);
-        root->addWidget(about);
-        auto *rem = new QCheckBox(TR("A lejátszott elemek automatikusan eltűnnek a playlistből"));
-        rem->setObjectName("removePlayed");
-        rem->setChecked(db->setting("remove_played", "0") == QLatin1String("1"));
-        root->addWidget(rem);
-        auto *keepRow = new QHBoxLayout;
-        auto *keep = new QSpinBox;
-        keep->setRange(0, 30);
-        keep->setSuffix(TR(" elem"));
-        keep->setValue(std::clamp(db->setting("keep_played", "0").toInt(), 0, 30));
-        keep->setEnabled(rem->isChecked());
-        keepRow->addWidget(new QLabel(TR("Ennyi lejátszott elem maradjon látható")));
-        keepRow->addWidget(keep);
-        keepRow->addStretch(1);
-        root->addLayout(keepRow);
-        connect(rem, &QCheckBox::toggled, this, [=, this](bool on) {
-            keep->setEnabled(on);
-            db->setSetting("remove_played", on ? "1" : "0");
-            main_->reloadMixSettings();
-        });
-        connect(keep, &QSpinBox::valueChanged, this, [=, this](int v) {
-            db->setSetting("keep_played", QString::number(v));
-            main_->reloadMixSettings();
-        });
+    buildPlaylistSettings(this, newPage(TR("Playlist")), program);
 
-        root->addSpacing(14);
-        auto *cap2 = new QLabel(TR("ELEMEK LEJÁTSZÓRA OSZTÁSA"));
-        cap2->setObjectName("caption");
-        root->addWidget(cap2);
-        auto *about2 = new QLabel(TR("Alapból a lejátszók körben követik egymást (A → B → C). Bekapcsolva megadhatod, hogy egy elemfajta "
-                                     "melyik lejátszóra kerüljön, például a zene a B-re, a jingle az A-ra. Ha a kijelölt lejátszó éppen foglalt, "
-                                     "az elem a következő szabad lejátszóra kerül, így semmi nem akad meg."));
-        about2->setObjectName("small");
-        about2->setWordWrap(true);
-        root->addWidget(about2);
-        auto *mapOn = new QCheckBox(TR("Elemfajta szerinti lejátszó használata"));
-        mapOn->setObjectName("playerMapOn");
-        mapOn->setChecked(db->setting("player_map", "0") == QLatin1String("1"));
-        root->addWidget(mapOn);
-        auto *grid = new QGridLayout;
-        grid->setHorizontalSpacing(10);
-        grid->setVerticalSpacing(6);
-        grid->setColumnStretch(2, 1);
-        QList<QComboBox *> combos;
-        int gr = 0;
-        for (const QString &k : kindKeys()) {
-            auto *cb = new QComboBox;
-            cb->setObjectName(QStringLiteral("playerMap_") + k);
-            cb->addItem(TR("Automatikus (körben)"), -1);
-            for (int p = 0; p < main_->playerCount(); ++p) cb->addItem(TR("%1 lejátszó").arg(QChar('A' + p)), p);
-            const int cur = db->setting(QStringLiteral("player_map_") + k, "-1").toInt();
-            const int ix = cb->findData(cur);
-            cb->setCurrentIndex(ix < 0 ? 0 : ix);
-            cb->setEnabled(mapOn->isChecked());
-            grid->addWidget(new QLabel(kindLabel(k)), gr, 0);
-            grid->addWidget(cb, gr, 1);
-            combos << cb;
-            connect(cb, &QComboBox::activated, this, [=, this] {
-                db->setSetting(QStringLiteral("player_map_") + k, QString::number(cb->currentData().toInt()));
-                main_->reloadMixSettings();
-            });
-            ++gr;
-        }
-        root->addLayout(grid);
-        connect(mapOn, &QCheckBox::toggled, this, [=, this](bool on) {
-            for (QComboBox *c : combos) c->setEnabled(on);
-            db->setSetting("player_map", on ? "1" : "0");
-            main_->reloadMixSettings();
-        });
-        root->addStretch(1);
-    }
-
-    root = newPage(TR("Óra"));
+    root = newPage(TR("Óra és időzóna"));
+    addTimePage(root);
     {
         // Az Óra panel kinézete: digitális (elemenként testreszabható) vagy stúdióóra. A változás azonnal látszik.
         auto *cap = new QLabel(TR("AZ ÓRA KINÉZETE"));
@@ -2760,6 +2667,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         auto *above = new QCheckBox(TR("A dátum az óra fölött"));
         above->setChecked(cs.value("clock/date/above", false).toBool());
         df->addRow(QString(), above);
+        df->addRow(TR("Az Óra panel háttere"), colorPick(QStringLiteral("clock/bg"), TR("Az Óra panel háttere")));
         root->addSpacing(6);
         root->addLayout(df);
         connect(dfmt, &QComboBox::activated, this, [this, dfmt] {
@@ -2812,7 +2720,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             QSettings s;
             s.remove("clock");
             main_->applyClockStyle();
-            showPage(TR("Óra"));
+            showPage(TR("Óra és időzóna"));
         });
         auto *rr = new QHBoxLayout;
         rr->addWidget(reset);
@@ -3301,7 +3209,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             if (!i.ok) return TR("Nem sikerült kapcsolódni: %1").arg(i.error);
             QString t = TR("Kapcsolódva: %1.").arg(i.version);
             if (!i.hasData) return t + QLatin1Char(' ') + TR("A szerveren még nincs Éter-adat.");
-            const QDateTime hb = QDateTime::fromSecsSinceEpoch(i.heartbeat);
+            const QDateTime hb = eter::local(i.heartbeat);
             return t + QLatin1Char(' ') + TR("Éter-adat a szerveren: %1 elem a hangtárban; utoljára a(z) „%2” gép írta (%3).")
                                              .arg(i.items).arg(i.writerName, i18n::locale().toString(hb, QLocale::ShortFormat));
         };
@@ -3585,7 +3493,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         if (!pass.isEmpty()) {
             const QByteArray salt = remote::newSalt();
             s.setValue("remote/salt", salt.toBase64());
-            s.setValue("remote/key", remote::deriveKey(salt, pass).toBase64());
+            s.setValue("remote/key", secrets::protectBytes(remote::deriveKey(salt, pass).toBase64()));
             remPass->clear();
             remPass->setPlaceholderText(TR("új jelszó (üresen: marad a régi)"));
         }
@@ -3593,45 +3501,96 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         s.setValue("remote/port", remPort->value());
         main_->configureRemote();
         remoteState_->setText(TR("Állapot: %1").arg(main_->remoteStatus()));
+        if (refillUsers_) refillUsers_();                     // az új alap jelszó sora
     });
     remoteState_->setText(TR("Állapot: %1").arg(main_->remoteStatus())
                           + TR("\nA szerkesztő gépen: Fájl → Távoli szerkesztő, vagy az Éter indítása --editor kapcsolóval."));
 
-    // Felhasználók: saját jelszó és jogok. Az alap jelszóval (felhasználónév nélkül) mindenhez van jog.
+    auto *finger = new QLabel(TR("A kapcsolat titkosított. Ennek a gépnek az ujjlenyomata: %1 – a szerkesztőben ugyanezt kell látni.").arg(remote::stationFingerprint()));
+    finger->setObjectName("small");
+    finger->setWordWrap(true);
+    finger->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    root->addWidget(finger);
+
+    // Felhasználók: saját jelszó és jogok; az első sor az alap jelszó (felhasználónév nélkül).
     root->addSpacing(6);
     auto *usersCap = new QLabel(TR("FELHASZNÁLÓK"));
     usersCap->setObjectName("caption");
     root->addWidget(usersCap);
-    auto *usersNote = new QLabel(TR("A fenti alap jelszóval (felhasználónév nélkül) mindenhez van jog. Itt további "
-                                    "felhasználók vehetők fel saját jelszóval és korlátozott jogokkal; a szerkesztőben a nevükkel lépnek be."));
+    auto *usersNote = new QLabel(TR("A pipák azonnal érvényesek; aki éppen be van lépve, annál a következő belépéstől. A szerkesztők a nevükkel lépnek be, "
+                                    "az első sor a fenti alap jelszó (felhasználónév nélkül)."));
     usersNote->setObjectName("small");
     usersNote->setWordWrap(true);
     root->addWidget(usersNote);
-    auto *users = new QTableWidget(0, 2);
+    const QStringList perms = remote::allPerms();
+    auto *users = new QTableWidget(0, 1 + int(perms.size()));
     users->setObjectName("remoteUsers");
-    users->setHorizontalHeaderLabels({TR("Név"), TR("Jogok")});
+    const QHash<QString, QString> heads{{QStringLiteral("order"), TR("Sorrend")}, {QStringLiteral("delete"), TR("Törlés a playlistből")}, {QStringLiteral("insert"), TR("Beszúrás")},
+                                        {QStringLiteral("mix"), TR("Mix")}, {QStringLiteral("upload"), TR("Feltöltés")}, {QStringLiteral("backup"), TR("Tartalék playout")},
+                                        {QStringLiteral("library"), TR("Hangtár, Produkció")}, {QStringLiteral("schedule"), TR("Napló")},
+                                        {QStringLiteral("ads"), TR("Reklám")}, {QStringLiteral("requests"), TR("Kérések")},
+                                        {QStringLiteral("live"), TR("Élő vezérlés")}, {QStringLiteral("settings"), TR("Beállítások")}};
+    QStringList headers{TR("Név")};
+    for (const QString &p : perms) headers << heads.value(p, remote::permName(p));
+    users->setHorizontalHeaderLabels(headers);
+    for (int i = 0; i < perms.size(); ++i) users->horizontalHeaderItem(i + 1)->setToolTip(remote::permName(perms[i]));
     users->verticalHeader()->hide();
     users->setSelectionBehavior(QAbstractItemView::SelectRows);
     users->setSelectionMode(QAbstractItemView::SingleSelection);
     users->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    users->horizontalHeader()->setStretchLastSection(true);
-    users->setColumnWidth(0, 160);
-    makeColumnsResizable(users, QStringLiteral("remoteUsers"));
-    users->setMinimumHeight(120);
+    users->horizontalHeader()->setDefaultAlignment(Qt::Alignment(int(Qt::AlignCenter) | int(Qt::TextWordWrap)));
+    users->horizontalHeader()->setMinimumHeight(54);
+    // Minden jog fejléce olvasható marad; ha nem fér ki, vízszintesen görgethető.
+    users->horizontalHeader()->setStyleSheet(QStringLiteral("QHeaderView::section { padding: 4px 5px; }"));
+    users->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    users->horizontalHeader()->setMinimumSectionSize(46);
+    users->ensurePolished();
+    users->horizontalHeader()->ensurePolished();
+    const QFontMetrics hm(users->horizontalHeader()->font());
+    for (int i = 1; i < headers.size(); ++i) {
+        int w = 34;
+        for (const QString &word : headers[i].split(QRegularExpression(QStringLiteral("\\s+")))) w = std::max(w, hm.horizontalAdvance(word));
+        users->setColumnWidth(i, w + 14);
+    }
+    users->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    users->setMinimumHeight(170);
     root->addWidget(users, 1);
-    auto fillUsers = [users] {
+    auto fillUsers = [users, perms] {
+        const QSignalBlocker block(users);
         users->setRowCount(0);
         for (const remote::User &u : remote::loadUsers()) {
-            if (u.name.isEmpty()) continue;
-            QStringList names;
-            for (const QString &p : u.perms) names << remote::permName(p);
             const int r = users->rowCount();
             users->insertRow(r);
-            users->setItem(r, 0, new QTableWidgetItem(u.name));
-            users->setItem(r, 1, new QTableWidgetItem(names.isEmpty() ? TR("csak megtekintés") : names.join(QStringLiteral(", "))));
+            auto *name = new QTableWidgetItem(u.name.isEmpty() ? TR("Alap jelszó") : u.name);
+            name->setData(Qt::UserRole, u.name);
+            users->setItem(r, 0, name);
+            for (int i = 0; i < perms.size(); ++i) {
+                // Valódi jelölőnégyzet középen: billentyűvel és képernyőolvasóval is kezelhető.
+                auto *cell = new QWidget;
+                auto *h = new QHBoxLayout(cell);
+                h->setContentsMargins(0, 0, 0, 0);
+                auto *box = new QCheckBox;
+                box->setAccessibleName(QStringLiteral("%1: %2").arg(name->text(), remote::permName(perms[i])));
+                box->setToolTip(remote::permName(perms[i]));
+                box->setChecked(u.perms.contains(perms[i]));
+                h->addWidget(box, 0, Qt::AlignCenter);
+                users->setCellWidget(r, i + 1, cell);
+                QObject::connect(box, &QCheckBox::toggled, users, [users, who = u.name, p = perms[i]](bool on) {
+                    QVector<remote::User> all = remote::loadUsers();
+                    for (remote::User &x : all)
+                        if (x.name == who) {
+                            x.perms.removeAll(p);
+                            if (on) x.perms << p;
+                        }
+                    remote::saveUsers(all);
+                    emit users->cellChanged(-1, -1);              // a playout átveszi
+                });
+            }
         }
     };
+    connect(users, &QTableWidget::cellChanged, this, [this](int r, int) { if (r < 0) main_->configureRemote(); });
     fillUsers();
+    refillUsers_ = fillUsers;
     auto *ub = new QHBoxLayout;
     auto *addUser = new QPushButton(TR("Új felhasználó…"));
     auto *editUser = new QPushButton(TR("Szerkesztés…"));
@@ -3640,6 +3599,10 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     ub->addWidget(editUser);
     ub->addWidget(delUser);
     ub->addStretch(1);
+    auto *changes = new QPushButton(TR("Távoli módosítások…"));
+    changes->setToolTip(TR("Ki, mikor, mit módosított távolról"));
+    connect(changes, &QPushButton::clicked, this, [this] { RemoteLogDialog(this).exec(); });
+    ub->addWidget(changes);
     root->addLayout(ub);
     // Egy felhasználó szerkesztése (name üres: új).
     auto editOne = [this, fillUsers](const QString &name) {
@@ -3664,7 +3627,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         for (const QString &p : remote::allPerms()) {
             auto *b = new QCheckBox(remote::permName(p));
             b->setChecked(index >= 0 ? all[index].perms.contains(p)
-                                     : (p != QLatin1String("delete") && p != QLatin1String("upload") && p != QLatin1String("backup")));
+                                     : (p == QLatin1String("order") || p == QLatin1String("insert") || p == QLatin1String("mix")));
             b->setProperty("perm", p);
             v->addWidget(b);
             boxes << b;
@@ -3702,13 +3665,18 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         fillUsers();
     };
     connect(addUser, &QPushButton::clicked, this, [editOne] { editOne(QString()); });
-    connect(editUser, &QPushButton::clicked, this, [users, editOne] {
-        if (users->currentRow() >= 0) editOne(users->item(users->currentRow(), 0)->text());
-    });
-    connect(users, &QTableWidget::cellDoubleClicked, this, [users, editOne](int r) { editOne(users->item(r, 0)->text()); });
+    auto editRow = [users, editOne, remPass](int r) {
+        if (r < 0) return;
+        const QString name = users->item(r, 0)->data(Qt::UserRole).toString();
+        if (name.isEmpty()) remPass->setFocus();              // az alap jelszó fent cserélhető, a jogai a táblázatban
+        else editOne(name);
+    };
+    connect(editUser, &QPushButton::clicked, this, [users, editRow] { editRow(users->currentRow()); });
+    connect(users, &QTableWidget::cellDoubleClicked, this, [editRow](int r) { editRow(r); });
     connect(delUser, &QPushButton::clicked, this, [this, users, fillUsers] {
         if (users->currentRow() < 0) return;
-        const QString name = users->item(users->currentRow(), 0)->text();
+        const QString name = users->item(users->currentRow(), 0)->data(Qt::UserRole).toString();
+        if (name.isEmpty()) return;
         if (QMessageBox::question(this, TR("Felhasználó törlése"), TR("Törlöd: %1?").arg(name), QMessageBox::Yes | QMessageBox::No,
                                   QMessageBox::No) != QMessageBox::Yes)
             return;
@@ -3781,7 +3749,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             test_[ch]->setEnabled(!unused);
             QString st = busy ? TR("szól – zárolva") : unused ? TR("nem használt (2 lejátszó)") : QString();
             if (outProc_[ch]) {
-                outProc_[ch]->setEnabled(!unused);
+                outProc_[ch]->setEnabled(!unused && !(ch == 3 && main_->previewShared()));
                 const auto m = main_->engine()->outputProcMeters(main_->outputDeviceOf(channelOf(ch)).toStdString());
                 if (m.active && !unused) st += (st.isEmpty() ? QString() : QStringLiteral(" · ")) + TR("%1 LUFS").arg(m.lufs, 0, 'f', 1);
             }
@@ -3808,7 +3776,7 @@ void SettingsDialog::reload()
         device_[ch]->blockSignals(false);
         if (outProc_[ch]) {
             outProc_[ch]->blockSignals(true);
-            outProc_[ch]->setCurrentIndex(main_->outputPreset(main_->outputDeviceOf(channelOf(ch))));
+            outProc_[ch]->setCurrentIndex(ch == 3 && !main_->previewShared() ? main_->previewPreset() : main_->outputPreset(main_->outputDeviceOf(channelOf(ch))));
             outProc_[ch]->blockSignals(false);
         }
     }

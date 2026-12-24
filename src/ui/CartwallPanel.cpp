@@ -4,6 +4,7 @@
 #include "SchedulerPage.h"
 #include "Theme.h"
 #include "audio/Decoder.h"
+#include "db/Dialect.h"
 
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -27,9 +28,14 @@
 #include <QSettings>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QCoreApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QTimer>
 
 #include <cmath>
 #include <numbers>
+#include <thread>
 
 static QColor mix(const QColor &a, const QColor &b, double t)
 {
@@ -58,6 +64,7 @@ CartButton::CartButton(int slot, QWidget *parent) : QWidget(parent), slot_(slot)
 
 void CartButton::setCart(const Cart &cart, const QColor &wallColor)
 {
+    if (cart.path != cart_.path) missing_ = false;      // az új fájl megléte külön derül ki
     cart_ = cart;
     color_ = cart.slot >= 0 && QColor(cart.color).isValid() ? QColor(cart.color) : wallColor;
     if (cart_.slot < 0) {
@@ -67,6 +74,17 @@ void CartButton::setCart(const Cart &cart, const QColor &wallColor)
                        .arg(cart_.label, cart_.path));
     }
     setAccessibleName(cart_.slot < 0 ? TR("Üres cart, %1. hely").arg(slot_ + 1) : cart_.label);
+    update();
+}
+
+void CartButton::setMissing(bool on)
+{
+    if (on == missing_) return;
+    missing_ = on;
+    if (cart_.slot >= 0)
+        setToolTip(on ? TR("%1\n%2\n\nA hangfájl nem érhető el: a gomb nem fog megszólalni.").arg(cart_.label, cart_.path)
+                      : TR("%1\n%2\n\nKattintás: indítás, újabb kattintás: leállítás · jobb gomb: beállítás").arg(cart_.label, cart_.path));
+    setAccessibleName(on ? TR("%1, a hangfájl hiányzik").arg(cart_.label) : cart_.label);
     update();
 }
 
@@ -108,6 +126,7 @@ void CartButton::paintEvent(QPaintEvent *)
     // Lejátszás közben a gomb a saját színének sötét árnyalata, és fölötte az óramutató járásával megegyezően,
     // 12 órától körbefutó „mutató” jelzi, hol tart: a mögötte lévő rész a sötétből a világos árnyalatba vált.
     QColor bg = playing_ ? mix(kPanel, color_, 0.38) : mix(kPanel, color_, hover_ ? 0.42 : 0.30);
+    if (missing_ && !playing_) bg = mix(kPanel, color_, 0.10);
     if (pressed_) bg = bg.lighter(115);
     p.setPen(Qt::NoPen);
     p.setBrush(bg);
@@ -140,7 +159,7 @@ void CartButton::paintEvent(QPaintEvent *)
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(r, 6, 6);
 
-    const QColor fg = theme::c("#eef0f3");
+    const QColor fg = missing_ && !playing_ ? theme::c("#9aa3af") : theme::c("#eef0f3");
     QColor dim = fg;
     dim.setAlphaF(0.72);
     // Lejátszás közben a világos háttéren is olvasható legyen: halvány árnyék a szöveg alatt.
@@ -165,9 +184,22 @@ void CartButton::paintEvent(QPaintEvent *)
     if (playing_) time = QStringLiteral("−%1.%2").arg(time).arg(shown / 100 % 10);
     text(r.adjusted(8, 5, -8, -6), Qt::AlignRight | Qt::AlignTop, time);
 
+    // Hiányzó hangfájl: piros sáv alul, felirattal.
+    if (missing_) {
+        const QRectF band(r.left() + 1, r.bottom() - 15, r.width() - 2, 14);
+        p.fillRect(band, theme::c("#d9443a"));
+        QFont mf = small;
+        mf.setPixelSize(10);
+        mf.setWeight(QFont::Bold);
+        p.setFont(mf);
+        p.setPen(Qt::white);
+        p.drawText(band, Qt::AlignCenter, QFontMetrics(mf).elidedText(TR("HIÁNYZÓ FÁJL"), Qt::ElideRight, int(band.width()) - 4));
+    }
+
     // Felirat: legfeljebb annyi sor, amennyi elfér
     QFont label = font();
-    label.setPixelSize(13);
+    const int own = QSettings().value(QStringLiteral("ui/cartFontPx"), 0).toInt();
+    label.setPixelSize(own > 0 ? own : 13);
     label.setWeight(QFont::DemiBold);
     p.setFont(label);
     p.setPen(fg);
@@ -327,7 +359,12 @@ CartwallPanel::CartwallPanel(Database *db, eter::Engine *engine, QWidget *parent
     v->addWidget(foot);
 
     connect(stop_, &QPushButton::clicked, this, [this] { stopAll(); });
-    connect(db_, &Database::itemsChanged, this, [this] { reloadCarts(); });
+    connect(db_, &Database::itemsChanged, this, [this] { reloadCarts(); refillFollowing(); });
+    // A fájlok megléte percenként is (kivett meghajtó, megszakadt hálózati mappa).
+    auto *check = new QTimer(this);
+    check->setInterval(60000);
+    connect(check, &QTimer::timeout, this, &CartwallPanel::checkFiles);
+    check->start();
 
     if (db_->cartwalls().isEmpty()) db_->addCartwall(TR("Cartwall 1"), QStringLiteral("#f5a524"));
     wallId_ = db_->setting("cartwall_current", "0").toInt();
@@ -416,6 +453,164 @@ void CartwallPanel::reloadCarts()
     QString text = TR("%1 / %2 gomb foglalt · %3 × %4 rács").arg(used).arg(shown).arg(cols_).arg(rows_);
     if (hidden) text += TR(" · %1 gomb nem fér el").arg(hidden);
     info_->setText(text);
+    checkFiles();
+}
+
+// Háttérszálon: egy nem válaszoló hálózati mappa különben megállítaná a felületet.
+void CartwallPanel::checkFiles()
+{
+    QVector<std::pair<int, QString>> todo;
+    for (int i = 0; i < kSlots; ++i)
+        if (carts_[i].slot >= 0 && !carts_[i].path.contains(QLatin1String("://"))) todo.push_back({i, carts_[i].path});
+    const int gen = ++checkGeneration_;
+    if (todo.isEmpty()) return;
+    QPointer<CartwallPanel> self(this);
+    std::thread([self, todo, gen] {
+        QVector<int> missing;
+        for (const auto &[slot, path] : todo)
+            if (!QFileInfo::exists(path)) missing << slot;
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, todo, missing, gen] {
+            if (!self || gen != self->checkGeneration_) return;
+            for (const auto &[slot, path] : todo) self->buttons_[slot]->setMissing(missing.contains(slot));
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+// A fal gombjai a kategória elemeivel, a megadott sorrendben; ami a rácsba nem fér, kimarad. Igaz, ha változott valami.
+bool CartwallPanel::fillWall(int wallId, int categoryId, const QString &order)
+{
+    int cap = 0;
+    for (const Cartwall &w : db_->cartwalls())
+        if (w.id == wallId) cap = std::min(kSlots, w.cols * w.rows);
+    if (!cap || !categoryId) return false;
+    QVector<Item> items;
+    for (const Item &it : db_->items())
+        if (it.enabled && it.inCategory(categoryId)) items << it;
+    auto key = [&](const Item &it) { return order == QLatin1String("artist") ? it.artist + QChar(1) + it.title : it.title; };
+    std::stable_sort(items.begin(), items.end(), [&](const Item &a, const Item &b) {
+        if (order == QLatin1String("new") && a.addedAt != b.addedAt) return a.addedAt > b.addedAt;
+        return QString::localeAwareCompare(key(a), key(b)) < 0;
+    });
+    if (items.size() > cap) items.resize(cap);
+    QVector<Cart> old(kSlots);
+    for (const Cart &c : db_->carts(wallId))
+        if (c.slot >= 0 && c.slot < kSlots) old[c.slot] = c;
+    bool same = true;
+    for (int i = 0; i < kSlots; ++i) same = same && old[i].itemId == (i < items.size() ? items[i].id : 0) && (i < items.size()) == (old[i].slot >= 0);
+    if (same) return false;
+    // A saját színű vagy méretű gomb kinézete a hanggal együtt költözik.
+    QHash<int, Cart> look;
+    for (const Cart &c : old)
+        if (c.slot >= 0 && c.itemId) look.insert(c.itemId, c);
+    db_->beginBatch();
+    for (int i = 0; i < kSlots; ++i) {
+        if (i >= items.size()) {
+            if (old[i].slot >= 0) db_->clearCart(wallId, i);
+            continue;
+        }
+        Cart c = look.value(items[i].id);
+        c.slot = i;
+        c.itemId = items[i].id;
+        c.path = items[i].path;
+        c.durationMs = items[i].durationMs;
+        if (c.label == items[i].title) c.label.clear();       // üres felirat: követi a hangtár címét
+        db_->setCart(wallId, c);
+    }
+    db_->endBatch();
+    return true;
+}
+
+void CartwallPanel::fillFromCategory(int wallId, int categoryId, const QString &order, bool follow)
+{
+    db_->setSetting(fillSetting(wallId), follow ? QStringLiteral("%1:%2").arg(categoryId).arg(order) : QString());
+    fillWall(wallId, categoryId, order);
+    if (wallId == wallId_) reloadCarts();
+}
+
+void CartwallPanel::refillFollowing()
+{
+    if (filling_ || dialect::readOnly()) return;        // csak olvasó gépen az író gép frissíti
+    filling_ = true;
+    bool current = false;
+    for (const Cartwall &w : std::as_const(walls_)) {
+        const QStringList f = db_->setting(fillSetting(w.id), QString()).split(QLatin1Char(':'));
+        if (f.size() == 2 && f[0].toInt() > 0 && fillWall(w.id, f[0].toInt(), f[1]) && w.id == wallId_) current = true;
+    }
+    if (current) reloadCarts();
+    filling_ = false;
+}
+
+// A meglévő gombok sorrendje: felirat szerint, vagy a hangtárelem kategóriája, azon belül a felirat szerint.
+void CartwallPanel::sortWall(int wallId, bool byCategory)
+{
+    QVector<Cart> carts = db_->carts(wallId);
+    QHash<int, QString> cat;
+    if (byCategory)
+        for (const Cart &c : std::as_const(carts))
+            if (c.itemId) cat.insert(c.itemId, db_->item(c.itemId).categoryName);
+    std::stable_sort(carts.begin(), carts.end(), [&](const Cart &a, const Cart &b) {
+        if (byCategory) {
+            const QString ca = cat.value(a.itemId), cb = cat.value(b.itemId);
+            if (ca.isEmpty() != cb.isEmpty()) return cb.isEmpty();        // a hangtáron kívüli fájlok a végén
+            if (const int d = QString::localeAwareCompare(ca, cb)) return d < 0;
+        }
+        return QString::localeAwareCompare(a.label, b.label) < 0;
+    });
+    // A szóló gomb helye változhat: a megszólalás helye is vele megy.
+    QHash<int, int> moved;
+    db_->beginBatch();
+    for (const Cart &c : std::as_const(carts)) db_->clearCart(wallId, c.slot);
+    for (int i = 0; i < carts.size(); ++i) {
+        moved.insert(carts[i].slot, i);
+        Cart c = carts[i];
+        c.slot = i;
+        if (c.itemId && c.label == db_->item(c.itemId).title) c.label.clear();
+        db_->setCart(wallId, c);
+    }
+    db_->endBatch();
+    for (Voice &v : voices_)
+        if (v.wallId == wallId) v.slot = moved.value(v.slot, v.slot);
+    reloadCarts();
+}
+
+void CartwallPanel::fillDialog(int wallId)
+{
+    QDialog dlg(window());
+    dlg.setWindowTitle(TR("Feltöltés kategóriából"));
+    auto *form = new QFormLayout(&dlg);
+    auto *cat = new QComboBox;
+    const auto items = db_->items();
+    for (const Category &c : db_->itemCategories()) {
+        int n = 0;
+        for (const Item &it : items) n += it.enabled && it.inCategory(c.id);
+        cat->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.name).arg(n), c.id);
+    }
+    auto *order = new QComboBox;
+    order->addItem(TR("cím szerint"), QStringLiteral("title"));
+    order->addItem(TR("előadó szerint"), QStringLiteral("artist"));
+    order->addItem(TR("a legújabb elöl"), QStringLiteral("new"));
+    auto *follow = new QCheckBox(TR("A fal kövesse a kategóriát"));
+    follow->setToolTip(TR("Ami bekerül a kategóriába, magától megjelenik a falon, ami kikerül, lekerül róla."));
+    const QStringList cur = db_->setting(fillSetting(wallId), QString()).split(QLatin1Char(':'));
+    if (cur.size() == 2) {
+        cat->setCurrentIndex(std::max(0, cat->findData(cur[0].toInt())));
+        order->setCurrentIndex(std::max(0, order->findData(cur[1])));
+        follow->setChecked(true);
+    }
+    form->addRow(TR("Kategória"), cat);
+    form->addRow(TR("Sorrend"), order);
+    form->addRow(follow);
+    auto *note = new QLabel(TR("A fal mostani gombjai lecserélődnek (a hangfájlok és a hangtár elemei megmaradnak). Annyi elem kerül fel, "
+                               "amennyi a rácsba fér."));
+    note->setObjectName("small");
+    note->setWordWrap(true);
+    form->addRow(note);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() == QDialog::Accepted && cat->currentIndex() >= 0)
+        fillFromCategory(wallId, cat->currentData().toInt(), order->currentData().toString(), follow->isChecked());
 }
 
 // A gombok elhelyezése olvasási sorrendben a szabad helyekre; a nagyobb gomb annyi helyet foglal, amennyi szabad
@@ -616,6 +811,14 @@ void CartwallPanel::wallMenu(int wallId, const QPoint &globalPos)
                                           [this, wallId] { gridDialog(wallId); });
     custom->setCheckable(!presetHit);
     custom->setChecked(!presetHit);
+    menu.addAction(TR("Feltöltés kategóriából…"), this, [this, wallId] { fillDialog(wallId); });
+    if (!db_->setting(fillSetting(wallId), QString()).isEmpty())
+        menu.addAction(TR("Ne kövesse tovább a kategóriát"), this, [this, wallId] { db_->setSetting(fillSetting(wallId), QString()); });
+    else {
+        QMenu *sort = menu.addMenu(TR("Gombok rendezése"));
+        sort->addAction(TR("felirat szerint"), this, [this, wallId] { sortWall(wallId, false); });
+        sort->addAction(TR("kategória szerint"), this, [this, wallId] { sortWall(wallId, true); });
+    }
     menu.addSeparator();
     QAction *del = menu.addAction(TR("Fal törlése…"), this, [this, wallId] {
         QString name;
@@ -628,6 +831,7 @@ void CartwallPanel::wallMenu(int wallId, const QPoint &globalPos)
         for (int v = 0; v < eter::Engine::kCartVoices; ++v)
             if (voices_[v].wallId == wallId) source(v).fadeOutAndStop(150);
         db_->deleteCartwall(wallId);
+        db_->setSetting(fillSetting(wallId), QString());
         reloadWalls();
     });
     del->setEnabled(walls_.size() > 1);

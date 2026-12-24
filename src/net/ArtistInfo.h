@@ -64,6 +64,7 @@ public:
     // Az előadó mezőből a keresett név: több előadónál („A feat. B”) az első.
     QString primaryName(const QString &artistField) const;
     static QString keyFor(const QString &name);
+    QString imageDir() const;
     ArtistData artist(const QString &artistField);          // a gyorsítótárból
     // Lekérés: front = a sor elejére (a lejátszóba töltött elem); force = akkor is, ha már megvan.
     void request(const QString &artistField, bool front = true, bool force = false);
@@ -102,7 +103,6 @@ private:
     void fetchImage(const QString &key, const QString &id, const QString &url);
     void fillVocal(const QString &key, const ArtistData &d);
     void refillAuto();
-    QString imageDir() const;
     QString jobKey(const Job &j) const;
 
     // MusicBrainz: külön sor, másodpercenként legfeljebb egy kéréssel (a szolgáltatás szabálya). Ugyanebben a sorban

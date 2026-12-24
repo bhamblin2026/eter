@@ -1,6 +1,10 @@
+#include "core/StationTime.h"
 #include "Theme.h"
 #include "i18n.h"
 #include "MixdownPage.h"
+#include "Widgets.h"
+#include "FlowBox.h"
+#include "DateText.h"
 #include "audio/Stream.h"
 #include "Library.h"
 
@@ -134,7 +138,7 @@ public:
     {
         setMouseTracking(true);
         setFocusPolicy(Qt::ClickFocus);
-        setMinimumHeight(260);
+        setMinimumHeight(110);
         setAcceptDrops(true);
     }
     double pps = 4.0;          // képpont / másodperc
@@ -275,7 +279,7 @@ void MdTimeline::paintEvent(QPaintEvent *)
         if (const MixdownPage::Wave *w = page_->wave(e.item.path); w && w->ready && !w->peaks.isEmpty() && w->durMs > 0) {
             p.setPen(QPen(fgs[c].darker(140), 1));
             const double mid = r.center().y();
-            const double half = r.height() / 2 - 14;
+            const double half = std::max(3.0, r.height() / 2 - 14);         // alacsony ablakban vékony sáv
             for (double x = std::max(0.0, r.left()); x < std::min<double>(width(), r.right()); x += 1.0) {
                 const qint64 ms = e.cueIn + qint64((x - r.left()) / pps * 1000.0);
                 const int bin = int(std::clamp<qint64>(ms * w->peaks.size() / w->durMs, 0, w->peaks.size() - 1));
@@ -517,7 +521,7 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     bl->setContentsMargins(10, 6, 10, 6);
     bl->setSpacing(8);
     bl->addWidget(new QLabel(TR("Név")));
-    name_ = new QLineEdit(TR("Mixdown %1").arg(QDate::currentDate().toString(Qt::ISODate)));
+    name_ = new QLineEdit(TR("Mixdown %1").arg(eter::today().toString(Qt::ISODate)));
     name_->setMinimumWidth(240);
     bl->addWidget(name_);
     auto *newBtn = new QPushButton(TR("Új"));
@@ -623,7 +627,8 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     trHead->addWidget(trAuto_);
     trHead->addWidget(trPlay_);
     tl->addLayout(trHead);
-    auto *trRow = new QHBoxLayout;
+    auto *trBox = new FlowBox;
+    auto *trRow = trBox->flow;
     auto spin = [&](const QString &label, double lo, double hi, const QString &suffix, int dec = 1) {
         auto *l = new QLabel(label);
         l->setObjectName("muted");
@@ -633,8 +638,14 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
         s->setSingleStep(dec ? 0.1 : 1);
         s->setSuffix(suffix);
         s->setKeyboardTracking(false);
-        trRow->addWidget(l);
-        trRow->addWidget(s);
+        // A felirat és a mezője együtt tördelődik, ha az ablak keskeny.
+        auto *pair = new QWidget;
+        auto *ph = new QHBoxLayout(pair);
+        ph->setContentsMargins(0, 0, 8, 0);
+        ph->setSpacing(6);
+        ph->addWidget(l);
+        ph->addWidget(s);
+        trRow->addWidget(pair);
         return s;
     };
     mixOut_ = spin(TR("Mix pont"), 0, 36000, TR(" mp"));
@@ -643,8 +654,7 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     cueIn_ = spin(TR("Következő kezdőpontja"), 0, 600, TR(" mp"));
     vtStart_ = spin(TR("VT kezdés"), -600, 600, TR(" mp"));
     vtDuck_ = spin(TR("Zene alatta"), -40, 0, TR(" dB"), 0);
-    trRow->addStretch(1);
-    tl->addLayout(trRow);
+    tl->addWidget(trBox);
     ml->addWidget(tr);
     split->addWidget(mid);
 
@@ -657,9 +667,9 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     libSearch_->setPlaceholderText(TR("Keresés…"));
     libSearch_->setClearButtonEnabled(true);
     libCat_ = new QComboBox;
-    libCat_->setMaximumWidth(140);
+    libCat_->setMaximumWidth(190);
     libCat_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    libCat_->setMinimumContentsLength(8);
+    libCat_->setMinimumContentsLength(15);
     libSearch_->setMinimumWidth(110);
     rs->addWidget(libSearch_, 1);
     rs->addWidget(libCat_);
@@ -1444,7 +1454,7 @@ void MixdownPage::recordVoiceTrack()
     // Mono 16 bites WAV a voice trackek mappájába.
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/voicetracks");
     QDir().mkpath(dir);
-    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime now = eter::wallNow();
     const QString path = dir + QStringLiteral("/mixdown-vt-%1.wav").arg(now.toString("yyyyMMdd-HHmmss"));
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly)) {
@@ -1513,16 +1523,37 @@ QString MixdownPage::projectDir() const
     return d;
 }
 
+// A felhasználó által beállított rész szövege: ebből látszik, változott-e a mentés óta. Az automatikus értékek (mix pont,
+// kiúsztatás) a hullámforma elkészültével maguktól is változnak, azok nem számítanak.
+QByteArray MixdownPage::editState() const
+{
+    if (entries_.isEmpty()) return {};
+    QJsonArray items;
+    for (const Entry &e : entries_) {
+        QJsonObject o{{"path", e.item.path}, {"vt", e.vtPath}, {"lane", e.lane}, {"env", env::toString(e.env)}};
+        if (e.manualMix) o.insert("mix", QJsonArray{double(e.mixOut), double(e.end), e.fadeOut});
+        if (e.manualCue) o.insert("cue", double(e.cueIn));
+        if (!e.vtPath.isEmpty()) o.insert("vtAt", QJsonArray{double(e.vtOffsetMs), e.vtDuckDb});
+        items.push_back(o);
+    }
+    return QJsonDocument(QJsonObject{{"name", name_->text().trimmed()}, {"items", items}}).toJson(QJsonDocument::Compact);
+}
+
+bool MixdownPage::hasUnsaved() const
+{
+    return !entries_.isEmpty() && editState() != savedState_;
+}
+
 void MixdownPage::newProject()
 {
-    if (!entries_.isEmpty()
+    if (hasUnsaved()
         && QMessageBox::question(this, TR("Új mixdown"), TR("Az aktuális mixdown elvész, ha nincs elmentve. Új kezdése?")) != QMessageBox::Yes)
         return;
     stopPreview();
     entries_.clear();
     selected_ = -1;
     playhead_ = 0;
-    name_->setText(TR("Mixdown %1").arg(QDate::currentDate().toString(Qt::ISODate)));
+    name_->setText(TR("Mixdown %1").arg(eter::today().toString(Qt::ISODate)));
     recompute();
 }
 
@@ -1535,7 +1566,7 @@ void MixdownPage::saveProject()
                                     {"manualMix", e.manualMix}, {"manualCue", e.manualCue}, {"vtPath", e.vtPath},
                                     {"vtTitle", e.vtTitle}, {"vtOffset", double(e.vtOffsetMs)}, {"vtDuck", e.vtDuckDb},
                                     {"lane", e.lane}, {"env", env::toString(e.env)}});
-    const QJsonObject o{{"name", name_->text().trimmed()}, {"items", items}, {"saved", QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    const QJsonObject o{{"name", name_->text().trimmed()}, {"items", items}, {"saved", eter::isoWall(eter::wallNow())}};
     QString base = name_->text().trimmed();
     base.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
     if (base.isEmpty()) base = QStringLiteral("mixdown");
@@ -1545,6 +1576,7 @@ void MixdownPage::saveProject()
         emit message(TR("A projekt nem menthető: %1").arg(path));
         return;
     }
+    savedState_ = editState();
     emit message(TR("Mixdown projekt mentve: %1").arg(base));
 }
 
@@ -1552,6 +1584,9 @@ void MixdownPage::loadProjectFile(const QString &path)
 {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return;
+    if (hasUnsaved() && QMessageBox::question(this, TR("Nem mentett módosítások"), TR("Az aktuális mixdown nincs elmentve. Elveted, és megnyitod a másikat?"),
+                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
     stopPreview();
     entries_.clear();
@@ -1599,6 +1634,7 @@ void MixdownPage::loadProjectFile(const QString &path)
     selected_ = entries_.isEmpty() ? -1 : 0;
     playhead_ = 0;
     recompute();
+    savedState_ = editState();
     if (missing) emit message(TR("%1 elem fájlja nem található, kimaradt.").arg(missing));
 }
 
@@ -1608,7 +1644,7 @@ void MixdownPage::openProjectMenu()
     QDir d(projectDir());
     const QFileInfoList files = d.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Time);
     for (const QFileInfo &fi : files)
-        menu.addAction(fi.completeBaseName() + QStringLiteral("   ·   ") + fi.lastModified().toString(QStringLiteral("yyyy.MM.dd HH:mm")), this,
+        menu.addAction(fi.completeBaseName() + QStringLiteral("   ·   ") + datetext::dateTime(fi.lastModified()), this,
                        [this, fi] { loadProjectFile(fi.absoluteFilePath()); });
     if (files.isEmpty()) menu.addAction(TR("Még nincs mentett mixdown projekt"))->setEnabled(false);
     menu.exec(QCursor::pos());
@@ -1780,6 +1816,7 @@ void MixdownPage::openExportDialog()
             }
         }
         emit exported(itemId);
+        savedState_ = editState();              // a kész hangfájl is mentésnek számít
         emit message(itemId ? TR("Mixdown kész: %1 – a hangtár „Mixdown” kategóriájában.").arg(QFileInfo(path).fileName())
                             : TR("Mixdown kész: %1").arg(path));
         dlg.accept();

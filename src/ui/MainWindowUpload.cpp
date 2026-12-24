@@ -1,11 +1,17 @@
 // A főablak: hangfájlok feltöltése a távoli szerkesztőkből (új hangtárelem vagy voice track). A fájl darabokban érkezik,
 // minden darabot nyugtázunk; a végén a playout ellenőrzi, hogy hangfájl-e, és felveszi a hangtárba.
 #include "MainWindow.h"
+#include "core/ItemPackage.h"
+#include "core/LoudnessScanner.h"
 #include "core/MusicKey.h"
 #include "audio/Decoder.h"
 #include "i18n.h"
 #include "Library.h"
 #include "net/Remote.h"
+#include "net/RemoteSync.h"
+
+#include <QDateTime>
+#include <QJsonArray>
 
 #include <QDir>
 #include <QFile>
@@ -16,17 +22,7 @@
 namespace {
 constexpr qint64 kMaxUpload = qint64(1024) * 1024 * 1024;     // 1 GB
 
-QString safeName(QString name)
-{
-    // Csak a fájlnév (útvonal nélkül), a fájlrendszerekben tiltott jelek nélkül.
-    name = QFileInfo(name.replace(QLatin1Char('\\'), QLatin1Char('/'))).fileName();
-    static const QString bad = QStringLiteral("<>:\"/\\|?*");
-    QString out;
-    for (const QChar ch : name) out += (ch.unicode() < 32 || bad.contains(ch)) ? QChar('_') : ch;
-    out = out.trimmed();
-    while (out.startsWith(QLatin1Char('.'))) out.remove(0, 1);
-    return out.left(180);
-}
+QString safeName(const QString &name) { return itempack::safeFileName(name); }
 }
 
 QString MainWindow::uploadFolder()
@@ -40,7 +36,7 @@ QString MainWindow::uploadFolder()
     return dir;
 }
 
-QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJsonObject *reply)
+QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJsonObject *reply, const QByteArray &blob)
 {
     const QString op = m.value("op").toString();
     // A megszakadt kapcsolatok félkész feltöltései törlődnek.
@@ -64,7 +60,18 @@ QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJs
         bool okCategory = false;
         for (const Category &cat : db_->itemCategories())
             if (cat.id == categoryId) okCategory = true;
+        // Másik Éter küldi, minden adatával: a kategória név szerint is megkereshető, és ami már megvan, az kihagyható.
+        const QJsonObject pack = m.value("pack").toObject();
+        const int conflict = std::clamp(m.value("conflict").toInt(), 0, 2);
+        if (!pack.isEmpty() && categoryId == 0) okCategory = true;
+        // Csak a fájl: az elem adatai (új elem vagy hangcsere) a „db” kérésben jönnek utána.
+        const bool fileOnly = m.value("file").toBool();
+        if (fileOnly) okCategory = true;
         if (!okCategory) return TR("Nincs ilyen kategória a playouton.");
+        if (!pack.isEmpty() && conflict == itempack::Skip && itempack::findSame(db_, pack)) {
+            if (reply) reply->insert("outcome", int(itempack::Skipped));
+            return {};
+        }
         QDir dir(uploadFolder());
         if (vt) dir.setPath(dir.filePath(QStringLiteral("voicetracks")));
         if (!dir.mkpath(QStringLiteral("."))) return TR("A feltöltési mappa nem hozható létre: %1").arg(dir.path());
@@ -83,6 +90,9 @@ QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJs
         u.size = size;
         u.categoryId = categoryId;
         u.voiceTrack = vt;
+        u.fileOnly = fileOnly;
+        u.pack = pack;
+        u.conflict = conflict;
         const int token = nextUpload_++;
         uploads_.insert(token, u);
         if (reply) reply->insert("upload", token);
@@ -97,7 +107,7 @@ QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJs
         return {};
     }
     if (op == QLatin1String("uploadChunk")) {
-        const QByteArray data = QByteArray::fromBase64(m.value("data").toString().toLatin1());
+        const QByteArray &data = blob;
         if (m.value("offset").toInteger() != it->received) return TR("A feltöltés darabjai összekeveredtek.");
         if (it->received + data.size() > it->size || it->file->write(data) != data.size()) {
             it->file->remove();
@@ -121,6 +131,26 @@ QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJs
             u.file->remove();
             return TR("A feltöltött fájl nem olvasható hangként.");
         }
+        if (u.fileOnly) {
+            if (reply) reply->insert("path", u.path);
+            return {};
+        }
+        if (!u.pack.isEmpty()) {
+            QString err;
+            int made = 0;
+            const itempack::Outcome r = itempack::receive(db_, u.pack, u.path, u.categoryId, itempack::Conflict(u.conflict), &made, &err);
+            if (r == itempack::Failed || r == itempack::Skipped) u.file->remove();
+            if (r == itempack::Failed) return TR("Az elem nem vehető fel a hangtárba: %1").arg(err);
+            db_->notifyItemsChanged();
+            emit db_->categoriesChanged();
+            if (loudness_ && loudness_->config().measureNew && !db_->item(made).measured()) loudness_->measure({made});
+            if (reply) {
+                reply->insert("outcome", int(r));
+                reply->insert("item", made);
+            }
+            say(TR("Másik Éterről érkezett%1: %2").arg(c && !c->user.isEmpty() ? QStringLiteral(" (%1)").arg(c->user) : QString(), db_->item(made).title), 8000);
+            return {};
+        }
         int id = db_->itemIdByPath(u.path);
         if (!id) {
             Item item;
@@ -143,13 +173,16 @@ QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJs
         emit db_->categoriesChanged();
         db_->notifyItemsChanged();
         if (reply) {
+            // A szerkesztő azonnal használja: az elem (és a kategóriája) sorai is mennek, a rendes frissítés előtt.
             const Item made = db_->item(id);
             reply->insert("item", id);
             reply->insert("path", u.path);
-            reply->insert("itemData", remote::itemToJson(made));
-            for (const Category &cat : db_->categories())
-                if (cat.id == made.categoryId) reply->insert("category", remote::categoryToJson(cat));
+            const QFileInfo fi(u.path);
+            reply->insert("size", fi.size());
+            reply->insert("mtime", fi.lastModified().toSecsSinceEpoch());
+            if (remoteSync_) reply->insert("db", QJsonArray{remoteSync_->change(QStringLiteral("categories"), made.categoryId), remoteSync_->change(QStringLiteral("items"), id)});
         }
+        noteRemote(c, remote::permName(QStringLiteral("upload")), TR("feltöltve: %1").arg(u.name));
         say(TR("Távoli feltöltés%1: %2").arg(c && !c->user.isEmpty() ? QStringLiteral(" (%1)").arg(c->user) : QString(), u.name), 8000);
         return {};
     }

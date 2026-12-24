@@ -29,6 +29,7 @@ public:
     void clear();
     void setProgress(double fraction);          // 0..1
     void setPlayedColor(const QColor &c) { played_ = c; update(); }
+    void setWarn(int phase) { if (phase != warn_) { warn_ = phase; update(); } }   // vége-figyelmeztetés (theme::endWarnPhase)
     void setLoading(bool on) { loading_ = on; update(); }
     // Hullámforma helyett felirat (élő stream): a haladás sávként látszik alatta.
     void setMessage(const QString &text) { if (text != message_) { message_ = text; update(); } }
@@ -55,6 +56,7 @@ private:
     QString mixLabel_;
     QColor mixColor_;
     QColor played_;
+    int warn_ = 0;
 };
 
 class MeterWidget : public QWidget {
@@ -105,9 +107,20 @@ void makeColumnsResizable(QTableView *view, const QString &key);
 class ElideToolButton : public QToolButton {
 public:
     using QToolButton::QToolButton;
+    // A felirat két oldalán együtt levont hely (alap: 22, a téma gombjaihoz). Beállítva a javasolt szélesség is ehhez
+    // igazodik, így a gomb a saját méretén nem rövidül „…”-ra.
+    // hintText: a gomb szokásos felirata; amíg átmenetileg más (rövidebb) áll rajta, a szélessége nem változik.
+    void setTextPad(int px, const QString &hintText) { pad_ = px; hintText_ = hintText; ownHint_ = true; updateGeometry(); }
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent *e) override;
+
+private:
+    int pad_ = 22;
+    bool ownHint_ = false;
+    QString hintText_;
 };
 
 // Sortörő elrendezés: ami nem fér el egy sorban, a következő sorba kerül (például a playlist eszközsora keskeny panelen).

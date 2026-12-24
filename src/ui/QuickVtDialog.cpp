@@ -55,7 +55,7 @@ QuickVtDialog::QuickVtDialog(Database *db, Engine *engine, bool hasSelection, QW
 
     auto *nameRow = new QHBoxLayout;
     auto *nameLabel = new QLabel(TR("Név"));
-    name_ = new QLineEdit(TR("Voice track %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"))));
+    name_ = new QLineEdit(TR("Voice track %1").arg(eter::wallNow().toString(QStringLiteral("HH:mm"))));
     name_->setAccessibleName(TR("A voice track neve"));
     nameLabel->setBuddy(name_);
     nameRow->addWidget(nameLabel);
@@ -230,7 +230,7 @@ void QuickVtDialog::toggleRecord()
     first = first > size_t(eter::kRate) / 10 ? first - eter::kRate / 10 : 0;
     last = std::min(samples.size(), last + size_t(eter::kRate) / 4);
     take_.assign(samples.begin() + first, samples.begin() + last);
-    takePath_ = vtDir() + QStringLiteral("/vt-%1.wav").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    takePath_ = vtDir() + QStringLiteral("/vt-%1.wav").arg(eter::wallNow().toString(QStringLiteral("yyyyMMdd-HHmmss")));
     if (!writeMonoWav(takePath_, take_, eter::kRate)) {
         status_->setText(TR("A felvétel nem menthető ide: %1").arg(takePath_));
         take_.clear();

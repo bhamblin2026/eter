@@ -12,6 +12,7 @@
 #include "NotesPanel.h"
 #include "i18n.h"
 
+#include "RemoteMicPanel.h"
 #include <QAction>
 #include <QApplication>
 #include <QSessionManager>
@@ -74,9 +75,63 @@ void MainWindow::applyDockCorners()
 // az oldalaké a sarok (a régebbi verziók elrendezéseinél is).
 bool MainWindow::restoreDocks(const QByteArray &state, int version)
 {
+    const bool dbBar = dbBarTb_ && !dbBarTb_->isHidden();
     const bool ok = restoreState(state, version);
+    ownToolBarLines();
+    if (dbBarTb_) dbBarTb_->setVisible(dbBar);
+    if (remoteMicTb_) remoteMicTb_->setVisible(remoteMicBar_->wanted());     // a mentett állapot ne hozza vissza üresen
     applyDockCorners();
     return ok;
+}
+
+// A fülsor alatti sávok (adatbázis, távoli mikrofon) mindig saját sorban: egy régebbi verzióval mentett elrendezés még
+// nem ismeri őket, és a visszatöltése a fülsor mellé tenné.
+void MainWindow::ownToolBarLines()
+{
+    for (QToolBar *tb : {qobject_cast<QToolBar *>(dbBarTb_), remoteMicTb_})
+        if (tb && !toolBarBreak(tb)) insertToolBarBreak(tb);
+}
+
+// Az ablak átméretezésekor a Qt a panelek pillanatnyi méretéből számol: kis ablakban a szélesebb panel összenyomódik,
+// és visszanagyításkor is keskeny marad. Ezért az átméretezés előtti elrendezésből áll vissza minden új méretben, amíg
+// a felhasználó maga nem nyúl a panelekhez (elválasztó húzása, áthelyezés, ki/be kapcsolás, másik elrendezés).
+void MainWindow::windowResizing(const QSize &oldSize)
+{
+    if (!docksReady_ || !layoutReapplied_ || maxDock_ || !stack_ || stack_->currentIndex() != 0 || !oldSize.isValid() || oldSize == size()) return;
+    if (!dockRefTimer_) {
+        dockRefTimer_ = new QTimer(this);
+        dockRefTimer_->setSingleShot(true);
+        dockRefTimer_->setInterval(150);
+        connect(dockRefTimer_, &QTimer::timeout, this, &MainWindow::refitDocks);
+    }
+    if (!dockRefTimer_->isActive() && (dockRef_.isEmpty() || dockRefVisible_ != liveVisibleDocks())) {
+        dockRef_ = saveState(kDockVersion);
+        dockRefVisible_ = liveVisibleDocks();
+        dockRefSize_ = oldSize;
+    }
+    dockRefTimer_->start();
+}
+
+void MainWindow::refitDocks()
+{
+    if (dockRef_.isEmpty() || maxDock_ || !stack_ || stack_->currentIndex() != 0) return;
+    if (QGuiApplication::mouseButtons() & Qt::LeftButton) {        // még húzza az ablak szélét
+        dockRefTimer_->start();
+        return;
+    }
+    QVector<QDockWidget *> front;                                   // a fülek közül most elöl lévők elöl is maradnak
+    for (QDockWidget *d : std::as_const(docks_))
+        if (!d->isFloating() && d->isVisible() && !d->visibleRegion().isEmpty() && !tabifiedDockWidgets(d).isEmpty()) front << d;
+    QHash<QDockWidget *, QRect> floating;                           // a kiemelt panelek a helyükön
+    for (QDockWidget *d : std::as_const(docks_))
+        if (d->isFloating()) floating.insert(d, d->geometry());
+    refitting_ = true;
+    setUpdatesEnabled(false);
+    if (restoreDocks(dockRef_, kDockVersion)) applyVisibleDocks(dockRefVisible_);
+    for (auto it = floating.cbegin(); it != floating.cend(); ++it) it.key()->setGeometry(it.value());
+    for (QDockWidget *d : std::as_const(front)) d->raise();
+    setUpdatesEnabled(true);
+    refitting_ = false;
 }
 
 void MainWindow::setupDocks()
@@ -98,6 +153,7 @@ void MainWindow::setupDocks()
         {"control", TR("Adásvezérlés"), ctlPanel_},
         {"clock", TR("Óra"), clockPanel_},
         {"mixer", TR("Keverő"), mixerPanel_},
+        {"remotemic", TR("Távoli mikrofon"), remoteMicPanel_ = new RemoteMicPanel},
         {"playlist", TR("Playlist"), playlistPanel_},
         {"library", TR("Hangtár"), library_},
         {"cart", TR("Cartwall"), cartPanel_},
@@ -115,6 +171,8 @@ void MainWindow::setupDocks()
         QDockWidget *dock = makeDock(QString::fromLatin1(d.key), d.title, content, this);
         docks_.insert(QString::fromLatin1(d.key), dock);
         dockOrder_ << QString::fromLatin1(d.key);
+        connect(dock, &QDockWidget::topLevelChanged, this, [this] { forgetDockRef(); });
+        connect(dock, &QDockWidget::dockLocationChanged, this, [this] { forgetDockRef(); });
         if (DockTitleBar *t = dockTitle(dock)) connect(t, &DockTitleBar::maximizeRequested, this, [this, dock] { toggleMaximize(dock); });
     }
     // Az Infó panel állapota a hangtár Infó gombján és az Eszközök menüben.
@@ -166,6 +224,7 @@ void MainWindow::saveDockLayout()
     QSettings s;
     s.setValue(QStringLiteral("ui/dock/state"), state);
     s.setValue(QStringLiteral("ui/dock/visible"), liveVisibleDocks());
+    s.setValue(QStringLiteral("ui/dock/size"), dockRef_.isEmpty() ? size() : dockRefSize_);
 }
 
 // Az első megjelenéskor a mentett elrendezés még egyszer: a konstruktorban a panelek méretét az ablak akkori (nem
@@ -179,7 +238,16 @@ void MainWindow::showEvent(QShowEvent *e)
         layoutReapplied_ = true;
         if (!docksReady_ || !docking_ || savedDockState_.isEmpty() || maxDock_) return;
         const QStringList visible = QSettings().value(QStringLiteral("ui/dock/visible")).toStringList();
+        refitting_ = true;
         if (restoreDocks(savedDockState_, kDockVersion) && !visible.isEmpty()) applyVisibleDocks(visible);
+        refitting_ = false;
+        // Kis ablakban lépett ki: a nagyobb ablakhoz tartozó elrendezés visszanagyításkor most is visszajön.
+        const QSize ref = QSettings().value(QStringLiteral("ui/dock/size")).toSize();
+        if (ref.isValid() && ref != size() && !visible.isEmpty()) {
+            dockRef_ = savedDockState_;
+            dockRefVisible_ = visible;
+            dockRefSize_ = ref;
+        }
     });
 }
 
@@ -187,13 +255,14 @@ void MainWindow::showEvent(QShowEvent *e)
 // alatta a playlist és mellette a hangtár, fülként a cartwall és a számkérések.
 void MainWindow::applyDefaultLayout()
 {
+    forgetDockRef();
     for (QDockWidget *d : std::as_const(docks_)) {
         d->setFloating(false);
         removeDockWidget(d);
     }
     QDockWidget *player = docks_["player"], *strip = docks_["strip"], *ctl = docks_["control"], *clock = docks_["clock"],
                 *mixer = docks_["mixer"], *pl = docks_["playlist"], *lib = docks_["library"], *cart = docks_["cart"],
-                *req = docks_["requests"], *info = docks_["info"], *notes = docks_["notes"];
+                *req = docks_["requests"], *info = docks_["info"], *notes = docks_["notes"], *rmic = docks_["remotemic"];
     addDockWidget(Qt::TopDockWidgetArea, player);
     splitDockWidget(player, ctl, Qt::Horizontal);
     splitDockWidget(ctl, clock, Qt::Horizontal);
@@ -205,9 +274,11 @@ void MainWindow::applyDefaultLayout()
     tabifyDockWidget(cart, req);
     tabifyDockWidget(req, info);
     tabifyDockWidget(info, notes);
+    tabifyDockWidget(notes, rmic);
     for (QDockWidget *d : std::as_const(docks_)) d->show();
     info->hide();          // az Infó és a Jegyzetek az Ablakok menüből (vagy Ctrl+I) kapcsolható be, fülként a hangtár mellett
     notes->hide();
+    rmic->setVisible(remoteMicWasOn_ == 1);
     strip->setVisible(playerStripVisible());
     req->hide();
     if (requestsBtn_ && requestsBtn_->isVisible()) req->show();
@@ -224,6 +295,39 @@ void MainWindow::applyDefaultLayout()
     QTimer::singleShot(0, this, sizes);
     maxDock_ = nullptr;
     maxState_.clear();
+}
+
+// A NexGen elrendezése: felül balra az óra (alatta a keverő), mellette a lejátszó és az adásvezérlés; alul a playlist
+// és a hangtár. A panelek ugyanazok, utána tovább rendezhetők és elmenthetők.
+void MainWindow::applyNexGenLayout()
+{
+    const bool stripOn = playerStripVisible();          // a panelek kivétele közben a sáv elrejtése átírná
+    if (!docking_) setDockingEnabled(true);
+    applyDefaultLayout();
+    QDockWidget *player = docks_["player"], *strip = docks_["strip"], *ctl = docks_["control"], *clock = docks_["clock"],
+                *mixer = docks_["mixer"], *pl = docks_["playlist"], *lib = docks_["library"];
+    for (QDockWidget *d : {player, strip, ctl, clock, mixer}) removeDockWidget(d);
+    addDockWidget(Qt::TopDockWidgetArea, clock);
+    splitDockWidget(clock, player, Qt::Horizontal);
+    splitDockWidget(player, ctl, Qt::Horizontal);
+    splitDockWidget(clock, mixer, Qt::Vertical);
+    splitDockWidget(player, strip, Qt::Vertical);
+    for (QDockWidget *d : {player, ctl, clock, mixer}) d->show();
+    strip->setVisible(stripOn);
+    auto sizes = [=, this] {
+        resizeDocks({clock, player, ctl}, {300, 1000, 230}, Qt::Horizontal);
+        resizeDocks({clock, mixer}, {80, 170}, Qt::Vertical);
+        resizeDocks({pl, lib}, {740, 680}, Qt::Horizontal);
+        resizeDocks({player, strip, pl}, {200, 60, 800}, Qt::Vertical);
+    };
+    sizes();
+    QTimer::singleShot(0, this, sizes);
+    if (stack_ && stack_->currentIndex() != 0) {
+        liveHidden_.clear();
+        showPage(stack_->currentIndex());
+    }
+    placeSwitches();
+    say(TR("NexGen elrendezés: az óra bal felül."), 5000);
 }
 
 void MainWindow::resetLayout()
@@ -256,6 +360,8 @@ QByteArray MainWindow::liveLayoutState()
 {
     if (maxDock_ && !maxState_.isEmpty()) return maxState_;
     if (stack_ && stack_->currentIndex() != 0 && !liveState_.isEmpty()) return liveState_;
+    if (!dockRef_.isEmpty() && dockRefVisible_ == liveVisibleDocks()
+        && (width() < dockRefSize_.width() || height() < dockRefSize_.height())) return dockRef_;
     return saveState(kDockVersion);
 }
 
@@ -389,6 +495,7 @@ bool MainWindow::loadNamedLayout(const QString &name)
     if (maxDock_) toggleMaximize(maxDock_);
     const int page = stack_ ? stack_->currentIndex() : 0;
     if (page != 0) showPage(0);
+    forgetDockRef();
     const bool ok = restoreDocks(state, kDockVersion);
     if (ok && o.contains("visible")) {
         QStringList keys;
@@ -423,6 +530,7 @@ void MainWindow::fillLayoutMenu(QMenu *m)
             });
     }
     m->addAction(TR("Alaphelyzet (a megszokott főablak)"), this, &MainWindow::resetLayout);
+    m->addAction(TR("NexGen elrendezés (az óra bal felül)"), this, &MainWindow::applyNexGenLayout);
     m->addSeparator();
     if (!lockAction_) {
         // Állandó művelet (a menük újraépülnek, a gyorsbillentyű viszont mindig működjön). Ctrl+L az Adásnaplóé.
@@ -455,6 +563,10 @@ void MainWindow::fillPanelsMenu(QMenu *m)
     dockingAction_->setChecked(docking_);
     if (presenterAction_) {
         m->addAction(presenterAction_);
+        if (fullScreenAction_) {
+            fullScreenAction_->setChecked(isFullScreen());
+            m->addAction(fullScreenAction_);
+        }
         m->addSeparator();
     }
     m->addAction(dockingAction_);
@@ -473,6 +585,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
     QAction *head = m->addAction(docking_ ? TR("Panelek") : TR("Panelek (fix elrendezés)"));
     head->setEnabled(false);
     for (const QString &k : std::as_const(dockOrder_)) {
+        if (k == QLatin1String("remotemic") && remoteMicWasOn_ != 1) continue;     // kikapcsolt funkció
         QDockWidget *d = docks_.value(k);
         if (!d) continue;
         QAction *a = m->addAction(d->windowTitle());
@@ -480,7 +593,7 @@ void MainWindow::fillPanelsMenu(QMenu *m)
         a->setChecked(!d->isHidden() || liveHidden_.contains(d));
         // Fix elrendezésben csak az A/B/C sáv és a számkérések kapcsolható (ahogy korábban is).
         a->setEnabled(docking_ || k == QLatin1String("strip") || k == QLatin1String("requests") || k == QLatin1String("info")
-                      || k == QLatin1String("notes"));
+                      || k == QLatin1String("notes") || k == QLatin1String("remotemic"));
         connect(a, &QAction::triggered, this, [this, d](bool on) {
             if (on) {
                 if (stack_ && stack_->currentIndex() != 0 && !d->isFloating()) showPage(0);
@@ -616,11 +729,86 @@ void MainWindow::placeSwitches()
     }
     for (QLabel *l : {mixLabel_, modeLabel_})
         if (l) l->setAlignment(inCtl ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignCenter);
-    switchesBox_->show();
+    // Az üzemmódgombok a feliratuk (a téma végleges betűjével mért) hossza szerint osztoznak a helyen.
+    for (QToolButton *b : {modeAssist_, modeSemi_, modeAuto_})
+        if (b) {
+            const int w = b->sizeHint().width();
+            if (auto *l = qobject_cast<QBoxLayout *>(b->parentWidget()->layout())) l->setStretchFactor(b, std::max(1, w));
+            b->setMinimumWidth(inCtl ? 0 : w - 6);   // a fejlécben az üzemmód felirata nem rövidülhet
+        }
+    if (inCtl) {
+        switchesBox_->show();
+        if (switchMenuBtn_) switchMenuBtn_->hide();
+    } else {
+        fitSwitches();
+    }
+}
+
+// A fejlécben a felirat nélküli, összenyomott kapcsolók helyett egy menügomb: letisztult nézetben mindig, klasszikusban
+// akkor, ha a kapcsolók a teljes feliratukkal nem férnek el.
+void MainWindow::fitSwitches()
+{
+    if (!switchMenuBtn_ || !switchesBox_ || !tabsLayout_ || tabsLayout_->indexOf(switchesBox_) < 0) return;
+    uic::Manager &m = uic::Manager::instance();
+    const bool modeOn = !m.isHidden(QStringLiteral("header.modeswitch")), mixOn = !m.isHidden(QStringLiteral("header.mixswitch"));
+    bool menu = cleanUi_;
+    if (!menu) {
+        int need = switchesBox_->sizeHint().width();
+        const QMargins mg = tabsLayout_->contentsMargins();
+        need += mg.left() + mg.right();
+        for (int i = 0; i < tabsLayout_->count(); ++i) {
+            QLayoutItem *it = tabsLayout_->itemAt(i);
+            QWidget *w = it->widget();
+            const bool over = w && std::any_of(tabsOver_.begin(), tabsOver_.end(), [w](QToolButton *b) { return b == w; });   // a ⋯ menübe került lap is számít
+            if (w == switchesBox_ || w == switchMenuBtn_ || w == tabMore_ || (w && w->isHidden() && !over)) continue;
+            need += it->sizeHint().width() + (w ? std::max(0, tabsLayout_->spacing()) : 0);
+        }
+        menu = need > std::min(width(), tabsLayout_->parentWidget()->width());
+    }
+    if (!modeOn && !mixOn) {                       // a felület profilja mindkettőt elrejti
+        switchMenuBtn_->hide();
+        fitTabs();
+        return;
+    }
+    if (fitSettling(switchesBox_->isHidden() != menu) && !menu && switchesBox_->isHidden()) menu = true;
+    if (switchesBox_->isHidden() != menu) switchesBox_->setVisible(!menu);
+    if (switchMenuBtn_->isHidden() == menu) switchMenuBtn_->setVisible(menu);
+    fitTabs();
+}
+
+void MainWindow::openSwitchMenu()
+{
+    if (armedMode_ >= 0) {                         // „Biztos?”: maga a gomb a megerősítés
+        requestModeKind(armedMode_, TR("főablak"), switchMenuBtn_);
+        return;
+    }
+    uic::Manager &m = uic::Manager::instance();
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    auto head = [menu](const QString &t) { menu->addAction(t)->setEnabled(false); };
+    auto item = [this, menu](const QString &t, bool on, std::function<void()> fn) {
+        QAction *a = menu->addAction(t);
+        a->setCheckable(true);
+        a->setChecked(on);
+        connect(a, &QAction::triggered, this, fn);
+    };
+    if (!m.isHidden(QStringLiteral("header.modeswitch"))) {
+        head(TR("Üzemmód"));
+        for (int k = 0; k < 3; ++k)
+            item(modeName(k), modeKind() == k, [this, k] { requestModeKind(k, TR("főablak"), switchMenuBtn_); });
+    }
+    if (!m.isHidden(QStringLiteral("header.mixswitch"))) {
+        if (!menu->isEmpty()) menu->addSeparator();
+        head(TR("Átmenetek"));
+        item(TR("Automatikus mix"), autoMix_, [this] { setAutoMix(true); });
+        item(TR("Mix editor"), !autoMix_, [this] { setAutoMix(false); });
+    }
+    menu->popup(switchMenuBtn_->mapToGlobal(QPoint(0, switchMenuBtn_->height() + 2)));
 }
 
 void MainWindow::setCleanUi(bool on, bool fromUser)
 {
+    if (fromUser) forgetDockRef();
     const bool changed = on != cleanUi_;
     cleanUi_ = on;
     QSettings().setValue(QStringLiteral("ui/clean"), on);

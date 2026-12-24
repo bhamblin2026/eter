@@ -1,7 +1,9 @@
+#include "core/StationTime.h"
 #include "core/ErrorLog.h"
 #include "ServerSync.h"
 #include "i18n.h"
 
+#include "core/Secrets.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -39,7 +41,7 @@ Config Config::load()
     c.host = s.value(QStringLiteral("sql/host")).toString();
     c.port = s.value(QStringLiteral("sql/port"), 3306).toInt();
     c.user = s.value(QStringLiteral("sql/user")).toString();
-    c.password = s.value(QStringLiteral("sql/password")).toString();
+    c.password = secrets::reveal(s.value(QStringLiteral("sql/password")).toString());
     c.database = s.value(QStringLiteral("sql/database")).toString();
     c.verifyCert = s.value(QStringLiteral("sql/verifyCert"), true).toBool();
     c.pull = s.value(QStringLiteral("sql/pull"), true).toBool();
@@ -53,7 +55,7 @@ void Config::save() const
     s.setValue(QStringLiteral("sql/host"), host.trimmed());
     s.setValue(QStringLiteral("sql/port"), port);
     s.setValue(QStringLiteral("sql/user"), user);
-    s.setValue(QStringLiteral("sql/password"), password);
+    s.setValue(QStringLiteral("sql/password"), secrets::protect(password));
     s.setValue(QStringLiteral("sql/database"), database.trimmed());
     s.setValue(QStringLiteral("sql/verifyCert"), verifyCert);
     s.setValue(QStringLiteral("sql/pull"), pull);
@@ -808,7 +810,7 @@ bool startupCheck(const QString &dbPath, bool interactive)
     QDir().mkpath(backupDir);
     if (QFile::exists(dbPath)) {
         const QString backup = QDir(backupDir).filePath(QStringLiteral("library-szerver-letoltes-elott-%1.sqlite")
-                                                            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd-HHmmss"))));
+                                                            .arg(eter::wallNow().toString(QStringLiteral("yyyy-MM-dd-HHmmss"))));
         const QString name = QStringLiteral("eter_sql_backup");
         elog::startupRun([&] {
             {
@@ -947,7 +949,7 @@ private:
         }
         online_ = true;
         lastBeat_ = QDateTime::currentSecsSinceEpoch();
-        lastSync_ = QDateTime::currentDateTime();
+        lastSync_ = eter::wallNow();
         return true;
     }
 
@@ -1093,7 +1095,7 @@ private:
         del.addBindValue(maxId);
         del.exec();
         setLocalState(local_, QStringLiteral("generation"), gen);
-        lastSync_ = QDateTime::currentDateTime();
+        lastSync_ = eter::wallNow();
         return true;
     }
 

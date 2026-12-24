@@ -24,6 +24,14 @@ ClockTrans categoryTrans(Database *db, int categoryId)
     return {};
 }
 
+bool categoryNoStretch(Database *db, int categoryId)
+{
+    const QHash<int, int> parents = categoryId > 0 ? db->categoryParents() : QHash<int, int>();
+    for (int c = categoryId, guard = 0; c > 0 && guard < 64; c = parents.value(c), ++guard)
+        if (categoryOwnTrans(db, c).noStretch) return true;
+    return false;
+}
+
 void setCategoryTrans(Database *db, int categoryId, const ClockTrans &trans)
 {
     if (categoryId <= 0) return;

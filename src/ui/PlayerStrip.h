@@ -15,6 +15,7 @@ public:
         QString title;
         QString time;
         QString output;
+        int warn = 0;                     // vége-figyelmeztetés (theme::endWarnPhase)
         bool shown = false;               // ez látszik fölötte
     };
     explicit PlayerStrip(QWidget *parent = nullptr);

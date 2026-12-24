@@ -1,4 +1,5 @@
 // Beállítások → Külső playlistek: figyelt mappa, fájlnév minta, formátum, beolvasás, útvonalak, kategóriák.
+#include "core/StationTime.h"
 #include "ui/SettingsDialog.h"
 
 #include "i18n.h"
@@ -139,6 +140,7 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
     check(TR("Minden óra fix időponttal indul (óra:00:00); túlfutásnál a „Fix időpontkor” szabály dönt"), "extFixedHour", "ext_fixed_hour", "1");
     check(TR("Egész napos fájl órákra bontása a hosszak alapján"), "extSplitDay", "ext_split_day", "1");
     check(TR("Az új elem címe és előadója az #EXTINF sorból (különben a fájl címkéiből)"), "extTags", "ext_tags", "1");
+    check(TR("A lejárt, letiltott vagy hiányzó fájlú elem kimarad (különben bekerül, és csak jelzi)"), "extSkipBad", "ext_skip_bad", "0");
 
     // --------------------------------------------------- beolvasás
     cap(TR("BEOLVASÁS"));
@@ -242,7 +244,7 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
         const QVector<ExtFile> list = ext->scan();
         const QDateTime now = eter::now();
         const int ahead = std::clamp(db->setting("generate_ahead_hours", "24").toInt(), 1, 168);
-        const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+        const QDateTime thisHour = eter::hourStart(now);
         files->setRowCount(0);
         QHash<QString, int> catCount;
         for (const ExtFile &f : list) {
@@ -258,8 +260,8 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
                 ++catCount[l.category];
             }
             const bool day = f.target.hour < 0;
-            const QDateTime start(f.target.date, QTime(day ? 0 : f.target.hour, 0));
-            const QDateTime end = start.addSecs(day ? 86400 : 3600);
+            const QDateTime start = eter::at(f.target.date, QTime(day ? 0 : f.target.hour, 0));
+            const QDateTime end = day ? eter::dayStart(f.target.date.addDays(1)) : start.addSecs(3600);
             QString state;
             QString dot = QStringLiteral("#3fb950");
             if (end <= now) {
@@ -267,11 +269,11 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
                 dot = QStringLiteral("#4a5160");
             } else if (day) {
                 int done = 0;
-                for (int h = 0; h < 24; ++h)
+                for (int h = 0; h < eter::daySlots(f.target.date); ++h)
                     if (ext->sourceOf(f.target.date.toString("yyyyMMdd").toInt() * 100 + h) == f.name) ++done;
-                state = TR("egész nap · %1/24 óra beolvasva").arg(done);
+                state = TR("egész nap · %1/%2 óra beolvasva").arg(done).arg(eter::dayHours(f.target.date));
                 if (!done) dot = QStringLiteral("#5cb0ff");
-            } else if (ext->sourceOf(f.target.date.toString("yyyyMMdd").toInt() * 100 + f.target.hour) == f.name) {
+            } else if (ext->sourceOf(eter::keyOf(start)) == f.name) {
                 state = start <= now ? TR("beolvasva, adásban") : TR("beolvasva");
                 if (known && total > 3600 * 1000 + 15000)
                     state += TR(" · túlfut: +%1 (a következő óra fix indulása levágja)").arg(mmss(total - 3600 * 1000));

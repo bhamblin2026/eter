@@ -35,11 +35,18 @@ struct SmartMixSettings {
     // a program dönt – a csend levágása az elején és a végén, és szoros egymásután (átúsztatás nélkül).
     bool allItems = true;
     int segueGapMs = 0;           // ekkora szünet két elem között, ha valamelyik nem zene (a hallható vég után)
+    int ending = 0;               // a kimenő elemhez megadott befejezés: 0 = a hullámformából, 1 = kiúszó, 2 = hirtelen
     bool savedWins = true;        // a Mix editorban mentett átmenet (és az elem saját mix pontja) érvényes marad
     // Rejtett szám: ha a vége előtt legalább ennyi csend van, és utána még jön valami, a szám a csendnél véget ér.
     bool hiddenTrack = true;
     int hiddenSilenceMs = 4000;
 };
+
+inline SmartMixSettings withEnding(SmartMixSettings s, int ending)
+{
+    s.ending = ending;
+    return s;
+}
 
 struct SmartMixPlan {
     bool valid = false;

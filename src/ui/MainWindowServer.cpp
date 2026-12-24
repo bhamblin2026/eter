@@ -9,6 +9,7 @@
 #include "db/Dialect.h"
 #include "db/ServerMonitor.h"
 #include "i18n.h"
+#include "net/RemoteSync.h"
 
 #include <QApplication>
 #include <QDate>
@@ -58,6 +59,7 @@ static void emitTableSignals(Database *db, const QStringList &tables)
 void MainWindow::applyExternalChanges(const QStringList &tables, const QList<int> &itemIds, bool allItems)
 {
     if (!db_) return;
+    if (remoteSync_) remoteSync_->noteExternal(tables, itemIds, allItems);
     if (!db_->isServer()) {
         // Helyi mód, tükrözés (ServerSync): ahogy eddig.
         emitTableSignals(db_, tables);
@@ -274,6 +276,9 @@ void MainWindow::startServerMode(bool writer)
             std::fprintf(stderr, "Az adatbázis-szerver újra elérhető (sorból lefutott: %d)\n", n);
             applyExternalChanges(Database::watchedTables());
             say(TR("Az adatbázis-szerver újra elérhető."));
+        } else if (dbWriter_ && dialect::queuedWrites() > 0) {
+            QString e;                                    // ami átmeneti ok (például foglalt sor) miatt maradt a sorban
+            dialect::replayQueue(QSqlDatabase::database(), &e);
         }
         updateDbUi();
     });
@@ -422,7 +427,7 @@ void MainWindow::serverBackupNow(bool manual)
     const QString dir = serverBackupDir();
     QDir().mkpath(dir);
     const QString base = QStringLiteral("szerver-%1-").arg(QString::number(qHash(dbmode::serverLabel(db_->serverConfig())), 16));
-    const QString target = QDir(dir).filePath(base + QDate::currentDate().toString(Qt::ISODate) + QStringLiteral(".sqlite"));
+    const QString target = QDir(dir).filePath(base + eter::today().toString(Qt::ISODate) + QStringLiteral(".sqlite"));
     if (!manual && QFile::exists(target)) return;
     dbBackupRunning_ = true;
     const sqlsrv::Config cfg = db_->serverConfig();

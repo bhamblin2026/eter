@@ -139,6 +139,9 @@ public:
     explicit LibraryPanel(Database *db, QWidget *parent = nullptr);
     ~LibraryPanel() override { if (tempoCancel_) tempoCancel_->store(true); if (trimCancel_) trimCancel_->store(true); }
     void setFooter(QWidget *footer);
+    bool replaceAudio(int id, const QString &path);                 // másik hangfájl ugyanahhoz az elemhez
+    QVector<int> copyItems(const QVector<int> &ids, int categoryId); // önálló másolat (új fájl, új elem)
+    void applyFont();                           // a lista saját betűmérete (ui/libraryFontPx)
     QVector<int> selectedItemIds() const;
     void selectItems(const QVector<int> &ids);   // a megadott elemek kijelölése (szükség esetén a szűrő törlésével)
     Item currentItem() const;
@@ -160,6 +163,8 @@ public:
     void setView(int view);               // 0: hangtár, 1: lejátszott elemek
     // Távoli szerkesztő: a hangtár csak olvasható (nincs import, törlés, szerkesztés); a ráejtett fájlok feltöltésre mennek.
     void setRemoteMode(bool on);
+    void setRemoteEdit(bool on) { remoteEdit_ = on; }   // a távoli szerkesztőben is szerkeszthető és törölhető (joggal)
+    bool remoteEdit_ = false;
     void setInfoOpen(bool open);          // az „Infó” gomb kiemelése, amíg az ablak nyitva van
 
 signals:
@@ -169,6 +174,10 @@ signals:
     void addToPlaylist(const QVector<int> &itemIds);
     void previewRequested();
     void editRequested(int itemId);
+    void spotEditorRequested(int itemId);
+    void deleteRequested(const QVector<int> &ids);
+    void packageRequested(const QVector<int> &ids);
+    void sendRequested(const QVector<int> &ids);
     void scheduleRequested(int itemId);
     void selectionTouched();
     void message(const QString &text);
@@ -265,6 +274,7 @@ private:
     bool remote_ = false;
     // A fejléc legördülője: Adatbázis vagy Lejátszott elemek (az adásnapló, a legfrissebb felül).
     class ViewTabs *viewMode_ = nullptr;
+    QLabel *remoteTitle_ = nullptr;             // távoli szerkesztő: a fülek helyén
     class QTableWidget *log_ = nullptr;
     QTimer *logTimer_ = nullptr;
     QVector<LogRow> logRows_;
@@ -355,6 +365,7 @@ private:
     QLineEdit *name_;
     QComboBox *kind_, *color_, *parent_;
     QComboBox *mixTpl_ = nullptr;     // a kategória mix sablonja (Beállítások → Automatikus mix → Sablon)
+    class QCheckBox *noStretch_ = nullptr;     // időnyújtás tiltva a kategóriában
     class TransOutEdit *transOut_ = nullptr;   // a kategória elemeinek kilépése a következő elemre
     void fillTemplates(int select, int parentId = 0);
     void fillParents(int id, const QString &kind, int select);

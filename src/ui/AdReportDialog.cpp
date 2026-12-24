@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "AdReportDialog.h"
 
 #include "i18n.h"
@@ -196,7 +197,7 @@ void AdReportDialog::refresh()
         return;
     }
     const QVector<Database::AdScheduled> scheduled = db_->adScheduled(lo, hi);
-    const QVector<Database::AdPlay> plays = db_->adPlays(QDateTime(lo, QTime(0, 0)).toSecsSinceEpoch(), QDateTime(hi.addDays(1), QTime(0, 0)).toSecsSinceEpoch());
+    const QVector<Database::AdPlay> plays = db_->adPlays(eter::dayStart(lo).toSecsSinceEpoch(), eter::dayStart(hi.addDays(1)).toSecsSinceEpoch());
     QHash<int, const AdCampaign *> byId;
     for (const AdCampaign *c : sel) byId.insert(c->id, c);
     auto inRange = [&](int campaignId, const QDate &d) {
@@ -209,7 +210,7 @@ void AdReportDialog::refresh()
     for (const Database::AdScheduled &s : scheduled)
         if (inRange(s.campaignId, s.date)) ++schedCount[s.campaignId];
     for (const Database::AdPlay &p : plays)
-        if (inRange(p.campaignId, QDateTime::fromSecsSinceEpoch(p.at).date())) ++playCount[p.campaignId];
+        if (inRange(p.campaignId, eter::local(p.at).date())) ++playCount[p.campaignId];
     int totSched = 0, totPlayed = 0;
     QVector<int> kinds;                      // az állapot színéhez: 0 nincs betervezve, 1 hiányos, 2 rendben, 3 szünetel
     for (const AdCampaign *c : sel) {
@@ -241,13 +242,13 @@ void AdReportDialog::refresh()
         detailHeader_ = {TR("Dátum"), TR("Óra"), TR("Blokk"), TR("Kampány"), TR("Megrendelő"), TR("Spot"), TR("Állapot")};
         for (const Database::AdScheduled &s : scheduled) {
             if (!inRange(s.campaignId, s.date)) continue;
-            detailRows_.push_back({s.date.toString(Qt::ISODate), QStringLiteral("%1:00").arg(s.hour, 2, 10, QLatin1Char('0')), s.block,
+            detailRows_.push_back({s.date.toString(Qt::ISODate), eter::slotName(s.date, s.hour), s.block,
                                    s.campaign, s.client, s.title, statusLabel(s.status)});
         }
     } else {
         detailHeader_ = {TR("Időpont"), TR("Kampány"), TR("Megrendelő"), TR("Spot"), TR("Hossz")};
         for (const Database::AdPlay &p : plays) {
-            const QDateTime at = QDateTime::fromSecsSinceEpoch(p.at);
+            const QDateTime at = eter::local(p.at);
             if (!inRange(p.campaignId, at.date())) continue;
             detailRows_.push_back({at.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")), p.campaign, p.client, p.title, mmss(p.durationMs)});
         }

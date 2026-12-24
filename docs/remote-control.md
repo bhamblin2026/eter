@@ -6,7 +6,7 @@ Status: version 1 (Éter 0.44.0). This document is the specification the code fo
 ## Goals and threat model
 
 Editors and technicians control the playout from a PC browser, on the station network or from home through the
-station's VPN: what is playing, the playlist, Next, Auto, the cartwall and Stop. Control only: no audio goes through it.
+station's VPN: what is playing, the playlist, Next, the playout mode, the cartwall and Stop. Control only: no audio goes through it.
 
 Éter serves the page itself with a small built-in HTTP server: no web server, no PHP, no certificates. It is meant for
 the station network and the VPN only, never for the internet.
@@ -102,10 +102,18 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | `remove` | playlist | `rows`: 1–50 playlist row ids                                            |
 | `undo`   | playlist | –                                                                        |
 | `next`   | live     | –                                                                        |
-| `auto`   | live     | `on`: true/false                                                         |
+| `mode`   | live     | `kind`: `"manual"`, `"assist"` or `"auto"`; `confirm`: true/false (see below) |
+| `auto`   | live     | `on`: true/false (older pages; Auto or Manual, without the confirmation)  |
 | `fixauto`| live     | `on`: true/false (the persistent *Auto timing* switch for fixed points)   |
+| `play`   | live     | `player`: `"A"`, `"B"` or `"C"`; refused when it is empty or already playing |
+| `cue`    | live     | `player`: back to its cue point, ready; refused while it plays           |
+| `fade`   | stop     | `player`: fades it out, like *Fade out* in the studio (silence may follow) |
 | `cart`   | live     | `wall`: cartwall id; `slot`: 0–255                                       |
 | `stop`   | stop     | –  (the studio hears a signal and has 5 s to cancel it)                  |
+| `micair` | micself  | `on`: true/false: opens or closes the device's own remote microphone (needs *Remote live*) |
+
+`mode` with `confirm: false` is refused when the studio would ask for a confirmation too (*Settings → Appearance → Mode
+change*); the state says so in advance in `modeGuard`, and the page then asks before it sends `confirm: true`.
 
 The answer to `/api/cmd` only says the request arrived; the result of every command (`ok`, or the reason it was
 refused) comes back in the signed state (`acks`).
@@ -116,11 +124,16 @@ The browser asks once a second: `GET /api/state` with the headers `X-Eter-Dev`, 
 signature, valid for 60 s). Éter answers `{payload, sig}`:
 
 ```json
-{"v":1,"ts":…,"seq":…,"station":"…","live":true,"auto":true,
+{"v":1,"ts":…,"seq":…,"station":"…","live":true,"state":"onair","auto":true,"mode":"auto","modeGuard":false,"warn":{"s":10,"p":1000,"c":"#e5383b","t":"#ffffff"},
+ "hour":{"leftMs":…,"fix":{"at":"14:00:00","inMs":…,"title":…,"diffMs":…,"soft":false,"ok":true}},
+ "players":[{"p":"A","title":…,"st":"playing"}],"health":{"missing":0,"db":true,"stream":{"on":1,"active":1,"error":false},"rec":true},
  "now":{"title":…,"artist":…,"player":"A","durMs":…,"posMs":…,"mixOutMs":…},
  "playlist":[…up to 60 rows…],"carts":[…up to 12 walls…],"devices":{"<id>":{"name":…,"rights":[…]}},
  "acks":[{"dev":"…","seq":…,"ok":true,"msg":"…"}],"search":{"<dev>":{"id":"…","items":[…]}}}
 ```
+
+`state` is `onair`, `idle`, `offair` or `emergency`. `health.emergency` is there only during an emergency and holds the reason
+as text.
 
 The browser shows it only if the signature verifies with the pinned `Epub`, `ts` is fresh and `seq` did not go
 backwards; otherwise it shows *invalid or forged state* and disables the controls.
@@ -142,6 +155,24 @@ style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; ba
 A request is refused when its `Host` is not an IP address, `localhost`, the computer's name or a name set in the
 settings (421, against DNS rebinding), or when it has an `Origin` other than `http://<Host>` (403).
 
+## Remote microphone
+
+A second server (default port 8771) runs on its own thread and speaks HTTPS, because browsers give the microphone only to secure pages. It serves the
+page `/mic`, the paths above, and:
+
+| Method | Path            | What |
+|--------|-----------------|------|
+| POST   | `/api/mic/open` | `{dev, ts, nonce, sig}`, signature over `"ETR1 mic\n" + dev + "\n" + ts + "\n" + nonce`. The device needs the `mic` or `micself` right; `ts` within 60 s and later than the last accepted one. Answer: `{sid, sig, program}`, signed by Éter over `"ETR1 micopen\n" + nonce + "\n" + sid` |
+| POST   | `/api/mic/up`   | audio: `u32` number of the first 20 ms unit, `u8` flags (1 = muted, 2 = wants the program), `u8` 0, `u16` round-trip time in ms, then 960 samples per unit (mono, 48 kHz, 16 bit, little-endian) |
+| POST   | `/api/mic/ctl`  | `request`, `withdraw`, `finish` or `bye` |
+| GET    | `/api/mic/down` | one long response of frames: `u8` type, `u32` length, content. 1 = program audio without the device's own voice, 2 = state (JSON, four times a second), 3 = the studio closed the connection |
+
+The last three need the header `X-Eter-Mic: <sid>`. The session ends when no audio arrives for 4 s (on air: the configured time).
+
+The sid and the audio are protected by TLS only. With Éter's own certificate the person accepts it once on the phone; *Settings → Remote microphone*
+shows its SHA-256 fingerprint for comparison. The signatures of `open` let both sides recognise each other regardless of the certificate, and
+opening a microphone without the studio is a signed command. With Tailscale the server listens on 127.0.0.1 only and `tailscale serve` does the TLS.
+
 ## Studio side
 
 - *Settings → Remote control (browser)*: on/off, port (8770) and address, allowed networks, extra host names, the
@@ -149,7 +180,7 @@ settings (421, against DNS rebinding), or when it has an `Origin` other than `ht
 - *Disable all remote control now*: a button there, a *Tools* menu item and a keyboard shortcut (Ctrl+Shift+F12 by
   default); the server stops at once.
 - Status bar: how many devices are active, the last remote command, and the *Remote live* switch. Live commands
-  (`next`, `auto`, `fixauto`, `cart`, `stop`) work only while it is on; it is off after every start of Éter.
+  (`next`, `mode`, `auto`, `fixauto`, `cart`, `stop`) work only while it is on; it is off after every start of Éter.
 - A remote `stop` plays a signal and shows a 5-second countdown with *Cancel* before it acts.
 - Every remote command and every refusal goes into the error log (area *Távoli vezérlés*), and the settings page shows
   the last 50.

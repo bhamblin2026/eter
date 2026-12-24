@@ -90,6 +90,7 @@ void WaveformWidget::paintEvent(QPaintEvent *)
     const int cols = std::max(1, w / step);
     const int playedX = static_cast<int>(progress_ * w);
     const double mid = h / 2.0;
+    const QColor idle = theme::progressIdle(), played = warn_ == 2 ? theme::endWarn().color : played_;
     for (int c = 0; c < cols; ++c) {
         const int from = static_cast<int>(static_cast<qint64>(c) * peaks_.size() / cols);
         const int to = std::max(from + 1, static_cast<int>(static_cast<qint64>(c + 1) * peaks_.size() / cols));
@@ -99,7 +100,7 @@ void WaveformWidget::paintEvent(QPaintEvent *)
         const double amp = std::sqrt(std::min(1.f, v)) * (mid - 3);
         const double half = std::max(1.0, amp);
         const int x = c * step;
-        p.fillRect(QRectF(x, mid - half, 2, half * 2), x < playedX ? played_ : theme::waveIdle);
+        p.fillRect(QRectF(x, mid - half, 2, half * 2), x < playedX ? played : idle);
     }
     if (marker_ > 0.0 && marker_ < 1.0) {
         // Intro vége: kék vonal kis zászlóval
@@ -308,19 +309,28 @@ public:
         h->setMinimumSectionSize(28);
         QSettings s;
         const QStringList saved = s.value(QStringLiteral("ui/columns/") + key_).toStringList();
-        if (saved.size() == h->count()) {
+        if (!saved.isEmpty() && saved.size() <= h->count()) {      // újabb verzióban új oszlop kerülhetett a végére
             restored_ = true;
             fitting_ = true;
             for (int c = 0; c < saved.size(); ++c)
                 if (const int w = saved[c].toInt(); w >= 20) h->resizeSection(c, w);
             fitting_ = false;
+            for (const QString &c : s.value(QStringLiteral("ui/columnsPinned/") + key_).toStringList())
+                if (c.toInt() < h->count() && flex_.contains(c.toInt())) pinned_.insert(c.toInt());
         }
+        keepWanted();
+        for (int c : std::as_const(pinned_)) want_.insert(c, std::max(20, saved.value(c).toInt()));
         saveTimer_.setSingleShot(true);
         saveTimer_.setInterval(400);
         connect(&saveTimer_, &QTimer::timeout, this, [this] { save(); });
         connect(h, &QHeaderView::sectionResized, this, [this](int logical, int oldSize, int newSize) {
             if (fitting_) return;
+            if (flex_.contains(logical)) {           // set by hand: from now on it keeps exactly this width
+                pinned_.insert(logical);
+                want_.insert(logical, newSize);
+            }
             drag(logical, newSize - oldSize);
+            keepWanted();
             saveTimer_.start();
         });
         connect(h, &QHeaderView::sectionCountChanged, this, [this] { QTimer::singleShot(0, this, [this] { fit(-1); }); });
@@ -344,10 +354,23 @@ protected:
             }
             fit(-1);
         }
+        if (e->type() == QEvent::Hide && o == viewport_ && saveTimer_.isActive()) {      // kilépés közvetlenül húzás után
+            saveTimer_.stop();
+            save();
+        }
         return QObject::eventFilter(o, e);
     }
 
 private:
+    // The widths the user chose for the stretching columns. They share the space in this proportion: a temporarily narrow
+    // window (while the program starts, for example) squeezes them, but must not make them forget their widths.
+    void keepWanted()
+    {
+        QHeaderView *h = view_->horizontalHeader();
+        for (int c : std::as_const(flex_))
+            if (!pinned_.contains(c)) want_.insert(c, std::max(1, h->sectionSize(c)));
+    }
+
     // The stretching columns (apart from the one just dragged) share what is left of the visible width.
     void fit(int exclude)
     {
@@ -358,20 +381,33 @@ private:
         int used = 0;
         for (int c = 0; c < h->count(); ++c) {
             if (h->isSectionHidden(c)) continue;
-            if (flex_.contains(c) && c != exclude) cols << c;
+            if (pinned_.contains(c)) used += want_.value(c);
+            else if (flex_.contains(c) && c != exclude) cols << c;
             else used += h->sectionSize(c);
+        }
+        // The columns set by hand keep their width (the table scrolls if it has to). If every stretching column is set by
+        // hand, the last one fills the empty space on the right, but only while there is any.
+        if (!pinned_.isEmpty()) {
+            int last = -1;
+            if (cols.isEmpty())
+                for (int v = h->count() - 1; v >= 0 && last < 0; --v)
+                    if (const int c = h->logicalIndex(v); !h->isSectionHidden(c) && pinned_.contains(c)) last = c;
+            fitting_ = true;
+            for (int c : std::as_const(pinned_))
+                if (const int w = want_.value(c) + (c == last ? std::max(0, avail - used) : 0); h->sectionSize(c) != w) h->resizeSection(c, w);
+            fitting_ = false;
         }
         if (cols.isEmpty()) return;
         const int minW = 110;      // a nyúló (cím, előadó…) oszlop ennél keskenyebb nem lesz: inkább görgethető a tábla
         const int target = std::max<int>(minW * cols.size(), avail - used);
         int current = 0;
-        for (int c : cols) current += h->sectionSize(c);
+        for (int c : cols) current += want_.value(c, 1);
         fitting_ = true;
         int left = target;
         for (int i = 0; i < cols.size(); ++i) {
             const int c = cols[i];
             int w = i == cols.size() - 1 ? left
-                    : current > 0        ? int(qint64(h->sectionSize(c)) * target / current)
+                    : current > 0        ? int(qint64(want_.value(c, 1)) * target / current)
                                          : target / int(cols.size());
             w = std::max(minW, w);
             left -= w;
@@ -388,12 +424,12 @@ private:
         QHeaderView *h = view_->horizontalHeader();
         const int avail = view_->viewport()->width();
         if (avail <= 0) return;
-        const int minW = 60;
+        const int minW = 110;
         fitting_ = true;
         int target = -1;
         for (int v = h->visualIndex(logical) + 1; v < h->count(); ++v) {
             const int c = h->logicalIndex(v);
-            if (!h->isSectionHidden(c) && flex_.contains(c)) { target = c; break; }
+            if (!h->isSectionHidden(c) && flex_.contains(c) && !pinned_.contains(c)) { target = c; break; }
         }
         if (target >= 0) h->resizeSection(target, std::max(minW, h->sectionSize(target) - delta));
         int total = 0;
@@ -414,7 +450,10 @@ private:
     {
         QHeaderView *h = view_->horizontalHeader();
         QStringList w;
-        for (int c = 0; c < h->count(); ++c) w << QString::number(h->sectionSize(c));
+        QStringList pins;
+        for (int c : std::as_const(pinned_)) pins << QString::number(c);
+        QSettings().setValue(QStringLiteral("ui/columnsPinned/") + key_, pins);
+        for (int c = 0; c < h->count(); ++c) w << QString::number(flex_.contains(c) ? want_.value(c, h->sectionSize(c)) : h->sectionSize(c));
         QSettings().setValue(QStringLiteral("ui/columns/") + key_, w);
     }
 
@@ -422,6 +461,8 @@ private:
     QWidget *viewport_ = nullptr;
     QString key_;
     QSet<int> flex_, toContents_;
+    QHash<int, int> want_;
+    QSet<int> pinned_;          // stretching columns whose width the user set
     QTimer saveTimer_;
     bool fitting_ = false;
     bool restored_ = false;
@@ -483,13 +524,31 @@ void ViewTabs::setCurrent(int view)
 
 // ---- ElideToolButton ----
 
+QSize ElideToolButton::sizeHint() const
+{
+    QSize s = QToolButton::sizeHint();
+    if (ownHint_) {
+        ensurePolished();
+        const QFontMetrics fm(font());
+        s.setWidth(std::max(fm.horizontalAdvance(text()), fm.horizontalAdvance(hintText_)) + pad_ + 8);
+    }
+    return s;
+}
+
+QSize ElideToolButton::minimumSizeHint() const
+{
+    return ownHint_ ? QSize(24, QToolButton::minimumSizeHint().height()) : QToolButton::minimumSizeHint();
+}
+
 void ElideToolButton::paintEvent(QPaintEvent *)
 {
     QStylePainter p(this);
     QStyleOptionToolButton opt;
     initStyleOption(&opt);
-    const int room = width() - 22 - (opt.icon.isNull() ? 0 : opt.iconSize.width() + 4);
-    if (fontMetrics().horizontalAdvance(opt.text) > room) opt.text = fontMetrics().elidedText(opt.text, Qt::ElideRight, qMax(room, 0));
+    const int room = width() - pad_ - (opt.icon.isNull() ? 0 : opt.iconSize.width() + 4);
+    QFont f = font();
+    const int need = QFontMetrics(f).horizontalAdvance(opt.text);
+    if (need > room) opt.text = QFontMetrics(f).elidedText(opt.text, Qt::ElideRight, qMax(room, 0));
     p.drawComplexControl(QStyle::CC_ToolButton, opt);
 }
 

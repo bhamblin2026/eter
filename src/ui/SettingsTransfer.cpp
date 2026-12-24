@@ -1,6 +1,8 @@
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "SettingsTransfer.h"
 
+#include "core/Secrets.h"
 #include <QBuffer>
 #include <QCheckBox>
 #include <QCoreApplication>
@@ -124,26 +126,28 @@ QString groupOf(const QString &key)
 
 bool isSecret(const QString &key)
 {
+    if (secrets::isPlainSecret(key)) return true;
     static const QRegularExpression re(QStringLiteral("pass|token|secret|apikey|api_key|credential"),
                                        QRegularExpression::CaseInsensitiveOption);
     return re.match(key.section(QLatin1Char('/'), -1)).hasMatch();
 }
 
-QJsonObject exportSettings(const QStringList &groups, bool secrets, int *count)
+QJsonObject exportSettings(const QStringList &groups, bool withSecrets, int *count)
 {
     QSettings s;
     QJsonObject values;
     for (const QString &key : s.allKeys()) {
         if (!groups.contains(groupOf(key))) continue;
-        if (!secrets && isSecret(key)) continue;
-        values.insert(key, toJson(s.value(key)));
+        if (!withSecrets && isSecret(key)) continue;
+        // A fájlba a jelszavak vagy kibontva kerülnek (külön kérésre: másik gépen is használható), vagy sehogy.
+        values.insert(key, toJson(secrets::convert(key, s.value(key), withSecrets ? secrets::Mode::Reveal : secrets::Mode::Strip)));
     }
     if (count) *count = int(values.size());
     return QJsonObject{{"format", "eter-settings"},
                        {"version", 1},
                        {"app", QCoreApplication::applicationVersion()},
-                       {"exported", QDateTime::currentDateTime().toString(Qt::ISODate)},
-                       {"secrets", secrets},
+                       {"exported", eter::isoWall(eter::wallNow())},
+                       {"secrets", withSecrets},
                        {"settings", values}};
 }
 
@@ -162,7 +166,8 @@ int importSettings(const QJsonObject &doc, const QStringList &groups)
     const QJsonObject values = doc.value("settings").toObject();
     for (auto it = values.begin(); it != values.end(); ++it) {
         if (!groups.contains(groupOf(it.key()))) continue;
-        s.setValue(it.key(), fromJson(it.value()));
+        const QVariant v = secrets::merge(it.key(), fromJson(it.value()), s.value(it.key()));
+        s.setValue(it.key(), secrets::convert(it.key(), v, secrets::Mode::Protect));
         ++n;
     }
     s.sync();
@@ -219,7 +224,7 @@ void exportDialog(QWidget *parent)
                                             counts, &secrets, TR("Mentés…"));
     if (chosen.isEmpty()) return;
     const QString def = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
-                            .filePath(QStringLiteral("eter-beallitasok-%1.json").arg(QDate::currentDate().toString("yyyy-MM-dd")));
+                            .filePath(QStringLiteral("eter-beallitasok-%1.json").arg(eter::today().toString("yyyy-MM-dd")));
     const QString path = QFileDialog::getSaveFileName(parent, TR("Beállítások exportálása"), def, TR("Éter beállítások (*.json)"));
     if (path.isEmpty()) return;
     int n = 0;
@@ -343,6 +348,34 @@ QVector<AutoBackup> autoBackups()
     return out;
 }
 
+// A 0.131.0-ig készült automatikus mentésekben benne maradtak a listákban tárolt jelszavak (stream, weboldal, távoli elérés):
+// egyszer végigmegy rajtuk, és kiveszi őket.
+void cleanOldBackups()
+{
+    if (QSettings().value("autosave/cleaned", false).toBool()) return;
+    int n = 0;
+    bool ok = true;
+    const QDir dir(autoDir());
+    for (const QFileInfo &fi : dir.entryInfoList({QStringLiteral("eter-settings-*.json")}, QDir::Files)) {
+        QFile f(fi.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly)) { ok = false; continue; }
+        QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        if (doc.value("format").toString() != QLatin1String("eter-settings") || doc.value("secrets").toBool()) continue;
+        const QJsonObject before = doc.value("settings").toObject();
+        QJsonObject values;
+        for (auto it = before.begin(); it != before.end(); ++it)
+            if (!isSecret(it.key())) values.insert(it.key(), secrets::keys().contains(it.key()) ? toJson(secrets::convert(it.key(), fromJson(it.value()), secrets::Mode::Strip)) : it.value());
+        if (values == before) continue;
+        doc.insert("settings", values);
+        QSaveFile out(fi.absoluteFilePath());
+        if (out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(doc).toJson()) > 0 && out.commit()) ++n;
+        else ok = false;
+    }
+    if (ok) QSettings().setValue("autosave/cleaned", true);
+    if (n) elog::info(QStringLiteral("Beállítások"), TR("A régi automatikus mentésekből kikerültek a jelszavak: %1 fájl.").arg(n));
+}
+
 namespace {
 // Az összehasonlításnál nem számít az ablak mérete/helye és a mentés saját nyilvántartása: ezek miatt ne készüljön új fájl.
 bool volatileKey(const QString &key)
@@ -377,7 +410,7 @@ bool autoSaveNow(QString *file, QString *err, bool *unchanged)
             if (stable(last) == stable(values)) {
                 if (unchanged) *unchanged = true;
                 if (file) *file = have.first().path;
-                QSettings().setValue("autosave/lastSave", QDateTime::currentDateTime());
+                QSettings().setValue("autosave/lastSave", eter::wallNow());
                 return true;
             }
         }
@@ -387,7 +420,7 @@ bool autoSaveNow(QString *file, QString *err, bool *unchanged)
         if (err) *err = TR("A mappa nem hozható létre: %1").arg(QDir::toNativeSeparators(dir.absolutePath()));
         return false;
     }
-    const QString path = dir.filePath(QStringLiteral("eter-settings-%1.json").arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")));
+    const QString path = dir.filePath(QStringLiteral("eter-settings-%1.json").arg(eter::wallNow().toString("yyyyMMdd-HHmmss-zzz")));
     QSaveFile out(path);
     if (!out.open(QIODevice::WriteOnly) || out.write(QJsonDocument(doc).toJson()) < 0 || !out.commit()) {
         if (err) *err = out.errorString();
@@ -396,7 +429,7 @@ bool autoSaveNow(QString *file, QString *err, bool *unchanged)
     // A régebbiek forognak.
     const QVector<AutoBackup> all = autoBackups();
     for (int i = autoKeep(); i < all.size(); ++i) QFile::remove(all[i].path);
-    QSettings().setValue("autosave/lastSave", QDateTime::currentDateTime());
+    QSettings().setValue("autosave/lastSave", eter::wallNow());
     if (file) *file = path;
     return true;
 }
@@ -407,7 +440,7 @@ bool autoSaveIfDue(bool onExit)
     const QDateTime last = autoLast();
     // Kilépéskor legalább egy óra teljen el az előző mentés óta (különben minden kisebb futás új fájlt hozna).
     const qint64 need = onExit ? 3600 : autoIntervalSecs();
-    if (last.isValid() && last.secsTo(QDateTime::currentDateTime()) < need) return false;
+    if (last.isValid() && last.secsTo(eter::wallNow()) < need) return false;
     QString err;
     if (!autoSaveNow(nullptr, &err)) {
         elog::warning(QStringLiteral("Beállítások"), TR("Az automatikus beállítás-mentés nem sikerült: %1").arg(err));
@@ -465,7 +498,7 @@ bool offerRestoreAtStart(QWidget *parent)
     if (QMessageBox::question(parent, TR("Beállítások visszaállítása"),
                               TR("Úgy tűnik, az Éter beállításai nincsenek meg ezen a gépen, de van róluk automatikus mentés. "
                                  "Visszaállítsd valamelyiket?")) != QMessageBox::Yes) {
-        QSettings().setValue("autosave/lastSave", QDateTime::currentDateTime());   // ne kérdezze újra
+        QSettings().setValue("autosave/lastSave", eter::wallNow());   // ne kérdezze újra
         return false;
     }
     return restoreDialog(parent);

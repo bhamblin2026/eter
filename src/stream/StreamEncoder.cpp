@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "stream/StreamEncoder.h"
 
 #include "core/ErrorLog.h"
@@ -101,6 +102,8 @@ QJsonObject Config::toJson() const
     o["public"] = isPublic;
     o["reconnect"] = reconnect;
     o["retrySec"] = retrySec;
+    o["retryMax"] = retryMax;
+    o["retryGrow"] = retryGrow;
     return o;
 }
 
@@ -162,6 +165,8 @@ Config Config::fromJson(const QJsonObject &o)
     c.isPublic = o.value("public").toBool();
     c.reconnect = o.value("reconnect").toBool(true);
     c.retrySec = std::clamp(o.value("retrySec").toInt(5), 1, 300);
+    c.retryMax = std::clamp(o.value("retryMax").toInt(0), 0, 999);
+    c.retryGrow = o.value("retryGrow").toBool(false);
     return c;
 }
 
@@ -312,7 +317,7 @@ private:
 
     void log(const QString &text)
     {
-        const QString line = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")) + QStringLiteral("  ") + text;
+        const QString line = eter::wallNow().toString(QStringLiteral("HH:mm:ss")) + QStringLiteral("  ") + text;
         {
             std::lock_guard<std::mutex> lk(sh_->m);
             sh_->events << line;
@@ -575,15 +580,24 @@ private:
         }
         elog::writeKeyed(elog::Warning, QStringLiteral("Stream"), who() + QStringLiteral(": ") + why, key, 10 * 60 * 1000);
         ++attempt_;
-        retryAt_ = QDateTime::currentMSecsSinceEpoch() + qint64(cfg_.retrySec) * 1000;
+        if (cfg_.retryMax > 0 && attempt_ > cfg_.retryMax) {
+            const QString msg = TR("Feladva %1 sikertelen próbálkozás után: %2").arg(cfg_.retryMax).arg(why);
+            log(msg);
+            elog::error(QStringLiteral("Stream"), who() + QStringLiteral(": ") + msg);
+            setState(State::Error, msg);
+            return;
+        }
+        // „Egyre ritkábban”: minden próbálkozás után kétszeres várakozás, legfeljebb öt perc.
+        const int waitSec = cfg_.retryGrow ? int(std::min<qint64>(300, qint64(cfg_.retrySec) << std::min(attempt_ - 1, 9))) : cfg_.retrySec;
+        retryAt_ = QDateTime::currentMSecsSinceEpoch() + qint64(waitSec) * 1000;
         const QString msg = wasStreaming
                                 ? TR("A kapcsolat megszakadt %1-kor (%2). Újracsatlakozás %3 másodperc múlva (%4. próbálkozás).")
-                                      .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), why)
-                                      .arg(cfg_.retrySec)
+                                      .arg(eter::wallNow().time().toString(QStringLiteral("HH:mm:ss")), why)
+                                      .arg(waitSec)
                                       .arg(attempt_)
-                                : TR("Nem sikerült kapcsolódni: %1 Újra %2 másodperc múlva (%3. próbálkozás).").arg(why).arg(cfg_.retrySec).arg(attempt_);
+                                : TR("Nem sikerült kapcsolódni: %1 Újra %2 másodperc múlva (%3. próbálkozás).").arg(why).arg(waitSec).arg(attempt_);
         setState(State::Retrying, msg);
-        retry_->start(cfg_.retrySec * 1000);
+        retry_->start(waitSec * 1000);
     }
 
     // ------------------------------------------------------------------ kódolás

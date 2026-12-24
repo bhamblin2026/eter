@@ -185,6 +185,10 @@ public:
     void stopPreview();
     // Távoli szerkesztő: a voice track felvétele és fájlból betöltése itt nem érhető el (a playout gépén nem lenne meg).
     void setRemoteMode(bool on);
+    // Távoli szerkesztő: igaz, ha az elem hangja itt van; különben elindítja a letöltését, és utána a fileArrived-et hívja.
+    void setAudioProvider(std::function<bool(const Item &)> f) { audioProvider_ = std::move(f); }
+    void fileArrived(int itemId);
+    void renumbered() { waves_.clear(); }
     // Automatikus mix: a zenék közti mentett átmenetek most nem érvényesek (a nem zeneieké igen).
     void setAutoMixActive(bool on);
     void reloadSmartMix();          // az okos mix beállításai megváltoztak
@@ -241,6 +245,7 @@ private:
     MixParams resolve(const MixPair &pair, int *kind) const;
     MixParams resolveMix(const MixPair &pair, int *kind) const;   // a ráfektetett elem nélkül
     void requestWave(const Item &item);
+    std::function<bool(const Item &)> audioProvider_;
     void waveReady(int itemId);
     void showParams();
     void fieldsEdited();

@@ -21,6 +21,8 @@ struct GenerateResult {
     int fallback = 0;       // ennyi „Külső” óra készült a tartalék sémából (nem volt fájl)
     int adBlocks = 0;       // ennyi reklámblokk készült
     int adUnplaced = 0;     // ennyi kért reklámadás nem fért el (nincs blokkhely, távolság, blokkhossz)
+    int expired = 0;        // ennyi konkrét elem maradt ki, mert lejárt vagy még nem érvényes
+    int crowded = 0;        // ennyi jingle maradt ki a halmozódás elleni szabály miatt
     void noteRelaxed(int level)
     {
         ++relaxed;
@@ -78,7 +80,7 @@ public:
     // A műfaj összehasonlításhoz: kisbetűs, egyszerűsített szöveg; üres = nincs megadva (nem számít a szabályba).
     static QString genreKey(const Item &it) { return it.genre.simplified().toLower(); }
 
-    static int keyOf(const QDateTime &t) { return t.date().toString("yyyyMMdd").toInt() * 100 + t.time().hour(); }
+    static int keyOf(const QDateTime &t) { return eter::keyOf(t); }
 
 private:
     Database *db_;

@@ -10,7 +10,7 @@ for Icecast and a backup playout in one desktop application.
 
 **User guides:** [Documentation index](docs/README.md) · [Install Éter](#install) ·
 [Remote editing](docs/remote-editing.md) · [Backup playout](docs/backup-playout.md) ·
-[Website integration](docs/website-integration.md) · [Browser remote](docs/browser-remote.md)
+[Website integration](docs/website-integration.md) · [Browser remote](docs/browser-remote.md) · [Remote microphone](docs/remote-microphone.md)
 
 **Contents:** [Features](#features) · [Preparation](#preparation) · [Remote editing](#remote-editing) ·
 [Backup playout](#backup-playout) · [Install](#install) · [Build from source](#build-from-source) ·
@@ -35,19 +35,19 @@ for Icecast and a backup playout in one desktop application.
 - **Three players (A, B, C)**, of which the main window shows one: the one on air. A strip under it shows all three
   (ON AIR / FADING / STANDBY, title, time, output) and, while one plays, the voice track; click a player in the strip
   to look at it. With three players a song, a jingle and the next song can all sound at once (the next song starting
-  under the jingle while the previous one is still fading), in automatic and in assisted mode alike. If you prefer,
+  under the jingle while the previous one is still fading), in every playout mode. If you prefer,
   work with **two players (A, B)** instead (*Settings → General and audio → Players*): C then disappears.
-  Waveform, intro countdown, mix point on the waveform, automatic or assisted crossfading. In the last
-  10 seconds of the item on air a red countdown appears at the bottom of the window (in automatic mode it counts
+  Waveform, intro countdown, mix point on the waveform, automatic or manual crossfading. In the last
+  10 seconds of the item on air a red countdown appears at the bottom of the window (in Auto mode it counts
   to the mix point); it never takes clicks. Optionally, a transition you set by hand (Mix editor or the mini mix
-  editor in the playlist) starts the next item by itself even in assisted mode (*Settings → Automatic mix*).
+  editor in the playlist) starts the next item by itself even in Manual mode (*Settings → Automatic mix*).
   Every channel (players A, B and C, preview, cartwall) can go to its own sound card.
 - **Mixdown**: build a sequence of items with voice tracks on its own timeline (transitions set by the smart mix,
   then freely adjustable; voice tracks are recorded where you click on the timeline) and render it to one MP3 or WAV file, which also goes into the library's "Mixdown"
   category.
 - **Mini mixer** in the clock panel: level meters and faders for the three players, the voice track, the cartwall and
-- Three playout modes (Manual / Assist / Auto), HARD and SOFT fixed times per clock slot (hard fades out the playing item on time, soft waits for it to end), an optional tooltip switch and a tabbed item editor.
   the main output, with mute.
+- Three playout modes (Manual / Live Assist / Auto) with protection against changing them by accident at a critical moment (*Settings → Appearance → Mode change*), HARD and SOFT fixed times per clock slot (hard fades out the playing item on time, soft waits for it to end), an optional tooltip switch and a tabbed item editor.
 - **Vocal rule**: tag tracks as male, female, group, mixed or instrumental (one by one or many at once from the
   library), and limit how many of the same vocal play in a row.
 - **Genre**: every item has a genre (read from the file tag, a CSV column or set by hand, one by one or many at once), and a
@@ -167,8 +167,27 @@ for Icecast and a backup playout in one desktop application.
   over by the running program (see [docs/SQL-EXTERNAL.md](docs/SQL-EXTERNAL.md)).
 - **Stream Deck** (Windows, macOS): a plugin for Next, Auto, Stop and every cartwall button, with the cart's label and
   colour on the key, over the same paired and signed remote protocol ([guide](docs/stream-deck.md)).
-- **Your layout**: hide the tabs you do not use (*Settings → Tabs*); every list's columns can be resized, and the
+- **Your layout**: hide the tabs you do not use (*Settings → Tabs*); every list's columns can be resized (the library's also rearranged) and are remembered, and the
   widths are remembered. Interface size is set under *Settings → Appearance*.
+- **Workspaces**: Control Room, Log, Back Page and the others, in the order you like; a **Back Page** with the system state,
+  the audio devices and the backups. **Emergency** signal for silence on air or lost streams; **state colours** for the playlist.
+- **Prod**: ads, jingles and recordings with number, versions, start and end; **Ad editor** (client, campaign, talent, out cue,
+  co-op, days), **recorder** for any input, and **item volume** set to a target loudness without changing the files. **Send** items to another Éter, or save
+  them to a **package**, with all their details.
+- **Monitor output** for the studio speaker (air, preview or microphone; mutes while the microphone is on), and the air signal
+  in the **headphones** when nothing is previewed.
+- **[Remote microphone](docs/remote-microphone.md)**: a phone or laptop on the station network (or Tailscale) goes on air from its browser. The
+  speaker asks, the studio accepts and opens the microphone; the music is lowered, and the phone hears the program without its own voice.
+- **Browser remote**: play, fade and cue per player, the end of the hour, the next fixed point and the state of the station.
+- **Streams**: retry rule, and a notification (also by webhook) when a stream is down. **Backup before every database update**,
+  with a check and a report.
+- **Copy, paste or clear an hour** of a generated day, browse past days from the play log, duplicates marked; **validity dates**
+  per item; **HARD points on/off** by time; swap a row in one undoable step.
+- **Replace the audio file** of an item, or make an **independent copy** (library, right-click); per item: **ending** (fade or
+  cold), **rotation** (minimum hours between two plays) and a comment.
+- **End warning** (*Settings → Appearance*): in the last seconds of a song (5–60, or off) the remaining time and the progress
+  bar light up or flash in a colour of your choice, in the main window, the presenter view and the browser remote control.
+- **NexGen layout** (*Layout* menu): the clock at the top left, the player next to it. **Full screen** with Ctrl+F11.
 - **Colour schemes** (*Settings → Appearance*): five built-in schemes (Éter dark, Graphite, Midnight blue, High
   contrast, Light) and a theme editor for the base colours (background, panels, buttons, borders, text, secondary
   text, accent, information, OK, error, the three players, the three level meter colours). Changes show at once; your
@@ -186,15 +205,26 @@ for Icecast and a backup playout in one desktop application.
   shown struck through in advance and dropped when their turn comes; the last song running into the hard point stays
   only if at least 70 % of it can play (configurable), otherwise a song from later in the list that fits, or a filler
   (an instrumental bed, say) takes its place, or the hard point starts up to 20 seconds early. Ads are never dropped or
-  cut by these rules: an ad that would not finish before a hard point moves right after it. A persistent **Auto timing** on/off
+  cut by these rules: an ad that would not finish before a hard point moves right after it. When time is missing before a
+  fixed point, a **filler** of any length fills just the gap and fades out there; nothing else in the list is dropped. In
+  the clock each element can be set to *never dropped* or *dropped first*. A persistent **Auto timing** on/off
   switch (playlist header, *Play* menu, MIDI, browser remote) turns all automatic timing off: the difference is then
-  only shown.
+  only shown. It can also follow the mode: on in Auto, off in Live Assist and Manual.
+- **Time stretch** (off by default, *Scheduler → Rules → Fixed times*): in Auto mode the last few songs before a fixed point play
+  slightly faster or slower at the same pitch (at most ±3 % by default), so that the point comes on time without cutting a song. The
+  playlist and the player show the tempo. A song on air never changes. Jingles, ads and speech are never stretched, and a song or a
+  whole category can be excluded.
 - **Missing files** are found in the background: rows whose file cannot be reached turn red well before they would go on
   air, and the whole library can be checked as well.
 - **Program logger**: what goes on air is recorded into hourly MP3 files, old ones are deleted after a set time.
   It records continuously or only in the hours of a weekly schedule (a 7 × 24 grid, the same every week); outside
   them the status bar shows when the next slot starts.
-- **Clock** (Settings → Clock): a digital clock with per-element font, size, colour and weight, or a studio clock
+- **Stored passwords are encrypted** (SQL server, streams, remote access, website, webhooks): the key is in a separate file that only
+  the user can read, and on Windows it is bound to the Windows user. Settings backups and error reports contain no passwords.
+- **Station time zone and clock changes** (*Settings → Clock and time zone*): the programme, log and reports can follow the station's
+  own time zone on every computer. In autumn the repeated hour gets its own playlist (02:00 A and 02:00 B); in spring timed events
+  and ads of the skipped hour are moved. See [station time](docs/station-time.md).
+- **Clock** (Settings → Clock and time zone): a digital clock with per-element font, size, colour and weight, or a studio clock
   (a dot ring with segment digits) that follows the colour scheme. The date can go above or below the clock, in the
   interface language's format, the operating system's, US (MM/DD/YYYY), long English or ISO.
 - **Station identification** (*Settings → Station and system*): the station name or call letters next to the clock,
@@ -244,7 +274,7 @@ for Icecast and a backup playout in one desktop application.
   window that merges copies into one item while keeping their play history and playlist rows.
 - **Automatic intro detection** (optional, off by default): the background analysis suggests where the vocals come in
   for music without an intro; suggestions are accepted in the item editor or in bulk.
-- **Scheduler** (on screens below 1920×1080 it opens in its own window): clocks built from categories, fixed-time elements and fills, note rows, per-row sweepers and per-element transition styles (back to back, over the previous end, over the next intro, hard fade; “over the next intro” can also be set on an item or a whole category, for example sweepers),
+- **Scheduler** (on screens below 1920×1080 it opens in its own window): clocks built from categories, fixed-time elements and fills, note rows, copy / paste / duplicate of rows (also between clocks), per-row sweepers and per-element transition styles (back to back, over the previous end, over the next intro, hard fade; “over the next intro” can also be set on an item or a whole category, for example sweepers),
   several week grids switched by hand or by date period, artist (“A and B” counts as two) and title separation, automatic generation ahead of time. Items can have an energy (1–5), a tempo (estimated
   from the audio or tapped in), a musical key and dayparts; rules keep slow songs apart, limit energy jumps and tempo
   changes, and a clock slot can ask for an energy band. Fills end close to the next fixed point (the last 1–3 tracks
@@ -271,11 +301,15 @@ for Icecast and a backup playout in one desktop application.
 
 ### Remote editing
 
-![The remote editor: the live playlist of the playout computer and the Mix editor](docs/screenshots/remote-editor.png)
+![The remote editor: what is on air, the live playlist and the library of the playout computer](docs/screenshots/remote-editor.png)
 
-An already generated playlist can be edited from another Éter computer. Changes are applied by the playout, and
-connected editors see the live state. See the [remote editing guide](docs/remote-editing.md) for setup, shared audio
-paths and user permissions.
+The live playlist, the library, the *Log* pages (playlist editor, scheduler, timed events), the *Prod* page, ad campaigns
+and song requests of the playout can be used from another Éter computer: edit and record spots, upload audio, preview it, adjust
+mixes, build clocks and the week grid, generate playlists on the playout, and change its mix and playlist settings. With the studio's
+permission (*Remote live*) it can also control the players, the mode and the cartwall. The connection is encrypted, and audio comes from
+the playout, so no shared folder is needed. Most work continues while the connection is down and is sent when it returns. The
+playout keeps a searchable log of who changed what. See the
+[remote editing guide](docs/remote-editing.md) for setup and user permissions.
 
 ### Backup playout
 
@@ -416,7 +450,7 @@ of the latest release in the browser, so a new release needs no change to the si
   engine (miniaudio: outputs, routing, mixing, recording)
 - `src/ui` – main window, players, library, scheduler, mix editor and mini mix editor, playlist editor,
   cartwall, timed events, remote editor
-- `src/net` – remote editing protocol (JSON lines over TCP, HMAC login), server and client; website sync
+- `src/net` – remote editing protocol (encrypted, HMAC login), server and client, the two-way copy of the tables, the audio download; website sync
 - `wordpress/eter-radio` – the WordPress plugin (pack it with `scripts/build_wp_plugin.sh`)
 - `web/eter-web` – the universal web module (pack it with `scripts/build_web_module.sh`)
 - `src/core` – missing file check, now playing output (title file, Icecast update)

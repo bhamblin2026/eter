@@ -23,7 +23,7 @@ fills={M:PatternFill("solid",fgColor="D9F2E1"),R:PatternFill("solid",fgColor="FF
 
 # --- Részletes
 ws=wb.active; ws.title="Részletes"
-heads=["#","Rész","Fejezet","Követelmény (a lista alapján)","Állapot","Mi van most az Éterben (0.115.0)","Becsült munka"]
+heads=["#","Rész","Fejezet","Követelmény (a lista alapján)","Állapot","Mi van most az Éterben (0.132.3)","Becsült munka"]
 ws.append(heads)
 for i,(part,sec,req,st,note,eff) in enumerate(rows,1):
     ws.append([i,part,sec,req,st,note,eff])
@@ -49,7 +49,7 @@ ws.auto_filter.ref=f"A1:G{last}"
 s=wb.create_sheet("Összesítő",0)
 s["A1"]="NexGen-stílusú kívánságlista – összevetés az Éterrel"
 s["A1"].font=Font(name=F,bold=True,size=14)
-s["A2"]="Éter 0.115.0 (2026-12-21) alapján. A „Részletes” lap soronként mutatja a követelményt, az állapotot és a mostani megoldást."
+s["A2"]="Éter 0.132.3 (2026-12-24) alapján. A „Részletes” lap soronként mutatja a követelményt, az állapotot és a mostani megoldást."
 s["A2"].font=Font(name=F,size=10,color="555555")
 h=["Rész","Megvan","Részben","Nincs","Összesen","Megvan %","Megvan + részben %"]
 s.append([]); s.append(h)

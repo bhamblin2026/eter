@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QSettings>
 #include <QTableWidget>
@@ -51,20 +52,38 @@ QString TimedEventsPage::daysText(const TimedEvent &e)
     return parts.isEmpty() ? TR("(nincs nap kijelölve)") : parts.join(QStringLiteral(", "));
 }
 
+// Óraátállítás: ősszel az ismétlődő órában alapból csak az első alkalom számít; tavasszal a kimaradó órába eső esemény az
+// átállítás pillanatában indul (vagy kimarad), lásd eter::ShiftRules.
 QDateTime TimedEventsPage::nextOccurrence(const TimedEvent &e, const QDateTime &after)
 {
     const QTime t = QTime(0, 0).addSecs(e.timeS);
-    if (e.date.isValid()) {
-        const QDateTime at(e.date, t);
-        return at > after ? at : QDateTime();
-    }
+    const eter::ShiftRules rules = eter::shiftRules();
+    auto onDay = [&](const QDate &d) -> QDateTime {
+        if (eter::inGap(d, t)) {
+            const QDateTime at = eter::hourStart(eter::at(d, t));
+            return rules.springEvents && at > after ? at : QDateTime();
+        }
+        const QDateTime at = eter::at(d, t);
+        if (at > after) return at;
+        const QDateTime second = eter::at(d, t, true);
+        return rules.fallEvents && !e.date.isValid() && second > after ? second : QDateTime();
+    };
+    if (e.date.isValid()) return onDay(e.date);
     for (int i = 0; i < 8; ++i) {
         const QDate d = after.date().addDays(i);
         if (!(e.weekdays & (1 << (d.dayOfWeek() - 1)))) continue;
-        const QDateTime at(d, t);
-        if (at > after) return at;
+        if (const QDateTime at = onDay(d); at.isValid()) return at;
     }
     return {};
+}
+
+// Az alkalom szövege; az óraátállítás miatt eltolt eseménynél az eredeti idő is.
+QString TimedEventsPage::occurrenceText(const TimedEvent &e, const QDateTime &at, const QString &format)
+{
+    const QTime t = QTime(0, 0).addSecs(e.timeS);
+    QString s = i18n::locale().toString(at, format) + eter::foldMark(at);
+    if (eter::inGap(at.date(), t)) s += TR(" (%1 helyett)").arg(t.toString(QStringLiteral("H:mm")));
+    return s;
 }
 
 TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent), db_(db)
@@ -99,6 +118,7 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     auto *autoStart = new QCheckBox(TR("Manuális módban az „azonnal indul” elem magától elindul"));
     autoStart->setObjectName("timedAutoStart");
     autoStart->setToolTip(TR("Kikapcsolva az időzített elem manuális módban is csak a jobb Ctrl-lal (vagy kézzel) indul; a helyére kerül és betöltve vár."));
+    autoStart->setObjectName("timedAutoStart");
     autoStart->setChecked(QSettings().value(QStringLiteral("timed/autoStartManual"), true).toBool());
     connect(autoStart, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("timed/autoStartManual"), on); });
     auto *ac = new QHBoxLayout;
@@ -138,8 +158,21 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     auto *right = panel();
     right->setMinimumWidth(380);
     right->setMaximumWidth(460);
-    auto *rv = new QVBoxLayout(right);
-    rv->setContentsMargins(16, 14, 16, 14);
+    // Alacsony ablakban a mezők görgethetők, a gombok alul mindig látszanak.
+    auto *rightOuter = new QVBoxLayout(right);
+    rightOuter->setContentsMargins(1, 1, 1, 1);
+    rightOuter->setSpacing(0);
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *form0 = new QWidget;
+    form0->setObjectName(QStringLiteral("timedForm"));
+    scroll->setStyleSheet(QStringLiteral("QScrollArea, #timedForm { background: transparent; }"));
+    scroll->setWidget(form0);
+    rightOuter->addWidget(scroll, 1);
+    auto *rv = new QVBoxLayout(form0);
+    rv->setContentsMargins(15, 13, 15, 8);
     rv->setSpacing(10);
     formTitle_ = new QLabel;
     formTitle_->setObjectName("caption");
@@ -213,7 +246,7 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     action_->addItem(actionText("start"), QStringLiteral("start"));
     action_->setItemData(0, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban a „Fix időpontkor” szabály szerint indul (kiúsztatja vagy megvárja a szóló elemet). Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
     action_->setItemData(1, TR("A kézzel betett elemek után, a playlist végére kerül"), Qt::ToolTipRole);
-    action_->setItemData(2, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban elindul, a szóló elemet kiúsztatja – asszisztált módban is. Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
+    action_->setItemData(2, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban elindul, a szóló elemet kiúsztatja – manuális módban is. Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
     rv->addWidget(action_);
     enabled_ = new QCheckBox(TR("Aktív"));
     rv->addWidget(enabled_);
@@ -228,18 +261,24 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     rv->addWidget(note);
     rv->addStretch(1);
     auto *buttons = new QHBoxLayout;
+    buttons->setContentsMargins(15, 8, 15, 13);
     delete_ = new QPushButton(TR("Törlés"));
     save_ = new QPushButton(TR("Mentés"));
     save_->setProperty("accent", true);
     buttons->addWidget(delete_);
     buttons->addStretch(1);
     buttons->addWidget(save_);
-    rv->addLayout(buttons);
+    rightOuter->addLayout(buttons);
     split->addWidget(right);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 0);
 
-    connect(new_, &QPushButton::clicked, this, [this] { table_->clearSelection(); clearForm(); });
+    connect(new_, &QPushButton::clicked, this, [this] {
+        if (!confirmDiscard()) return;
+        save_->setEnabled(false);
+        table_->clearSelection();
+        clearForm();
+    });
     connect(table_, &QTableWidget::itemSelectionChanged, this, &TimedEventsPage::showCurrent);
     connect(table_, &QTableWidget::cellClicked, this, [this](int r, int c) {
         // Az „Aktív” oszlopra kattintva be- és kikapcsol.
@@ -284,6 +323,22 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     clearForm();
 }
 
+void TimedEventsPage::rowRenumbered(const QString &table, int before, int now)
+{
+    if (table == QLatin1String("saved_playlists")) {
+        const bool chosen = playlist_->currentData().toInt() == before;
+        reloadPlaylists();
+        if (chosen) playlist_->setCurrentIndex(std::max(0, playlist_->findData(now)));
+    } else if (table != QLatin1String("timed_events")) {
+        return;
+    }
+    if (editingId_ == before && table == QLatin1String("timed_events")) editingId_ = now;
+    for (TimedEvent &e : events_) {
+        if (table == QLatin1String("timed_events") && e.id == before) e.id = now;
+        if (table == QLatin1String("saved_playlists") && e.playlistId == before) e.playlistId = now;
+    }
+}
+
 void TimedEventsPage::reloadPlaylists()
 {
     const int keep = playlist_->currentData().toInt();
@@ -309,7 +364,7 @@ void TimedEventsPage::reload(int selectId)
         const QString what = (e.playlistId ? TR("Playlist: ") : QString()) + e.label;
         const QString cells[6] = {e.enabled ? QStringLiteral("●") : QStringLiteral("○"),
                                   QTime(0, 0).addSecs(e.timeS).toString("HH:mm:ss"), daysText(e), what, actionText(e.action),
-                                  next.isValid() ? i18n::locale().toString(next, TR("MMM d. HH:mm")) : QStringLiteral("–")};
+                                  next.isValid() ? occurrenceText(e, next, TR("MMM d. HH:mm")) : QStringLiteral("–")};
         for (int c = 0; c < 6; ++c) {
             auto *item = table_->item(r, c);
             if (!item) {
@@ -329,7 +384,12 @@ void TimedEventsPage::reload(int selectId)
     table_->blockSignals(false);
     table_->setVisible(!events_.isEmpty());
     hint_->setVisible(events_.isEmpty());
-    if (select >= 0) {
+    if (save_->isEnabled() && (select >= 0 || !selectId)) {
+        // Szerkesztés közben frissült a lista (például lefutott egy időzítés): a félbehagyott módosítás marad.
+        const QSignalBlocker b(table_);
+        if (select >= 0) table_->selectRow(select);
+        else table_->clearSelection();
+    } else if (select >= 0) {
         table_->selectRow(select);
     } else if (selectId) {
         clearForm();
@@ -371,11 +431,25 @@ void TimedEventsPage::newForItem(int itemId)
     time_->setFocus();
 }
 
+bool TimedEventsPage::confirmDiscard()
+{
+    if (!save_->isEnabled()) return true;
+    return QMessageBox::question(this, TR("Nem mentett módosítások"), TR("A szerkesztett időzítés módosításai nincsenek elmentve. Elveted őket?"),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+}
+
 void TimedEventsPage::showCurrent()
 {
     const int r = table_->currentRow();
     if (r < 0 || r >= events_.size() || table_->selectedItems().isEmpty()) return;
-    const TimedEvent &e = events_[r];
+    if (save_->isEnabled() && events_[r].id != editingId_ && !confirmDiscard()) {
+        const QSignalBlocker b(table_);                 // marad a szerkesztett időzítés
+        table_->clearSelection();
+        for (int k = 0; k < events_.size(); ++k)
+            if (editingId_ && events_[k].id == editingId_) table_->selectRow(k);
+        return;
+    }
+    const TimedEvent e = events_[r];
     loading_ = true;
     editingId_ = e.id;
     formTitle_->setText(TR("A KIJELÖLT IDŐZÍTÉS"));
@@ -404,7 +478,7 @@ void TimedEventsPage::showCurrent()
     updateSource();
     save_->setEnabled(false);
     const QDateTime next = e.enabled ? nextOccurrence(e, eter::now()) : QDateTime();
-    nextRun_->setText(next.isValid() ? TR("Legközelebb: %1").arg(i18n::locale().toString(next, TR("yyyy. MMM d., dddd HH:mm:ss")))
+    nextRun_->setText(next.isValid() ? TR("Legközelebb: %1").arg(occurrenceText(e, next, TR("yyyy. MMM d., dddd HH:mm:ss")))
                                      : (e.enabled ? TR("Nincs több alkalom.") : TR("Kikapcsolva.")));
 }
 
@@ -463,18 +537,22 @@ void TimedEventsPage::save()
     e.action = action_->currentData().toString();
     e.enabled = enabled_->isChecked();
     const QDateTime now = eter::now();
-    if (once_->isChecked() && QDateTime(e.date, t) <= now) {
+    if (once_->isChecked() && eter::at(e.date, t) <= now) {
         emit message(TR("Ez az időpont már elmúlt; adj meg egy későbbit."));
         return;
     }
     // Ha az időpont módosult, a mostani napon már lefutott alkalom ne akadályozza az újat.
     if (e.lastFiredAt >= now.toSecsSinceEpoch()) e.lastFiredAt = 0;
     const int id = db_->saveTimedEvent(e);
-    if (!id) return;
+    if (!id) {
+        emit message(TR("Az időzítés nem menthető: az adatbázis most nem írható."));
+        return;
+    }
     editingId_ = id;
+    save_->setEnabled(false);
     reload(id);
     const QDateTime next = e.enabled ? nextOccurrence(e, now) : QDateTime();
-    emit message(next.isValid() ? TR("Időzítés elmentve. Legközelebb: %1").arg(i18n::locale().toString(next, TR("yyyy. MMM d., dddd HH:mm:ss")))
+    emit message(next.isValid() ? TR("Időzítés elmentve. Legközelebb: %1").arg(occurrenceText(e, next, TR("yyyy. MMM d., dddd HH:mm:ss")))
                                 : TR("Időzítés elmentve."));
 }
 
@@ -484,6 +562,7 @@ void TimedEventsPage::remove()
     if (QMessageBox::question(this, TR("Időzítés törlése"), TR("Törlöd a kijelölt időzítést?"),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    save_->setEnabled(false);
     db_->deleteTimedEvent(editingId_);
     editingId_ = 0;
     clearForm();

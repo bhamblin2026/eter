@@ -27,17 +27,19 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Három lejátszó (A, B, C)**, ebből a főablakban egy látszik: az, amelyik adásban van. Alatta egy sáv mutatja
   mindhármat (ADÁSBAN / KIÚSZIK / KÉSZENLÉT, cím, idő, kimenet), és amíg szól, a voice trackot is; a sávon egy
   lejátszóra kattintva az látszik. Három lejátszóval egy zene, egy jingle és a következő zene egyszerre is szólhat
-  (a következő dal már a jingle alatt indul, miközben az előző még kiúszik), automata és asszisztált módban is.
+  (a következő dal már a jingle alatt indul, miközben az előző még kiúszik), mindhárom üzemmódban.
   Ha kevesebb kell, **két lejátszóval (A, B)** is lehet dolgozni (*Beállítások → Általános és hang → Lejátszók*): a C ekkor eltűnik.
-  Hullámforma, intro-visszaszámláló, mix pont a hullámformán, automata vagy asszisztált átúsztatás. Az adásban
+  Hullámforma, intro-visszaszámláló, mix pont a hullámformán, automatikus vagy kézi átúsztatás. Az adásban
   lévő elem utolsó 10 másodpercében piros visszaszámláló jelenik meg az ablak alján (automata módban a mix pontig
   számol); nem kattintható. Ha kéred, a kézzel beállított átmenet (Mix editor, a playlist mini mix editora)
-  asszisztált módban is magától indítja a következő elemet (*Beállítások → Automatikus mix*).
+  Manuális módban is magától indítja a következő elemet (*Beállítások → Automatikus mix*).
   Minden csatorna (A, B és C lejátszó, előhallgatás, cartwall) külön hangkártyára tehető.
 - **Mixdown**: elemek sorozata voice trackekkel, saját idővonalon (az átmenetek az okos mix szerint állnak be, utána
   szabadon állíthatók; a voice track oda kerül, ahová az idővonalon kattintottál), és kikeverés egyetlen MP3 vagy WAV fájlba, amely a hangtár „Mixdown” kategóriájába is bekerül.
 - **Mini mixer** az óra paneljén: jelszint és fader a három lejátszóhoz, a voice trackhez, a cartwallhoz és a fő
   kimenethez, némítással.
+- **Három üzemmód** (Manuális / Live Assist / Automata), véletlen átváltás elleni védelemmel: kritikus pillanatban az
+  első nyomás csak rákérdez (*Beállítások → Megjelenés → Üzemmódváltás*).
 - **Ének-szabály**: a számok énekét (férfi, női, együttes, vegyes, instrumentális) egyenként vagy a hangtárban sokat
   egyszerre megadva korlátozható, hány azonos ének jöhet egymás után.
 - **Okos automatikus mix**: felismeri a lecsengő és a hirtelen véget, a lágy és az erős kezdést, és (ha kéred) ütköző
@@ -118,6 +120,26 @@ tartalék playout egyetlen asztali alkalmazásban.
   így az adás sosem függ a hálózattól; a meglévő adatbázis átvihető (migrálás).
 - **Saját elrendezés**: a nem használt lapok elrejthetők (*Beállítások → Lapok*); minden lista oszlopai
   átméretezhetők, a szélességeket a program megjegyzi. A felület mérete a *Beállítások → Megjelenés* lapon állítható.
+- **Munkaterek**: Vezérlőterem, Napló, Rendszer és a többi, tetszőleges sorrendben; a **Rendszer** lapon a rendszerállapot, a
+  hangeszközök és a mentések. **Vészhelyzet** jelzése csendnél vagy kiesett streamnél; **üzemi színek** a playlistben.
+- **Produkció**: reklámok, jingle-ek és felvételek számmal, változatokkal, kezdettel és véggel; **Reklámszerkesztő** (ügyfél,
+  kampány, bemondó, kimenő szöveg, közös reklám, napok), **hangfelvétel** bármelyik bemenetről, és **elemenkénti hangerő** a
+  célhangosságra, a fájlok módosítása nélkül. Az elemek minden adatukkal **küldhetők** egy másik Éternek, vagy **csomagba**
+  menthetők.
+- **Monitor-kimenet** a stúdió hangfalának (adás, előhallgatás vagy mikrofon; elnémul, amíg a mikrofon él), és az adás a
+  **fejhallgatóban**, amikor nincs előhallgatás.
+- **Távoli mikrofon**: a hálózaton (vagy Tailscale-en) lévő telefon vagy laptop böngészőből adásba beszélhet. A beszélő kéri, a stúdió
+  engedélyezi és nyitja meg a mikrofont; a zene lehalkul, a telefon pedig az adást a saját hangja nélkül hallja.
+- **Böngészős távvezérlő**: lejátszónként lejátszás, kiúsztatás és cue, az óra vége, a következő fix pont és az állomás állapota.
+- **Stream**: újrapróbálási szabály, és értesítés (webhookkal is), ha egy stream kiesik. **Mentés minden adatbázis-frissítés
+  előtt**, ellenőrzéssel és jelentéssel.
+- **Óra másolása, beillesztése, törlése** a generált napokban, múltbeli napok az adásnaplóból, ismétlődések jelzése;
+  elemenként **érvényességi idő**; **HARD pontok be/ki** időpont szerint; sor cseréje egy visszavonható lépésben.
+- **Hangfájl cseréje** az elem megtartásával és **önálló másolat** (hangtár, jobb gomb); elemenként a **befejezés** (kiúszó vagy
+  hirtelen), a **rotáció** (legkevesebb idő két lejátszás között) és megjegyzés.
+- **Vége-figyelmeztetés** (*Beállítások → Megjelenés*): a szám utolsó másodperceiben (5–60, vagy ki) a hátralévő idő és a
+  folyamatsáv a választott színnel világít vagy villog, a főablakban, a műsorvezetői nézetben és a böngészőben is.
+- **NexGen elrendezés** (*Elrendezés* menü): az óra bal felül, mellette a lejátszó. **Teljes képernyő**: Ctrl+F11.
 - **Színsémák** (*Beállítások → Megjelenés*): öt beépített séma (Éter sötét, Grafit, Éjkék, Nagy kontraszt, Világos)
   és témaszerkesztő az alapszínekhez (háttér, panelek, gombok, keretek, szöveg, halvány szöveg, kiemelő szín,
   információ, rendben, hiba, a három lejátszó). A változás azonnal látszik; a saját sémák név szerint menthetők, és
@@ -167,9 +189,11 @@ tartalék playout egyetlen asztali alkalmazásban.
   :00-kor, visszaidőzített blokk) előtt a már el sem induló számok előre áthúzva látszanak, és sorra kerülve kimaradnak;
   a belelógó utolsó zene csak akkor marad, ha legalább 70 %-a elszól (állítható), különben a lista egy beleférő eleme,
   töltelék (például instrumentális alap), vagy legfeljebb 20 mp-cel korábban induló hard pont kerül a helyére. A
-  reklámot ezek a szabályok nem hagyják ki és nem vágják el: ami a hard pont előtt nem szólna végig, utána kerül adásba. Az **Auto igazítás** tartós főkapcsolóval
+  reklámot ezek a szabályok nem hagyják ki és nem vágják el: ami a hard pont előtt nem szólna végig, utána kerül adásba.
+  Ha a fix pont előtt hiány van, a **töltelék** (bármilyen hosszú) csak a hiányt tölti ki, és a fix pontnál kiúszik; a
+  listából semmi nem marad ki miatta. Az óraséma elemeinél megadható, hogy *soha ne* vagy *elsőként* maradjon ki. Az **Auto igazítás** tartós főkapcsolóval
   (playlist fejléce, *Lejátszás* menü, MIDI, böngészős távvezérlő) minden automatikus igazítás kikapcsolható: ilyenkor
-  csak jelzi az eltérést.
+  csak jelzi az eltérést. Követheti az üzemmódot is: Automata módban be, Live Assist és Manuális módban ki.
 - **Hangnem és harmonikus keverés**: a hangtárban Hangnem oszlop van, Camelot (8A) vagy hagyományos (Am) jelöléssel
   (Beállítások → Elemzés). A hangnem a fájl címkéjéből (TKEY, INITIALKEY), az elemszerkesztőből (kézzel vagy
   *Becslés*), vagy a **háttérelemzésből** jön: ez a legkisebb prioritással végignézi a zenéket, és kitölti a hiányzó
@@ -188,34 +212,61 @@ tartalék playout egyetlen asztali alkalmazásban.
   a fő playlistbe kinyitható blokként.
 - **Időzítések**: egy hangtárelem vagy mentett playlist beküldése a playlistbe (következőként vagy a
   végére), vagy azonnali indítása adásba; egyszer egy adott napon, vagy hetente a kiválasztott napokon.
+- **Időnyújtás** (alapból kikapcsolva; Ütemező → Szabályok → Fix időpontok): Automata módban a fix pont előtti utolsó néhány zene
+  kicsit gyorsabban vagy lassabban szól, változatlan hangmagassággal (alapból legfeljebb ±3 %), így a pont időben jön, és egy számot
+  sem kell elvágni. A tempó a playlistben és a lejátszón is látszik, a már szóló számé nem változik. Jingle, reklám és beszéd soha
+  nem nyúlik; elemenként és kategóriánként is tiltható.
+- **A tárolt jelszavak titkosítva vannak** (SQL-szerver, stream, távoli elérés, weboldal, webhook): a kulcs külön fájlban van,
+  amelyet csak a felhasználó olvashat, Windowson a Windows-felhasználóhoz kötve. A beállítás-mentésbe és a hibajelentésbe
+  jelszó nem kerül.
+- **Az állomás időzónája és az óraátállítás** (Beállítások → Óra és időzóna): a műsor, a napló és a riportok az állomás saját idejét
+  követhetik, minden gépen. Ősszel az ismétlődő óra külön playlistet kap (02:00 A és 02:00 B), a reklám és az időzítés alapból nem
+  ismétlődik. Tavasszal a kimaradó óra időzítései 3:00-kor indulnak, a reklámjai a szomszédos órákba kerülnek.
 
 ### Távoli szerkesztés
 
-![A távoli szerkesztő: a playout gép élő playlistje és a Mix editor](docs/screenshots/remote-editor.png)
+![A távoli szerkesztő: mi szól, az élő playlist és a playout hangtára](docs/screenshots/remote-editor.png)
 
-Egy playout gép már legenerált playlistje egy másik gépről szerkeszthető a hálózaton át: sorrend, törlés,
-ráfektetés és a teljes Mix editor előhallgatással. Minden módosítást a playout hajt végre azonnal, a saját
-adatbázisában és az adásban; minden csatlakozott szerkesztő az élő állapotot látja.
+A playout gép élő playlistje, hangtára, Napló, Produkció, Reklám és Kérések lapja egy másik gépről is használható a hálózaton át: sorrend, törlés,
+ráfektetés, a teljes Mix editor, a Playlist szerkesztő, az Ütemező, az Időzítések, a Reklámszerkesztő, az Elemszerkesztő,
+hangfelvétel, feltöltés és előhallgatás. A playlistek generálása távolról indítva is a playouton fut. Az automatikus mix
+és a playlist beállításai is módosíthatók. Az élő
+playlist módosításait a playout hajtja végre azonnal; minden csatlakozott szerkesztő az élő állapotot látja.
 
 1. **A playout gépen**: Eszközök → Beállítások → Hálózat, Távoli szerkesztés rész. Pipáld be az *Engedélyezve*
    lehetőséget, adj meg portot (alapból 7341) és jelszót (legalább 6 karakter), majd *Alkalmazás*. Alatta
-   látszanak a gép IP-címei. A tűzfalon engedélyezd a portot.
+   látszanak a gép IP-címei és az ujjlenyomata. A tűzfalon engedélyezd a portot.
 2. **A szerkesztő gépen**: Fájl → Távoli szerkesztő (vagy az Éter indítása `--editor` kapcsolóval; Windowson
-   az `Eter-szerkeszto.cmd`). Add meg a playout IP-címét, a portot és a jelszót. A hangfájlokat a szerkesztő
-   közös hálózati mappából olvassa: add meg a mappát úgy, ahogy a playout látja (például `D:\Zene`), és úgy,
-   ahogy ez a gép (például `\\radio\Zene`, Linuxon `smb://radio/Zene`, ha a megosztást a fájlkezelőben már
-   megnyitottad, vagy egy felcsatolt mappa, például `/mnt/zene`), vagy hagyd mindkettőt üresen, ha az útvonal azonos.
+   az `Eter-szerkeszto.cmd`). Add meg a playout IP-címét, a portot és a jelszót. A megjegyzett állomásoknál a jelszó
+   helyett csak egy kulcs tárolódik.
 
-A szerkesztőben a playout hangtára is látszik: innen húzással vagy dupla kattintással kerülnek elemek a playlistbe.
-A szerkesztő gépről hangfájlok tölthetők fel (gombbal, vagy a hangtárra, illetve a playlistre ejtve), és a szerkesztő
-Mix editorában voice track is felvehető vagy fájlból betölthető; ezek a playoutra töltődnek fel.
+**Mindkét gépen ugyanaz a verzió kell** (0.126.0-tól a régebbi szerkesztő nem tud csatlakozni).
 
-Az alap jelszó mellett saját jelszavú és jogú felhasználók is felvehetők (sorrend, törlés, beszúrás, mix és ráfektetés,
-feltöltés, tartalék playout) a Beállítások → Hálózat lapon; a nevükkel lépnek be.
+**Hangfájlok**: a kapcsolaton át jönnek a playoutról, közös mappa nem kell. Ami egyszer lejött, a szerkesztő gépen marad (a
+helyi tár mérete állítható, alapból 5 GB). Ha van közös mappa, megadható: ilyenkor a fájlok onnan szólnak, és csak az jön a
+kapcsolaton át, ami ott nincs meg.
 
-A szerkesztő nem játszik adást, és a saját adatbázisához sem nyúl. A jelszó nem utazik a hálózaton
-(kérdés–válasz HMAC-SHA256-tal), a playout pedig csak egy belőle képzett kulcsot tárol. Ha a kapcsolat
-megszakad vagy a playout újraindul, a szerkesztő magától visszacsatlakozik.
+**Jogok**: a Beállítások → Hálózat lapon felhasználónként és az alap jelszóhoz is külön pipálhatók: sorrend, törlés a
+playlistből, beszúrás, mix, feltöltés, tartalék playout, a *Hangtár, Produkció* (0.126.0), a *Napló* (0.127.0),
+a *Reklám* és a *Kérések* (0.128.0), az *Élő vezérlés* és a *Beállítások* (0.129.0). Ezek az új jogok senkinél nincsenek maguktól bekapcsolva; nélkülük a lapjuk nem látszik. A *Napló* joggal a generált napok (a mai is)
+a playlist többi joga nélkül is szerkeszthetők. A felvételhez és az új hanghoz a feltöltés joga is kell.
+
+**Élő vezérlés**: Következő, Kiúsztatás, lejátszónként ▶, kiúsztatás és CUE, üzemmód, cartwall és Megállítás. Az *Élő vezérlés* jog
+kell hozzá, és hogy a stúdióban be legyen kapcsolva a *Távoli élő* (az állapotsorban; az Éter indításakor mindig ki van kapcsolva). A
+Megállítás 5 mp múlva hajtódik végre, addig a stúdióban visszavonható.
+
+**Playlist-nézetek**: a Vezérlőterem playlistje *Normál*, *Tömör* vagy *Kártya* nézetben látszik; minden szerkesztő gép a sajátját jegyzi meg.
+
+**Ha megszakad a kapcsolat**, az adás a playouton megy tovább. A Produkció, a Napló és a Reklám lapon közben is lehet dolgozni: a módosítások és az
+új hangok megvárják az újracsatlakozást (a generált napokhoz és a generáláshoz kapcsolat kell). Ha közben a stúdióban ugyanazt az adatot módosították, a szerkesztő megkérdezi, melyik
+változat maradjon.
+
+**Ki mit módosított**: a playout naplót vezet a távoli módosításokról (ki, mikor, honnan, mit): Rendszer lap vagy Beállítások →
+Hálózat → *Távoli módosítások…*. Kereshető, és CSV-be menthető. A böngészős távvezérlő parancsai is benne vannak.
+
+**Biztonság**: a kapcsolat titkosított, és a két gép kölcsönösen igazolja, hogy ismeri a jelszót; maga a jelszó nem megy át a
+hálózaton. Ha az állomás ujjlenyomata megváltozik, a szerkesztő szól, és nem lép be kérdés nélkül. Interneten át így is VPN-t
+(például Tailscale-t) javaslunk; a portot ne nyisd ki az internet felé.
 
 ### Tartalék playout
 
@@ -359,7 +410,7 @@ Egyszeri beállítás a GitHubon: *Settings → Pages → Build and deployment �
   hangmotor (miniaudio: kimenetek, útválasztás, keverés, felvétel)
 - `src/ui` – főablak, lejátszók, hangtár, ütemező, mix editor és mini mix editor, playlist szerkesztő,
   cartwall, időzítések, távoli szerkesztő
-- `src/net` – a távoli szerkesztés protokollja (soronkénti JSON TCP-n, HMAC-belépés), szerver és kliens; a weboldal-szinkron
+- `src/net` – a távoli szerkesztés protokollja (titkosított, HMAC-belépés), szerver és kliens, a táblák kétirányú másolata, a hang letöltése; a weboldal-szinkron
 - `wordpress/eter-radio` – a WordPress-bővítmény (csomagolás: `scripts/build_wp_plugin.sh`)
 - `web/eter-web` – az univerzális webes modul (csomagolás: `scripts/build_web_module.sh`)
 - `src/core` – hiányzó fájlok ellenőrzése, „most szól” kiírás (címfájl, Icecast-frissítés)

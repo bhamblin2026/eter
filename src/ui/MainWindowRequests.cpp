@@ -1,7 +1,9 @@
 // Weboldal: a „Most szól” és a „Következő számok” küldése a WordPress-oldalra, és a látogatók számkérései.
 // A kérés a most szóló elem után kerül a playlistbe; ha már vannak kérések a sorban, az utolsó alá. Ha nincs kérés,
 // a playlist a szokásos módon megy tovább. Jóváhagyásos módban a kérés először a Kérések ablakba kerül.
+#include "core/StationTime.h"
 #include "MainWindow.h"
+#include "RequestsPanel.h"
 #include "DockPanels.h"
 #include <QDockWidget>
 #include <QStackedWidget>
@@ -34,17 +36,6 @@
 
 namespace {
 bool musicKind(const QString &kind) { return kind.isEmpty() || kind == QLatin1String("music"); }
-QString statusText(const QString &s)
-{
-    if (s == QLatin1String("pending")) return TR("jóváhagyásra vár");
-    if (s == QLatin1String("hold")) return TR("tartva (sorra vár)");
-    if (s == QLatin1String("queued")) return TR("a playlistben");
-    if (s == QLatin1String("played")) return TR("lejátszva");
-    if (s == QLatin1String("rejected")) return TR("elutasítva");
-    if (s == QLatin1String("invalid")) return TR("nem kérhető");
-    if (s == QLatin1String("removed")) return TR("kivéve a playlistből");
-    return s;
-}
 }
 
 void MainWindow::initWeb()
@@ -416,121 +407,38 @@ void MainWindow::openRequestsDialog()
         }
         return;
     }
-    auto *dlg = new QWidget;
-    dlg->setObjectName("requestsPanel");
-    auto *v = new QVBoxLayout(dlg);
-    v->setContentsMargins(8, 8, 8, 8);
-    auto *info = new QLabel;
-    info->setObjectName("requestsInfo");
-    info->setWordWrap(true);
-    v->addWidget(info);
-    auto *alertRow = new QWidget;
-    alertRow->setObjectName("requestsAlert");
-    auto *ar = new QHBoxLayout(alertRow);
-    ar->setContentsMargins(0, 0, 0, 0);
-    auto *alertText = new QLabel(TR("RIASZTÁS: túl sok kérés érkezett egyszerre, a feldolgozás leállt. A beérkezők jóváhagyásra várnak; törölheted a riasztást, vagy előbb elutasíthatod a feleslegeseket."));
-    alertText->setWordWrap(true);
-    alertText->setObjectName("requestsAlertText");
-    alertText->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(theme::red.name()));
-    auto *alertClear = new QPushButton(TR("Riasztás törlése"));
-    alertClear->setObjectName("requestsAlertClear");
-    alertClear->setProperty("accent", true);
-    alertClear->setToolTip(TR("A kérések feldolgozása folytatódik; a tartva várók a puffer szerint kerülnek be."));
-    auto *alertRejectAll = new QPushButton(TR("Mind elutasítása"));
-    alertRejectAll->setObjectName("requestsAlertRejectAll");
-    alertRejectAll->setProperty("danger", true);
-    alertRejectAll->setToolTip(TR("Az összes jóváhagyásra vagy sorra váró kérés elutasítása"));
-    ar->addWidget(alertText, 1);
-    ar->addWidget(alertRejectAll);
-    ar->addWidget(alertClear);
-    alertRow->setVisible(false);
-    v->addWidget(alertRow);
-    connect(alertClear, &QPushButton::clicked, dlg, [this] { clearRequestAlert(); });
-    connect(alertRejectAll, &QPushButton::clicked, dlg, [this] {
-        for (const WebRequest &r : db_->webRequests({QStringLiteral("pending"), QStringLiteral("hold")})) rejectRequest(r.id);
-    });
-    auto *table = new QTableWidget(0, 4);
-    table->setObjectName("requestsTable");
-    table->setHorizontalHeaderLabels({TR("Idő"), TR("Előadó"), TR("Cím"), TR("Állapot")});
-    table->verticalHeader()->hide();
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setShowGrid(false);
-    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    table->setColumnWidth(0, 70);
-    table->setColumnWidth(1, 200);
-    table->setColumnWidth(3, 150);
-    makeColumnsResizable(table, QStringLiteral("webRequests"));
-    v->addWidget(table, 1);
-    auto *row = new QHBoxLayout;
-    auto *ok = new QPushButton(TR("Jóváhagyás"));
-    ok->setProperty("accent", true);
-    auto *all = new QPushButton(TR("Mind jóváhagyása"));
-    auto *no = new QPushButton(TR("Elutasítás"));
-    no->setProperty("danger", true);
-    row->addWidget(ok);
-    row->addWidget(all);
-    row->addWidget(no);
-    row->addStretch(1);
-    v->addLayout(row);
-    auto selectedPending = [table] {
-        QVector<int> ids;
-        for (const QModelIndex &i : table->selectionModel()->selectedRows())
-            if (table->item(i.row(), 0)->data(Qt::UserRole + 1).toBool()) ids << table->item(i.row(), 0)->data(Qt::UserRole).toInt();
-        return ids;
-    };
-    connect(ok, &QPushButton::clicked, dlg, [this, selectedPending] {
-        for (int id : selectedPending()) approveRequest(id);
-    });
-    connect(no, &QPushButton::clicked, dlg, [this, selectedPending] {
-        for (int id : selectedPending()) rejectRequest(id);
-    });
-    connect(all, &QPushButton::clicked, dlg, [this] {
-        for (const WebRequest &r : db_->webRequests({QStringLiteral("pending"), QStringLiteral("hold")})) approveRequest(r.id);
-    });
+    auto *dlg = new RequestsPanel;
+    connect(dlg, &RequestsPanel::approved, this, [this](const QVector<int> &ids) { for (int id : ids) approveRequest(id); });
+    connect(dlg, &RequestsPanel::rejected, this, [this](const QVector<int> &ids) { for (int id : ids) rejectRequest(id); });
+    connect(dlg, &RequestsPanel::alertCleared, this, &MainWindow::clearRequestAlert);
     requestsDlg_ = dlg;
     refreshRequestsDialog();
 }
 
+// Elöl a jóváhagyásra várók, utánuk a legutóbbiak (legfeljebb 50).
+QVector<RequestsPanel::Request> MainWindow::requestList(RequestsPanel::State *state) const
+{
+    const QVector<WebRequest> all = db_->webRequests();
+    QVector<RequestsPanel::Request> list;
+    auto add = [&](const WebRequest &r) { list.push_back({r.id, eter::local(r.requestedAt).toString(QStringLiteral("HH:mm")), r.artist, r.title, r.status}); };
+    for (const WebRequest &r : all)
+        if (RequestsPanel::waits(r.status)) add(r);
+    const int pending = int(list.size());
+    for (int i = int(all.size()) - 1; i >= 0 && list.size() < pending + 50; --i)
+        if (!RequestsPanel::waits(all[i].status)) add(all[i]);
+    const WebSync::Config c = web_ ? web_->config() : WebSync::Config();
+    *state = {c.enabled && c.requests, c.approve, web_ && web_->requestsOpen(), requestAlert_};
+    return list;
+}
+
 void MainWindow::refreshRequestsDialog()
 {
-    if (!requestsDlg_) return;
-    auto *table = requestsDlg_->findChild<QTableWidget *>("requestsTable");
-    auto *info = requestsDlg_->findChild<QLabel *>("requestsInfo");
-    if (!table) return;
-    QVector<WebRequest> all = db_->webRequests();
-    // Elöl a jóváhagyásra várók, utánuk a legutóbbiak (legfeljebb 50).
-    QVector<WebRequest> list;
-    auto waiting = [](const WebRequest &r) { return r.status == QLatin1String("pending") || r.status == QLatin1String("hold"); };
-    for (const WebRequest &r : all)
-        if (waiting(r)) list << r;
-    const int pending = list.size();
-    for (int i = all.size() - 1; i >= 0 && list.size() < pending + 50; --i)
-        if (!waiting(all[i])) list << all[i];
-    table->setRowCount(list.size());
-    for (int i = 0; i < list.size(); ++i) {
-        const WebRequest &r = list[i];
-        const bool p = r.status == QLatin1String("pending") || r.status == QLatin1String("hold");
-        auto *t = new QTableWidgetItem(QDateTime::fromSecsSinceEpoch(r.requestedAt).toString("HH:mm"));
-        t->setData(Qt::UserRole, r.id);
-        t->setData(Qt::UserRole + 1, p);
-        table->setItem(i, 0, t);
-        table->setItem(i, 1, new QTableWidgetItem(r.artist));
-        table->setItem(i, 2, new QTableWidgetItem(r.title));
-        auto *s = new QTableWidgetItem(statusText(r.status));
-        if (p) s->setForeground(theme::amber);
-        table->setItem(i, 3, s);
-    }
-    if (info) {
-        const WebSync::Config &c = web_ ? web_->config() : WebSync::Config();
-        QString text = !c.enabled || !c.requests ? TR("A számkérés ki van kapcsolva (Beállítások → Weboldal).")
-                     : c.approve ? TR("A kérések jóváhagyás után kerülnek a playlistbe: a most szóló elem után, a korábbi kérések alá.")
-                                 : TR("A kérések magától a playlistbe kerülnek: a most szóló elem után, a korábbi kérések alá.");
-        if (web_ && c.enabled && c.requests) text += QLatin1Char(' ') + (web_->requestsOpen() ? TR("Most lehet kérni.") : TR("Most nem lehet kérni."));
-        info->setText(text);
-    }
-    if (QWidget *ar = requestsDlg_->findChild<QWidget *>("requestsAlert")) ar->setVisible(requestAlert_);
+    remoteRequestsSoon();
+    auto *panel = qobject_cast<RequestsPanel *>(requestsDlg_.data());
+    if (!panel) return;
+    RequestsPanel::State state;
+    const auto list = requestList(&state);
+    panel->setData(list, state);
 }
 
 void MainWindow::injectRequestsForTest(const QVector<std::pair<int, int>> &remoteAndItem)

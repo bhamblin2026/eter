@@ -111,6 +111,7 @@ private:
     QLineEdit *titleFormat_ = nullptr, *station_ = nullptr, *desc_ = nullptr, *genre_ = nullptr, *url_ = nullptr;
     QLabel *titleNote_ = nullptr;
     QCheckBox *reconnect_ = nullptr;
-    QSpinBox *retry_ = nullptr;
+    QSpinBox *retry_ = nullptr, *retryMax_ = nullptr, *notify_ = nullptr;
+    QCheckBox *retryGrow_ = nullptr;
     QPlainTextEdit *log_ = nullptr;
 };

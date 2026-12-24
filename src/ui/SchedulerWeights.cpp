@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "SchedulerWeights.h"
 #include "i18n.h"
 #include "Library.h"
@@ -294,7 +295,7 @@ bool editClockInjects(QWidget *parent, Database *db, int clockId)
     barNote->setObjectName("small");
     barNote->setWordWrap(true);
     auto updateBar = [&] {
-        const QDate today = QDate::currentDate();
+        const QDate today = eter::today();
         QVector<ProportionBar::Seg> segs;
         double rest = 1.0;
         int off = 0;

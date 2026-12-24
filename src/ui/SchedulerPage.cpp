@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "Widgets.h"
 #include "SchedulerPage.h"
@@ -32,6 +33,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QShortcut>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QToolButton>
@@ -522,8 +524,14 @@ void SchedulerPage::generateNow()
     }
     const int hours = std::clamp(db_->setting("generate_ahead_hours", "24").toInt(), 1, 168);
     const QDateTime from = eter::now();
+    if (generator_) {
+        GenerateResult g;
+        FlowStats flow;
+        if (generator_({}, true, &g, &flow)) reportGenerated(g, 0, &flow);
+        return;
+    }
     const GenerateResult r = scheduler_->generate(from, hours, true);
-    reportGenerated(r, Scheduler::keyOf(QDateTime(from.date(), QTime(from.time().hour(), 0))));
+    reportGenerated(r, Scheduler::keyOf(eter::hourStart(from)));
 }
 
 void SchedulerPage::generateDialog()
@@ -642,14 +650,16 @@ void SchedulerPage::generateDialog()
     // A kiválasztott órák (a már elmúltak nélkül).
     auto selected = [=] {
         QVector<QDateTime> out;
-        const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+        const QDateTime thisHour = eter::hourStart(now);
         int a = fromHour->value(), b = toHour->value();
         for (QDate d = fromDay->date(); d <= toDay->date(); d = d.addDays(1)) {
             if (!weekdays[d.dayOfWeek() - 1]->isChecked()) continue;
             // Ha a „-tól” nagyobb, mint a „-ig”, éjfélen átnyúló sáv (például 22–02).
-            for (int k = 0; k < 24; ++k) {
+            for (int slot = 0; slot < eter::daySlots(d); ++slot) {       // ősszel az ismétlődő óra mindkét alkalma
+                if (!eter::slotExists(d, slot)) continue;
+                const int k = eter::slotHour(d, slot);
                 const bool in = a <= b ? (k >= a && k <= b) : (k >= a || k <= b);
-                const QDateTime t(d, QTime(k, 0));
+                const QDateTime t = eter::slotStart(d, slot);
                 if (in && t >= thisHour) out << t;
             }
         }
@@ -660,8 +670,8 @@ void SchedulerPage::generateDialog()
         const QVector<QDateTime> hrs = selected();
         int done = 0, noClock = 0;
         for (const QDateTime &t : hrs) {
-            if (!db_->clockAt(t.date(), t.time().hour())) ++noClock;
-            else if (db_->playlistGenerated(db_->playlistFor(t.date(), t.time().hour()))) ++done;
+            if (!db_->clockAt(t)) ++noClock;
+            else if (db_->playlistGenerated(db_->playlistFor(t))) ++done;
         }
         QStringList parts{TR("%1 óra").arg(hrs.size())};
         if (done) parts << (replace->isChecked() ? TR("ebből %1 újragenerálva").arg(done) : TR("ebből %1 már kész, marad").arg(done));
@@ -690,24 +700,32 @@ void SchedulerPage::generateDialog()
     if (dlg.exec() != QDialog::Accepted) return;
     const QVector<QDateTime> hrs = selected();
     if (hrs.isEmpty()) return;
+    if (generator_) {
+        const bool again = replace->isChecked();
+        GenerateResult g;
+        FlowStats flow;
+        if (generator_(hrs, again, &g, &flow)) reportGenerated(g, 0, &flow);
+        return;
+    }
     const GenerateResult r = scheduler_->generateHours(hrs, eter::now(), replace->isChecked());
     reportGenerated(r, Scheduler::keyOf(hrs.first()));
 }
 
-void SchedulerPage::reportGenerated(const GenerateResult &r, int firstKey)
+void SchedulerPage::reportGenerated(const GenerateResult &r, int firstKey, const FlowStats *flow)
 {
     QStringList parts{TR("%1 órára %2 elem készült").arg(r.hours).arg(r.entries)};
     if (r.adBlocks) parts << TR("%1 reklámblokk").arg(r.adBlocks);
     if (r.adUnplaced) parts << TR("%1 kért reklámadás nem fért el (Reklám → Blokkhelyek és teljesülés)").arg(r.adUnplaced);
     // A szabályok ellenőrzése a most generált órákon: az egymást követő zenék közti átmenetek.
     QVector<Entry> made;
-    for (const Entry &e : db_->pendingEntries())
-        if (e.playlistKey >= firstKey) made << e;
+    if (!flow)
+        for (const Entry &e : db_->pendingEntries())
+            if (e.playlistKey >= firstKey) made << e;
     const int bpmPct = db_->setting("rule_bpm_jump_pct", "0").toInt();
     const int keyRule = db_->setting("rule_key", "0").toInt();
     const int vocalMax = db_->setting("rule_vocal_max", "0").toInt();
     const int genreMax = db_->setting("rule_genre_max", "0").toInt();
-    const FlowStats st = Scheduler::flowStats(made, bpmPct, keyRule, vocalMax, genreMax);
+    const FlowStats st = flow ? *flow : Scheduler::flowStats(made, bpmPct, keyRule, vocalMax, genreMax);
     if (bpmPct > 0)
         parts << (st.tempoKnown ? TR("tempó: %1 / %2 átmenet a szabályon belül").arg(st.tempoOk).arg(st.tempoKnown)
                                 : TR("tempó: nincs ismert tempójú számpár"));
@@ -807,13 +825,14 @@ QWidget *SchedulerPage::buildClockPanel()
     }
 
     slotTable_ = new QTableWidget(0, 7);
+    slotTable_->setObjectName("slotTable");
     slotTable_->setHorizontalHeaderLabels({QStringLiteral("#"), TR("Időzítés"), TR("Típus"),
                                            TR("Forrás"), TR("Becsült"), TR("Átmenet"), TR("Kezdés ≈")});
     slotTable_->verticalHeader()->hide();
     slotTable_->verticalHeader()->setDefaultSectionSize(28);
     slotTable_->setShowGrid(false);
     slotTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    slotTable_->setSelectionMode(QAbstractItemView::SingleSelection);
+    slotTable_->setSelectionMode(QAbstractItemView::ExtendedSelection);   // több sor: Ctrl / Shift + kattintás
     slotTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     slotTable_->setFrameShape(QFrame::NoFrame);
     slotTable_->setIconSize(QSize(14, 14));
@@ -829,6 +848,21 @@ QWidget *SchedulerPage::buildClockPanel()
     slotTable_->setColumnWidth(6, 80);
     slotTable_->setMinimumHeight(110);
     makeColumnsResizable(slotTable_, QStringLiteral("clockSlots"));
+    slotTable_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(slotTable_, &QTableWidget::customContextMenuRequested, this,
+            [this](const QPoint &pos) { slotMenu(slotTable_->viewport()->mapToGlobal(pos)); });
+    {
+        // Csak akkor élnek, ha a lista van fókuszban (különben a mezőkben másolna, törölne).
+        auto key = [this](const QKeySequence &k, void (SchedulerPage::*fn)()) {
+            auto *s = new QShortcut(k, slotTable_);
+            s->setContext(Qt::WidgetShortcut);
+            connect(s, &QShortcut::activated, this, fn);
+        };
+        key(QKeySequence::Copy, &SchedulerPage::copySlots);
+        key(QKeySequence::Paste, &SchedulerPage::pasteSlots);
+        key(QKeySequence(Qt::CTRL | Qt::Key_D), &SchedulerPage::duplicateSlots);
+        key(QKeySequence::Delete, &SchedulerPage::deleteSlots);
+    }
     // A sorok húzással is átrendezhetők; az ejtést az eventFilter kezeli (a sorrend az adatbázisba kerül).
     slotTable_->setDragEnabled(true);
     slotTable_->setAcceptDrops(true);
@@ -861,7 +895,14 @@ QWidget *SchedulerPage::buildClockPanel()
     total_ = new QLabel;
     total_->setObjectName("small");
     b->addWidget(addSlot);
+    auto *moreSlot = new QToolButton;
+    moreSlot->setObjectName("slotMore");
+    moreSlot->setText(QStringLiteral("⋯"));
+    moreSlot->setAccessibleName(TR("Sorok műveletei"));
+    moreSlot->setToolTip(TR("Másolás, beillesztés, kettőzés, törlés (a sorokon jobb klikkel is; több sor: Ctrl vagy Shift + kattintás)"));
+    connect(moreSlot, &QToolButton::clicked, this, [this, moreSlot] { slotMenu(moreSlot->mapToGlobal(QPoint(0, moreSlot->height()))); });
     b->addWidget(delSlot);
+    b->addWidget(moreSlot);
     b->addWidget(up);
     b->addWidget(down);
     injectBtn_ = new QPushButton(TR("Beszórás…"));
@@ -1008,6 +1049,18 @@ QWidget *SchedulerPage::buildClockPanel()
     slotEnergyLabel_->setBuddy(slotEnergyMin_);
     slotEnergyDash_ = new QLabel(QStringLiteral("–"));
     row2->addWidget(group({slotEnergyLabel_, slotEnergyMin_, slotEnergyDash_, slotEnergyMax_}));
+    // Kihagyható-e, amikor a program a fix pontokhoz igazít.
+    slotDropLabel_ = new QLabel(TR("Kihagyható"));
+    slotDrop_ = new QComboBox;
+    slotDrop_->setObjectName("slotDrop");
+    slotDrop_->addItem(TR("automatikus (az általános szabály)"), 0);
+    slotDrop_->addItem(TR("soha nem marad ki"), 1);
+    slotDrop_->addItem(TR("elsőként marad ki"), 2);
+    slotDrop_->setToolTip(TR("Amikor a program a fix pontokhoz igazítja a listát. Automatikus: az ütemezett zene kimaradhat, a reklám nem. "
+                             "Soha nem marad ki: ha a HARD fix pont előtt már nem szólna végig, utána kerül adásba. Elsőként marad ki: "
+                             "túllógásnál ezt veszi ki először, bármilyen fajtájú. A már elkészült órákra újrageneráláskor érvényes."));
+    slotDropLabel_->setBuddy(slotDrop_);
+    row2->addWidget(group({slotDropLabel_, slotDrop_}));
     fl->addLayout(row2);
     // Sweeper: a hely első eleme előtti átmenetre egy elem ebből a kategóriából, ráfektetve (a mix pontnál indul).
     auto *row3 = new FlowLayout;
@@ -1118,7 +1171,7 @@ QWidget *SchedulerPage::buildClockPanel()
     rulesToggle->setToolTip(TR("Az ütemező szabályai (elválasztás, fix időpontok, folyam, sweeper, automatikus generálás) "
                                "külön ablakban"));
     // A gomb a sorok alatti gombsorba kerül (a „↓” után), így nem foglal külön sort.
-    b->insertWidget(4, rulesToggle);
+    b->insertWidget(5, rulesToggle);
     auto *rulesDlg = new QDialog(this);
     rulesDlg->setObjectName("rulesDialog");
     rulesDlg->setWindowTitle(TR("Ütemező – szabályok"));
@@ -1272,6 +1325,12 @@ QWidget *SchedulerPage::buildClockPanel()
     slowMax->setSpecialValueText(TR("nincs szabály"));
     slowMax->setToolTip(TR("Legfeljebb ennyi lassú (1-es vagy 2-es energiájú) szám jöhet egymás után. 1: két lassú szám nem jöhet egymás után."));
     row(gFlow, TR("Lassú egymás után"), slowMax, TR("legfeljebb ennyi lassú (1–2-es energiájú) szám egymás után"));
+    auto *jingleMax = spinBox(QString(), 10, "rule_jingle_max", "0");
+    jingleMax->setObjectName("ruleJingleMax");
+    jingleMax->setSpecialValueText(TR("nincs szabály"));
+    jingleMax->setToolTip(TR("Jingle típusú elemek (promó, liner, sweeper): a kategóriából választottakból legfeljebb ennyi kerül egymás után, a többi kimarad.\n"
+                             "A fix idejű elem, az óraséma konkrét eleme és a reklámblokk nem marad ki."));
+    row(gFlow, TR("Jingle egymás után"), jingleMax, TR("legfeljebb ennyi jingle, promó vagy liner egymás után"));
     auto *jump = spinBox(QString(), 4, "rule_energy_jump", "0");
     jump->setSpecialValueText(TR("nincs szabály"));
     jump->setToolTip(TR("Két egymást követő szám energiája legfeljebb ennyivel térhet el (1: csak fokozatosan változik)"));
@@ -1333,11 +1392,57 @@ QWidget *SchedulerPage::buildClockPanel()
     fixAdjust_->addItem(TR("automatikus kitöltés"), "fill");
     fixAdjust_->addItem(TR("automatikus kitöltés, rövidítés és csere"), "both");
     fixAdjust_->setToolTip(TR("Automata üzemmódban a fix idejű elem előtt legfeljebb 30 perccel: ha a playlist nem érne oda "
-                              "pontosan (a „Kitöltés pontossága” tűrésén belül), elemet tesz be (kitöltés), vagy az ütemező "
-                              "által betett, még el nem indult zenék közül kivesz egyet-kettőt, és jobban illőket tesz a "
-                              "helyükre (rövidítés és csere). Kézzel betett elemhez nem nyúl."));
+                              "pontosan (a „Kitöltés pontossága” tűrésén belül), hiánynál elemet tesz be (kitöltés): ha nincs "
+                              "pontosan illő, a betett elem csak a hiányt tölti ki, a fix pontnál kiúszik, és a lista többi "
+                              "eleme marad. Túllógásnál az ütemező által betett, még el nem indult zenék közül kivesz "
+                              "egyet-kettőt, és ha kell, illőt tesz a helyükre (rövidítés és csere). Kézzel betett elemhez "
+                              "nem nyúl."));
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
     row(gFix, TR("Fix pontok igazítása"), fixAdjust_, TR("automata módban a fix pont előtt legfeljebb 30 perccel"));
+    {
+        // Időnyújtás: a fix pont előtti zenék tempója
+        auto *on = new QCheckBox(TR("Bekapcsolva"));
+        on->setObjectName("stretchOn");
+        on->setToolTip(TR("A fix pont előtti zenéket egy kicsit gyorsabban vagy lassabban játssza le, változatlan hangmagassággal, hogy a fix pont pontosan jöjjön. "
+                          "A mérték a szám indulásáig frissül, a már szóló számon nem változtat. Soft pontnál csak az ablakon kívüli eltérésre nyújt. "
+                          "Az Auto igazítás főkapcsolója ezt is kikapcsolja."));
+        auto *pct = new QSpinBox;
+        pct->setObjectName("stretchPct");
+        pct->setRange(1, 6);
+        pct->setPrefix(QStringLiteral("± "));
+        pct->setSuffix(TR(" %"));
+        auto *songs = new QSpinBox;
+        songs->setObjectName("stretchSongs");
+        songs->setRange(1, 6);
+        songs->setSuffix(TR(" zenén"));
+        auto *use = new QComboBox;
+        use->setObjectName("stretchUse");
+        use->addItem(TR("csak a maradék eltérésre"), QStringLiteral("rest"));
+        use->addItem(TR("előbb nyújt, csere csak ha kell"), QStringLiteral("first"));
+        use->setToolTip(TR("Csak a maradékra: előbb a kitöltés és a csere dolgozik, a nyújtás a végén simít. Előbb nyújt: amíg a megengedett mérték elég, "
+                           "nem cserél és nem hagy ki semmit."));
+        for (QWidget *w : {static_cast<QWidget *>(pct), static_cast<QWidget *>(songs)}) w->setMinimumWidth(110);
+        row(gFix, TR("Időnyújtás"), on, TR("tempó, a hangmagasság nem változik; jingle, reklám, beszéd nem nyúlik"));
+        row(gFix, TR("Nyújtás legfeljebb"), pct, TR("zenénként; 3 % egy 4 perces számon kb. 7 mp, 3 % fölött már hallható lehet"));
+        row(gFix, TR("Nyújtás elosztása"), songs, TR("a fix pont előtti utolsó ennyi zenén"));
+        row(gFix, TR("Mire használja"), use, TR("a „Fix pontok igazítása” mellett"));
+        connect(on, &QCheckBox::toggled, this, [=, this](bool v) {
+            for (QWidget *w : {static_cast<QWidget *>(pct), static_cast<QWidget *>(songs), static_cast<QWidget *>(use)}) w->setEnabled(v);
+        });
+        refreshStretch_ = [=, this] {
+            const QSignalBlocker b1(on), b2(pct), b3(songs);
+            on->setChecked(db_->setting("stretch_on", "0") == QLatin1String("1"));
+            pct->setValue(db_->setting("stretch_pct", "3").toInt());
+            songs->setValue(db_->setting("stretch_songs", "3").toInt());
+            use->setCurrentIndex(std::max(0, use->findData(db_->setting("stretch_use", "rest"))));
+            for (QWidget *w : {static_cast<QWidget *>(pct), static_cast<QWidget *>(songs), static_cast<QWidget *>(use)}) w->setEnabled(on->isChecked());
+        };
+        refreshStretch_();
+        connect(on, &QCheckBox::toggled, this, [this](bool v) { db_->setSetting("stretch_on", v ? "1" : "0"); });
+        connect(pct, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("stretch_pct", QString::number(v)); });
+        connect(songs, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("stretch_songs", QString::number(v)); });
+        connect(use, &QComboBox::activated, this, [this, use] { db_->setSetting("stretch_use", use->currentData().toString()); });
+    }
     fixCategory_ = new QComboBox;
     reloadFixCategories();
     row(gFix, TR("Kitöltés ebből"), fixCategory_, TR("ebből a kategóriából tesz be számot, ha hiány van"));
@@ -1357,11 +1462,11 @@ QWidget *SchedulerPage::buildClockPanel()
         gap->setObjectName("gapFill");
         gap->setChecked(db_->setting("fix_gap_fill", "0") == QLatin1String("1"));
         gap->setToolTip(TR("Automata üzemmódban: ha a fix idejű elem előtt csend lenne, a „Kitöltés ebből” kategóriából "
-                           "betesz egy számot, amely kitölti a hiányt. Túllóghat (a beállított értéken belül "
-                           "választ); a fix időpontban a szóló szám kiúszik („Fix időpontkor: a szóló "
-                           "elemet kiúsztatja”). Ha nincs ilyen szám, a legkisebb túllógásút teszi be, mert az még mindig "
-                           "jobb a csendnél. Az „igazítás” beállítástól függetlenül is működik."));
-        auto *overLabel = new QLabel(TR("túllóghat legfeljebb"));
+                           "betesz egy számot, amely kitölti a hiányt. Csak a hiányt tölti ki: a fix időpontban kiúszik (a soft "
+                           "pontnál is), és a listából semmit nem szorít ki, akármilyen hosszú. Előbb a beállított értéken "
+                           "belül túllógók közül választ; ha nincs ilyen, a legkisebb túllógásút teszi be. Az „igazítás” "
+                           "beállítástól függetlenül is működik."));
+        auto *overLabel = new QLabel(TR("lehetőleg legfeljebb ennyivel hosszabb"));
         auto *over = new QSpinBox;
         over->setRange(0, 300);
         over->setSuffix(TR(" mp"));
@@ -1389,6 +1494,21 @@ QWidget *SchedulerPage::buildClockPanel()
                                "Lejátszás menüben, MIDI-ről és a böngészős távvezérlőből."));
         row(gFix, TR("Automatikus igazítás"), fixAuto, TR("főkapcsoló; kikapcsolva csak jelzi az eltérést"));
         connect(fixAuto, &QCheckBox::toggled, this, [this](bool on) { emit fixAutoToggled(on); });
+        auto *follow = new QComboBox;
+        follow->setObjectName("fixAutoFollow");
+        follow->addItem(TR("kézi kapcsoló"), QStringLiteral("0"));
+        follow->addItem(TR("az üzemmódot követi"), QStringLiteral("1"));
+        follow->setCurrentIndex(db_->setting("fix_auto_follow", "0") == QLatin1String("1") ? 1 : 0);
+        follow->setToolTip(TR("„Az üzemmódot követi”: Automata módban mindig be van kapcsolva, Live Assist és Manuális módban ki, mert ott "
+                              "a műsorvezető irányít. A playlist gombjával ilyenkor is átkapcsolható, de csak a következő módváltásig. "
+                              "„Kézi kapcsoló”: a fenti kapcsoló dönt, módváltáskor nem változik."));
+        row(gFix, TR("Az igazítás kapcsolása"), follow, TR("Automata módban be, Live Assist és Manuális módban ki"));
+        fixAuto->setEnabled(follow->currentIndex() == 0);
+        connect(follow, &QComboBox::activated, this, [this, follow, fixAuto] {
+            db_->setSetting("fix_auto_follow", follow->currentData().toString());
+            fixAuto->setEnabled(follow->currentIndex() == 0);
+            emit fixAutoFollowChanged();
+        });
     }
 
     // --- Túllógás a HARD pont előtt
@@ -1607,13 +1727,7 @@ QWidget *SchedulerPage::buildClockPanel()
         s.categoryId = slots_.isEmpty() || !slots_.last().categoryId ? cats.first().id : slots_.last().categoryId;
         reloadSlots(db_->addSlot(s));
     });
-    connect(delSlot, &QPushButton::clicked, this, [this] {
-        const int row = currentSlotRow();
-        if (row < 0) return;
-        db_->deleteSlot(slots_[row].id);
-        const int nextId = row + 1 < slots_.size() ? slots_[row + 1].id : (row > 0 ? slots_[row - 1].id : 0);
-        reloadSlots(nextId);
-    });
+    connect(delSlot, &QPushButton::clicked, this, &SchedulerPage::deleteSlots);
     connect(up, &QPushButton::clicked, this, [this] { moveSlot(-1); });
     connect(down, &QPushButton::clicked, this, [this] { moveSlot(1); });
 
@@ -1628,6 +1742,7 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(slotSoftEarly_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotUpToFit_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotOwnOnly_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
+    connect(slotDrop_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotAdBlock_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     connect(slotBack_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotEnergyMin_, &QComboBox::activated, this, &SchedulerPage::applySlot);
@@ -1803,10 +1918,13 @@ void SchedulerPage::reloadSlots(int selectSlotId)
         if (s.type == "category") {
             estimate = QStringLiteral("~") + formatMs(ms);
         }
+        QString trans = s.type == "note" || s.type == "ads" ? QString() : transSummary(s.trans);
+        if (s.trans.drop)
+            trans = (s.trans.drop == 1 ? TR("soha nem marad ki") : TR("elsőként marad ki")) + (trans.isEmpty() ? QString() : QStringLiteral(" · ") + trans);
         total += ms;
         const QString startText = startEst[r] >= 0 ? QStringLiteral("~") + formatMs(startEst[r]) : QStringLiteral("—");
         const QString cells[7] = {QString::number(r + 1), timing, kindLabel(s.kind), source, estimate,
-                                  s.type == "note" ? QString() : s.type == "ads" ? QString() : transSummary(s.trans),
+                                  trans,
                                   s.type == "note" ? QString() : startText};
         for (int c = 0; c < 7; ++c) {
             auto *item = new QTableWidgetItem(cells[c]);
@@ -1958,6 +2076,7 @@ void SchedulerPage::showSlot()
         slotSweeper_->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1 (%2)").arg(c.label()).arg(c.branchCount), c.id);
     slotSweeper_->setCurrentIndex(std::max(0, slotSweeper_->findData(s.sweeperCategoryId)));
     slotSweeperDuck_->setValue(s.sweeperDuckDb);
+    slotDrop_->setCurrentIndex(std::clamp(s.trans.drop, 0, 2));
     {
         int in = 0, out = 0;
         for (int i = 0; i < 4; ++i) if (s.trans.in == QLatin1String(kTransIn[i])) in = i;
@@ -2000,9 +2119,11 @@ void SchedulerPage::showSlot()
         w->setVisible(!isItem && !isNote && !isAds);
     for (QWidget *w : std::initializer_list<QWidget *>{slotSweeperLabel_, slotSweeper_}) w->setVisible(!isNote && !isAds);
     slotTransBox_->setVisible(!isNote && !isAds);
+    slotDropLabel_->setVisible(!isNote && !isAds);
+    slotDrop_->setVisible(!isNote && !isAds);
     for (QWidget *w : std::initializer_list<QWidget *>{slotSweeperDuckLabel_, slotSweeperDuck_})
         w->setVisible(!isNote && !isAds && s.sweeperCategoryId > 0);
-    syncSlotGroups({slotCategory_, slotCount_, slotAdBlock_, slotFixed_, slotEnergyLabel_, slotSweeper_, slotSweeperDuck_});
+    syncSlotGroups({slotCategory_, slotCount_, slotAdBlock_, slotFixed_, slotEnergyLabel_, slotDrop_, slotSweeper_, slotSweeperDuck_});
     slotTime_->setEnabled(s.fixedOffsetS >= 0);
     slotHint_->setText(isAds ? TR("A Reklám oldal blokkhelyének blokkja: a perce a Reklám oldalról jön (óránként más lehet), a kampányok a generáláskor töltődnek bele. "
                                   "Előtte és utána más elem is tehető (időjárás, beszélgetés). Üres blokk helyőrző feliratot kap, és nem szól; kampánnyal újragenerálva megtelik. "
@@ -2027,6 +2148,7 @@ void SchedulerPage::applySlot()
     s.trans.out = QLatin1String(kTransOut[std::clamp(slotTransOut_->checkedId(), 0, 2)]);
     s.trans.align = slotTransAlign_->currentData().toInt();
     s.trans.duckDb = slotTransDuck_->value();
+    s.trans.drop = s.type == "note" || s.type == "ads" ? 0 : slotDrop_->currentData().toInt();
     if (s.type == "note") {
         s.note = slotNote_->text().trimmed();
         s.categoryId = 0;
@@ -2102,15 +2224,128 @@ void SchedulerPage::moveSlot(int delta)
 
 void SchedulerPage::moveSlotTo(int from, int to)
 {
-    if (from < 0 || from >= slots_.size()) return;
+    moveSlotsTo({from}, to);
+}
+
+// A sorok együtt, a sorrendjüket megtartva a „to” sor elé kerülnek.
+void SchedulerPage::moveSlotsTo(QVector<int> rows, int to)
+{
+    if (rows.isEmpty()) return;
     to = std::clamp(to, 0, int(slots_.size()));
-    if (to > from) --to;          // a kivett sor után eggyel előrébb csúszik minden
-    if (to == from) return;
-    QVector<int> ids;
-    for (const ClockSlot &s : slots_) ids << s.id;
-    ids.move(from, to);
+    QVector<int> before, moved, after;
+    for (int i = 0; i < slots_.size(); ++i) {
+        if (rows.contains(i)) moved << slots_[i].id;
+        else (i < to ? before : after) << slots_[i].id;
+    }
+    const QVector<int> ids = before + moved + after;
+    bool same = true;
+    for (int i = 0; i < ids.size(); ++i) same = same && ids[i] == slots_[i].id;
+    if (same || moved.isEmpty()) return;
     db_->reorderSlots(currentClockId(), ids);
-    reloadSlots(ids[to]);
+    reloadSlots(moved.first());
+    for (int k = 1; k < moved.size(); ++k)
+        slotTable_->selectionModel()->select(slotTable_->model()->index(int(before.size()) + k, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+}
+
+QVector<ClockSlot> SchedulerPage::slotClip_;
+
+QVector<int> SchedulerPage::selectedSlotRows() const
+{
+    QVector<int> out;
+    for (const QModelIndex &i : slotTable_->selectionModel()->selectedRows())
+        if (i.row() >= 0 && i.row() < slots_.size()) out << i.row();
+    if (out.isEmpty() && currentSlotRow() >= 0) out << currentSlotRow();
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void SchedulerPage::copySlots()
+{
+    const QVector<int> rows = selectedSlotRows();
+    if (rows.isEmpty()) return;
+    slotClip_.clear();
+    for (int r : rows) slotClip_ << slots_[r];
+    emit message(TR("%1 sor másolva; másik órasémába is beilleszthető.").arg(rows.size()));
+}
+
+void SchedulerPage::insertSlots(const QVector<ClockSlot> &list, int at)
+{
+    const int clock = currentClockId();
+    if (!clock || list.isEmpty()) return;
+    QVector<int> ids, added;
+    for (const ClockSlot &s : slots_) ids << s.id;
+    db_->beginBatch();
+    for (ClockSlot s : list) {
+        s.clockId = clock;
+        if (s.categoryId && s.type != "item") {                 // közben törölt kategória
+            const auto cats = db_->itemCategories();
+            if (std::none_of(cats.begin(), cats.end(), [&](const Category &c) { return c.id == s.categoryId; })) continue;
+        }
+        if (s.type == "item" && s.itemId && !db_->item(s.itemId).id) continue;
+        if (const int id = db_->addSlot(s)) added << id;
+    }
+    at = std::clamp(at, 0, int(ids.size()));
+    const QVector<int> order = ids.mid(0, at) + added + ids.mid(at);
+    if (!added.isEmpty()) db_->reorderSlots(clock, order);
+    db_->endBatch();
+    reloadSlots(added.isEmpty() ? slots_.value(currentSlotRow()).id : added.first());
+    for (int k = 1; k < added.size(); ++k)
+        slotTable_->selectionModel()->select(slotTable_->model()->index(at + k, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    slotTable_->setFocus();
+}
+
+void SchedulerPage::pasteSlots()
+{
+    if (slotClip_.isEmpty()) {
+        emit message(TR("Nincs másolt sor."));
+        return;
+    }
+    const QVector<int> rows = selectedSlotRows();
+    insertSlots(slotClip_, rows.isEmpty() ? int(slots_.size()) : rows.last() + 1);
+}
+
+void SchedulerPage::duplicateSlots()
+{
+    const QVector<int> rows = selectedSlotRows();
+    if (rows.isEmpty()) return;
+    QVector<ClockSlot> list;
+    for (int r : rows) list << slots_[r];
+    insertSlots(list, rows.last() + 1);
+}
+
+void SchedulerPage::deleteSlots()
+{
+    const QVector<int> rows = selectedSlotRows();
+    if (rows.isEmpty()) return;
+    if (rows.size() > 1
+        && QMessageBox::question(this, TR("Sorok törlése"), TR("Törlöd a kijelölt %1 sort az órasémából?").arg(rows.size())) != QMessageBox::Yes)
+        return;
+    int nextId = 0;
+    for (int i = rows.last() + 1; i < slots_.size() && !nextId; ++i) nextId = slots_[i].id;
+    for (int i = rows.first() - 1; i >= 0 && !nextId; --i) nextId = slots_[i].id;
+    for (int r : rows) db_->deleteSlot(slots_[r].id);
+    reloadSlots(nextId);
+}
+
+void SchedulerPage::slotMenu(const QPoint &globalPos)
+{
+    if (!currentClockId()) return;
+    const int n = int(selectedSlotRows().size());
+    auto *m = new QMenu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    auto add = [&](const QString &text, const QKeySequence &key, bool on, void (SchedulerPage::*fn)()) {
+        QAction *a = m->addAction(text, this, fn);
+        a->setShortcut(key);
+        a->setShortcutContext(Qt::WidgetShortcut);       // csak kiírja: a billentyűt a lista kezeli
+        a->setShortcutVisibleInContextMenu(true);
+        a->setEnabled(on);
+    };
+    add(TR("Másolás"), QKeySequence::Copy, n > 0, &SchedulerPage::copySlots);
+    add(slotClip_.isEmpty() ? TR("Beillesztés") : TR("Beillesztés (%1 sor)").arg(slotClip_.size()), QKeySequence::Paste, !slotClip_.isEmpty(), &SchedulerPage::pasteSlots);
+    add(TR("Kettőzés"), QKeySequence(Qt::CTRL | Qt::Key_D), n > 0, &SchedulerPage::duplicateSlots);
+    m->addSeparator();
+    add(TR("Törlés"), QKeySequence::Delete, n > 0, &SchedulerPage::deleteSlots);
+    m->popup(globalPos);
 }
 
 bool SchedulerPage::eventFilter(QObject *o, QEvent *e)
@@ -2126,7 +2361,7 @@ bool SchedulerPage::eventFilter(QObject *o, QEvent *e)
             return true;
         }
         if (t != QEvent::Drop) return QWidget::eventFilter(o, e);
-        const int from = currentSlotRow();
+        const QVector<int> from = selectedSlotRows();
         const QPoint pos = d->position().toPoint();
         const QModelIndex at = slotTable_->indexAt(pos);
         int to = int(slots_.size());
@@ -2137,7 +2372,7 @@ bool SchedulerPage::eventFilter(QObject *o, QEvent *e)
         // Másolásként nyugtázva, hogy a tábla maga ne töröljön sort; az újratöltés a húzás vége után jön.
         d->setDropAction(Qt::CopyAction);
         d->accept();
-        QTimer::singleShot(0, this, [this, from, to] { moveSlotTo(from, to); });
+        QTimer::singleShot(0, this, [this, from, to] { moveSlotsTo(from, to); });
         return true;
     }
     return QWidget::eventFilter(o, e);
@@ -2278,10 +2513,63 @@ void SchedulerPage::reloadClockFill()
     clockFill_->setCurrentIndex(std::max(0, clockFill_->findData(cur)));
 }
 
+// Egy frissen felépített lap mezői a mostani beállításokat mutatják: az értékeiket vesszük át, azonos sorrendben.
+void SchedulerPage::reloadRules()
+{
+    QWidget *mine = findChild<QWidget *>(QStringLiteral("rulesBody"));
+    SchedulerPage fresh(db_, scheduler_);
+    QWidget *theirs = fresh.findChild<QWidget *>(QStringLiteral("rulesBody"));
+    if (!mine || !theirs) return;
+    auto each = [&](auto *kind, auto copy) {
+        using W = std::remove_pointer_t<decltype(kind)>;
+        const auto a = mine->findChildren<W *>(), b = theirs->findChildren<W *>();
+        if (a.size() != b.size()) return;
+        for (int i = 0; i < a.size(); ++i) {
+            if (a[i]->hasFocus() && a[i]->isVisible()) continue;           // amit épp szerkesztenek
+            const QSignalBlocker block(a[i]);
+            copy(a[i], b[i]);
+            a[i]->setEnabled(b[i]->isEnabledTo(theirs));
+        }
+    };
+    each(static_cast<QSpinBox *>(nullptr), [](QSpinBox *a, QSpinBox *b) { a->setValue(b->value()); });
+    each(static_cast<QCheckBox *>(nullptr), [](QCheckBox *a, QCheckBox *b) { a->setChecked(b->isChecked()); });
+    each(static_cast<QComboBox *>(nullptr), [](QComboBox *a, QComboBox *b) { a->setCurrentIndex(std::max(0, a->findData(b->currentData()))); });
+    const auto le = mine->findChildren<QLineEdit *>(QStringLiteral("artistSeparators"));
+    const auto lf = theirs->findChildren<QLineEdit *>(QStringLiteral("artistSeparators"));
+    if (le.size() == 1 && lf.size() == 1 && !le[0]->hasFocus()) le[0]->setText(lf[0]->text());
+    reloadClockFill();
+}
+
+// Távoli szerkesztő: a playout végleges azonosítót adott egy itt felvett sornak.
+void SchedulerPage::rowRenumbered(const QString &table, int before, int now)
+{
+    auto swap = [&](QComboBox *c) {
+        const int i = c->findData(before);
+        const QSignalBlocker block(c);
+        if (i >= 0) c->setItemData(i, now);
+    };
+    if (table == QLatin1String("clocks")) {
+        swap(clock_);
+        for (ClockSlot &s : slots_)
+            if (s.clockId == before) s.clockId = now;
+    } else if (table == QLatin1String("clock_slots")) {
+        for (ClockSlot &s : slots_)
+            if (s.id == before) s.id = now;
+    } else if (table == QLatin1String("week_grids")) {
+        if (editGrid_ == before) editGrid_ = now;
+        swap(gridSel_);
+    }
+}
+
 void SchedulerPage::refreshFixSettings()
 {
+    if (refreshStretch_) refreshStretch_();
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
     if (auto *gap = findChild<QCheckBox *>("gapFill")) gap->setChecked(db_->setting("fix_gap_fill", "0") == QLatin1String("1"));
+    if (auto *fo = findChild<QComboBox *>("fixAutoFollow")) {
+        fo->setCurrentIndex(db_->setting("fix_auto_follow", "0") == QLatin1String("1") ? 1 : 0);
+        if (auto *fa = findChild<QCheckBox *>("fixAutoSetting")) fa->setEnabled(fo->currentIndex() == 0);
+    }
     if (auto *fa = findChild<QCheckBox *>("fixAutoSetting")) {
         const QSignalBlocker b(fa);
         fa->setChecked(db_->setting("fix_auto_enabled", "1") != QLatin1String("0"));

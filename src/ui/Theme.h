@@ -54,6 +54,11 @@ Colors currentColors();                     // a most érvényes színek
 void setCurrentColors(const Colors &c, const QString &schemeId);   // menti és alkalmazza (reapply)
 QString currentSchemeId();
 QColor playedColor();                       // a lejátszott sorok színe (beállítás, vagy a NexGen sémáé); érvénytelen: halványítás
+// Üzemi színek (Beállítások → Megjelenés): a playlist-sorok és az állomásállapot saját színe állapotonként; érvénytelen,
+// ha nincs megadva (akkor a szokásos szín él). Kulcsok: lásd stateColorKeys().
+QColor stateColor(const char *key);
+void setStateColor(const QString &key, const QColor &c);    // érvénytelen szín: vissza az alapra
+QList<QPair<QString, QString>> stateColorKeys();            // kulcs, felirat
 bool compactControls();                     // alacsony lejátszógombok (Beállítások → Megjelenés)
 bool currentModified();                     // a színek eltérnek a kiválasztott séma mentett színeitől
 QString saveScheme(const QString &name, const Colors &c);          // a mentett séma azonosítója
@@ -92,6 +97,21 @@ QColor onColor(const QColor &background);   // olvasható szövegszín ezen a h�
 QColor readable(const QColor &fg, const QColor &bg, double minContrast);   // fg világosabbra/sötétebbre tolva, ha kell
 bool autoContrast();                        // „Olvasható szöveg biztosítása” (alapból be)
 void setAutoContrast(bool on);
+// A folyamatsáv (hullámforma) színei: a lejátszott rész (saját szín, különben a lejátszó színe) és a hátralévő rész.
+QColor progressColor(int player);
+QColor progressIdle();
+bool customProgress();                      // van saját szín a lejátszott részhez
+// Vége-figyelmeztetés: a szám utolsó másodperceiben a hátralévő idő és a sáv ezzel a színnel jelez.
+struct EndWarn {
+    int secs = 0;                           // 0 = kikapcsolva
+    int periodMs = 500;                     // a villogás üteme; 0 = folyamatosan világít
+    QColor color;
+};
+const EndWarn &endWarn();
+int endWarnPhase(qint64 leftMs);            // 0 = nincs figyelmeztetés, 1 = a villogás sötét fele, 2 = világít
+// Az állomás kiemelőszíne (az adatbázisból, minden gépen ugyanaz); érvénytelen: a színséma szerint.
+void setStationAccent(const QColor &c);
+QColor stationAccent();
 QColor meterColor(int i);                   // szintjelzők: 0 alacsony, 1 közepes, 2 csúcs
 QColor effectiveRole(const QString &key);   // a ténylegesen használt szín (olvashatósági igazítás után)
 void loadColors();

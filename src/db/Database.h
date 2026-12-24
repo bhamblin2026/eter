@@ -1,6 +1,7 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
 #include <QMutex>
+#include "core/StationTime.h"
 #include "db/ServerSync.h"
 
 #include <QDate>
@@ -43,15 +44,27 @@ struct ClockTrans {
     static constexpr int kSoftAny = 99;
     int softWindowMin = -1;
     int softEarlyMin = -1;
+    // Töltelék: a program tette a fix pont elé egy hiány kitöltésére. Csak a hiányt tölti ki: a fix pontnál kiúszik, és
+    // az időszámításban is csak ennyit számít (a hossza nem tol el és nem szorít ki semmit). Csak a playlist sorában.
+    bool filler = false;
+    // Kihagyható-e, amikor a program a fix pontokhoz igazít: 0 = az általános szabályok szerint, 1 = soha nem marad ki (ha nem
+    // fér a fix pont elé, utána szól), 2 = elsőként marad ki.
+    int drop = 0;
+    bool noStretch = false;         // az időnyújtás nem nyúl hozzá (a playlist sorában, az elemnél vagy a kategóriánál)
     bool isAuto() const { return in == QLatin1String("auto") && out == QLatin1String("auto"); }
+    bool isPlain() const { return isAuto() && fixedMode.isEmpty() && !filler && !drop && !noStretch; }     // nincs mit tárolni
     QString toString() const
     {
-        if (isAuto() && fixedMode.isEmpty()) return QStringLiteral("");
+        if (isPlain()) return QStringLiteral("");
         QString s = QStringLiteral("%1:%2:%3:%4:%5").arg(in, out).arg(align).arg(duckDb).arg(fixedMode);
         // 6. mező: később, 7. mező: korábban (a 0.110-es, csak 6 mezős alakban a 6. mindkét oldal volt).
         if (fixedMode == QLatin1String("soft") && (softWindowMin >= 0 || softEarlyMin >= 0))
             s += QStringLiteral(":%1:%2").arg(softWindowMin >= 0 ? QString::number(softWindowMin) : QString(),
                                               softEarlyMin >= 0 ? QString::number(softEarlyMin) : QString());
+        // 8. mező: jelzők. F = töltelék, N = soha nem marad ki, E = elsőként marad ki, S = időnyújtás nélkül.
+        const QString flags = (filler ? QStringLiteral("F") : QString()) + (drop == 1 ? QStringLiteral("N") : drop == 2 ? QStringLiteral("E") : QString())
+                              + (noStretch ? QStringLiteral("S") : QString());
+        if (!flags.isEmpty()) s += QString(7 - int(s.count(QLatin1Char(':'))), QLatin1Char(':')) + flags;
         return s;
     }
     static ClockTrans fromString(const QString &s)
@@ -67,11 +80,18 @@ struct ClockTrans {
         if (p.size() >= 5 && (p[4] == QLatin1String("hard") || p[4] == QLatin1String("soft"))) t.fixedMode = p[4];
         if (t.fixedMode == QLatin1String("soft")) {
             if (p.size() >= 6 && !p[5].isEmpty()) t.softWindowMin = std::clamp(p[5].toInt(), 0, 10);
-            if (p.size() >= 7) {
+            if (p.size() >= 8 && p[5].isEmpty() && p[6].isEmpty()) {
+                // általános ablak (csak a jelzők miatt hosszabb a szöveg)
+            } else if (p.size() >= 7) {
                 if (!p[6].isEmpty()) t.softEarlyMin = p[6].toInt() >= kSoftAny ? kSoftAny : std::clamp(p[6].toInt(), 0, 10);
             } else {
                 t.softEarlyMin = t.softWindowMin;      // régi alak: egy, mindkét oldalra érvényes ablak
             }
+        }
+        if (p.size() >= 8) {
+            t.filler = p[7].contains(QLatin1Char('F'));
+            t.noStretch = p[7].contains(QLatin1Char('S'));
+            t.drop = p[7].contains(QLatin1Char('N')) ? 1 : p[7].contains(QLatin1Char('E')) ? 2 : 0;
         }
         return t;
     }
@@ -113,12 +133,50 @@ struct Item {
     qint64 addedAt = 0;             // mikor került a hangtárba (unix mp)
     int playCount = 0;
     qint64 fileSize = 0;
+    QString comment;                // megjegyzés (szabad szöveg)
+    int ending = 0;                 // a befejezés: 0 = automatikus (a hullámformából), 1 = kiúszó, 2 = hirtelen
+    int restHours = 0;              // saját rotáció: legalább ennyi óra két lejátszás között; 0 = az általános szabály
+    int validFrom = 0, validUntil = 0;   // érvényesség (ÉÉÉÉHHNN, mindkét nap beleszámít); 0 = nincs korlát
+    static int dayKey(const QDate &d) { return d.isValid() ? d.year() * 10000 + d.month() * 100 + d.day() : 0; }
+    int validFromMin = 0, validUntilMin = 1439;   // a kezdő és a záró napon belül (perc)
+    int validDays = 0;              // a hét érvényes napjai bitmaszkként (1 = hétfő … 64 = vasárnap); 0 = minden nap
+    bool dayAllowed(int day) const
+    {
+        return !validDays || (validDays & (1 << (QDate(day / 10000, day / 100 % 100, day % 100).dayOfWeek() - 1)));
+    }
+    // A nap valamelyik részében érvényes-e.
+    bool validOn(int day) const { return (!validFrom || day >= validFrom) && (!validUntil || day <= validUntil) && dayAllowed(day); }
+    // A nap adott percében (0–1439) érvényes-e.
+    bool validAt(int day, int minute) const
+    {
+        return validOn(day) && !(day == validFrom && minute < validFromMin) && !(day == validUntil && minute > validUntilMin);
+    }
+    bool validAt(const QDateTime &t) const { return validAt(dayKey(t.date()), t.time().hour() * 60 + t.time().minute()); }
+    int cartNo = 0, version = 0;    // szám és változata („1204-2”); 0 = nincs
+    QString number() const { return cartNo <= 0 ? QString() : version > 0 ? QStringLiteral("%1-%2").arg(cartNo).arg(version) : QString::number(cartNo); }
+    QString client, talent, outCue; // ügyfél, bemondó, kimenő szöveg (az utolsó szavak)
+    QString coopName;               // közös reklám: a partner; üres = nem közös
+    int coopPct = 0;                // a partner része (%)
+    double gainDb = 0;              // ennyivel hangosabban vagy halkabban szól (a fájl nem változik)
+    double lufs = 0, peakDb = 0;    // mért hangosság; 0 = nincs megmérve, −99 = végig csend
+    bool gainManual = false;        // a gainDb kézi, a mérés nem írja át
+    bool measured() const { return lufs != 0; }
+    static constexpr const char *kNoAudio = "nohang:";       // az útvonal helyén: még nincs hangja
+    bool noAudio() const { return path.startsWith(QLatin1String(kNoAudio)); }
+    bool hasAudioFile() const { return !path.isEmpty() && !noAudio() && !path.contains(QLatin1String("://")); }
+    qint64 modifiedAt = 0;          // az adatok utolsó kézi módosítása (unix mp); 0 = még nem módosították
     bool enabled = true;            // kikapcsolt elem: az ütemező és a kitöltés nem választja (Hangtár → Kikapcsolt elemek)
     QString disabledReason;
     qint64 disabledAt = 0;          // unix mp
     ClockTrans trans;               // kilépés a következő elemre (például a következő szám intrójára); auto = a kategória szerint
-    // Ennyi ideig tölti ki az adást: a mix pontig, ennek híján a teljes hossz egy becsült átfedéssel.
-    qint64 airMs() const { return mixOutMs > 0 ? mixOutMs : std::max<qint64>(0, durationMs - (durationMs > 30000 ? 3000 : 0)); }
+    // Ennyi ideig tölti ki az adást: a kezdőponttól a mix pontig, ennek híján a végéig, egy becsült átfedéssel. (A
+    // jelölőpontok a fájl elejétől mért helyek.)
+    qint64 airMs() const
+    {
+        const qint64 end = cueOutMs > 0 && (durationMs <= 0 || cueOutMs < durationMs) ? cueOutMs : durationMs;
+        const qint64 to = mixOutMs > 0 ? mixOutMs : end - (end - cueInMs > 30000 ? 3000 : 0);
+        return std::max<qint64>(0, to - cueInMs);
+    }
     // Az intró hossza a kezdőponttól (az introMs a fájl elejétől mért pozíció: az ének kezdete). Ha a kezdőpont az
     // intró vége után van, nincs intró.
     qint64 introLenMs() const { return introMs > cueInMs ? introMs - cueInMs : 0; }
@@ -308,11 +366,6 @@ struct TimedEvent {
     QString label;                  // megjelenítéshez: az elem címe vagy a playlist neve
 };
 
-// A rendszeróra; fejlesztői teszthez eltolható.
-namespace eter {
-QDateTime now();
-void setClockOffsetMs(qint64 ms);
-}
 
 struct LogRow {
     qint64 startedAt = 0, endedAt = 0;
@@ -332,7 +385,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 33;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 36;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -371,6 +424,10 @@ public:
     // mindegy; több találatnál a legkevésbé mély). create: ha az útvonal eleje megvan, a hiányzó alkategóriákat
     // létrehozza alatta (*created: hány készült). 0 = nincs ilyen.
     int categoryByPath(const QString &path, bool create = false, int *created = nullptr);
+    // A NexGen szokásos kategóriái (Songs, Spots, Promo … Temp): a hiányzók létrehozása; hány készült.
+    struct PresetCategory { QString name, kind, color; };
+    static QVector<PresetCategory> nexgenCategories();
+    int addNexgenCategories();
     bool updateCategory(int id, const QString &name, const QString &kind, const QString &color, QString *err = nullptr);
     // toParent: az elemei, playlistjei és alkategóriái a szülőhöz kerülnek (különben csak üres kategória törölhető;
     // az alkategóriák ilyenkor is a szülő alá kerülnek).
@@ -418,6 +475,19 @@ public:
     // A fájl megváltozott (vagy újabbra cserélődött): új útvonal, méret, idő és hossz. A fájl végéhez kötött jelölők
     // (kézi mix pont, végpont) a hossz változásával együtt mozdulnak, a programé (automatikus mix pont, hullámkép,
     // elemzés) újra elkészül.
+    void touchItems(const QVector<int> &ids);
+    void setItemNotes(int id, const QString &comment, int ending, int restHours);
+    void setItemValidity(int id, int validFrom, int validUntil, int fromMin = 0, int untilMin = 1439);
+    void setItemSpot(const Item &it);                        // szám, változat, ügyfél, bemondó, kimenő szöveg, közös reklám, napok
+    void setItemLoudness(int id, double lufs, double peakDb);   // a mérés eredménye
+    void setItemGain(int id, double gainDb, bool manual);
+    QVector<Item> itemVersions(int cartNo);                  // egy szám változatai, sorrendben
+    int nextCartNo();                                        // a legnagyobb szám után a következő
+    int cartOwner(int cartNo, int version, int exceptId);    // melyik elemé ez a szám és változat; 0 = szabad
+    int addEmptyItem(const QString &title, int categoryId, QString *err = nullptr);   // elem hang nélkül
+    int duplicateItem(int id, const QString &newPath, int categoryId, QString *err = nullptr);
+    // Miért nem törölhető: a playlistben van, vagy futó (vagy később induló) kampány része. Ami nincs benne, az törölhető.
+    QHash<int, QString> eraseBlockers(const QVector<int> &ids);
     bool refreshItemFile(int id, const QString &path, qint64 size, qint64 mtime, qint64 durationMs, qint64 oldDurationMs,
                          QString *err = nullptr);
     bool updateStream(int id, const QString &url, qint64 durationMs, QString *err = nullptr);   // élő stream elem
@@ -477,10 +547,39 @@ public:
     void setWebRequestStatus(int id, const QString &status, int entryId = -1);
 
     // Playlist
-    int playlistFor(const QDate &date, int hour, int *key = nullptr);
+    int playlistFor(const QDate &date, int slot, int *key = nullptr);   // slot: eter::slotOf (ősszel 0–24)
+    int playlistFor(const QDateTime &t, int *key = nullptr) { return playlistFor(t.date(), eter::slotOf(t), key); }
     Entry addEntry(int playlistId, int itemId, const QString &source = "manual", int fixedStartS = -1,
                    int groupId = 0, const QString &groupName = {});
     int nextGroupId();
+    // A séma frissítése: előtte mentés, utána ellenőrzés; a jelentése (üres: most nem volt frissítés).
+    struct Migration {
+        int from = 0, to = 0;
+        QString backup;                  // a frissítés előtti másolat
+        bool backupFailed = false;       // a mentés nem sikerült, ezért nem frissített
+        bool ok = true;                  // az ellenőrzés mindent rendben talált
+        qint64 ms = 0;
+        QStringList lines;
+        bool happened() const { return from > 0 && to > from; }
+    };
+    const Migration &migration() const { return migration_; }
+    void setMigrateWithoutBackup(bool on) { migrateNoBackup_ = on; }
+    QString lastMigrationReport();       // a legutóbbi frissítés jelentése (az adatbázisból)
+    Migration migration_;
+    bool migrateNoBackup_ = false;
+    QHash<QString, qint64> tableCounts();
+    bool backupBeforeMigration(int from, QString *err);
+    void finishMigration(const QHash<QString, qint64> &before, qint64 startedMs);
+    // Több művelet egyetlen tranzakcióban: amíg él, a beágyazott beginBatch/endBatch nem zárja le.
+    struct Batch {
+        explicit Batch(Database *d) : db(d) { if (db->batchHold_++ == 0) db->beginRaw(); }
+        ~Batch() { if (--db->batchHold_ == 0) db->commitRaw(); }
+        Batch(const Batch &) = delete;
+        Database *db;
+    };
+    int batchHold_ = 0;
+    void beginRaw();
+    void commitRaw();
     void setEntryGroup(int entryId, int groupId, const QString &groupName);
     void setEntryOverlay(int entryId, bool on, qint64 offsetMs = 0, double duckDb = 0);
     void setEntryTrans(int entryId, const ClockTrans &t);
@@ -510,6 +609,7 @@ public:
     void deleteSavedPlaylist(int id);
     bool playlistGenerated(int playlistId);
     QSet<int> generatedHours(const QDate &date);
+    void applyStationTime();                        // az állomás időzónája és az óraátállítás szabályai a beállításokból
     int playlistKeyOf(int playlistId);              // ÉÉÉÉHHNNÓÓ; 0, ha nincs ilyen óra   // a nap legenerált órái (új playlist-rekordot nem hoz létre)
     int playlistEntryCount(int playlistId);   // az óra elemei (bármilyen állapotban)
     void markGenerated(int playlistId, int clockId);
@@ -552,13 +652,21 @@ public:
     struct AdScheduled { QDate date; int hour = 0; int campaignId = 0; QString block, campaign, client, title, status; };
     QVector<AdScheduled> adScheduled(const QDate &from, const QDate &to);
     struct AdBlockInfo { int hour = 0; QString name; int spots = 0; qint64 ms = 0; };
+    // Távoli szerkesztő: a lement és az ütemezett reklámok a playoutról jönnek.
+    struct AdSource {
+        std::function<QHash<int, int>(qint64 from, qint64 to)> counts;
+        std::function<QVector<AdPlay>(qint64 from, qint64 to)> plays;
+        std::function<QVector<AdScheduled>(const QDate &from, const QDate &to)> scheduled;
+        std::function<QVector<AdBlockInfo>(const QDate &day)> blocks;
+    } adSource;
     QVector<AdBlockInfo> adBlocksOn(const QDate &day);   // a nap playlistjében lévő reklámblokkok
     QVector<ClockInject> clockInjects(int clockId);
     void setClockInjects(int clockId, const QVector<ClockInject> &rules);
     void reorderSlots(int clockId, const QVector<int> &slotIds);
     QHash<int, int> weekGrid();                          // az aktív rács (ma érvényes): nap*100+óra → séma
     QHash<int, int> weekGrid(int gridId);
-    int clockAt(const QDate &date, int hour);
+    int clockAt(const QDate &date, int hour);           // a faliórán mutatott óra (0–23)
+    int clockAt(const QDateTime &t) { return clockAt(t.date(), t.time().hour()); }
     bool hasWeekGrid();                                  // van-e bármelyik rácsban beosztott óra            // az adott órára érvényes rács sémája; 0 = nincs
     // Heti rácsok: kézzel választott aktív rács (active_week_grid), amit egy időszak felülírhat.
     QVector<WeekGrid> weekGrids();
@@ -596,12 +704,18 @@ public:
         Entry entry;
         QString status;                                  // pending, playing, played, skipped
     };
-    bool mirrorLibrary(const QVector<Category> &categories, const QVector<Item> &items);
-    bool mirrorUpsertItem(const Item &item, const Category &category);
     bool mirrorState(const QVector<MirrorRow> &rows, const QVector<Transition> &transitions);
-    // Ha be van állítva, a Mix editor mentései (átmenet, a számok jelölői) ide is jelzik magukat:
-    // a távoli szerkesztő így küldi tovább őket a playoutnak.
+    // A generált órák adatai a playoutról (azonosító, elkészült-e, melyik sémából); a mirrorState után.
+    struct MirrorHour { int id = 0, key = 0, clockId = 0; bool generated = false; };
+    void mirrorHours(const QVector<MirrorHour> &hours);
+    QVector<MirrorHour> hoursFrom(int key);              // a playout oldalán: a megadott órától (ÉÉÉÉHHNNÓÓ)
+    // Ha be van állítva, az élő playlist átmeneteinek mentése ide is jelzi magát: a távoli szerkesztő így küldi tovább a
+    // playoutnak. (Az elemek adatait a net/RemoteSync viszi át.)
     std::function<void(const QString &op, const QJsonObject &args)> remoteHook;
+    // Távoli szerkesztő: mely elemeket írtuk a legutóbbi kérdés óta (hamis: nem tudni). Így a saját írás után nem kell a teljes
+    // hangtárat újraolvasni.
+    std::function<bool(QSet<int> *ids)> ownItemWrites;
+    std::function<void(const QString &key, const QString &value)> settingHook;   // egy beállítást elmentettek
     void setItemMixDefaults(int itemId, qint64 mixOutMs, qint64 fadeOutMs, const QString &curve, qint64 cueOutMs);
     void clearItemMixDefaults(int itemId);
     void setItemCueIn(int itemId, qint64 cueInMs);
@@ -610,10 +724,11 @@ public:
     int voiceTrackCategory();            // az első voice track típusú kategória; ha nincs, létrehozza
 
     // Adásnapló
-    int logStart(const Item &item, int entryId, int player, const QString &mode);
+    int logStart(const Item &item, int entryId, int player, const QString &mode);   // kapcsolat nélkül: negatív, ideiglenes azonosító
     void logEnd(int logId, const QString &reason);
     int logMic(const QString &title, const QString &mode);
     QVector<LogRow> log(int limit);
+    QVector<LogRow> logBetween(qint64 fromSecs, qint64 toSecs);   // időrendben; toSecs már nem számít bele
     struct TopRow { int itemId = 0; QString title, artist; int plays = 0; };
     // A legtöbbet játszott zenék a megadott időpont (unix mp) óta, a játszások száma szerint csökkenően.
     QVector<TopRow> topPlayed(qint64 since, int limit);
@@ -628,10 +743,15 @@ signals:
     void clocksChanged();
     void savedPlaylistsChanged();
     void timedEventsChanged();
+    void adsChanged();                     // a kampányok vagy a blokkhelyek máshol változtak (távoli szerkesztés)
     void weekGridsChanged();
 
 private:
     bool createSchema(QString *err);
+    struct PendingLog { qint64 startedAt = 0; int player = 1; QString kind, title; };
+    QHash<int, PendingLog> pendingLogs_;             // kapcsolat nélkül indult elemek (ideiglenes, negatív azonosító)
+    int lastPendingLog_ = 0;
+    int logIdOf(const class DbQuery &q, const PendingLog &p);
     QHash<int, int> catParents_;
     bool catParentsValid_ = false;
     QHash<int, QString> catPath_;                    // alkategória → teljes útvonal (az elemek kategórianevéhez)

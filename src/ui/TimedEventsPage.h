@@ -24,8 +24,11 @@ public:
 
     // Új esemény a megadott hangtárelemmel (a hangtár helyi menüjéből).
     void newForItem(int itemId);
+    // Távoli szerkesztő: a playout végleges azonosítót adott egy itt felvett sornak.
+    void rowRenumbered(const QString &table, int before, int now);
     // A következő alkalom a megadott időpont után; érvénytelen, ha nincs több.
     static QDateTime nextOccurrence(const TimedEvent &e, const QDateTime &after);
+    static QString occurrenceText(const TimedEvent &e, const QDateTime &at, const QString &format);
     static QString daysText(const TimedEvent &e);
     static QString actionText(const QString &action);
 
@@ -35,6 +38,7 @@ signals:
 private:
     void reload(int selectId = 0);
     void showCurrent();
+    bool confirmDiscard();                  // igaz, ha nincs mentetlen módosítás, vagy a felhasználó elveti
     void clearForm();
     void save();
     void remove();

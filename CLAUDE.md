@@ -83,3 +83,10 @@ egy ideiglenes mappa legyen, hogy a felhasználó adatai ne keveredjenek.
 
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14).
+
+## Az állomás ideje (0.130.0)
+- Minden idő az `eter::` függvényekből jön (`src/core/StationTime.h`): `now()`, `today()`, `local(secs)`, `at(dátum, idő)`, `dayStart()`. `QDateTime::currentDateTime()` és
+  `QDateTime(dátum, idő)` közvetlenül nem használható.
+- A `playlists.hour` és a playlist-kulcs utolsó két jegye óraszám a napon belül (slot), nem a faliórán látott óra: ősszel 0–24. Átváltás: `slotOf`, `slotHour`, `slotStart`, `slotName`,
+  `keyStart`. Az óraséma (`clockAt`) a faliórás órát várja.
+- Próba: `ETER_DST_TEST=mappa` (`ETER_DST_SPRING`, `ETER_DST_RULES`, `ETER_DST_TZ`, `ETER_DST_SHOT`).

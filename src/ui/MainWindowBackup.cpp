@@ -25,7 +25,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-QJsonObject MainWindow::remoteSnapshot()
+QJsonObject MainWindow::remoteSnapshot(QByteArray *blob)
 {
     // Az élő adatbázis konzisztens másolata (SQLite VACUUM INTO), egy ideiglenes fájlon át.
     QTemporaryDir dir;
@@ -43,15 +43,17 @@ QJsonObject MainWindow::remoteSnapshot()
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return {};
     const QByteArray data = f.readAll();
-    return QJsonObject{{"t", "snapshot"}, {"at", eter::now().toString(Qt::ISODate)}, {"size", qint64(data.size())},
-                       {"db", QString::fromLatin1(data.toBase64())}};
+    *blob = qCompress(data, 1);
+    return QJsonObject{{"t", "snapshot"}, {"at", eter::iso(eter::now())}, {"size", qint64(data.size())},
+                       };
 }
 
 void MainWindow::sendSnapshot()
 {
     if (!remote_ || !remote_->count(remote::Server::Backups)) return;
-    const QJsonObject snap = remoteSnapshot();
-    if (!snap.isEmpty()) remote_->broadcast(snap, remote::Server::Backups);
+    QByteArray blob;
+    const QJsonObject snap = remoteSnapshot(&blob);
+    if (!snap.isEmpty()) remote_->broadcast(snap, remote::Server::Backups, blob);
 }
 
 QString MainWindow::applyHandback(const QJsonObject &m)
@@ -166,6 +168,12 @@ void MainWindow::watchOrigin(const QString &host, quint16 port, const QString &u
 void MainWindow::handBack()
 {
     if (!origin_ || !origin_->ready()) return;
+    if (QMessageBox::question(this, TR("Visszaadás"), TR("Visszaadod az adást a fő playoutnak (%1)? Ott ugyanonnan folytatódik, "
+                                                        "itt pedig elhalkul, és ez a gép újra tartalékként áll készenlétben.").arg(originHost_),
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    // A pillanatnyi állapot csak a megerősítés után: a kérdés alatt az adás tovább ment.
+    if (!origin_ || !origin_->ready()) return;
     // Ami a tartalékon már lement (vagy kimaradt), és ami most szól, és hol tart.
     QJsonArray played;
     int entry = 0, item = 0;
@@ -178,10 +186,6 @@ void MainWindow::handBack()
             pos = players_[r.player]->position() * 1000 / eter::kRate;
         }
     }
-    if (QMessageBox::question(this, TR("Visszaadás"), TR("Visszaadod az adást a fő playoutnak (%1)? Ott ugyanonnan folytatódik, "
-                                                        "itt pedig elhalkul, és ez a gép újra tartalékként áll készenlétben.").arg(originHost_),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
-        return;
     // Az eltelt idő a válaszig: a fő gépen pár tized másodperccel később indul, ezért kicsit előre számolunk.
     const int id = origin_->sendOp(QStringLiteral("handback"), QJsonObject{{"entry", entry}, {"item", item}, {"pos", pos + 300}, {"played", played}});
     if (!id) return;

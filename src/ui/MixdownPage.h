@@ -100,6 +100,9 @@ signals:
     void previewStarting();                     // a többi előhallgatás álljon le
     void exported(int itemId);
 
+public:
+    bool hasUnsaved() const;
+
 private:
     Database *db_;
     eter::Engine *engine_;
@@ -147,6 +150,8 @@ private:
     void startPreview(qint64 fromMs, qint64 lengthMs);
     void tick();
     void openExportDialog();
+    QByteArray editState() const;
+    QByteArray savedState_;                 // editState() a legutóbbi mentéskor, megnyitáskor
     void newProject();
     void saveProject();
     void openProjectMenu();

@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "InfoWindow.h"
 #include "audio/FileTags.h"
 #include <QImage>
@@ -550,7 +551,7 @@ QWidget *InfoWindow::buildContent(const Item &it)
             connect(b, &QPushButton::clicked, refresh_, &QPushButton::click);
             centered(TR("Nincs adat erről az előadóról"),
                      TR("A források nem ismerik a(z) „%1” nevet. Ellenőrizd az előadó mező írásmódját, vagy próbáld újra később.").arg(name), b);
-            footer_->setText(d.fetchedAt > 0 ? TR("Utoljára keresve: %1").arg(QLocale().toString(QDateTime::fromSecsSinceEpoch(d.fetchedAt), QLocale::ShortFormat))
+            footer_->setText(d.fetchedAt > 0 ? TR("Utoljára keresve: %1").arg(QLocale().toString(eter::local(d.fetchedAt), QLocale::ShortFormat))
                                              : QString());
         }
         return w;
@@ -638,7 +639,7 @@ QWidget *InfoWindow::buildContent(const Item &it)
     if (src.contains(TR("Wikipédia"))) src.replace(src.indexOf(TR("Wikipédia")), TR("Wikipédia (CC BY-SA)"));
     QStringList parts;
     if (!src.isEmpty()) parts << TR("Forrás: %1").arg(src.join(QStringLiteral(", ")));
-    if (d.fetchedAt > 0) parts << TR("lekérve: %1").arg(QLocale().toString(QDateTime::fromSecsSinceEpoch(d.fetchedAt), QLocale::ShortFormat));
+    if (d.fetchedAt > 0) parts << TR("lekérve: %1").arg(QLocale().toString(eter::local(d.fetchedAt), QLocale::ShortFormat));
     if (pending) parts << TR("frissítés folyamatban…");
     if (!enabled) parts << TR("a források ki vannak kapcsolva");
     footer_->setText(parts.join(QStringLiteral(" · ")));

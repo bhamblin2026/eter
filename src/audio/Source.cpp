@@ -1,5 +1,6 @@
 #include "core/Diag.h"
 #include "Source.h"
+#include "Stretch.h"
 
 #include <algorithm>
 #include <chrono>
@@ -18,6 +19,19 @@ void Source::stopThread()
     if (stream_) stream_->abort();       // a stream olvasása ne tartsa fel a szálat
     if (thread_.joinable()) thread_.join();
     quit_.store(false);
+}
+
+static std::mutex g_gainMx;
+static std::function<float(const std::string &)> g_gainLookup;
+void Source::setGainLookup(std::function<float(const std::string &)> f)
+{
+    std::lock_guard<std::mutex> lk(g_gainMx);
+    g_gainLookup = std::move(f);
+}
+float Source::gainFor(const std::string &path)
+{
+    std::lock_guard<std::mutex> lk(g_gainMx);
+    return g_gainLookup ? g_gainLookup(path) : 1.f;
 }
 
 bool Source::load(const std::string &path, std::string *err)
@@ -58,7 +72,11 @@ bool Source::load(const std::string &path, std::string *err)
         rd_.store(0);
         pos_.store(0);
         env_.clear();                    // az előző elem görbéje nem öröklődik
+        posFrac_ = 0;
+        itemGain_.store(gainFor(path_));
+        itemGainNow_ = itemGain_.load();
     }
+    tempo_.store(1.0);
     decodedEof_.store(false);
     flushPending_.store(false);
     seekReq_.store(-1);
@@ -174,6 +192,19 @@ void Source::fadeOutAndStop(int ms, FadeCurve curve)
     fadeTotal_.store(frames);
 }
 
+bool Source::setTempo(double tempo)
+{
+    tempo = std::clamp(tempo, 0.9, 1.1);
+    if (std::fabs(tempo - 1.0) < 0.0005) tempo = 1.0;
+    if (!loaded_.load() || playing_.load() || stream_ || feed_) return false;
+    if (tempo == tempo_.load()) return true;
+    const int64_t at = position();
+    flushPending_.store(true);
+    tempo_.store(tempo);
+    seekReq_.store(at);                  // a már dekódolt rész újra készül, az új tempóval
+    return true;
+}
+
 int64_t Source::position() const
 {
     const int64_t s = seekReq_.load();
@@ -252,6 +283,8 @@ void Source::decodeLoop()
         // Stream: kapcsolódás és formátum-felismerés itt, a dekódoló szálon.
         if (!dec_.openStream(stream_)) decodedEof_.store(true);
     }
+    std::unique_ptr<Stretch> stretch;           // csak nyújtott elemnél
+    bool stretching = false, inputEnd = false;
     while (!quit_.load()) {
         const int64_t s = seekReq_.load();
         if (s >= 0) {
@@ -260,7 +293,15 @@ void Source::decodeLoop()
                 wr_.store(0);
                 rd_.store(0);
                 pos_.store(s);
+                posFrac_ = 0;
                 decodedEof_.store(false);
+            }
+            const double tempo = tempo_.load();
+            stretching = tempo != 1.0;
+            inputEnd = false;
+            if (stretching) {
+                if (!stretch) stretch = std::make_unique<Stretch>();
+                stretch->start(tempo);
             }
             dec_.seek(s);
             // Ha közben újabb pozicionálás érkezett, azt a következő körben kezeljük.
@@ -272,7 +313,17 @@ void Source::decodeLoop()
 
         const int64_t space = kRingFrames - (wr_.load() - rd_.load());
         if (space >= kChunk && !decodedEof_.load()) {
-            const int n = dec_.read(tmp.data(), kChunk);
+            int n = stretching ? stretch->receive(tmp.data(), kChunk) : dec_.read(tmp.data(), kChunk);
+            if (stretching && n <= 0 && !inputEnd) {
+                const int got = dec_.read(tmp.data(), kChunk);
+                if (got > 0) {
+                    stretch->put(tmp.data(), got);
+                } else {
+                    stretch->finish();
+                    inputEnd = true;
+                }
+                continue;
+            }
             if (n <= 0) {
                 decodedEof_.store(true);
                 continue;
@@ -341,16 +392,26 @@ void Source::mixInto(float *out, int frames)
     const bool fadeStops = fadeStops_.load(std::memory_order_relaxed);
     const float duckTarget = duck_.load(std::memory_order_relaxed);
     float duck = duckNow_;
+    const float igTarget = itemGain_.load(std::memory_order_relaxed);
+    float ig = itemGainNow_;
     float pl = 0.f, pr = 0.f;
     // Hangerőgörbe: a blokk két végén számolva, közte egyenesen (egy blokk néhány ms).
     const bool hasEnv = !env_.empty();
     const int64_t at = pos_.load(std::memory_order_relaxed);
-    const float env0 = hasEnv ? envAt(at) : 1.f, env1 = hasEnv ? envAt(at + n) : 1.f;
+    const double tempo = tempo_.load(std::memory_order_relaxed);
+    int64_t advance = n;                                    // ennyit halad a fájlban
+    if (tempo != 1.0) {
+        posFrac_ += double(n) * tempo;
+        advance = int64_t(posFrac_);
+        posFrac_ -= double(advance);
+    }
+    const float env0 = hasEnv ? envAt(at) : 1.f, env1 = hasEnv ? envAt(at + advance) : 1.f;
     const float envStep = n > 0 ? (env1 - env0) / float(n) : 0.f;
 
     for (int i = 0; i < n; ++i) {
         duck += (duckTarget - duck) * 0.0004f;
-        float g = gain * duck;
+        ig += (igTarget - ig) * 0.0004f;
+        float g = gain * duck * ig;
         if (hasEnv) g *= env0 + envStep * float(i);
         if (fadeTotal > 0) {
             const float p = 1.f - static_cast<float>(fadeLeft) / static_cast<float>(fadeTotal);
@@ -366,8 +427,9 @@ void Source::mixInto(float *out, int frames)
         pr = std::max(pr, std::fabs(rr));
     }
     duckNow_ = duck;
+    itemGainNow_ = std::fabs(igTarget - ig) < 1e-4f ? igTarget : ig;
     rd_.store(r + n);
-    pos_.fetch_add(n);
+    pos_.fetch_add(advance);
 
     if (pl > peakL_.load(std::memory_order_relaxed)) peakL_.store(pl, std::memory_order_relaxed);
     if (pr > peakR_.load(std::memory_order_relaxed)) peakR_.store(pr, std::memory_order_relaxed);

@@ -88,6 +88,9 @@ void MainWindow::onFilesChecked(const QStringList &checked, const QSet<QString> 
                                                    QStringLiteral("yyyy-MM-dd HH:mm:ss"));
         if (at.isValid() && now.secsTo(at) > 30 * 60) continue;
         warnedMissing_.insert(r.id);
+        if (r.item.kind == QLatin1String("ad"))
+            sayWarning(QStringLiteral("Fájlok"), TR("Hiányzó reklám: „%1” (%2) fájlja nem érhető el, kimarad a blokkból.").arg(r.item.title, r.groupName.isEmpty() ? r.item.path : r.groupName), 20000);
+        else
         sayWarning(QStringLiteral("Fájlok"), TR("Figyelem: „%1” fájlja nem érhető el, adásba kerülésekor kimarad. (Adatbázis → Hiányzó fájlok)")
                 .arg(r.item.title), 20000);
     }
@@ -96,6 +99,13 @@ void MainWindow::onFilesChecked(const QStringList &checked, const QSet<QString> 
         if (remote_ && remote_->clientCount()) remoteStateTimer_->start();
     }
     updateMissingUi();
+}
+
+int MainWindow::missingInPlaylist() const
+{
+    int n = 0;
+    for (const Row &r : rows_) n += rowMissing(r);
+    return n;
 }
 
 void MainWindow::updateMissingUi()
@@ -111,21 +121,27 @@ void MainWindow::updateMissingUi()
     auto *table = missingDialog_->findChild<QTableWidget *>();
     auto *info = missingDialog_->findChild<QLabel *>(QStringLiteral("missingInfo"));
     if (!table) return;
+    int ads = 0;
     table->setRowCount(0);
     for (int i = 0; i < rows_.size(); ++i) {
         const Row &r = rows_[i];
         if (!rowMissing(r)) continue;
         const int t = table->rowCount();
         table->insertRow(t);
-        const QStringList cells{i < startText_.size() ? startText_[i] : QString(), r.item.title, r.item.artist, r.item.path};
+        const QStringList cells{i < startText_.size() ? startText_[i] : QString(), r.item.title, r.item.artist, r.groupName, r.item.path};
         for (int c = 0; c < cells.size(); ++c) {
             auto *it = new QTableWidgetItem(cells[c]);
             it->setData(Qt::UserRole, r.id);
             it->setToolTip(cells[c]);
+            if (r.item.kind == QLatin1String("ad")) it->setForeground(theme::c("#ff8f85"));      // reklám: elsőként pótolandó
             table->setItem(t, c, it);
         }
+        if (r.item.kind == QLatin1String("ad")) ++ads;
     }
-    if (info)
+    if (info && ads)
+        info->setText(TR("A playlist %1 elemének fájlja nem érhető el, köztük %2 reklám. A reklámblokk a többi elemével szól. "
+                         "Pótold a hangot, vagy ellenőrizd a hálózati meghajtót.").arg(n).arg(ads));
+    else if (info)
         info->setText(n ? TR("A playlist %1 elemének fájlja nem érhető el ezen a gépen. Ha nem kerül elő, adásba kerülésekor "
                              "kimarad, és a következő elem jön. Ellenőrizd a hálózati meghajtót, vagy vedd ki az elemeket.").arg(n)
                         : TR("A playlist minden fájlja elérhető."));
@@ -166,8 +182,8 @@ void MainWindow::showMissingFiles()
     info->setObjectName("missingInfo");
     info->setWordWrap(true);
     v->addWidget(info);
-    auto *table = new QTableWidget(0, 4);
-    table->setHorizontalHeaderLabels({TR("Kezdés"), TR("Cím"), TR("Előadó"), TR("Fájl")});
+    auto *table = new QTableWidget(0, 5);
+    table->setHorizontalHeaderLabels({TR("Kezdés"), TR("Cím"), TR("Előadó"), TR("Blokk"), TR("Fájl")});
     table->verticalHeader()->hide();
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -175,7 +191,7 @@ void MainWindow::showMissingFiles()
     table->setColumnWidth(0, 80);
     table->setColumnWidth(1, 220);
     table->setColumnWidth(2, 160);
-    makeColumnsResizable(table, QStringLiteral("relinkFiles"));
+    makeColumnsResizable(table, QStringLiteral("relinkFiles5"));
     v->addWidget(table, 1);
     auto *buttons = new QHBoxLayout;
     auto *recheck = new QPushButton(TR("Újraellenőrzés"));

@@ -1,9 +1,14 @@
+#include "core/StationTime.h"
 #include "i18n.h"
+#include "net/Webhooks.h"
+#include "ui/SystemPage.h"
 #include "MainWindow.h"
+#include "DateText.h"
 #include "Shortcuts.h"
 #include "FirstStartWizard.h"
 #include "PresenterView.h"
 #include "CommandPalette.h"
+#include "ProductionPage.h"
 #include "QuickVtDialog.h"
 #include "audio/TalkRecorder.h"
 #include "StudioClock.h"
@@ -13,6 +18,8 @@
 #include "net/ArtistInfo.h"
 #include "audio/Stream.h"
 #include "net/Remote.h"
+#include "net/RemoteMic.h"
+#include "net/RemoteSync.h"
 #include "Library.h"
 #include "PlayerWidget.h"
 #include "PlayerStrip.h"
@@ -49,6 +56,7 @@
 #include "ChannelMixer.h"
 #include "MixdownPage.h"
 #include "Theme.h"
+#include "TimeText.h"
 #include "Widgets.h"
 #include "UiCustom.h"
 #include "audio/ProgramLogger.h"
@@ -86,8 +94,10 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyledItemDelegate>
+#include <QTimeZone>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QKeyEvent>
@@ -207,6 +217,7 @@ static void repolish(QWidget *w)
 MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *parent)
     : QMainWindow(parent), db_(db), scheduler_(db), ext_(db)
 {
+    db_->applyStationTime();                    // minden más előtt: a lista kulcsai és a fix idők már az állomás idejében
     setWindowTitle(TR("Éter"));
     setWindowIcon(theme::appIcon());
     resize(1440, 900);
@@ -238,6 +249,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     elog::startupMark("felület (hangtár betöltése)");
     buildMenus();
     setupControlShortcuts();
+    applyLengthMode();
     syncFixAutoUi();
     connect(&Shortcuts::instance(), &Shortcuts::changed, this, &MainWindow::applyShortcuts);
     applyShortcuts();
@@ -275,6 +287,11 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     // A „program indulásakor” bekapcsolt stream enkóderek – kicsit később, hogy a hang már menjen.
     updateStreamBadge();
     QTimer::singleShot(1500, this, [this] { streams_->autoStart(); });
+    if (db_->migration().happened())
+        QTimer::singleShot(2500, this, [this] {
+            if (!db_->migration().ok) sayWarning(QStringLiteral("Adatbázis"), TR("Az adatbázis frissült, de az ellenőrzés eltérést talált. (Adatbázis → A legutóbbi adatbázis-frissítés jelentése)"), 0);
+            else say(TR("Az adatbázis frissült a(z) %1. sémára; a frissítés előtti mentés megvan. (Adatbázis → A legutóbbi adatbázis-frissítés jelentése)").arg(db_->migration().to), 20000);
+        });
     // Az előző futás egy hangfájl dekódolása közben omlott össze: ezt a fájlt mostantól kihagyja.
     if (const QString bad = badfiles::takeNewlyAdded(); !bad.isEmpty())
         QTimer::singleShot(2500, this, [this, bad] {
@@ -284,8 +301,9 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     reloadMixSettings();
 
     // Az előző futásból megmaradt, még le nem játszott sorok
-    // Ami az ütemezőtől egy már elmúlt órára maradt, az nem kerül adásba.
+    // Ami az ütemezőtől egy már elmúlt órára maradt, az nem kerül adásba. (Az állomás ideje már előbb kell.)
     db_->purgeSchedulerEntriesBefore(Scheduler::keyOf(eter::now()));
+    loadHardTime();
     for (const Entry &e : db_->pendingEntries()) rows_.push_back(makeRow(e));
     elog::startupMark("playlist betöltése");
 
@@ -299,7 +317,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     reconcile();
     refreshTable();
     {
-        // Régi „auto” = a megállás-jelölőt tiszteletben tartó automata → ma „Asszisztált”.
+        // Régi „auto” = a megállás-jelölőt tiszteletben tartó automata → ma „Live Assist”.
         const QString m = s.value("ui/mode").toString();
         setModeKind(m == "full" ? 2 : (m == "semi" || m == "auto") ? 1 : 0);
     }
@@ -318,7 +336,6 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     connect(remoteLibTimer_, &QTimer::timeout, this, [this] {
         if (!remote_ || !remote_->clientCount()) return;
         if (remote_->count(remote::Server::Editors)) {
-            remote_->broadcast(remoteLibrary(), remote::Server::Editors);
             remote_->broadcast(remoteState(), remote::Server::Editors);   // a hangtár után a playlist is újra kell (a tükör így épül)
         }
         // A tartalékok a teljes adatbázis másolatát kapják, de ritkábban (fél perccel a változás után).
@@ -339,6 +356,10 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
             }
         }
         if (any) refreshTable();
+        // A kampányok spotjai is a megtartott elemre kerültek.
+        for (const char *k : {"ad_block_intro", "ad_block_outro"})
+            if (const int kept = map.value(db_->setting(QLatin1String(k), "0").toInt())) db_->setSetting(QLatin1String(k), QString::number(kept));
+        if (adsPage_) adsPage_->reload();
     });
     reloadCatTrans();
     connect(db_, &Database::categoriesChanged, this, [this] {
@@ -369,6 +390,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     initWeb();
     configureLogger();
     configureTalk();
+    setupLoudness();
     analyzer_ = new LibraryAnalyzer(db_, this);
     if (qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0")) analyzer_->setPaused(true);
 
@@ -400,6 +422,8 @@ MainWindow::~MainWindow()
         // szabályos leállás (nem kell átvenniük az adást).
         remote_->goodbye();
         remote_->disconnect(this);
+        delete remoteSync_;
+        remoteSync_ = nullptr;
         delete remote_;
         remote_ = nullptr;
     }
@@ -422,13 +446,30 @@ MainWindow::~MainWindow()
     delete mixWindow_;
     delete schedWindow_;
     mixWindow_ = schedWindow_ = nullptr;
+    stopLoudness();
     delete analyzer_;   // a szála még az adatbázis előtt álljon le
     analyzer_ = nullptr;
+    // A távoli mikrofon szálja a hangmotor csatornáiba ír, és a távvezérlőt használja: mindkettő előtt álljon le.
+    if (remoteMic_) {
+        remoteMic_->disconnect();
+        delete remoteMic_;
+        remoteMic_ = nullptr;
+    }
     engine_.shutdown();
 }
 
 void MainWindow::closeEvent(QCloseEvent *e)
 {
+    // A szerkesztők mentetlen munkája: kilépéskor nyom nélkül elveszne.
+    QStringList unsaved;
+    if (plPage_ && plPage_->hasUnsaved()) unsaved << TR("a szerkesztett playlist (Napló)");
+    if (mixdownPage_ && mixdownPage_->hasUnsaved()) unsaved << TR("a mixdown");
+    if (!unsaved.isEmpty()
+        && QMessageBox::question(this, TR("Nem mentett módosítások"), TR("Nincs elmentve: %1. Kilépsz mentés nélkül?").arg(unsaved.join(QStringLiteral(", "))),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        e->ignore();
+        return;
+    }
     if (anythingPlaying()) {
         const auto answer = QMessageBox::question(
             this, TR("Kilépés"),
@@ -509,14 +550,34 @@ void MainWindow::buildUi()
         tabs->addWidget(b);
         return b;
     };
-    tabLive_ = addTab(TR("Adás"), true, TR("Playlist és hangtár"));
-    tabSched_ = addTab(TR("Ütemező"), true, TR("Heti rács és órasémák"));
+    tabLive_ = addTab(TR("Vezérlőterem"), true, TR("Az adás: lejátszók, playlist, hangtár, cartwall"));
+    tabLog_ = addTab(TR("Napló"), true, TR("Az adásnapok szerkesztése: Playlist szerkesztő és Ütemező"));
+    connect(tabLog_, &QToolButton::clicked, this, [this] { showPage(separatePageWindows() || !tabWantedKey("scheduler") ? 3 : tabWantedKey("playlists") ? lastLogPage_ : 1); });
+    // A Napló két oldala a lap tetején váltható.
+    logBar_ = new QWidget;
+    logBar_->setObjectName("tabRow");
+    logBar_->setAttribute(Qt::WA_StyledBackground);
+    auto *logTabs = new QHBoxLayout(logBar_);
+    logTabs->setContentsMargins(4, 0, 4, 0);
+    logTabs->setSpacing(2);
+    auto addLogTab = [logTabs](const QString &text, const QString &tip) {
+        auto *b = new QToolButton;
+        b->setText(text);
+        b->setCheckable(true);
+        b->setToolTip(tip);
+        b->setFocusPolicy(Qt::NoFocus);
+        logTabs->addWidget(b);
+        return b;
+    };
+    tabPl_ = addLogTab(TR("Playlist szerkesztő"), TR("Egyéni playlistek összeállítása és mentése"));
+    connect(tabPl_, &QToolButton::clicked, this, [this] { showPage(3); });
+    tabSched_ = addLogTab(TR("Ütemező"), TR("Heti rács és órasémák"));
+    logTabs->addStretch(1);
+    logBar_->hide();
     connect(tabLive_, &QToolButton::clicked, this, [this] { showPage(0); });
     connect(tabSched_, &QToolButton::clicked, this, [this] { showPage(1); });
     tabMix_ = addTab(TR("Mix editor"), true, TR("Az átmenetek beállítása"));
     connect(tabMix_, &QToolButton::clicked, this, [this] { showPage(2); });
-    tabPl_ = addTab(TR("Playlist szerkesztő"), true, TR("Egyéni playlistek összeállítása és mentése"));
-    connect(tabPl_, &QToolButton::clicked, this, [this] { showPage(3); });
     tabMixdown_ = addTab(TR("Mixdown"), true, TR("Elemek sorozatából (voice trackekkel) egyetlen hangfájl, MP3 vagy WAV"));
     connect(tabMixdown_, &QToolButton::clicked, this, [this] { showPage(5); });
     tabStream_ = addTab(TR("Stream"), true, TR("Icecast / Shoutcast enkóderek: az adás az interneten"));
@@ -525,10 +586,19 @@ void MainWindow::buildUi()
     connect(tabEvents_, &QToolButton::clicked, this, [this] { showPage(4); });
     tabAds_ = addTab(TR("Reklám"), true, TR("Reklámkampányok, heti rács, blokkhelyek és teljesülés"));
     connect(tabAds_, &QToolButton::clicked, this, [this] { showPage(7); });
+    tabProd_ = addTab(TR("Produkció"), true, TR("Reklámok, jingle-ek és felvételek: szám, változatok, érvényesség"));
+    connect(tabProd_, &QToolButton::clicked, this, [this] { showPage(9); });
+    tabSystem_ = addTab(TR("Rendszer"), true, TR("Rendszerállapot, hangeszközök, munkaterek, mentések"));
+    connect(tabSystem_, &QToolButton::clicked, this, [this] { showPage(8); });
     auto *settingsTab = addTab(TR("Beállítások"), true, TR("Hangkimenetek beállítása"));
     settingsTab->setCheckable(false);
     connect(settingsTab, &QToolButton::clicked, this, &MainWindow::openSettings);
     tabSettings_ = settingsTab;
+    tabMore_ = addTab(QStringLiteral("⋯"), true, TR("További lapok (nem férnek ki a sávba)"));
+    tabMore_->setCheckable(false);
+    tabMore_->setAccessibleName(TR("További lapok"));
+    tabMore_->hide();
+    connect(tabMore_, &QToolButton::clicked, this, &MainWindow::openTabMoreMenu);
     // STREAM jelző: hány enkóder ad; csak akkor látszik, ha van enkóder. Kattintásra a Stream fül.
     streamBadge_ = new QToolButton;
     streamBadge_->setObjectName("streamBadge");
@@ -618,19 +688,20 @@ void MainWindow::buildUi()
         b->setToolTip(tip);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         b->setMinimumWidth(0);
-        b->setStyleSheet(QStringLiteral("QToolButton { padding-left: 2px; padding-right: 2px; }"));   // három gomb fér a keskeny dokkba
-        ml->addWidget(b);
+        b->setStyleSheet(QStringLiteral("QToolButton { padding-left: 1px; padding-right: 1px; font-weight: 400; }"));   // három gomb fér a keskeny dokkba
+        b->setTextPad(2, text);
+        ml->addWidget(b, std::max(1, b->sizeHint().width()));   // a hely a feliratok hossza szerint oszlik el; a kiválasztottat a kitöltött háttér jelzi
         return b;
     };
-    modeAssist_ = modeButton(TR("Manuális"),
+    modeAssist_ = modeButton(modeName(0),
                              TR("Minden elemet te indítasz a jobb Ctrl-lal (F9); a következő addig betöltve vár"));
-    modeSemi_ = modeButton(TR("Asszisztált"),
+    modeSemi_ = modeButton(modeName(1),
                            TR("Mindent magától lejátszik, de a „Megállás ez után” jelölőnél megáll"));
-    modeAuto_ = modeButton(TR("Automata"),
+    modeAuto_ = modeButton(modeName(2),
                            TR("Mindent magától lejátszik, a megállás-jelölőket is átlépi"));
-    connect(modeAssist_, &QToolButton::clicked, this, [this] { setModeKind(0); });
-    connect(modeSemi_, &QToolButton::clicked, this, [this] { setModeKind(1); });
-    connect(modeAuto_, &QToolButton::clicked, this, [this] { setModeKind(2); });
+    connect(modeAssist_, &QToolButton::clicked, this, [this] { requestModeKind(0, TR("főablak"), modeAssist_); });
+    connect(modeSemi_, &QToolButton::clicked, this, [this] { requestModeKind(1, TR("főablak"), modeSemi_); });
+    connect(modeAuto_, &QToolButton::clicked, this, [this] { requestModeKind(2, TR("főablak"), modeAuto_); });
     modeSwLayout_->addWidget(modeLabel_, 0, Qt::AlignVCenter);
     modeSwLayout_->addWidget(modeBox, 0, Qt::AlignVCenter);
     switchesLayout_->addWidget(modeSw);
@@ -644,6 +715,14 @@ void MainWindow::buildUi()
     tabs->addWidget(requestsBtn_, 0, Qt::AlignVCenter);
     tabs->addSpacing(12);
     tabs->addWidget(switchesBox_, 0, Qt::AlignVCenter);
+    switchMenuBtn_ = new QToolButton;
+    switchMenuBtn_->setObjectName("switchMenuBtn");
+    switchMenuBtn_->setFocusPolicy(Qt::NoFocus);
+    switchMenuBtn_->setToolTip(TR("Üzemmód és átmenetek"));
+    switchMenuBtn_->hide();
+    connect(switchMenuBtn_, &QToolButton::clicked, this, &MainWindow::openSwitchMenu);
+    tabs->addWidget(switchMenuBtn_, 0, Qt::AlignVCenter);
+    tabRow->installEventFilter(this);      // átméretezéskor: elférnek-e a kapcsolók
     // Letisztult nézetben a fejléc jobb szélén: Elrendezés, Műsorvezetői nézet, Beállítások (⚙).
     cleanLayoutBtn_ = new QToolButton;
     cleanLayoutBtn_->setObjectName("cleanLayoutBtn");
@@ -733,6 +812,12 @@ void MainWindow::buildUi()
     schedPage_ = new SchedulerPage(db_, &scheduler_);
     connect(schedPage_, &SchedulerPage::message, this, [this](const QString &m) { say(m, 8000); });
     connect(schedPage_, &SchedulerPage::fixAutoToggled, this, [this](bool on) { setFixAutoEnabled(on, TR("Ütemező beállítások")); });
+    connect(schedPage_, &SchedulerPage::fixAutoFollowChanged, this, [this] {
+        fixAutoOverride_ = -1;
+        autoFixed_.clear();
+        syncFixAutoUi();
+        updateFixBar();
+    });
     connect(schedPage_, &SchedulerPage::generated, this, [this](const GenerateResult &) {
         syncRowsFromDb();
         reconcile();
@@ -775,7 +860,7 @@ void MainWindow::buildUi()
         DayBackend b;
         b.rows = [this](const QDate &date) {
             QVector<DayRow> out;
-            const int from = date.toString("yyyyMMdd").toInt() * 100, to = from + 23;
+            const int from = date.toString("yyyyMMdd").toInt() * 100, to = from + 24;
             for (const Row &r : std::as_const(rows_)) {
                 if (r.playlistKey < from || r.playlistKey > to || r.parked) continue;
                 if (r.state != Row::Pending && r.state != Row::Cued && r.state != Row::Playing) continue;
@@ -815,17 +900,21 @@ void MainWindow::buildUi()
             appendItems(itemIds, indexFor(before, forcePlaylistKey_));
             forcePlaylistId_ = forcePlaylistKey_ = 0;
         };
-        b.remove = [this](const QVector<int> &ids) { removeRows(ids); };
+        b.remove = [this](const QVector<int> &ids) {
+            PlaylistUndo undo(this, TR("törlés"));
+            removeRows(ids);
+        };
         b.generate = [this](const QVector<QDateTime> &hours, bool replace) {
             const GenerateResult r = scheduler_.generateHours(hours, eter::now(), replace);
             syncRowsFromDb();
             reconcile();
             refreshTable();
-            QStringList parts{TR("%1 órára %2 elem készült").arg(r.hours).arg(r.entries)};
-            if (r.adBlocks) parts << TR("%1 reklámblokk").arg(r.adBlocks);
-            if (r.empty) parts << TR("%1 hely üresen maradt (üres kategória)").arg(r.empty);
-            return parts.join(QStringLiteral(" · "));
+            return PlaylistEditorPage::generatedText(r);
         };
+        b.copyHour = [this](int playlistId) { return copyHour(playlistId); };
+        b.pasteHour = [this](int playlistId, bool replace) { return pasteHour(playlistId, replace); };
+        b.clearHour = [this](int playlistId) { return clearHour(playlistId); };
+        dayOps_ = std::make_unique<DayBackend>(b);        // a távoli szerkesztők ugyanezeket hívják (MainWindowSchedule.cpp)
         plPage_->setDayBackend(b);
     }
     stack_->addWidget(plPage_);
@@ -844,10 +933,30 @@ void MainWindow::buildUi()
     connect(streamPage_, &StreamPage::message, this, [this](const QString &m) { say(m, 8000); });
     stack_->addWidget(streamPage_);    // 6
     adsPage_ = new AdsPage(db_);
+    connect(db_, &Database::adsChanged, adsPage_, &AdsPage::changedElsewhere);
     connect(adsPage_, &AdsPage::message, this, [this](const QString &m) { say(m, 8000); });
     connect(adsPage_, &AdsPage::regenerateRequested, this, [this] { if (schedPage_) schedPage_->generateDialog(); });
     stack_->addWidget(adsPage_);       // 7
+    buildSystemPage();
+    stack_->addWidget(systemPage_);    // 8
+    buildProductionPage();
+    setupTransfer();
+    stack_->addWidget(prodPage_);      // 9
+    updateProductionOutput();
     connect(streams_, &StreamManager::statusChanged, this, &MainWindow::updateStreamBadge);
+    connect(streams_, &StreamManager::encoderDown, this, [this](const QString &name, const QString &reason) {
+        sayWarning(QStringLiteral("Stream"), TR("STREAM KIESETT: %1. %2").arg(name, reason), 0);
+        if (webhooks_)
+            webhooks_->fire(Webhooks::StreamDown, {{"event", Webhooks::eventKey(Webhooks::StreamDown)}, {"time", eter::isoWall(eter::wallNow())},
+                                                   {"stream", name}, {"reason", reason}}, QString(), TR("stream kiesett: %1").arg(name));
+    });
+    connect(streams_, &StreamManager::encoderUp, this, [this](const QString &name) {
+        elog::info(QStringLiteral("Stream"), TR("Újra ad: %1").arg(name));
+        say(TR("A stream újra ad: %1").arg(name), 15000);
+        if (webhooks_)
+            webhooks_->fire(Webhooks::StreamUp, {{"event", Webhooks::eventKey(Webhooks::StreamUp)}, {"time", eter::isoWall(eter::wallNow())},
+                                                 {"stream", name}, {"reason", QString()}}, QString(), TR("stream helyreállt: %1").arg(name));
+    });
     connect(streams_, &StreamManager::listChanged, this, [this] {
         updateStreamBadge();
         updateProgramTap();
@@ -856,7 +965,9 @@ void MainWindow::buildUi()
     });
     events_ = db_->timedEvents();
     connect(db_, &Database::timedEventsChanged, this, [this] { events_ = db_->timedEvents(); });
+    bodyLayout->addWidget(logBar_);
     bodyLayout->addWidget(stack_, 1);
+    lastLogPage_ = QSettings().value(QStringLiteral("ui/lastLogPage"), 3).toInt() == 1 ? 1 : 3;
     root->addWidget(body, 1);
     // A legutóbb nyitva hagyott külön ablakok újra megnyílnak (a főablak megjelenése után).
     QTimer::singleShot(0, this, [this] {
@@ -870,6 +981,7 @@ void MainWindow::buildUi()
     central_ = central;
     setupDocks();
     showPage(0);
+    applyTabOrder();
     applyTabVisibility();
     showRight(db_->setting("right_view", db_->setting("left_view", "0") == QLatin1String("1") ? "2" : "0").toInt());
     countdown_ = new CountdownOverlay(this);        // az utolsó 10 másodperc; csak kijelzés, nem kattintható
@@ -886,6 +998,11 @@ void MainWindow::buildUi()
     extStatus_->hide();
     connect(extStatus_, &QToolButton::clicked, this, [this] { openSettingsPage(TR("Külső playlistek")); });
     statusBar()->addPermanentWidget(extStatus_);
+    shiftStatus_ = new QLabel;                  // közelgő óraátállítás
+    shiftStatus_->setObjectName("shiftStatus");
+    shiftStatus_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::amberSoft.name()));
+    shiftStatus_->hide();
+    statusBar()->addPermanentWidget(shiftStatus_);
     schedStatus_ = new QLabel;
     statusBar()->addPermanentWidget(schedStatus_);
     audioStatus_ = new QLabel;
@@ -895,6 +1012,7 @@ void MainWindow::buildUi()
     statusBar()->addPermanentWidget(loggerStatus_);
     statusBar()->setSizeGripEnabled(false);
     setupRemoteControl();
+    setupRemoteMic();
     connect(db_, &Database::itemsChanged, this, &MainWindow::updateDbStatus);
     // A hangtárban módosított elemek (cím, előadó, kis- és nagybetű, cue-in …) a playlist soraiban is frissülnek.
     // Gyűjtve: egy sorozatnyi módosítás (például tömeges javítás vagy a háttérelemzés) egyszer frissít.
@@ -1068,6 +1186,11 @@ QWidget *MainWindow::buildDeck()
     clockCol->setSpacing(4);
     clockCol->addWidget(clock_);
     clockCol->addWidget(studio_, 10);
+    clockNote_ = new QLabel;                    // a gép saját ideje, ha eltér; óraátállításkor az ismétlődő óra magyarázata
+    clockNote_->setObjectName("small");
+    clockNote_->setWordWrap(true);
+    clockNote_->hide();
+    clockCol->addWidget(clockNote_);
     station_ = new QFrame;
     station_->setObjectName("stationId");
     station_->setAttribute(Qt::WA_StyledBackground);
@@ -1119,6 +1242,7 @@ QWidget *MainWindow::buildDeck()
         const bool expand = mixer_->compact();
         mixer_->setCompact(!expand);
         mixerToggle_->setText(expand ? TR("◂ Tömör keverő") : TR("Keverő ▸"));
+        forgetDockRef();
         if (QDockWidget *d = docks_.value(QStringLiteral("mixer")))
             resizeDocks({d}, {expand ? 240 : 130}, Qt::Horizontal);
     });
@@ -1133,9 +1257,9 @@ QWidget *MainWindow::buildDeck()
 // elérhető az Eszközök → Beállítások menüből (Ctrl+,).
 QVector<std::pair<QString, QString>> MainWindow::tabList()
 {
-    return {{"live", TR("Adás")},          {"scheduler", TR("Ütemező")},  {"mix", TR("Mix editor")},
+    return {{"live", TR("Vezérlőterem")},  {"scheduler", TR("Ütemező")},  {"mix", TR("Mix editor")},
             {"playlists", TR("Playlist szerkesztő")}, {"mixdown", TR("Mixdown")}, {"stream", TR("Stream")},
-            {"events", TR("Időzítések")}, {"ads", TR("Reklám")},
+            {"events", TR("Időzítések")}, {"ads", TR("Reklám")}, {"production", TR("Produkció")}, {"system", TR("Rendszer")},
             {"settings", TR("Beállítások")}};
 }
 
@@ -1165,19 +1289,14 @@ void MainWindow::setPlayerStripVisible(bool on)
 void MainWindow::applyTabVisibility()
 {
     const QStringList hidden = hiddenTabs();
-    const std::pair<const char *, QToolButton *> tabs[] = {{"live", tabLive_},   {"scheduler", tabSched_},
-                                                           {"mix", tabMix_},     {"playlists", tabPl_},
-                                                           {"mixdown", tabMixdown_}, {"stream", tabStream_},
-                                                           {"events", tabEvents_}, {"ads", tabAds_},
-                                                           {"settings", tabSettings_}};
-    for (const auto &[key, button] : tabs)
-        if (button) button->setVisible(!hidden.contains(QLatin1String(key)));
-    if (tabSettings_ && cleanUi_) tabSettings_->hide();   // letisztult nézetben a ⚙ gomb
+    tabSched_->setVisible(!hidden.contains(QLatin1String("scheduler")));
+    tabPl_->setVisible(!hidden.contains(QLatin1String("playlists")));
+    fitTabs();
     if (hidden.contains(QLatin1String("scheduler")) && schedWindow_) schedWindow_->hide();
     if (hidden.contains(QLatin1String("mix")) && mixWindow_) mixWindow_->hide();
-    static const char *pageKeys[] = {"live", "scheduler", "mix", "playlists", "events", "mixdown", "stream", "ads"};
+    static const char *pageKeys[] = {"live", "scheduler", "mix", "playlists", "events", "mixdown", "stream", "ads", "system", "production"};
     const int cur = stack_ ? stack_->currentIndex() : 0;
-    if (cur > 0 && cur < 8 && hidden.contains(QLatin1String(pageKeys[cur]))) showPage(0);
+    if (cur > 0 && cur < 10 && hidden.contains(QLatin1String(pageKeys[cur]))) showPage(0);
 }
 
 void MainWindow::refreshPlayersArtistInfo()
@@ -1359,6 +1478,9 @@ QWidget *MainWindow::buildPlaylistPanel()
         connect(fixAutoBtn_, &QPushButton::toggled, this, [this](bool on) { setFixAutoEnabled(on, TR("playlist gomb")); });
         h->addWidget(fixAutoBtn_);
     }
+    emergencyBtn_ = mk(TR("Vészhelyzet…"), TR("Kézi vészhelyzet-jelzés: csak jelez, a playlistet nem változtatja"));
+    emergencyBtn_->setObjectName("emergencyButton");
+    connect(emergencyBtn_, &QPushButton::clicked, this, &MainWindow::openEmergencyMenu);
     h->addWidget(home);
     h->addWidget(vtBtn);
     h->addWidget(plBtn);
@@ -1378,6 +1500,7 @@ QWidget *MainWindow::buildPlaylistPanel()
     }
     plMore_->hide();
     h->addWidget(plMore_);
+    h->addWidget(emergencyBtn_);
     v->addWidget(head);
 
     // A következő fix időpont: mennyit késik vagy siet hozzá a playlist (csak ha számít).
@@ -1667,12 +1790,27 @@ void MainWindow::buildMenus()
     bindShortcut(QStringLiteral("next"), play->addAction(TR("Következő"), this, &MainWindow::next));
     bindShortcut(QStringLiteral("stop_all"), play->addAction(TR("Mindent megállít"), this, &MainWindow::stopAll));
     play->addSeparator();
-    autoAction_ = play->addAction(TR("Automata üzemmód"), this, [this](bool on) { setModeKind(on ? (semi_ ? 1 : 2) : 0); });
+    autoAction_ = play->addAction(TR("Automata üzemmód"), this, [this](bool on) {
+        const int kind = on ? (semi_ ? 1 : 2) : 0;
+        requestModeKind(kind, TR("menü / gyorsbillentyű"), kind == 0 ? modeAssist_ : kind == 1 ? modeSemi_ : modeAuto_);
+    });
     autoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("mode"), autoAction_);
     fixAutoAction_ = play->addAction(TR("Fix pontok automatikus igazítása"), this, [this](bool on) { setFixAutoEnabled(on, TR("menü")); });
     fixAutoAction_->setCheckable(true);
     bindShortcut(QStringLiteral("fix_auto"), fixAutoAction_);
+    hardAction_ = play->addAction(TR("HARD pontok pontos időben"), this, [this](bool on) { setHardTimeManual(on); });
+    hardAction_->setCheckable(true);
+    hardAction_->setChecked(true);
+    hardAction_->setToolTip(TR("Kikapcsolva a HARD fix elemek a sorukra szólnak, és nem szakítanak meg semmit; a következő időzített váltásig érvényes."));
+    bindShortcut(QStringLiteral("hard_time"), hardAction_);
+    offAirAction_ = play->addAction(TR("Ez a gép most nem ad (ADÁS NINCS)"), this, [this](bool on) { setOffAir(on); });
+    offAirAction_->setCheckable(true);
+    offAirAction_->setToolTip(TR("Manuális módba vált, és az időzítések sem indulnak; ami szól, végigszól."));
+    play->addAction(TR("Vészhelyzet jelzése / vége"), this, [this] { setEmergencyManual(!emergencyManual_); });
+    play->addAction(TR("HARD pontok be- és kikapcsolása időpont szerint…"), this, &MainWindow::openHardTimeDialog);
+    bindShortcut(QStringLiteral("fix_prev"), play->addAction(TR("Előző fix pont"), this, [this] { jumpFix(-1); }));
+    bindShortcut(QStringLiteral("fix_next"), play->addAction(TR("Következő fix pont"), this, [this] { jumpFix(1); }));
     play->addSeparator();
     bindShortcut(QStringLiteral("pfl"), play->addAction(TR("Előhallgatás indítása / leállítása"), this, &MainWindow::togglePfl));
 
@@ -1683,6 +1821,7 @@ void MainWindow::buildMenus()
     bindShortcut(QStringLiteral("categories"), data->addAction(TR("Kategóriák…"), library_, &LibraryPanel::openCategories));
     bindShortcut(QStringLiteral("log"), data->addAction(TR("Adásnapló…"), this, &MainWindow::openLog));
     data->addSeparator();
+    data->addAction(TR("A legutóbbi adatbázis-frissítés jelentése…"), this, &MainWindow::showMigrationReport);
     bindShortcut(QStringLiteral("missing_playlist"), data->addAction(TR("Hiányzó fájlok a playlistben…"), this, &MainWindow::showMissingFiles));
     bindShortcut(QStringLiteral("missing_library"),
                  data->addAction(TR("Hiányzó fájlok keresése a hangtárban…"), this, &MainWindow::scanLibraryFiles));
@@ -1713,6 +1852,12 @@ void MainWindow::buildMenus()
     bindShortcut(QStringLiteral("presenter"), presenterAction_);
     connect(presenterAction_, &QAction::triggered, this, [this] { setPresenterMode(!presenterMode()); });
     addAction(presenterAction_);
+    fullScreenAction_ = new QAction(TR("Teljes képernyő"), this);
+    fullScreenAction_->setCheckable(true);
+    fullScreenAction_->setShortcutContext(Qt::ApplicationShortcut);
+    bindShortcut(QStringLiteral("fullscreen"), fullScreenAction_);
+    connect(fullScreenAction_, &QAction::triggered, this, [this] { setFullScreen(!isFullScreen()); });
+    addAction(fullScreenAction_);
     {
         // Vészkijárat zárolt módban: PIN-kérés (a többi gyorsbillentyű ilyenkor nem működik).
         auto *emergency = new QAction(this);
@@ -1763,7 +1908,7 @@ void MainWindow::buildMenus()
         }
         QStringList lines;
         for (const badfiles::Entry &e : l)
-            lines << QStringLiteral("%1  (%2)").arg(QDir::toNativeSeparators(e.path), QDateTime::fromString(e.at, Qt::ISODate).toString(QStringLiteral("yyyy-MM-dd HH:mm")));
+            lines << QStringLiteral("%1  (%2)").arg(QDir::toNativeSeparators(e.path), datetext::dateTime(QDateTime::fromString(e.at, Qt::ISODate)));
         QMessageBox box(QMessageBox::Information, TR("Kihagyott fájlok"),
                         TR("Ezeknek a fájloknak a dekódolása közben a program összeomlott, ezért nem játssza le és nem elemzi "
                            "őket. Ha egy fájlt kicserélsz vagy javítasz, magától újra próbálja."),
@@ -1789,7 +1934,7 @@ void MainWindow::buildMenus()
 QString MainWindow::diagSummary()
 {
     QStringList l;
-    l << TR("Üzemmód: %1").arg(mode_ == Auto ? TR("automata") : TR("asszisztált"));
+    l << TR("Üzemmód: %1").arg(modeName(modeKind()));
     l << TR("Hangrendszer: %1").arg(QString::fromStdString(engine_.backendName()));
     const char *names[] = {"A", "B", "C"};
     const eter::Engine::Channel chans[] = {eter::Engine::Player1, eter::Engine::Player2, eter::Engine::Player3};
@@ -1811,31 +1956,147 @@ QString MainWindow::diagSummary()
     return l.join(QLatin1Char('\n'));
 }
 
+QString MainWindow::modeName(int kind)
+{
+    return kind == 0 ? TR("Manuális") : kind == 1 ? TR("Live Assist") : TR("Automata");
+}
+
 void MainWindow::setModeKind(int kind)
 {
+    const bool changed = kind != modeKind(), was = fixAutoEnabled();
     semi_ = kind == 1;
     setMode(kind == 0 ? Assist : Auto);
-    updateModeButtons();
+    if (changed) fixAutoOverride_ = -1;
+    if (changed && fixAutoFollows()) {
+        if (was != fixAutoEnabled()) {
+            elog::info(QStringLiteral("Pontos idő"), fixAutoEnabled() ? TR("A fix pontok automatikus igazítása bekapcsolva (%1).").arg(TR("az üzemmód szerint"))
+                                                                      : TR("A fix pontok automatikus igazítása kikapcsolva (%1).").arg(TR("az üzemmód szerint")));
+            autoFixed_.clear();
+        }
+        syncFixAutoUi();
+        updateFixBar();
+    }
 }
 
 void MainWindow::updateModeButtons()
 {
-    modeAssist_->setChecked(mode_ == Assist);
-    modeSemi_->setChecked(mode_ == Auto && semi_);
-    modeAuto_->setChecked(mode_ == Auto && !semi_);
+    const int kind = modeKind();
+    QToolButton *btns[3] = {modeAssist_, modeSemi_, modeAuto_};
+    for (int k = 0; k < 3; ++k) {
+        if (!btns[k]) continue;
+        btns[k]->setChecked(kind == k);
+        btns[k]->setText(armedMode_ == k ? TR("Biztos?") : modeName(k));
+        if (btns[k]->property("armed").toBool() != (armedMode_ == k)) {
+            btns[k]->setProperty("armed", armedMode_ == k);
+            btns[k]->style()->unpolish(btns[k]);
+            btns[k]->style()->polish(btns[k]);
+        }
+    }
+    if (switchMenuBtn_) {
+        const bool armed = armedMode_ >= 0;
+        switchMenuBtn_->setText(armed ? TR("Biztos?") + QStringLiteral(" ") + modeName(armedMode_)
+                                      : TR("Üzemmód") + QStringLiteral(": ") + modeName(kind) + QStringLiteral(" ▾"));
+        if (switchMenuBtn_->property("armed").toBool() != armed) {
+            switchMenuBtn_->setProperty("armed", armed);
+            switchMenuBtn_->style()->unpolish(switchMenuBtn_);
+            switchMenuBtn_->style()->polish(switchMenuBtn_);
+        }
+    }
     if (autoAction_) autoAction_->setChecked(mode_ == Auto);
-    QSettings().setValue("ui/mode", mode_ == Assist ? "assist" : semi_ ? "semi" : "full");
+    QSettings().setValue("ui/mode", kind == 0 ? "assist" : kind == 1 ? "semi" : "full");
 }
 
 void MainWindow::setMode(Mode mode)
 {
-    const bool changed = mode != mode_;
     mode_ = mode;
+    disarmMode();
+    const int kind = modeKind();
+    if (loggedMode_ >= 0 && loggedMode_ != kind) {
+        say(kind == 0 ? TR("Manuális üzemmód: a következő elemet a jobb Ctrl-lal indítod.")
+            : kind == 1 ? TR("Live Assist üzemmód: mindent magától lejátszik, a „Megállás ez után” jelölőnél megáll.")
+                        : TR("Automata üzemmód: mindent magától lejátszik."));
+        elog::info(QStringLiteral("Üzemmód"), QStringLiteral("%1 → %2%3").arg(modeName(loggedMode_), modeName(kind),
+                                                                               modeSource_.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(modeSource_)));
+    }
+    loggedMode_ = kind;
+}
+
+void MainWindow::disarmMode()
+{
+    if (armTimer_) armTimer_->stop();
+    armedMode_ = -1;
     updateModeButtons();
-    if (changed)
-        say(mode == Auto ? (semi_ ? TR("Asszisztált üzemmód: mindent magától lejátszik, a „Megállás ez után” jelölőnél megáll.")
-                                  : TR("Automata üzemmód: mindent magától lejátszik."))
-                         : TR("Manuális üzemmód: a következő elemet a jobb Ctrl-lal indítod."));
+}
+
+// Rákérdezne-e most a módváltás védelme? „off”: soha; „playing”: ha valami szól; „critical” (alap): ha valami szól, és
+// közben átmenet van, 20 mp-en belül váltás jön, reklám szól, él a mikrofon, vagy egy percen belül fix pont következik.
+bool MainWindow::modeGuardAsks(QString *why)
+{
+    const QString guard = QSettings().value(QStringLiteral("ui/modeGuard"), QStringLiteral("critical")).toString();
+    if (guard == QLatin1String("off") || !anythingPlaying()) return false;
+    auto because = [&](const QString &t) {
+        if (why) *why = t;
+        return true;
+    };
+    int playing = 0;
+    for (int i = 0; i < kPlayers; ++i) playing += players_[i]->isPlaying() ? 1 : 0;
+    if (playing > 1) return because(TR("épp átmenet van"));
+    if (micOn_) return because(TR("él a mikrofon"));
+    const int onAir = onAirPlayer();
+    if (onAir >= 0) {
+        const Row *r = rowById(players_[onAir]->rowId);
+        if (r && r->item.kind == QLatin1String("ad")) return because(TR("reklám szól"));
+        qint64 end = players_[onAir]->duration();
+        const int standby = standbyPlayer();
+        if (standby >= 0) {
+            const qint64 mix = planFor(onAir, standby).mixOutFrames;
+            if (mix > 0) end = std::min(end, mix);
+        }
+        const qint64 leftMs = (end - players_[onAir]->position()) * 1000 / eter::kRate;
+        if (players_[onAir]->duration() > 0 && leftMs < 20000) return because(TR("20 mp-en belül a következő elem jön"));
+    }
+    const QDateTime now = eter::now();
+    for (const Row &r : rows_)
+        if (r.live() && r.state != Row::Playing && r.fixedAt.isValid() && r.fixedAt > now && now.secsTo(r.fixedAt) <= 60)
+            return because(TR("egy percen belül fix pont jön (%1)").arg(r.fixedAt.toString(QStringLiteral("HH:mm:ss"))));
+    if (guard == QLatin1String("playing")) return because(TR("adásban szól valami"));
+    return false;
+}
+
+bool MainWindow::requestModeKind(int kind, const QString &source, QWidget *anchor)
+{
+    if (kind == modeKind()) {
+        disarmMode();
+        return false;
+    }
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    QString why;
+    const bool confirmed = armedMode_ == kind && nowMs - armedAt_ <= 5000;
+    // Dupla kattintás (vagy ismétlődő billentyű) nem számít megerősítésnek.
+    if (confirmed && nowMs - armedAt_ < std::max(500, QApplication::doubleClickInterval())) {
+        updateModeButtons();
+        return false;
+    }
+    if (!confirmed && modeGuardAsks(&why)) {
+        armedMode_ = kind;
+        armedAt_ = nowMs;
+        if (!armTimer_) {
+            armTimer_ = new QTimer(this);
+            armTimer_->setSingleShot(true);
+            connect(armTimer_, &QTimer::timeout, this, &MainWindow::disarmMode);
+        }
+        armTimer_->start(5000);
+        updateModeButtons();
+        const QString msg = TR("Átváltasz erre: %1? Most kockázatos (%2). A váltáshoz nyomd meg még egyszer 5 mp-en belül.").arg(modeName(kind), why);
+        say(msg, 5000);
+        if (anchor && anchor->isVisible()) QToolTip::showText(anchor->mapToGlobal(QPoint(0, anchor->height() + 2)), msg, anchor, {}, 5000);
+        return false;
+    }
+    QToolTip::hideText();
+    modeSource_ = source;
+    setModeKind(kind);
+    modeSource_.clear();
+    return true;
 }
 
 // ------------------------------------------------------------------- hang
@@ -1889,6 +2150,7 @@ void MainWindow::startAudio()
     if (!missing.isEmpty())
         sayWarning(QStringLiteral("Hang"), TR("Nem található kimenet, az alapértelmezett szól helyette: %1").arg(missing.join(", ")), 0);
     refreshDeviceLists();
+    if (const QString e = applyMonitor(); !e.isEmpty()) sayWarning(QStringLiteral("Hang"), TR("A monitor-kimenet nem szól: %1").arg(e), 12000);
 }
 
 QStringList MainWindow::deviceNames()
@@ -1905,12 +2167,31 @@ static QString outProcKey(const QString &device)
 
 int MainWindow::outputPreset(const QString &device) const
 {
-    return std::clamp(QSettings().value(outProcKey(device), 0).toInt(), 0, 3);
+    return std::clamp(QSettings().value(outProcKey(device), 0).toInt(), 0, 4);
 }
+
+// Az előhallgatás saját feldolgozása: csak ha a kimenete külön eszköz (az adás eszközén az adás beállítása él).
+bool MainWindow::previewShared() const
+{
+    for (int ch : {int(Engine::Player1), int(Engine::Player2), int(Engine::Player3), int(kCartRoute)})
+        if (outputDeviceOf(ch) == routes_[Engine::Pfl]) return true;
+    return false;
+}
+
+int MainWindow::previewPreset() const { return std::clamp(QSettings().value(QStringLiteral("audio/outproc_pfl"), 0).toInt(), 0, 4); }
+
+void MainWindow::setPreviewPreset(int preset)
+{
+    QSettings().setValue(QStringLiteral("audio/outproc_pfl"), std::clamp(preset, 0, 4));
+    applyOutputProcessing();
+}
+
+// A lista ötödik eleme („külső processzor elé”) a feldolgozóban külön készlet.
+static stream::ProcConfig outProcConfig(int index) { return stream::ProcConfig::fromPreset(index == 4 ? stream::ProcConfig::External : index); }
 
 void MainWindow::setOutputPreset(const QString &device, int preset)
 {
-    QSettings().setValue(outProcKey(device), std::clamp(preset, 0, 3));
+    QSettings().setValue(outProcKey(device), std::clamp(preset, 0, 4));
     applyOutputProcessing();
 }
 
@@ -1924,13 +2205,15 @@ void MainWindow::applyOutputProcessing()
 {
     for (int ch : {int(Engine::Player1), int(Engine::Player2), int(Engine::Player3), int(kCartRoute)}) {
         const QString dev = outputDeviceOf(ch);
-        engine_.setOutputProcessing(dev.toStdString(), stream::ProcConfig::fromPreset(outputPreset(dev)));
+        engine_.setOutputProcessing(dev.toStdString(), outProcConfig(outputPreset(dev)));
     }
+    if (!previewShared()) engine_.setOutputProcessing(routes_[Engine::Pfl].toStdString(), outProcConfig(previewPreset()), true);
 }
 
 void MainWindow::refreshDeviceLists()
 {
     applyOutputProcessing();
+    applyMonitorLevel();
     const QStringList names = deviceNames();
     pflOutput_->blockSignals(true);
     pflOutput_->clear();
@@ -2023,6 +2306,7 @@ bool MainWindow::changeRoute(int ch, const QString &deviceName)
     const bool ok = engine_.setRoute(static_cast<Engine::Channel>(ch), deviceName.toStdString(), &err);
     if (ok) {
         routes_[ch] = deviceName;
+        updateProductionOutput();
         QSettings().setValue(key, deviceName);
         if (ch == Engine::Player1 && cartRoute_ == QLatin1String("@player1")) applyCartRoute();
         say(TR("%1 kimenete: %2")
@@ -2119,8 +2403,8 @@ void MainWindow::tick()
             }
         }
     } else if (assistAutoTrans_) {
-        // Asszisztált mód: csak a kézzel beállított átmenet indul magától, a mix pontnál (a fix időpontú elem
-        // asszisztált módban továbbra sem indul magától, ezért az a műsorvezetőre vár).
+        // Manuális mód: csak a kézzel beállított átmenet indul magától, a mix pontnál (a fix időpontú elem
+        // manuális módban továbbra sem indul magától, ezért az a műsorvezetőre vár).
         const int onAir = onAirPlayer(), standby = standbyPlayer();
         if (onAir >= 0 && standby >= 0 && pendingStartRowId_ < 0) {
             PlayerWidget *p = players_[onAir];
@@ -2131,12 +2415,13 @@ void MainWindow::tick()
                 if (mix >= 0 && p->position() >= reach) {
                     const qint64 leftMs = std::max<qint64>(0, p->duration() - p->position()) * 1000 / eter::kRate;
                     elog::info(QStringLiteral("Lejátszás"),
-                               QStringLiteral("Asszisztált mód: a kézzel beállított átmenet magától indul (%1)").arg(in->item.title));
+                               QStringLiteral("Manuális mód: a kézzel beállított átmenet magától indul (%1)").arg(in->item.title));
                     startStandby(onAir, static_cast<int>(std::clamp<qint64>(leftMs, 50, fadeMs_)));
                 }
             }
         }
     }
+    if (std::max({playerPeak[0], playerPeak[1], playerPeak[2], otherPeak}) > 0.0018f) lastSoundMs_ = QDateTime::currentMSecsSinceEpoch();   // −55 dBFS
     guardDeadAir(playerPeak, otherPeak);
     guardStall(otherPeak);
 
@@ -2172,10 +2457,16 @@ void MainWindow::tick()
         autoGenerate();
         runTimedEvents();
         expireLateAds();
+        updateEmergency();
         // A főkapcsolót másik gép (szerver mód) vagy a távvezérlő is átállíthatta: tíz másodpercenként egyeztet.
         if (fixAutoBtn_ && ++fixSyncTick_ % 10 == 0 && fixAutoBtn_->isChecked() != fixAutoEnabled()) {
             syncFixAutoUi();
             updateFixBar();
+        }
+        if (hardAction_ && fixSyncTick_ % 10 == 0) {
+            if (hardSig_ != db_->setting(QStringLiteral("hard_time_events")) + db_->setting(QStringLiteral("hard_time_manual"))) hardTimeChanged();
+            const QSignalBlocker b(hardAction_);
+            hardAction_->setChecked(hardActiveAt(eter::now()));       // az időzített váltás is látszik a menüben
         }
         autoAdjustFixes();
         followPlaying();
@@ -2491,15 +2782,30 @@ QString MainWindow::softWindowText(qint64 earlyMs, qint64 lateMs)
     return TR("korábban %1, később %2 perc").arg(earlyMs / 60000).arg(lateMs / 60000);
 }
 
+// Az üzemmódot követi: Automata módban be, Live Assist és Manuális módban ki (a kézi átkapcsolás a következő módváltásig él).
+bool MainWindow::fixAutoFollows() const
+{
+    return db_->setting(QStringLiteral("fix_auto_follow"), QStringLiteral("0")) == QLatin1String("1");
+}
+
 bool MainWindow::fixAutoEnabled() const
 {
+    if (fixAutoFollows()) return fixAutoOverride_ >= 0 ? fixAutoOverride_ == 1 : modeKind() == 2;
     return db_->setting(QStringLiteral("fix_auto_enabled"), QStringLiteral("1")) != QLatin1String("0");
 }
 
 // Tartós: az adatbázisba kerül (szerver módban minden gép ugyanazt látja), és a naplóba, hogy ki és honnan kapcsolta.
 void MainWindow::setFixAutoEnabled(bool on, const QString &source)
 {
-    if (on != fixAutoEnabled()) {
+    if (on != fixAutoEnabled() && fixAutoFollows()) {
+        // Csak a következő módváltásig, csak ezen a gépen: utána megint az üzemmód dönt.
+        fixAutoOverride_ = on == (modeKind() == 2) ? -1 : on ? 1 : 0;
+        elog::info(QStringLiteral("Pontos idő"), on ? TR("A fix pontok automatikus igazítása bekapcsolva (%1).").arg(source)
+                                                    : TR("A fix pontok automatikus igazítása kikapcsolva (%1).").arg(source));
+        say(fixAutoOverride_ < 0 ? (on ? TR("Automatikus igazítás: BE (az üzemmód szerint)") : TR("Automatikus igazítás: KI (az üzemmód szerint)"))
+                                 : (on ? TR("Automatikus igazítás: BE, a következő módváltásig") : TR("Automatikus igazítás: KI, a következő módváltásig")), 6000);
+        autoFixed_.clear();
+    } else if (on != fixAutoEnabled()) {
         db_->setSetting(QStringLiteral("fix_auto_enabled"), on ? QStringLiteral("1") : QStringLiteral("0"));
         elog::info(QStringLiteral("Pontos idő"), on ? TR("A fix pontok automatikus igazítása bekapcsolva (%1).").arg(source)
                                                     : TR("A fix pontok automatikus igazítása kikapcsolva (%1).").arg(source));
@@ -2521,6 +2827,7 @@ void MainWindow::syncFixAutoUi()
         const QSignalBlocker b(fixAutoBtn_);
         fixAutoBtn_->setChecked(on);
         fixAutoBtn_->setText(on ? TR("● Auto igazítás: BE") : TR("○ Auto igazítás: KI"));
+        fixAutoBtn_->setStatusTip(fixAutoFollows() ? TR("Az üzemmódot követi: Automata módban be, Live Assist és Manuális módban ki.") : QString());
         theme::rawCss(fixAutoBtn_);
         fixAutoBtn_->setStyleSheet(on ? QStringLiteral("QPushButton { color: #9ff0c0; border: 1px solid #2f9e5b; background: #173826; padding: 0 8px; }")
                                       : QStringLiteral("QPushButton { color: #ffb3a5; border: 1px solid #e0533b; background: #3d1a14; padding: 0 8px; font-weight: 600; }"));
@@ -2702,6 +3009,12 @@ void MainWindow::paintPlaylistRow(QPainter *p, const QStyleOptionViewItem &opt, 
 QString MainWindow::playlistFontFamily() { return QSettings().value("playlist/fontFamily").toString(); }
 int MainWindow::playlistFontPx() { return std::clamp(QSettings().value("playlist/fontPx", 13).toInt(), 10, 22); }
 
+void MainWindow::applyListFonts()
+{
+    if (library_) library_->applyFont();
+    for (CartButton *b : findChildren<CartButton *>()) b->update();
+}
+
 void MainWindow::applyPlaylistFont()
 {
     const QString family = playlistFontFamily();
@@ -2726,6 +3039,9 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     if (vr.kind == ViewRow::Note && (vr.first < 0 || vr.first >= rows_.size())) return;
     const QRect r = opt.rect;
     const bool selected = opt.state & QStyle::State_Selected;
+    // A kijelölés színe: saját állapotszín, különben áttetsző fehér.
+    auto selFill = [] { QColor c = theme::stateColor("selected"); if (!c.isValid()) return theme::c(QColor(255, 255, 255, 26)); c.setAlpha(70); return c; };
+    auto selLine = [] { const QColor c = theme::stateColor("selected"); return c.isValid() ? c : theme::c(QColor(255, 255, 255, 170)); };
     const QColor panel = theme::c("#1b1e24"), line = theme::c("#0f1114");
     // Betűk: a hangtár listájához igazodnak (az alkalmazás betűje 13 px, normál vastagság; a számok ugyanez a betű, 12 px).
     QFont sans = opt.font, sansBold = opt.font, small = opt.font, titleF = opt.font, mono(theme::baseFamily()), monoBig(theme::baseFamily()), monoSmall(theme::baseFamily());
@@ -2744,9 +3060,8 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         p->fillRect(r, theme::c("#121418"));
         p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), theme::c("#30353e"));
         const int key = vr.hourKey;
-        const QDate d = QDate::fromString(QString::number(key / 100), "yyyyMMdd");
-        const int hr = key % 100;
-        QString text = QStringLiteral("%1:00 – %2:00").arg(hr, 2, 10, QLatin1Char('0')).arg((hr + 1) % 24, 2, 10, QLatin1Char('0'));
+        const QDate d = eter::keyDate(key);
+        QString text = eter::keyHourName(key) + QStringLiteral(" – ") + eter::keyStart(key).addSecs(3600).toString(QStringLiteral("HH:mm"));
         if (d.isValid() && d != eter::now().date()) text += QStringLiteral("  ·  ") + formatDateLong(d);
         p->setFont(monoSmall);
         p->setPen(theme::c("#c9ced6"));
@@ -2799,7 +3114,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             if (m.item.kind == QLatin1String("ad")) adBlock = true;
         }
         QColor bg = theme::c("#262b34"), stripe = theme::c("#8a93a0"), statusColor = theme::c("#c9ced6");
-        if (adBlock) { bg = mixColor(panel, theme::amber, 0.16); stripe = theme::amber; }   // reklámblokk
+        if (adBlock) { const QColor c = theme::stateColor("ad").isValid() ? theme::stateColor("ad") : theme::amber; bg = mixColor(panel, c, 0.16); stripe = c; }   // reklámblokk
         QString status;
         if (playing >= 0) { status = TR("ADÁSBAN · %1/%2").arg(done + 1).arg(vr.count); bg = mixColor(panel, theme::amber, 0.42); stripe = theme::amber; statusColor = theme::c(QColor(Qt::white)); }
         else if (done == vr.count) { status = TR("lejátszva"); p->setOpacity(0.55); }
@@ -2854,7 +3169,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     case Row::Playing: {
         const bool out = row.player >= 0 && leaving(row.player);
         // A teljes sor a lejátszó színét kapja (nem csak a bal csík): A/B/C a Beállítások → Megjelenés szerinti színnel.
-        stripe = row.player >= 0 ? playerColor(row.player) : theme::amber;
+        stripe = theme::stateColor("onair").isValid() ? theme::stateColor("onair") : row.player >= 0 ? playerColor(row.player) : theme::amber;
         bg = mixColor(panel, stripe, out ? 0.22 : 0.45);
         status = rowPlayerStatus(row);
         statusColor = out ? theme::amberSoft : theme::c(QColor(Qt::white));
@@ -2862,7 +3177,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     }
     case Row::Cued: {
         const bool standby = standbyPlayer() == row.player;
-        stripe = row.player >= 0 ? playerColor(row.player) : theme::blue;
+        stripe = theme::stateColor("next").isValid() ? theme::stateColor("next") : row.player >= 0 ? playerColor(row.player) : theme::blue;
         bg = mixColor(panel, stripe, standby ? 0.32 : 0.16);
         status = rowPlayerStatus(row);
         statusColor = standby ? theme::c(QColor(Qt::white)) : theme::blueSoft;
@@ -2871,6 +3186,14 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     case Row::Pending:
         if (row.parked) { status = TR("kihagyva"); dim = true; }
         else if (row.fixedAt.isValid()) { status = TR("FIX %1").arg(row.fixedAt.toString("HH:mm:ss")); statusColor = theme::amberSoft; }
+        else if (row.fixedRaw.isValid()) status = TR("FIX KI %1").arg(row.fixedRaw.toString("HH:mm"));
+        // Saját állapotszínek (Beállítások → Megjelenés → Üzemi színek): fix idejű, reklám, letiltott.
+        if (const QColor c = theme::stateColor(row.parked || !row.item.enabled ? "disabled" : row.fixedAt.isValid() ? "fixed"
+                                               : row.item.kind == QLatin1String("ad") ? "ad" : ""); c.isValid()) {
+            stripe = c;
+            bg = mixColor(panel, c, 0.30);
+        }
+        if (!row.item.enabled && status.isEmpty()) { status = TR("letiltva"); dim = true; }
         break;
     default:
         break;
@@ -2885,7 +3208,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         } else {
             statusColor = theme::amberSoft;
         }
-    } else if (overrunFiller_.contains(row.id) && row.live()) {
+    } else if (row.trans.filler && row.live()) {
         status = TR("töltelék");
         statusColor = theme::c("#9fd0ff");
     }
@@ -2903,10 +3226,11 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     }
     if (rowMissing(row)) {
         // A fájl nem érhető el: adásba kerülésekor kimaradna.
-        bg = mixColor(panel, theme::c("#e5484d"), 0.30);
-        stripe = theme::c("#e5484d");
+        const QColor warn = theme::stateColor("warning").isValid() ? theme::stateColor("warning") : theme::c("#e5484d");
+        bg = mixColor(panel, warn, 0.30);
+        stripe = warn;
         status = TR("HIÁNYZÓ FÁJL");
-        statusColor = theme::c("#ffb4ae");
+        statusColor = theme::stateColor("warning").isValid() ? theme::readable(warn, bg, 4.5) : theme::c("#ffb4ae");
     }
     const QColor purple = theme::c("#b99cff");
     const bool ovlActive = row.overlay && (row.overlayVoice >= 0 || overlayActive(i));
@@ -2952,10 +3276,11 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
                 chips << (f.diffMs > 0 ? QStringLiteral("−") : QStringLiteral("+")) + mmss(std::llabs(f.diffMs));
                 chipColors << (f.diffMs > 0 ? theme::c("#e5484d") : theme::amber);
             }
+        if (const QString st = stretchText(row); !st.isEmpty()) { chips << st; chipColors << theme::c("#2b7f95"); }
         if (vtFrom_.contains(row.id)) { chips << QStringLiteral("VT"); chipColors << theme::c("#f472b6"); }
         const bool mixOffRow = mixOff_.contains(row.id);
         if (customFrom_.contains(row.id)) {
-            // Asszisztált módban magától induló átmenet: „MIX ▶”, zölden.
+            // Manuális módban magától induló átmenet: „MIX ▶”, zölden.
             const bool go = assistAutoGo(row.id);
             chips << (go ? QStringLiteral("MIX ▶") : QStringLiteral("MIX"));
             chipColors << (go ? theme::green : theme::c("#9aa3af"));
@@ -2982,9 +3307,9 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         } else if (row.state == Row::Playing && row.player >= 0) {
             const PlayerWidget *pw = players_[row.player];
             const qint64 dur = pw->duration(), pos = pw->position();
-            if (dur > 0) { progress = std::clamp(double(pos) / double(dur), 0.0, 1.0); remain = QStringLiteral("−") + mmss((dur - pos) * 1000 / eter::kRate); }
+            if (dur > 0) { progress = std::clamp(double(pos) / double(dur), 0.0, 1.0); remain = QStringLiteral("−") + mmss(qint64(double(dur - pos) / pw->tempo()) * 1000 / eter::kRate); }
         }
-        const QString lenTxt = row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?");
+        const QString lenTxt = lengthText(row);
         auto drawChips = [&](int &right, int cy, int boxH) {
             p->setFont(monoSmall);
             for (int c = 0; c < chips.size(); ++c) {
@@ -3021,7 +3346,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             right = r.right() - 64;
             p->setFont(m12);
             p->setPen(theme::c(QColor(Qt::white)));
-            p->drawText(QRect(right - 44, r.top(), 44, r.height()), Qt::AlignRight | Qt::AlignVCenter, remain.isEmpty() ? lenTxt : remain);
+            p->drawText(QRect(right - 44, r.top(), 44, r.height()), Qt::AlignRight | Qt::AlignVCenter, remain.isEmpty() ? lengthMain(row, nullptr) : remain);
             right -= 52;
             if (row.item.introLenMs() > 0 && !row.overlay && row.item.kind == QLatin1String("music")) {
                 // az intró hossza a kezdőponttól (mint a normál nézet első oszlopának alján)
@@ -3062,8 +3387,8 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             }
             if (selected) {
                 p->setOpacity(1.0);
-                p->fillRect(r, theme::c(QColor(255, 255, 255, 26)));
-                p->setPen(theme::c(QColor(255, 255, 255, 170)));
+                p->fillRect(r, selFill());
+                p->setPen(selLine());
                 p->setBrush(Qt::NoBrush);
                 p->drawRect(r.adjusted(0, 0, -1, -1));
             }
@@ -3168,7 +3493,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         if (selected) {
             p->setOpacity(1.0);
             p->setPen(Qt::NoPen);
-            p->setBrush(theme::c(QColor(255, 255, 255, 26)));
+            p->setBrush(selFill());
             p->setRenderHint(QPainter::Antialiasing, true);
             p->drawPath(path);
             p->setBrush(Qt::NoBrush);
@@ -3240,7 +3565,13 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     // 3. hossz és hátralévő idő
     p->setFont(monoBig);
     p->setPen(theme::c(QColor(Qt::white)));
-    p->drawText(QRect(x, r.top() + 5, 64, 22), Qt::AlignLeft | Qt::AlignVCenter, row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?"));
+    QString lenSub;
+    p->drawText(QRect(x, r.top() + 5, 64, 22), Qt::AlignLeft | Qt::AlignVCenter, lengthMain(row, &lenSub));
+    if (!lenSub.isEmpty() && row.state != Row::Playing) {
+        p->setFont(monoSmall);
+        p->setPen(theme::c("#b4bcc8"));
+        p->drawText(QRect(x, r.top() + 27, 64, 14), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("/ ") + lenSub);
+    }
     double progress = -1;
     if (row.state == Row::Playing && row.overlayVoice >= 0) {
         auto &src = const_cast<eter::Engine &>(engine_).source(static_cast<eter::Engine::Channel>(eter::Engine::Ovl1 + row.overlayVoice));
@@ -3274,8 +3605,14 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     QFont st = small;
     st.setWeight(QFont::DemiBold);
     p->setFont(st);
-    p->drawText(QRect(right - 112, r.top(), 112, r.height()), Qt::AlignVCenter | Qt::AlignLeft, status);
-    right -= 118;
+    // Keskeny panelen az állapot az előadó helyére kerül, különben ráíródna a címre.
+    const bool narrow = right - 118 - 8 - x < 90;
+    if (!narrow) {
+        p->drawText(QRect(right - 112, r.top(), 112, r.height()), Qt::AlignVCenter | Qt::AlignLeft, status);
+        right -= 118;
+    } else {
+        right = canExpand ? r.right() - 32 : r.right() - 4;
+    }
     QStringList chips;
     QVector<QColor> chipColors;
     if (row.timed) { chips << TR("IDŐZÍTÉS"); chipColors << theme::c("#5cb0ff"); }
@@ -3288,6 +3625,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             chips << (f.diffMs > 0 ? QStringLiteral("−") : QStringLiteral("+")) + mmss(std::llabs(f.diffMs));
             chipColors << (f.diffMs > 0 ? theme::c("#e5484d") : theme::amber);
         }
+    if (const QString st = stretchText(row); !st.isEmpty()) { chips << st; chipColors << theme::c("#2b7f95"); }
     if (vtFrom_.contains(row.id)) { chips << QStringLiteral("VT"); chipColors << theme::c("#f472b6"); }
     const bool mixOff = mixOff_.contains(row.id);
     if (customFrom_.contains(row.id)) {
@@ -3315,7 +3653,8 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     p->drawText(QRect(x, r.top() + 6, tw, 20), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(titleF).elidedText(row.item.title, Qt::ElideRight, tw));
     // A második sor jobb végén a tempó és a hangnem; ha az előző zenéhez képest sérül egy szabály, figyelmeztetéssel.
     int artistW = tw;
-    if (row.item.kind == QLatin1String("music")) {
+    const bool statusBelow = narrow && !status.isEmpty();
+    if (row.item.kind == QLatin1String("music") && !statusBelow) {
         QStringList flow;
         if (row.item.bpm > 0) flow << QString::number(row.item.bpm, 'f', 0);
         if (mkey::valid(row.item.musicKey)) flow << mkey::display(row.item.musicKey);
@@ -3335,9 +3674,11 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             }
         }
     }
-    p->setFont(sans);
-    p->setPen(sub);
-    p->drawText(QRect(x, r.top() + 26, artistW, 16), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(sans).elidedText(row.item.artist, Qt::ElideRight, artistW));
+    const QFont lowF = statusBelow ? st : sans;
+    p->setFont(lowF);
+    p->setPen(statusBelow ? statusColor : sub);
+    p->drawText(QRect(x, r.top() + 26, artistW, 16), Qt::AlignLeft | Qt::AlignVCenter,
+                QFontMetrics(lowF).elidedText(statusBelow ? status : row.item.artist, Qt::ElideRight, artistW));
     // haladás
     if (progress >= 0) {
         p->fillRect(QRect(r.left(), r.bottom() - 3, r.width(), 3), QColor(0, 0, 0, 90));
@@ -3345,8 +3686,8 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     }
     if (selected) {
         p->setOpacity(1.0);
-        p->fillRect(r, theme::c(QColor(255, 255, 255, 26)));
-        p->setPen(theme::c(QColor(255, 255, 255, 170)));
+        p->fillRect(r, selFill());
+        p->setPen(selLine());
         p->setBrush(Qt::NoBrush);                      // a típusikon ecsetje ne töltse ki a sort
         p->drawRect(r.adjusted(0, 0, -1, -1));
     }
@@ -3572,15 +3913,27 @@ void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
     // Ugyanaz az esemény ugyanarra az időre már bent van (például kézzel visszahúzva): nem kerül be még egyszer.
     for (const Row &r : std::as_const(rows_))
         if (r.timed && r.fixedAt == at && r.item.id == ids.first() && (r.state == Row::Pending || r.state == Row::Cued)) return;
+    // A tavaszi óraátállítás miatt eltolt események: az első fix az átállítás pillanatára, a többi sorban utána jön.
+    bool follow = false;
+    if (eter::inGap(at.date(), QTime(0, 0).addSecs(e.timeS)))
+        for (int i = 0; i < rows_.size(); ++i)
+            if (rows_[i].timed && rows_[i].fixedAt == at) {
+                follow = true;
+                index = i + 1;
+                while (index < rows_.size() && (rows_[index].overlay || shiftFollowers_.contains(rows_[index].id)
+                                                || (rows_[index].groupId && rows_[index].groupId == rows_[index - 1].groupId))) ++index;
+                break;
+            }
     int key = 0;
-    const int playlist = db_->playlistFor(at.date(), at.time().hour(), &key);
-    const int offset = at.time().minute() * 60 + at.time().second();
+    const int playlist = db_->playlistFor(at, &key);
+    const int offset = follow ? -1 : at.time().minute() * 60 + at.time().second();
     const int mode = e.action == QLatin1String("start") ? 2 : 1;
     int added = 0;
     for (int i = 0; i < ids.size(); ++i) {
         const Entry en = db_->addEntry(playlist, ids[i], QStringLiteral("manual"), i == 0 ? offset : -1, groupId, groupId ? name : QString());
         if (!en.id) continue;
-        timedEntries_.insert(en.id, mode);
+        if (follow) shiftFollowers_.insert(en.id);
+        else timedEntries_.insert(en.id, mode);
         rows_.insert(index + added, makeRow(en));
         ++added;
     }
@@ -3652,14 +4005,73 @@ void MainWindow::followPlaying()
 void MainWindow::updateClock()
 {
     const QDateTime now = eter::now();
-    clock_->setText(now.toString("HH:mm:ss"));
+    clock_->setText(now.toString("HH:mm:ss") + eter::foldMark(now));
     if (studio_) studio_->setTime(now.time());
     updateMicView();
     date_->setText(formatDateLong(now.date()));
-    if (now.time().second() == 0) applyStationStyle();   // a hívójelet másik gép is átírhatta (közös adatbázis)
+    if (now.time().second() == 0) {
+        applyStationStyle();   // a hívójelet másik gép is átírhatta (közös adatbázis)
+        const QByteArray zone = eter::stationZone();
+        db_->applyStationTime();
+        if (zone != eter::stationZone()) stationTimeChanged();
+    }
+    updateShiftInfo(now);
     updateStationId();
     const int left = 3600 - (now.time().minute() * 60 + now.time().second());
     toHour_->setText(QStringLiteral("%1:%2").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
+}
+
+void MainWindow::updateShiftInfo(const QDateTime &now)
+{
+    static const auto mmss = [](qint64 s) { return QStringLiteral("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0')); };
+    auto hm = [](const QTime &t) { return t.toString(QStringLiteral("H:mm")); };
+    if (now.time().second() == 0 || !shiftNext_.at.isValid() || shiftNext_.at <= now) shiftNext_ = eter::nextShift(now);
+    const QString mark = eter::foldMark(now);
+    QString note;
+    bool strong = !mark.isEmpty();
+    if (mark == QLatin1String(" A"))
+        note = TR("Nyári idő. %1 múlva %2 helyett ismét %3.").arg(mmss((now.msecsTo(shiftNext_.at) + 999) / 1000), hm(shiftNext_.from), hm(shiftNext_.to));
+    else if (!mark.isEmpty())
+        note = TR("Téli idő: a(z) %1 órás óra második alkalma.").arg(now.time().hour());
+    else if (eter::differsFromComputer(now) && QSettings().value(QStringLiteral("clock/ownTime"), true).toBool())
+        note = TR("Ezen a gépen: %1 (%2)").arg(QDateTime::fromMSecsSinceEpoch(now.toMSecsSinceEpoch()).toString(QStringLiteral("HH:mm:ss")), timetext::zoneCity(QTimeZone::systemTimeZoneId()));
+    clockNote_->setText(note);
+    clockNote_->setVisible(!note.isEmpty());
+    clockNote_->setStyleSheet(strong ? QStringLiteral("color: %1;").arg(theme::amberSoft.name()) : QString());
+    const int warn = eter::shiftRules().warnDays;
+    const bool soon = warn > 0 && shiftNext_.at.isValid() && now.secsTo(shiftNext_.at) <= qint64(warn) * 86400;
+    if (soon) {
+        const QDate d = shiftNext_.at.addSecs(-1).date();
+        const int left = int(now.date().daysTo(d));
+        shiftStatus_->setText(TR("Óraátállítás %1: %2 → %3").arg(left <= 0 ? TR("ma") : left == 1 ? TR("holnap") : i18n::locale().dayName(d.dayOfWeek()), hm(shiftNext_.from), hm(shiftNext_.to)));
+        shiftStatus_->setToolTip(shiftNext_.deltaS < 0 ? TR("Az ismétlődő órára is készül playlist. Beállítások → Óra és időzóna")
+                                                       : TR("A kimaradó óra időzítéseiről és reklámjairól: Beállítások → Óra és időzóna"));
+    }
+    shiftStatus_->setVisible(soon);
+}
+
+// Más időzóna: a sorok fix ideje és a listában mutatott idők az új óra szerint.
+void MainWindow::stationTimeChanged()
+{
+    elog::info(QStringLiteral("Óra"), QStringLiteral("az állomás időzónája: %1").arg(QString::fromLatin1(eter::effectiveZone())));
+    shiftNext_ = {};
+    lastGenerateMinute_ = -1;
+    QHash<int, Entry> entries;
+    for (const Entry &e : db_->pendingEntries()) entries.insert(e.id, e);
+    for (Row &r : rows_) {
+        if (r.startedAt.isValid()) r.startedAt = eter::local(r.startedAt);
+        if (r.plannedAt.isValid()) r.plannedAt = eter::local(r.plannedAt);
+        const auto e = entries.constFind(r.id);
+        if (e == entries.cend() || e->fixedStartS < 0) continue;
+        r.fixedRaw = eter::keyStart(e->playlistKey).addSecs(e->fixedStartS);
+        applyHardTime(r);
+    }
+    if (logger_) logger_->configure(logger_->config());
+    reconcile();
+    refreshTable();
+    if (remote_) remote_->broadcast(remoteState());
+    remoteDaysSoon();
+    updateClock();
 }
 
 // A dátum hosszú alakja a beállított formátumban (Beállítások → Óra → Dátumformátum): a felület nyelve szerint (alap),
@@ -3681,6 +4093,7 @@ void MainWindow::applyStationStyle()
     if (!station_) return;
     QSettings s;
     stationText_ = db_ ? db_->setting(QStringLiteral("station_name"), QString()).trimmed() : QString();
+    if (db_) theme::setStationAccent(QColor(db_->setting(QStringLiteral("station_accent"), QString())));
     station_->setVisible(!stationText_.isEmpty());
     stationName_->setText(stationText_);
     const int px = std::clamp(s.value(QStringLiteral("station/size"), 28).toInt(), 12, 120);
@@ -3690,24 +4103,15 @@ void MainWindow::applyStationStyle()
                                 .arg((bgc.isValid() ? bgc : theme::panel2).name(), (fg.isValid() ? fg : theme::text).name()).arg(px));
     theme::rawCss(station_);
     stationStatus_->setVisible(s.value(QStringLiteral("station/status"), true).toBool());
+    // A leghosszabb állapot szélessége: a felirat váltása (VÉSZHELYZET) ne méretezze át a panelt.
+    QFont sf = stationStatus_->font();
+    sf.setWeight(QFont::Bold);
+    sf.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+    int sw = 0;
+    for (const QString &t : {TR("ADÁSBAN"), TR("ÜRESJÁRAT"), TR("ADÁS NINCS"), TR("VÉSZHELYZET")}) sw = std::max(sw, QFontMetrics(sf).horizontalAdvance(t));
+    stationStatus_->setMinimumWidth(sw + 20);
     stationState_ = -1;
     updateStationId();
-}
-
-void MainWindow::updateStationId()
-{
-    if (!station_ || !station_->isVisible() || !stationStatus_->isVisible()) return;
-    // Üzemállapot: ADÁSBAN (valami szól), ÜRESJÁRAT (semmi nem szól), ADÁS NINCS (ez a gép nem adhat: csak olvasó
-    // vagy tartalékként készenlétben).
-    const int state = playoutHeld_ ? 2 : anythingPlaying() ? 0 : 1;
-    if (state == stationState_) return;
-    stationState_ = state;
-    const QString text = state == 0 ? TR("ADÁSBAN") : state == 1 ? TR("ÜRESJÁRAT") : TR("ADÁS NINCS");
-    const QColor col = state == 0 ? QColor(QStringLiteral("#e5484d")) : state == 1 ? QColor(QStringLiteral("#d9a400")) : QColor(QStringLiteral("#6b7280"));
-    stationStatus_->setText(text);
-    stationStatus_->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; font-weight: 700; letter-spacing: 1px; padding: 2px 8px; border-radius: 3px; }")
-                                      .arg(col.name(), theme::onColor(col).name()));
-    theme::rawCss(stationStatus_);
 }
 
 void MainWindow::applyControlSize()
@@ -3751,6 +4155,15 @@ void MainWindow::applyClockStyle()
         kl->insertWidget(above ? 0 : kl->indexOf(clockTop_) + 1, dateRowW_);
     }
     applyStationStyle();
+    // Az Óra panel saját háttérszíne (üres: a színséma szerint).
+    if (clockPanel_) {
+        const QColor bgc(s.value("clock/bg").toString());
+        const QString sheet = bgc.isValid() ? QStringLiteral("QFrame#%1 { background: %2; }").arg(clockPanel_->objectName(), bgc.name()) : QString();
+        if (clockPanel_->styleSheet() != sheet) {
+            theme::rawCss(clockPanel_);
+            clockPanel_->setStyleSheet(sheet);
+        }
+    }
     clock_->setVisible(!studio && s.value("clock/time/on", true).toBool());
     studio_->setVisible(studio);
     StudioClock::Style st;
@@ -4044,6 +4457,7 @@ void MainWindow::updatePlayerView()
             if (p->isPlaying()) {
                 t.state = !leaving(i) ? PlayerStrip::OnAir : soundingOn(i) ? PlayerStrip::Sounding : PlayerStrip::Leaving;
                 t.time = QStringLiteral("−") + mmss(std::max<qint64>(0, dur - pos) * 1000 / eter::kRate);
+                if (i == onAir) t.warn = theme::endWarnPhase(onAirLeftMs());
             } else {
                 t.state = i == standby ? PlayerStrip::Ready : pos != p->cueFrame() ? PlayerStrip::Paused : PlayerStrip::Loaded;
                 if (dur > 0) t.time = mmss(std::max<qint64>(0, dur - p->cueFrame()) * 1000 / eter::kRate);
@@ -4419,7 +4833,9 @@ ClockTrans MainWindow::effTrans(const Row &row) const
 void MainWindow::reloadCatTrans()
 {
     catTrans_.clear();
+    catNoStretch_.clear();
     for (const Category &c : db_->categories()) {
+        if (categoryNoStretch(db_, c.id)) catNoStretch_.insert(c.id);
         const ClockTrans t = categoryTrans(db_, c.id);
         if (!t.isAuto()) catTrans_.insert(c.id, t);
     }
@@ -4517,7 +4933,7 @@ MainWindow::MixPlan MainWindow::planForBase(int outPlayer, int inPlayer)
             const eter::MixProfile none;
             const eter::MixProfile &pi = inPlayer >= 0 ? players_[inPlayer]->mixProfile() : none;
             const eter::SmartMixPlan sp = eter::planAutoMix(po, pi, outMusic, inMusic, outRow->item.bpm, inRow->item.bpm,
-                                                            outRow->item.musicKey, inRow->item.musicKey, sm);
+                                                            outRow->item.musicKey, inRow->item.musicKey, eter::withEnding(sm, outRow->item.ending));
             if (sp.valid) {
                 plan.mixOutFrames = sp.mixOutMs * eter::kRate / 1000;
                 plan.outEndFrames = sp.outEndMs * eter::kRate / 1000;
@@ -4628,7 +5044,8 @@ void MainWindow::refreshRowItems()
         if (old.title == it.title && old.artist == it.artist && old.cueInMs == it.cueInMs && old.categoryId == it.categoryId
             && old.introMs == it.introMs && old.durationMs == it.durationMs && old.cueOutMs == it.cueOutMs
             && old.userMixOutMs == it.userMixOutMs && old.bpm == it.bpm && old.musicKey == it.musicKey && old.vocal == it.vocal
-            && old.energy == it.energy && old.volumeEnv == it.volumeEnv && old.enabled == it.enabled && old.path == it.path)
+            && old.energy == it.energy && old.volumeEnv == it.volumeEnv && old.enabled == it.enabled && old.path == it.path
+            && old.trans.toString() == it.trans.toString())
             continue;
         if (row.state == Row::Playing) {
             // Ami szól, annak a hangja nem változik: csak a felirata és a jellemzői.
@@ -4732,6 +5149,22 @@ bool MainWindow::dropShortBeforeFixed()
     const QDateTime now = eter::now();
     if (fi < 0 || rows_[fi].fixedAt <= now) return false;
     const Row &fixed = rows_[fi];
+    if (row->trans.filler && index + 1 <= fi && nextLiveAfter(index) == fi) {
+        // Töltelék közvetlenül a fix pont előtt: a hiányt tölti ki, a fix pontnál kiúszik. Ha a pont már indulhat (nincs mit
+        // kitölteni, például mert az előző elem tovább szólt), nem indul el.
+        const qint64 until = now.msecsTo(fixed.fixedAt);
+        if (until > std::max<qint64>({hardEarlyMs(), softEarlyMs(fixed), 1000})) return false;
+        elog::info(QStringLiteral("Időzítés"), QStringLiteral("A(z) „%1” töltelék nem kell: a(z) %2 már indulhat").arg(row->item.title, fixed.item.title));
+        row->state = Row::Skipped;
+        row->player = -1;
+        db_->setEntryStatus(row->id, "skipped");
+        players_[p]->eject();
+        trimHistory();
+        persistOrder();
+        reconcile();
+        refreshTable();
+        return true;
+    }
     if (fixed.timed != 2 && !fixFades(fixed)) return false;   // soft pont, vagy „megvárja”: nem vág
     const int fixedId = fixed.id;
     const QString fixedTitle = fixed.item.title, fixedTime = fixed.fixedAt.toString(QStringLiteral("HH:mm"));
@@ -4775,7 +5208,7 @@ bool MainWindow::dropShortBeforeFixed()
         moved.clear();
         adBetween.clear();
         if (ids.isEmpty()) return;
-        elog::info(QStringLiteral("Időzítés"), QStringLiteral("Reklám a %1 %2 utánra került (nem maradhat ki): %3")
+        elog::info(QStringLiteral("Időzítés"), QStringLiteral("Nem maradhat ki, a(z) %1 %2 utánra került: %3")
                                                    .arg(fixedTitle, fixedTime, titles(ids)));
         moveRowsAfterFix(ids, fixedId);
     };
@@ -4817,7 +5250,7 @@ bool MainWindow::dropShortBeforeFixed()
     };
     const int keepPct = hardKeepPct();
     const int pct = int(std::clamp<qint64>(untilMs * 100 / std::max<qint64>(airMs, 1), 0, 100));
-    const bool canDrop = standbyAd || (row->item.kind == QLatin1String("music") && row->scheduled && !row->groupId && !overrunKept_.contains(row->id));
+    const bool canDrop = standbyAd || ((row->item.kind == QLatin1String("music") || row->trans.drop == 2) && row->scheduled && !row->groupId && !overrunKept_.contains(row->id));
     auto keepStandby = [&](const QString &why) {
         info(why);
         if (!between.isEmpty() || !adBetween.isEmpty()) {
@@ -4890,7 +5323,7 @@ bool MainWindow::dropShortBeforeFixed()
     appendItems({filler.id}, at, 0, {}, QStringLiteral("scheduler"));
     if (at >= 0 && at < rows_.size() && rows_[at].item.id == filler.id) {
         overrunKept_.insert(rows_[at].id);
-        overrunFiller_.insert(rows_[at].id);
+        markFiller(rows_[at].id);
     }
     reconcile();
     refreshTable();
@@ -4912,6 +5345,7 @@ QSet<int> MainWindow::adGroupIds() const
 
 bool MainWindow::adProtected(const Row &r, const QSet<int> &adGroups) const
 {
+    if (r.trans.drop == 1) return true;                 // az óraséma szerint soha nem marad ki
     if (!adGroups.contains(-1)) return false;
     return r.item.kind == QLatin1String("ad") || (r.groupId && adGroups.contains(r.groupId));
 }
@@ -4973,10 +5407,10 @@ bool MainWindow::updateOverrunForecast(const QVector<QDateTime> &at)
     QHash<int, OverrunNote> out;
     const QDateTime now = eter::now();
     // A döntések emléke: a playlistből már kikerült sorokét elfelejti.
-    if (overrunDecided_.size() + overrunKept_.size() + overrunFiller_.size() > 300) {
+    if (overrunDecided_.size() + overrunKept_.size() > 300) {
         QSet<int> ids;
         for (const Row &r : rows_) ids.insert(r.id);
-        for (QSet<int> *set : {&overrunDecided_, &overrunKept_, &overrunFiller_}) *set = set->intersect(ids);
+        for (QSet<int> *set : {&overrunDecided_, &overrunKept_}) *set = set->intersect(ids);
         fillerCache_.clear();
     }
     const bool on = hardOverrunOn();
@@ -5004,7 +5438,9 @@ bool MainWindow::updateOverrunForecast(const QVector<QDateTime> &at)
                 if (adProtected(r, adGroups) && (startTo <= 500 || rowAirMs(r) > startTo + 1000)) {
                     // Reklám: nem marad ki, a hard pont utánra kerül (ha a hard pontig nem szólna végig).
                     n.text = TR("→ %1 után").arg(fixTime);
-                    n.tip = TR("Reklám: nem marad ki; a %1 előtt már nem szólna végig, ezért utána kerül adásba.").arg(fixLabel);
+                    n.tip = r.item.kind == QLatin1String("ad") || r.groupId
+                                ? TR("Reklám: nem marad ki; a %1 előtt már nem szólna végig, ezért utána kerül adásba.").arg(fixLabel)
+                                : TR("Soha nem marad ki (óraséma); a %1 előtt már nem szólna végig, ezért utána kerül adásba.").arg(fixLabel);
                     out.insert(r.id, n);
                     if (startTo <= 500) {
                         after.prepend(i);
@@ -5036,9 +5472,10 @@ bool MainWindow::updateOverrunForecast(const QVector<QDateTime> &at)
                 }
                 const qint64 air = rowAirMs(r);
                 if (air <= startTo + 1000) break;               // belefér: innen visszafelé mind elfér
+                if (r.trans.filler) break;                      // töltelék: épp a hiányt tölti ki
                 const int pct = int(std::clamp<qint64>(startTo * 100 / std::max<qint64>(air, 1), 0, 100));
                 n.pct = pct;
-                const bool canDrop = r.item.kind == QLatin1String("music") && r.scheduled && !r.groupId && !overrunKept_.contains(r.id);
+                const bool canDrop = (r.item.kind == QLatin1String("music") || r.trans.drop == 2) && r.scheduled && !r.groupId && !overrunKept_.contains(r.id);
                 // A listából beleférő (vagy elég nagy részben elszóló) elem a helyére, mint induláskor.
                 int alt = -1;
                 if (canDrop && pct < keepPct)
@@ -5146,6 +5583,7 @@ void MainWindow::onPlayerFinished(int player)
         db_->logEnd(row->logId, players_[player]->finishReason());
         row->logId = 0;
         row->state = Row::Played;
+        if (row->startedAt.isValid()) row->playedMs = std::max<qint64>(0, row->startedAt.msecsTo(eter::now()));
         row->player = -1;
         db_->setEntryStatus(row->id, "played");
     }
@@ -5239,6 +5677,8 @@ void MainWindow::syncRowStates()
         db_->setEntryStatus(row.id, s == Row::Playing ? "playing" : "pending");
         if (s == Row::Playing) {
             row.startedAt = eter::now().addMSecs(-p->position() * 1000 / eter::kRate);
+            row.plannedAt = plannedStart_.value(row.id);
+            row.playedMs = -1;
             if (!row.logId) {
                 row.logId = db_->logStart(row.item, row.id, row.player + 1, mode_ == Auto ? "auto" : "assist");
                 // Diagnosztika: automata módban a tervezetthez (fix elemnél a fix időponthoz) képest mennyit késett.
@@ -5795,6 +6235,21 @@ void MainWindow::playlistContextMenu(const QPoint &pos)
         if (const Row &row = rows_[vr.row]; row.state == Row::Pending || row.state == Row::Cued) {
             if (row.parked) menu.addAction(TR("Visszaállítás (újra szól)"), this, [this] { parkSelected(false); });
             else menu.addAction(TR("Kihagyás, a helyén marad"), this, [this] { parkSelected(true); });
+            if (row.item.kind == QLatin1String("music") && (stretchCfg().on || row.trans.noStretch)) {
+                QAction *a = menu.addAction(TR("Nyújtás nélkül"), this, [this, id = row.id, off = !row.trans.noStretch] { setRowNoStretch(id, off); });
+                a->setCheckable(true);
+                a->setChecked(row.trans.noStretch);
+            }
+            if (!row.parked && row.state == Row::Pending)
+                menu.addAction(TR("Csere másik elemre…"), this, [this, id = row.id, title = row.item.title] {
+                    auto *pick = new ItemPickerDialog(db_, this, QStringLiteral("picker_category_swap"));
+                    pick->setAttribute(Qt::WA_DeleteOnClose);
+                    pick->setWindowTitle(TR("Csere: %1").arg(title));
+                    connect(pick, &ItemPickerDialog::picked, this, [this, id](int itemId) {
+                        if (!swapRow(id, itemId)) say(TR("Ez a sor már nem cserélhető (szól, betöltve vagy lement)."), 6000);
+                    });
+                    pick->show();
+                });
         }
         if (!noteClip_.isEmpty() && noteTargetOk(vr.row))
             menu.addAction(TR("Jegyzet beillesztése az elem elé"), QKeySequence::Paste, this, &MainWindow::pasteNote);
@@ -6022,7 +6477,7 @@ void MainWindow::appendItems(const QVector<int> &itemIds, int at, int groupId, c
     }
     const QDateTime now = eter::now();
     int nowKey = 0;
-    const int nowPlaylist = db_->playlistFor(now.date(), now.time().hour(), &nowKey);
+    const int nowPlaylist = db_->playlistFor(now, &nowKey);
     // Blokk belsejébe ejtett elem a blokk tagja lesz, hogy a blokk ne szakadjon ketté.
     QString group = groupName;
     if (!groupId && index > 0 && index < rows_.size() && rows_[index - 1].groupId
@@ -6060,6 +6515,10 @@ void MainWindow::moveRow(int from, int to, bool outsideBlock)
     to = std::clamp(to, firstMovable(), int(rows_.size()));
     if (to == from || to == from + 1) return;
     Row row = rows_[from];
+    if (row.trans.filler) {                            // kézzel áthelyezve már nem töltelék: rendes elem
+        row.trans.filler = false;
+        db_->setEntryTrans(row.id, row.trans);
+    }
     rows_.remove(from);
     if (to > from) --to;
     if (!rows_.isEmpty()) {
@@ -6107,6 +6566,21 @@ void MainWindow::afterFirstStartWizard(const QStringList &folders, bool openStre
     if (openStream) QTimer::singleShot(0, this, [this] { showStreamPage(); });
 }
 
+// A főablak (bármelyik oldallal) címsor és tálca nélkül, a teljes képernyőn; a következő indításkor is így nyílik.
+void MainWindow::setFullScreen(bool on)
+{
+    if (on == isFullScreen()) return;
+    QSettings().setValue(QStringLiteral("ui/fullscreen"), on);
+    if (on) {
+        beforeFull_ = windowState();
+        setWindowState(windowState() | Qt::WindowFullScreen);
+        say(TR("Teljes képernyő. Kilépés: %1, vagy az Elrendezés menüben.").arg(fullScreenAction_->shortcut().toString(QKeySequence::NativeText)), 6000);
+    } else {
+        setWindowState((windowState() & ~Qt::WindowFullScreen) | (beforeFull_ & Qt::WindowMaximized));
+    }
+    fullScreenAction_->setChecked(on);
+}
+
 bool MainWindow::presenterMode() const { return presenter_ && presenter_->isVisible(); }
 
 void MainWindow::reloadPresenterSettings()
@@ -6134,6 +6608,7 @@ void MainWindow::setPresenterMode(bool on)
         if (!presenter_) {
             presenter_ = new PresenterView(this, db_, this);
             connect(presenter_, &PresenterView::leaveRequested, this, [this] { setPresenterMode(false); });
+            addPresenterMicBar();
         }
         presenter_->setGeometry(rect());
         presenter_->reloadSettings();
@@ -6161,7 +6636,8 @@ void MainWindow::setPresenterMode(bool on)
 PresenterState MainWindow::presenterState()
 {
     PresenterState st;
-    st.autoMode = mode_ == Auto;
+    st.modeKind = modeKind();
+    st.modeArmed = armedMode_;
     st.micOn = micOn_;
     st.micOnMs = micOn_ && micSince_ > 0 ? QDateTime::currentMSecsSinceEpoch() - micSince_ : 0;
     st.duckDb = micCfg_.duckDb;
@@ -6174,12 +6650,13 @@ PresenterState MainWindow::presenterState()
         st.now.player = onAir;
         st.now.title = r ? r->item.title : QFileInfo(p->path()).completeBaseName();
         st.now.artist = r ? r->item.artist : QString();
-        st.now.posMs = p->position() * 1000 / eter::kRate;
-        st.now.durMs = p->duration() * 1000 / eter::kRate;
+        st.now.posMs = qint64(double(p->position()) / p->tempo()) * 1000 / eter::kRate;      // nyújtásnál a tényleges idő
+        st.now.durMs = qint64(double(p->duration()) / p->tempo()) * 1000 / eter::kRate;
         if (r && r->item.introMs > 0) st.now.introLeftMs = std::max<qint64>(0, r->item.introMs - st.now.posMs);
         if (standby >= 0) {
             const qint64 mix = planFor(onAir, standby).mixOutFrames;
             if (mix >= 0) {
+                st.now.endLeftMs = onAirLeftMs();
                 st.now.mixLeftMs = std::max<qint64>(0, (mix - p->position()) * 1000 / eter::kRate);
                 st.now.nextPlayer = standby;
             }
@@ -6567,6 +7044,7 @@ void MainWindow::refreshTable()
 {
     sweepParked();
     if (remoteCtl_) remoteCtl_->stateChanged();
+    remoteDaysSoon();
     if (plPage_) plPage_->dayDataChanged();      // a Playlist szerkesztő napi nézete követi az adás-playlistet
     // Az újraépítés közbeni görgetés nem kézi görgetés.
     programmaticScroll_ = true;
@@ -6699,6 +7177,9 @@ void MainWindow::refreshTable()
             } else if (row.fixedAt.isValid()) {
                 status = TR("FIX %1").arg(row.fixedAt.toString("HH:mm:ss"));
                 fg = theme::amberSoft;
+            } else if (row.fixedRaw.isValid()) {
+                status = TR("FIX KI %1").arg(row.fixedRaw.toString("HH:mm"));
+                fg = theme::c("#8a93a0");
             }
             break;
         case Row::Cued:
@@ -6735,7 +7216,7 @@ void MainWindow::refreshTable()
             if (ov->skip) fg = theme::c("#8a93a0");
         }
         const QString cells[6] = {QString(), row.item.title, row.item.artist, row.item.categoryName,
-                                  row.frames > 0 ? theme::formatTime(runFrames(row.item, row.frames)) : QStringLiteral("?"), status};
+                                  lengthText(row), status};
         for (int c = 0; c < 6; ++c) {
             auto *item = table_->item(v, c);
             if (!item) {
@@ -6760,6 +7241,21 @@ void MainWindow::refreshTable()
                     else if (row.item.vocal) flow << TR("%1 ének").arg(vocal::name(row.item.vocal));
                     tip += QStringLiteral("\n") + flow.join(QStringLiteral(" · "));
                 }
+                if (row.startedAt.isValid()) {
+                    // Tényleges lejátszási idő, és hogy a tervezetthez képest mennyivel tért el.
+                    QString t = TR("Tényleges kezdés: %1").arg(row.startedAt.toString(QStringLiteral("HH:mm:ss")));
+                    if (row.plannedAt.isValid()) {
+                        const qint64 d = qRound64(row.plannedAt.msecsTo(row.startedAt) / 1000.0);
+                        t += TR(" (tervezett: %1, eltérés: %2 mp)").arg(row.plannedAt.toString(QStringLiteral("HH:mm:ss")),
+                                                                       (d > 0 ? QStringLiteral("+") : QString()) + QString::number(d));
+                    }
+                    if (row.playedMs >= 0) t += QStringLiteral("\n") + TR("Vége: %1 · ennyit szólt: %2")
+                                                     .arg(row.startedAt.addMSecs(row.playedMs).toString(QStringLiteral("HH:mm:ss")), theme::formatTime(row.playedMs * eter::kRate / 1000));
+                    tip += QStringLiteral("\n") + t;
+                }
+                if (const QString st = stretchTip(row); !st.isEmpty()) tip += QStringLiteral("\n") + st;
+                if (row.trans.noStretch) tip += QStringLiteral("\n") + TR("Nyújtás nélkül");
+                if (row.trans.drop) tip += QStringLiteral("\n") + (row.trans.drop == 1 ? TR("Óraséma: soha nem marad ki") : TR("Óraséma: elsőként marad ki"));
                 if (flowIssue_.contains(row.id)) tip += QStringLiteral("\n⚠ ") + flowIssue_.value(row.id);
                 if (const auto ov = overrun_.constFind(row.id); ov != overrun_.cend() && row.live()) tip += QStringLiteral("\n⏱ ") + ov->tip;
                 item->setToolTip(tip);
@@ -6831,6 +7327,68 @@ qint64 MainWindow::transAdvanceMs(int r, qint64 baseMs) const
     return baseMs;
 }
 
+// A Hossz oszlop: 0 = teljes (cue in – cue out), 1 = tényleges játékidő (cue in – outro kezdete), 2 = mindkettő.
+void MainWindow::applyLengthMode()
+{
+    const QString v = QSettings().value(QStringLiteral("ui/playlistLength"), QStringLiteral("full")).toString();
+    lengthMode_ = v == QLatin1String("run") ? 1 : v == QLatin1String("both") ? 2 : 0;
+    if (table_) refreshTable();
+}
+
+int MainWindow::nextLiveAfter(int index) const
+{
+    for (int n = index + 1; index >= 0 && n < rows_.size(); ++n)
+        if (!rows_[n].overlay && rows_[n].live()) return n;
+    return -1;
+}
+
+bool MainWindow::fillerBeforeFix(int index) const
+{
+    if (index < 0 || !rows_[index].trans.filler) return false;
+    const int n = nextLiveAfter(index);
+    return n >= 0 && rows_[n].fixedAt.isValid() && rows_[n].fixedAt > eter::now();
+}
+
+void MainWindow::markFiller(int rowId)
+{
+    if (Row *r = rowById(rowId)) {
+        r->trans.filler = true;
+        db_->setEntryTrans(r->id, r->trans);
+        updateStartTimes();
+    }
+}
+
+QString MainWindow::lengthMain(const Row &row, QString *sub) const
+{
+    if (sub) sub->clear();
+    if (row.frames <= 0) return QStringLiteral("?");
+    // Nyújtott elemnél a hossz már a tényleges (gyorsabb vagy lassabb) tempó szerinti.
+    const QString full = theme::formatTime(qint64(double(runFrames(row.item, row.frames)) / rowTempo(row)));
+    if (const auto f = fillerMs_.constFind(row.id); f != fillerMs_.cend() && row.live()) {
+        if (sub) *sub = full;
+        return theme::formatTime(*f * eter::kRate / 1000);
+    }
+    if (lengthMode_ == 0) return full;
+    if (row.state == Row::Played && row.playedMs >= 0) {      // ami már lement: ennyit szólt valójában
+        const QString real = theme::formatTime(row.playedMs * eter::kRate / 1000);
+        if (lengthMode_ == 2 && sub && real != full) *sub = full;
+        return real;
+    }
+    // Tényleges játékidő: a kezdőponttól az outro kezdetéig (a mix pontig), vagyis amennyi után a következő indul.
+    const double tempo = rowTempo(row);
+    const qint64 run = std::min<qint64>(runMs_.value(row.id, qint64(double(rowAirMs(row)) / tempo)), qint64(double(runFrames(row.item, row.frames)) / tempo) * 1000 / eter::kRate);
+    const QString runText = theme::formatTime(run * eter::kRate / 1000);
+    if (lengthMode_ == 2 && sub && runText != full) *sub = full;
+    return runText;
+}
+
+QString MainWindow::lengthText(const Row &row) const
+{
+    QString sub;
+    const QString main = lengthMain(row, &sub);
+    return sub.isEmpty() ? main : main + QStringLiteral(" / ") + sub;
+}
+
 // A „Kezdés" oszlop: a lejátszott és szóló elemeknél a tényleges kezdés,
 // a várakozóknál a becsült időpont, ha az elemek megszakítás nélkül követik egymást.
 void MainWindow::updateStartTimes()
@@ -6845,7 +7403,9 @@ void MainWindow::updateStartTimes()
         const qint64 planned = planFor(row.player, standbyPlayer()).mixOutFrames;
         const qint64 end = planned >= 0 ? planned : p->duration();
         const qint64 left = std::max<qint64>(0, end - p->position());
-        const QDateTime t = now.addMSecs(left * 1000 / eter::kRate);
+        QDateTime t = now.addMSecs(qint64(double(left) / p->tempo()) * 1000 / eter::kRate);
+        // A szóló töltelék a fix pontnál kiúszik: addig tart, nem a szám végéig.
+        if (const int i = indexOfRow(row.id); fillerBeforeFix(i)) t = std::min(t, rows_[nextLiveAfter(i)].fixedAt);
         if (!base.isValid() || t > base) base = t;
     }
     if (!base.isValid()) base = now;              // semmi sem szól: ha most indulna
@@ -6855,6 +7415,12 @@ void MainWindow::updateStartTimes()
     QDateTime t = chainBase_;
     startText_.resize(rows_.size());
     plannedStart_.clear();
+    fillerMs_.clear();
+    runMs_.clear();
+    stretch_.clear();
+    stretchFor_.clear();
+    int segment = 0;                              // az előző fix pont utáni első sor: eddig nyúlhat vissza a nyújtás
+    QVector<qint64> advances(rows_.size(), 0);
     QVector<QDateTime> at(rows_.size());
     QVector<int> overlays;
     QVector<FixInfo> fixes;
@@ -6888,6 +7454,9 @@ void MainWindow::updateStartTimes()
                 f.softMs = softLateMs(row);
                 f.softEarlyMs = softEarlyMs(row);
                 f.soft = isSoftFix(row);
+                f.rawDiffMs = f.diffMs;
+                planStretch(r, segment, at, advances, t, f);
+                segment = r;
                 fixes << f;
             }
             // Automata üzemmódban a fix idejű elem a saját időpontjában indul; a soft pont az ablaka elejétől már
@@ -6898,7 +7467,16 @@ void MainWindow::updateStartTimes()
             at[r] = t;
             plannedStart_.insert(row.id, t);
             // A sor a mix pontjáig tölti ki az időt, ha az már ismert; az óraséma szerinti átmenet ezt módosítja.
-            t = t.addMSecs(transAdvanceMs(r, row.item.mixOutMs > 0 ? row.item.mixOutMs : row.frames * 1000 / eter::kRate));
+            {
+                qint64 advance = transAdvanceMs(r, rowAirMs(row));
+                runMs_.insert(row.id, advance);
+                advances[r] = advance;
+                if (fillerBeforeFix(r)) {           // csak a hiányt tölti ki, a fix pontnál kiúszik
+                    advance = std::clamp<qint64>(t.msecsTo(rows_[nextLiveAfter(r)].fixedAt), 0, std::max<qint64>(advance, 0));
+                    fillerMs_.insert(row.id, advance);
+                }
+                t = t.addMSecs(advance);
+            }
             break;
         default:
             text = QStringLiteral("–");
@@ -6916,6 +7494,7 @@ void MainWindow::updateStartTimes()
         });
     }
     updateFixBar();
+    applyStretch();
     for (int r : overlays) {
         int ai = -1, ci = -1;
         overlayTargets(r, &ai, &ci);
@@ -6935,6 +7514,10 @@ void MainWindow::updateStartTimes()
         if (r >= rows_.size()) continue;
         if (auto *item = table_->item(v, 0))
             if (item->text() != startText_[r]) item->setText(startText_[r]);
+        // A töltelék hossza a hiánnyal együtt változik.
+        if (view_[v].kind == ViewRow::Item && (rows_[r].trans.filler || lengthMode_))
+            if (auto *item = table_->item(v, 4))
+                if (const QString len = lengthText(rows_[r]); item->text() != len) item->setText(len);
     }
 }
 
@@ -6969,11 +7552,23 @@ ItemEditorDialog *MainWindow::openItemEditor(int itemId)
     itemEditor_ = dlg;
     connect(dlg, &ItemEditorDialog::saved, this, [this](int id) {
         onMixSaved({id});
+        if (spotEditor_ && spotEditor_->itemId() == id) spotEditor_->audioChanged();
         say(TR("Az elem adatai és jelölőpontjai elmentve."), 5000);
     });
+    connect(dlg, &ItemEditorDialog::nextRequested, this, [this](const QVector<int> &ids) {
+        // Gyors, egymás utáni felvitel: a bezárás után a következő elem szerkesztője nyílik.
+        editQueue_ = ids + editQueue_;
+        QTimer::singleShot(0, this, [this] {
+            if (!editQueue_.isEmpty()) openItemEditor(editQueue_.takeFirst());
+        });
+    });
     connect(dlg, &ItemEditorDialog::previewStarting, this, [this] {
-        if (pflActive_) stopPfl();             // egyszerre csak egy előhallgatás szólhat
-        if (mixPage_) mixPage_->stopPreview();
+        stopOtherPreviews(itemEditor_);        // egyszerre csak egy előhallgatás szólhat
+    });
+    connect(dlg, &QDialog::finished, this, [this] {
+        QTimer::singleShot(0, this, [this] {
+            if (!editQueue_.isEmpty() && (!itemEditor_ || !itemEditor_->isVisible())) openItemEditor(editQueue_.takeFirst());
+        });
     });
     dlg->setModal(false);
     dlg->show();
@@ -6989,8 +7584,7 @@ void MainWindow::togglePfl()
         stopPfl();
         return;
     }
-    if (mixPage_) mixPage_->stopPreview();
-    if (itemEditor_) itemEditor_->releasePreview();
+    stopOtherPreviews(nullptr);
     Item item;
     if (lastSelectionInLibrary_) item = library_->currentItem();
     if (!item.id)
@@ -7344,6 +7938,7 @@ void MainWindow::showPage(int page)
     // Az Adás oldalán a dokkolt panelek töltik ki az ablakot; a többi oldalon középen az oldal, és az Adás saját
     // panelei (playlist, hangtár, cartwall, kérések) addig rejtve – a lebegő (önálló) ablakok maradnak.
     const bool wasLive = stack_->currentIndex() == 0 && central_ && !central_->isVisible();
+    bool refit = false;
     if (docksReady_) {
         if (page == 0) {
             if (central_) central_->hide();
@@ -7352,9 +7947,22 @@ void MainWindow::showPage(int page)
             // A panelek méretei pontosan úgy, ahogy az Adás oldalról kilépéskor voltak: a középső terület rejtésekor
             // a Qt a felső sor (lejátszó) magasságát a szabad helyhez igazítaná, és a lejátszó megnőne.
             if (!liveState_.isEmpty()) restoreDocks(liveState_, 1);
+            // Ha közben más lett az ablak mérete, a felhasználó által hagyott elrendezésből igazodik az új mérethez.
+            if (docking_ && !maxDock_ && !liveState_.isEmpty()) {
+                const bool had = !liveRef_.isEmpty();
+                dockRef_ = had ? liveRef_ : liveSize_ != size() ? liveState_ : QByteArray();
+                dockRefSize_ = had ? liveRefSize_ : liveSize_;
+                dockRefVisible_ = liveVisibleDocks();
+                if (!dockRef_.isEmpty() && liveSize_ != size()) refit = true;
+            }
             liveState_.clear();
         } else {
-            if (wasLive || liveState_.isEmpty()) liveState_ = saveState(1);
+            if (wasLive || liveState_.isEmpty()) {
+                liveRef_ = dockRef_;
+                liveRefSize_ = dockRefSize_;
+                liveState_ = saveState(1);
+                liveSize_ = size();
+            }
             QStringList keys{QStringLiteral("playlist"), QStringLiteral("library"), QStringLiteral("cart"), QStringLiteral("requests"),
                              QStringLiteral("info"), QStringLiteral("notes")};
             if (hidePlayersOnPages())
@@ -7369,12 +7977,22 @@ void MainWindow::showPage(int page)
         }
     }
     stack_->setCurrentIndex(page);
+    if (refit) refitDocks();
     tabLive_->setChecked(page == 0);
     tabPl_->setChecked(page == 3);
     tabEvents_->setChecked(page == 4);
     tabMixdown_->setChecked(page == 5);
     tabStream_->setChecked(page == 6);
     if (tabAds_) tabAds_->setChecked(page == 7);
+    tabSystem_->setChecked(page == 8);
+    tabProd_->setChecked(page == 9);
+    tabLog_->setChecked(page == 1 || page == 3);
+    logBar_->setVisible(page == 1 || page == 3);
+    if ((page == 1 || page == 3) && page != lastLogPage_) {
+        lastLogPage_ = page;
+        QSettings().setValue(QStringLiteral("ui/lastLogPage"), page);
+    }
+    fitTabs();                                       // a kiválasztott lap füle mindig látsszon
     if (page == 7 && adsPage_) adsPage_->reload();
     if (page != 5 && mixdownPage_) mixdownPage_->stopPreview();
     // A főablakba ágyazott oldal füle csak akkor jelölt, ha az látszik; külön ablaknál az ablak nyitottsága számít.
@@ -7402,8 +8020,8 @@ MainWindow::Row MainWindow::makeRow(const Entry &e) const
     row.trans = e.trans;
     row.parked = e.parked;
     if (e.fixedStartS >= 0) {
-        const QDate d = QDate::fromString(QString::number(e.playlistKey / 100), "yyyyMMdd");
-        row.fixedAt = QDateTime(d, QTime(e.playlistKey % 100, 0)).addSecs(e.fixedStartS);
+        row.fixedRaw = eter::keyStart(e.playlistKey).addSecs(e.fixedStartS);
+        applyHardTime(row);
     }
     return row;
 }
@@ -7411,6 +8029,7 @@ MainWindow::Row MainWindow::makeRow(const Entry &e) const
 // Generálás után: a memóriabeli sorok összefésülése az adatbázissal.
 void MainWindow::syncRowsFromDb()
 {
+    loadHardTime();
     QHash<int, Row> old;
     QVector<Row> merged;
     for (const Row &r : rows_) {
@@ -7425,6 +8044,7 @@ void MainWindow::syncRowsFromDb()
             r.playlistId = e.playlistId;
             r.playlistKey = e.playlistKey;
             r.note = e.note;                 // a jegyzet máshol (másik gépen, távoli szerkesztőben) is változhatott
+            r.trans = e.trans;
             merged.push_back(r);
         } else {
             merged.push_back(makeRow(e));
@@ -7485,7 +8105,15 @@ void MainWindow::applySchedule()
     if (fixedIndex >= 0) {
         fixedId = rows_[fixedIndex].id;
         if (fixedIndex > first) {
-            regroup(fixedIndex + 1, fixedId, [](const Row &r) { return r.scheduled; });
+            // Ami nem maradhat ki (reklám, „soha nem marad ki” elem), és minden kézzel betett sor a fix pont (és a blokkja) után szól.
+            const QSet<int> adGroups = adGroupIds();
+            auto out = [&](const Row &r) { return r.scheduled && !(r.live() && adProtected(r, adGroups)); };
+            QVector<int> kept;
+            for (int i = first; i < fixedIndex; ++i)
+                if (!out(rows_[i])) kept << rows_[i].id;
+            regroup(fixedIndex + 1, fixedId, out);
+            if (rows_[indexOfRow(fixedId)].groupId || (indexOfRow(fixedId) + kept.size() + 1 < rows_.size() && rows_[indexOfRow(fixedId) + kept.size() + 1].overlay))
+                moveRowsAfterFix(kept, fixedId);
             changed = true;
         }
     }
@@ -7502,10 +8130,10 @@ void MainWindow::applySchedule()
         int end = firstMovable();
         bool any = false;
         while (end < rows_.size() && rows_[end].playlistKey < nowKey) {
-            any = any || ((rows_[end].scheduled || staleFixed(rows_[end])) && rows_[end].id != fixedId);
+            any = any || (((rows_[end].scheduled && rows_[end].trans.drop != 1) || staleFixed(rows_[end])) && rows_[end].id != fixedId);
             ++end;
         }
-        if (any) regroup(end, -1, [&](const Row &r) { return (r.scheduled || staleFixed(r)) && r.id != fixedId; });
+        if (any) regroup(end, -1, [&](const Row &r) { return ((r.scheduled && r.trans.drop != 1) || staleFixed(r)) && r.id != fixedId; });
     }
 
     if (changed) {
@@ -7522,9 +8150,12 @@ void MainWindow::applySchedule()
         const Row *fixed = rowById(fixedId);
         const int onAir = onAirPlayer();
         bool fade = fixed && (fixed->timed == 2 || fixFades(*fixed));
-        if (fade && onAir >= 0)
+        if (fixed && onAir >= 0)
             if (const Row *air = rowById(players_[onAir]->rowId))
+            {
+                if (air->trans.filler) fade = fixed != nullptr;      // a töltelék a soft pontnál is kiúszik
                 if (air->fixedAt.isValid() && air->fixedAt >= fixed->fixedAt.addSecs(-1)) fade = false;
+            }
         if (fade && fixed->state == Row::Cued && onAir >= 0 && standbyPlayer() == fixed->player)
             startStandby(onAir, fixed->trans.in == QLatin1String("cut") ? 500 : fadeMs_);
     }
@@ -7577,7 +8208,7 @@ void MainWindow::autoGenerate()
     int topUp = 0;
     if (topUpBlockedHour_ != hourKey) {
         const qint64 need = qint64(hours) * 3600 * 1000;
-        QDateTime next = QDateTime(now.date(), QTime(now.time().hour(), 0)).addSecs(qint64(hours) * 3600);
+        QDateTime next = eter::hourStart(now).addSecs(qint64(hours) * 3600);
         for (int round = 0; round < 3; ++round) {
             qint64 remain = 0;
             int lastKey = 0;
@@ -7587,8 +8218,7 @@ void MainWindow::autoGenerate()
             }
             if (remain >= need) break;
             if (lastKey) {
-                const QDate d = QDate::fromString(QString::number(lastKey / 100), "yyyyMMdd");
-                const QDateTime after = QDateTime(d, QTime(lastKey % 100, 0)).addSecs(3600);
+                const QDateTime after = eter::keyStart(lastKey).addSecs(3600);
                 if (after > next) next = after;
             }
             // Annyi még el nem készült óra, amennyi a hiányzó időhöz kell; a séma nélküli és a már kész (például
@@ -7597,8 +8227,8 @@ void MainWindow::autoGenerate()
             QVector<QDateTime> list;
             const QVector<ExtFile> extFiles = extOn ? ext_.scan() : QVector<ExtFile>{};
             for (int i = 0; i < 72 && list.size() < missing; ++i, next = next.addSecs(3600)) {
-                if (!db_->clockAt(next.date(), next.time().hour()) && !ext_.fileFor(next, extFiles)) continue;
-                const int pl = db_->playlistFor(next.date(), next.time().hour());
+                if (!db_->clockAt(next) && !ext_.fileFor(next, extFiles)) continue;
+                const int pl = db_->playlistFor(next);
                 if (db_->playlistGenerated(pl) && db_->playlistEntryCount(pl) > 0) continue;
                 list << next;
             }
@@ -7648,14 +8278,14 @@ void MainWindow::updateExtStatus()
     QStringList tip;
     for (auto it = last.cbegin(); it != last.cend(); ++it) {
         const ExtReport &r = **it;
-        const QString hh = QStringLiteral("%1:00").arg(r.key % 100, 2, 10, QLatin1Char('0'));
+        const QString hh = eter::keyHourName(r.key);
         if (r.fallback || !r.error.isEmpty()) {
             if (it.key() >= nowKey && !missing) missing = it.key();
             tip << QStringLiteral("%1 · %2").arg(hh, r.error);
         } else {
             if (it.key() >= nowKey) loaded = std::max(loaded, it.key());
             tip << QStringLiteral("%1 · %2 · %3").arg(hh, r.file, TR("%1 elem").arg(r.total - r.missing))
-                       + (r.missing ? TR(", %1 hiányzik").arg(r.missing) : QString());
+                       + (r.missing ? TR(", %1 hiányzik").arg(r.missing) : QString()) + r.checkText();
         }
     }
     if (!loaded)
@@ -7683,8 +8313,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *ev)
         const auto dir = clockPanel_->width() >= 380 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
         if (clockTop_->direction() != dir) clockTop_->setDirection(dir);
     }
+    // A fülsor mérete vagy tartalma változott (fülek, STREAM jelző, profil): a kapcsolók vagy a menügomb.
+    if (tabsLayout_ && obj == tabsLayout_->parentWidget() && (ev->type() == QEvent::Resize || ev->type() == QEvent::LayoutRequest))
+        queueFit();
     // Súgó-szövegek (tooltip) kikapcsolva: minden tooltip-esemény elnyelődik (Beállítások → Megjelenés).
     if (ev->type() == QEvent::ToolTip && !tooltipsOn_) return true;
+    // Itt a panelek még a régi méretűek (a Qt az átméretezést csak ezután osztja el).
+    if (obj == this && ev->type() == QEvent::Resize) windowResizing(static_cast<QResizeEvent *>(ev)->oldSize());
+    if (obj == this && ev->type() == QEvent::MouseButtonPress) forgetDockRef();   // az ablak maga csak az elválasztókat kapja: a felhasználó méretez
     if (obj == this && ev->type() == QEvent::Resize && presenter_ && presenter_->isVisible()) presenter_->setGeometry(rect());
     // Zárolt műsorvezetői nézetben a gyorsbillentyűk nem működnek (beállítások, playlist), csak a nézetváltás és a mikrofon.
     if (ev->type() == QEvent::Shortcut && presenterMode() && PresenterView::locked()) {
@@ -7771,7 +8407,7 @@ void MainWindow::showExternalReport(QWidget *parent, const QVector<ExtReport> &r
     v->setSpacing(10);
     QStringList rows, missing;
     for (const ExtReport &r : reports) {
-        const QString hh = QStringLiteral("%1:00").arg(r.key % 100, 2, 10, QLatin1Char('0'));
+        const QString hh = eter::keyHourName(r.key);
         QString text;
         if (r.fallback) {
             text = r.error;
@@ -7844,12 +8480,16 @@ void MainWindow::configureRemote()
     const quint16 port = quint16(s.value("remote/port", remote::kDefaultPort).toUInt());
     const QVector<remote::User> users = remote::loadUsers();
     remoteError_.clear();
+    remoteLiveUsers_ = false;
+    for (const remote::User &u : users) remoteLiveUsers_ = remoteLiveUsers_ || (enabled && u.perms.contains(QStringLiteral("live")));
+    if (remoteCtl_) emit remoteCtl_->statusChanged();        // a „Távoli élő” gomb láthatósága
     if (!enabled || users.isEmpty()) {
         if (remote_) remote_->stop();
         return;
     }
     if (!remote_) {
         remote_ = new remote::Server(this);
+        setupRemoteSync();
         connect(remote_, &remote::Server::authenticated, this, [this](remote::Connection *c) {
             if (c->role == QLatin1String("onair")) {
                 // A tartalék vette át az adást, és most újra elérte ezt a gépet.
@@ -7867,24 +8507,35 @@ void MainWindow::configureRemote()
             }
             if (c->role == QLatin1String("backup")) {
                 say(TR("Tartalék playout csatlakozott: %1").arg(c->peer()), 8000);
-                c->send(remoteSnapshot());
+                {
+                    QByteArray blob;
+                    const QJsonObject snap = remoteSnapshot(&blob);
+                    c->send(snap, blob);
+                }
                 c->send(remoteState());
                 return;
             }
+            if (c->role == QLatin1String("sender")) {
+                QJsonArray cats;
+                for (const Category &cat : db_->itemCategories()) cats.push_back(remote::categoryToJson(cat));
+                c->send(QJsonObject{{"t", "categories"}, {"categories", cats}});
+                return;
+            }
             say(TR("Távoli szerkesztő csatlakozott: %1").arg(c->user.isEmpty() ? c->peer() : c->user + QStringLiteral(" · ") + c->peer()), 8000);
-            c->send(remoteLibrary());
-            c->send(remoteState());
+            c->send(remoteState());                      // a táblák másolatát a szerkesztő kéri („copy”)
         });
-        connect(remote_, &remote::Server::request, this, [this](remote::Connection *c, const QJsonObject &m) {
-            if (m.value("t").toString() != QLatin1String("op")) return;
+        connect(remote_, &remote::Server::request, this, [this](remote::Connection *c, const QJsonObject &m, const QByteArray &blob) {
+            if (m.value("t").toString() != QLatin1String("op") || remoteSyncOp(m, c)) return;
             QJsonObject reply{{"t", "ack"}, {"id", m.value("id").toInt()}};
-            const QString err = applyRemoteOp(m, c, &reply);
+            const QString err = applyRemoteOp(m, c, &reply, blob);
             reply.insert("ok", err.isEmpty());
             reply.insert("error", err);
             c->send(reply);
             if (!m.value("op").toString().startsWith(QLatin1String("upload"))) remoteStateTimer_->start();
         });
         connect(remote_, &remote::Server::clientsChanged, this, [this](int n) {
+            if (remoteSync_) remoteSync_->setActive(remote_->count(remote::Server::Editors) > 0);
+            if (remoteStateTimer_ && n) remoteStateTimer_->start();          // a többiek lássák, ki van még itt
             if (schedStatus_) schedStatus_->setToolTip(n ? TR("Távoli szerkesztők: %1").arg(n) : QString());
             // A bontott kapcsolatok félkész feltöltései törlődnek (a kapcsolat a következő körben szűnik meg).
             QTimer::singleShot(0, this, [this] {
@@ -7921,30 +8572,6 @@ QString MainWindow::remoteStatus() const
         .arg(who.isEmpty() ? QStringLiteral("0") : who.join(QStringLiteral(", ")));
 }
 
-QJsonObject MainWindow::remoteLibrary()
-{
-    QJsonArray cats, items;
-    for (const Category &c : db_->categories()) cats.push_back(remote::categoryToJson(c));
-    for (const Item &it : db_->items())
-        if (it.enabled) items.push_back(remote::itemToJson(it));   // a kikapcsolt elemek nem
-    QJsonObject settings{{"auto_mix_threshold_db", db_->setting("auto_mix_threshold_db", "-24")},
-                         {"auto_cue_threshold_db", db_->setting("auto_cue_threshold_db", "-45")},
-                         {"default_fade_out_ms", db_->setting("default_fade_out_ms", "2500")}};
-    // Az okos mix beállításai is, hogy a távoli Mix editor ugyanazt a tervet mutassa.
-    for (const char *k : {"smart_mix", "smart_end_depth_db", "smart_fade_depth_db", "smart_max_overlap_ms", "smart_intro_max_ms",
-                          "smart_tight_ms", "smart_flow", "smart_tempo_tol_pct", "smart_clash_overlap_ms", "smart_all_items",
-                          "smart_segue_gap_ms", "smart_saved_wins", "smart_hidden_track", "smart_hidden_silence_ms",
-                          "auto_cue_threshold_db", "mix_templates"}) {
-        const QString v = db_->setting(k);
-        if (!v.isEmpty()) settings.insert(QLatin1String(k), v);
-    }
-    // A kategóriák mix sablonja, hogy a távoli Mix editor is a sablon szerinti tervet mutassa.
-    for (const Category &c : db_->categories())
-        if (const int t = categoryMixTemplate(db_, c.id)) settings.insert(QStringLiteral("mix_template_cat_%1").arg(c.id), QString::number(t));
-    return QJsonObject{{"t", "library"}, {"station", QSysInfo::machineHostName()}, {"categories", cats}, {"items", items},
-                       {"settings", settings}};
-}
-
 QJsonObject MainWindow::remoteState() const
 {
     static const char *names[] = {"pending", "cued", "playing", "played", "skipped", "failed"};
@@ -7960,12 +8587,13 @@ QJsonObject MainWindow::remoteState() const
         QJsonObject o{{"id", r.id}, {"pl", r.playlistId}, {"key", r.playlistKey}, {"item", r.item.id}, {"state", names[r.state]}, {"parked", r.parked},
                       {"player", r.player}, {"start", i < startText_.size() ? startText_[i] : QString()},
                       {"src", r.scheduled ? "scheduler" : "manual"}};
-        if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString(Qt::ISODate));
+        if (r.fixedAt.isValid()) o.insert("fixed", eter::iso(r.fixedAt));
         if (r.groupId) {
             o.insert("group", r.groupId);
             o.insert("groupName", r.groupName);
         }
         if (rowMissing(r)) o.insert("missing", true);
+        if (const double tempo = rowTempo(r); tempo != 1.0) o.insert("tempo", tempo);
         if (r.state == Row::Playing && r.player >= 0 && leaving(r.player)) o.insert("leaving", true);
         if (r.state == Row::Cued && r.player >= 0 && standbyPlayer() != r.player) o.insert("loaded", true);
         if (r.state == Row::Playing && r.player >= 0) {
@@ -7980,11 +8608,15 @@ QJsonObject MainWindow::remoteState() const
     }
     QJsonArray trs;
     for (const Transition &t : const_cast<Database *>(db_)->transitionsFor(ids)) trs.push_back(remote::transitionToJson(t));
-    return QJsonObject{{"t", "state"}, {"now", eter::now().toString(Qt::ISODate)}, {"mode", mode_ == Auto ? "auto" : "assist"},
-                       {"mix", autoMix_ ? "auto" : "editor"}, {"rows", rows}, {"transitions", trs}};
+    QJsonArray others;
+    if (remote_)
+        for (const QString &u : remote_->connectedUsers(remote::Server::Editors)) others.push_back(u);
+    return QJsonObject{{"t", "state"}, {"editors", others}, {"now", eter::iso(eter::now(), true)}, {"tz", QString::fromLatin1(eter::effectiveZone())}, {"dst", eter::shiftRules().toString()}, {"mode", mode_ == Auto ? "auto" : "assist"}, {"modeKind", modeKind()},
+                       {"mix", autoMix_ ? "auto" : "editor"}, {"rows", rows}, {"transitions", trs}, {"players", kPlayers},
+                       {"live", remoteCtl_ && remoteCtl_->live()}, {"liveSince", remoteLiveSince_.toString(QStringLiteral("HH:mm"))}, {"fixAuto", fixAutoEnabled()}};
 }
 
-QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, QJsonObject *reply)
+QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, QJsonObject *reply, const QByteArray &blob)
 {
     const QString op = m.value("op").toString();
     // Jogosultság: melyik művelethez mi kell.
@@ -7998,7 +8630,7 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         else need = QStringLiteral("mix");
         if (c && !c->perms.contains(need)) return TR("Ehhez nincs jogod (%1).").arg(remote::permName(need));
     }
-    if (op.startsWith(QLatin1String("upload"))) return applyUpload(m, c, reply);
+    if (op.startsWith(QLatin1String("upload"))) return applyUpload(m, c, reply, blob);
     if (op == QLatin1String("handback")) {
         if (c && !c->perms.contains(QStringLiteral("backup"))) return TR("Ehhez nincs jogod (%1).").arg(remote::permName("backup"));
         return applyHandback(m);
@@ -8025,27 +8657,6 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
         db_->deleteTransition(to);
         onMixSaved({rowById(to)->item.id});
         what = TR("átmenet automatikusra");
-    } else if (op == QLatin1String("setItemIntro") || op == QLatin1String("setItemCueIn") || op == QLatin1String("setItemMixDefaults") || op == QLatin1String("setItemEnds")
-               || op == QLatin1String("clearItemMixDefaults") || op == QLatin1String("setItemEnvelope")
-               || op == QLatin1String("setItemKey") || op == QLatin1String("setItemVocal") || op == QLatin1String("setItemTrans") || op == QLatin1String("setItemGenre")) {
-        const int itemId = m.value("item").toInt();
-        const Item it = db_->item(itemId);
-        if (!it.id) return TR("Az elem már nincs a hangtárban.");
-        if (op == QLatin1String("setItemIntro")) db_->setItemIntro(itemId, m.value("ms").toInteger());
-        else if (op == QLatin1String("setItemCueIn")) db_->setItemCueIn(itemId, m.value("ms").toInteger());
-        else if (op == QLatin1String("clearItemMixDefaults")) db_->clearItemMixDefaults(itemId);
-        else if (op == QLatin1String("setItemEnds")) db_->setItemEnds(itemId, m.value("cueOut").toInteger(), m.value("mixIn").toInteger());
-        else if (op == QLatin1String("setItemKey")) db_->setItemKey({itemId}, std::clamp(m.value("key").toInt(), 0, 24));
-        else if (op == QLatin1String("setItemVocal")) db_->setItemVocal({itemId}, std::clamp(m.value("vocal").toInt(), 0, 5));
-        else if (op == QLatin1String("setItemGenre")) db_->setItemGenre({itemId}, m.value("genre").toString());
-        else if (op == QLatin1String("setItemTrans")) db_->setItemTrans({itemId}, ClockTrans::fromString(m.value("trans").toString()));
-        else if (op == QLatin1String("setItemEnvelope"))
-            db_->setItemVolumeEnvelope(itemId, env::toString(env::fromString(m.value("env").toString())));
-        else db_->setItemMixDefaults(itemId, m.value("mix").toInteger(), m.value("fadeOut").toInteger(), m.value("curve").toString(),
-                                     m.value("cueOut").toInteger());
-        onMixSaved({itemId});
-        db_->notifyItemsChanged();
-        what = TR("a szám beállításai: %1").arg(it.title);
     } else if (op == QLatin1String("overlay")) {
         const int id = m.value("entry").toInt();
         if (!rowById(id)) return TR("A sor már nincs a playlistben.");
@@ -8094,7 +8705,7 @@ QString MainWindow::applyRemoteOp(const QJsonObject &m, remote::Connection *c, Q
     } else {
         return TR("Ismeretlen művelet: %1").arg(op);
     }
-    say(c && !c->user.isEmpty() ? TR("Távoli szerkesztés (%1) – %2").arg(c->user, what) : TR("Távoli szerkesztés – %1").arg(what), 6000);
+    noteRemote(c, TR("Vezérlőterem"), what);
     return {};
 }
 
@@ -8152,7 +8763,7 @@ void MainWindow::updateStreamBadge()
     streamBadge_->setVisible(total > 0);
     if (!total) return;
     QString text, bg, border, fg, dot;
-    if (streams_->anyError()) {
+    if (streams_->anyError() || !streams_->downNames().isEmpty()) {
         text = TR("STREAM HIBA");
         bg = "#2e1514"; border = "#8a3a35"; fg = "#ffb3ac"; dot = "#ff8f85";
     } else if (active == 0) {
@@ -8193,9 +8804,9 @@ void MainWindow::pumpLogger()
     bool gate = false, startNow = false;
     if (talking) {
         const auto &tc = talk_->config();
-        gate = (tc.onStop && !anyPlaying()) || (tc.onMic && micOn_);
-        startNow = tc.onMic && micOn_ && !talkPrevMic_;
-        talkPrevMic_ = micOn_;
+        gate = (tc.onStop && !anyPlaying()) || (tc.onMic && micLocal_);
+        startNow = tc.onMic && micLocal_ && !talkPrevMic_;
+        talkPrevMic_ = micLocal_;
     }
     if (logging || streamProgram || talkProgram) {
         if (tapBuf_.empty()) tapBuf_.resize(size_t(eter::kRate) * 2);   // 1 mp
@@ -8335,14 +8946,11 @@ QString MainWindow::loggerWhen(const QDateTime &t)
     return day + QLatin1Char(' ') + t.toString(QStringLiteral("HH:mm"));
 }
 
-void MainWindow::updateCountdown()
+// Mennyi van hátra az adásban lévő elemből (automata módban a következő indulásáig); −1: nem szól semmi, vagy nem tudni.
+qint64 MainWindow::onAirLeftMs()
 {
-    if (!countdown_) return;
     const int onAir = onAirPlayer();
-    if (onAir < 0) {
-        countdown_->showCount(0, 0, {});
-        return;
-    }
+    if (onAir < 0) return -1;
     PlayerWidget *p = players_[onAir];
     qint64 end = p->duration();
     if (outFade_[onAir].rowId >= 0 && outFade_[onAir].rowId == p->rowId) end = std::min(end, outFade_[onAir].endFrame);
@@ -8353,18 +8961,26 @@ void MainWindow::updateCountdown()
             if (mix > 0) end = std::min(end, mix);
         }
     }
-    if (end <= 0) {
-        countdown_->showCount(0, 0, {});
-        return;
-    }
-    const qint64 leftMs = std::max<qint64>(0, end - p->position()) * 1000 / eter::kRate;
-    if (countdownSecs_ <= 0 || leftMs > countdownSecs_ * 1000LL || leftMs <= 0) {
+    // Töltelék: a fix pontnál kiúszik.
+    if (const int i = indexOfRow(p->rowId); fillerBeforeFix(i))
+        end = std::min<qint64>(end, p->position() + std::max<qint64>(0, eter::now().msecsTo(rows_[nextLiveAfter(i)].fixedAt)) * eter::kRate / 1000);
+    if (end <= 0) return -1;
+    return qint64(double(std::max<qint64>(0, end - p->position())) / p->tempo()) * 1000 / eter::kRate;
+}
+
+void MainWindow::updateCountdown()
+{
+    if (!countdown_) return;
+    const int onAir = onAirPlayer();
+    const qint64 leftMs = onAirLeftMs();
+    for (int i = 0; i < kPlayers; ++i) players_[i]->setEndWarning(i == onAir ? theme::endWarnPhase(leftMs) : 0);
+    if (onAir < 0 || countdownSecs_ <= 0 || leftMs > countdownSecs_ * 1000LL || leftMs <= 0) {
         countdown_->showCount(0, 0, {});
         return;
     }
     const int secs = int((leftMs + 999) / 1000);           // (beállítás szerint) 10 … 1
     const double frac = (leftMs % 1000) / 1000.0;
-    const Row *row = rowById(p->rowId);
+    const Row *row = rowById(players_[onAir]->rowId);
     QString title = row ? row->item.title : QString();
     if (row && !row->item.artist.isEmpty()) title += QStringLiteral(" – ") + row->item.artist;
     countdown_->showCount(secs, frac == 0 ? 1.0 : frac, TR("%1 LEJÁTSZÓ · %2").arg(playerLetter(onAir), title));
@@ -8422,8 +9038,8 @@ CommandPalette *MainWindow::openCommandPalette()
     QVector<CommandPalette::Entry> fixed;
     auto clean = [](QString t) { return t.remove(QLatin1Char('&')).trimmed(); };
     // Oldalak
-    const QVector<QPair<int, QString>> pages = {{0, TR("Adás")}, {1, TR("Ütemező")}, {2, TR("Mix editor")}, {3, TR("Playlist szerkesztő")},
-                                                {4, TR("Időzítések")}, {5, TR("Mixdown")}, {6, TR("Stream")}};
+    const QVector<QPair<int, QString>> pages = {{0, TR("Vezérlőterem")}, {1, TR("Ütemező")}, {2, TR("Mix editor")}, {3, TR("Playlist szerkesztő")},
+                                                {4, TR("Időzítések")}, {5, TR("Mixdown")}, {6, TR("Stream")}, {7, TR("Reklám")}, {8, TR("Rendszer")}};
     for (const auto &pg : pages) {
         CommandPalette::Entry e;
         e.section = CommandPalette::Actions;
@@ -8556,9 +9172,8 @@ QVector<MainWindow::UndoRow> MainWindow::undoSnapshot() const
         u.playlistKey = r.playlistKey;
         u.groupId = r.groupId;
         u.groupName = r.groupName;
-        if (r.fixedAt.isValid()) {
-            const QDate d = QDate::fromString(QString::number(r.playlistKey / 100), "yyyyMMdd");
-            u.fixedStartS = int(QDateTime(d, QTime(r.playlistKey % 100, 0)).secsTo(r.fixedAt));
+        if (r.fixedRaw.isValid()) {
+            u.fixedStartS = int(eter::keyStart(r.playlistKey).secsTo(r.fixedRaw));
         }
         u.overlay = r.overlay;
         u.overlayOffsetMs = r.overlayOffsetMs;
@@ -8575,7 +9190,7 @@ QVector<MainWindow::UndoRow> MainWindow::undoSnapshot() const
 void MainWindow::beginUndo(const QString &label)
 {
     if (undoBusy_++ > 0) return;
-    pendingUndo_ = UndoStep{label, undoSnapshot(), {}};
+    pendingUndo_ = UndoStep{undoWho_, label, undoSnapshot(), {}};
 }
 
 void MainWindow::endUndo()
@@ -8655,6 +9270,12 @@ void MainWindow::applyUndo(const UndoStep &step, bool undo)
     }
     // 2. Ami a lépéssel kikerült, az visszakerül (új sorként, a régi azonosító megjegyezve). Csak az, amit maga a
     // lépés vett ki: ami azóta máshogy tűnt el (lement és kikerült a listából, az ütemező újragenerálta), az nem.
+    // Ami a lépés közben „kihagyva” lett (igazítás a fix ponthoz), újra várakozik.
+    for (Row &r : rows_)
+        if (r.state == Row::Skipped && !r.startedAt.isValid() && targetIds.contains(r.id)) {
+            r.state = Row::Pending;
+            db_->setEntryStatus(r.id, QStringLiteral("pending"));
+        }
     QHash<int, int> present;
     for (int i = 0; i < rows_.size(); ++i) present.insert(rows_[i].id, i);
     for (const UndoRow &u : target) {
@@ -8671,7 +9292,7 @@ void MainWindow::applyUndo(const UndoStep &step, bool undo)
             continue;
         }
         if (u.overlay) db_->setEntryOverlay(e.id, true, u.overlayOffsetMs, u.overlayDuckDb);
-        if (!u.trans.isAuto() || !u.trans.fixedMode.isEmpty()) db_->setEntryTrans(e.id, u.trans);
+        if (!u.trans.isPlain()) db_->setEntryTrans(e.id, u.trans);
         if (!u.note.isEmpty()) db_->setEntryNote(e.id, u.note);
         if (u.parked) db_->setEntryParked(e.id, true);
         Row row = makeRow(e);
@@ -8681,6 +9302,7 @@ void MainWindow::applyUndo(const UndoStep &step, bool undo)
         row.overlayDuckDb = u.overlayDuckDb;
         row.trans = u.trans;
         row.note = u.note;
+        applyHardTime(row);
         undoRemap_.insert(u.entryId, e.id);
         if (id != u.entryId) undoRemap_.insert(id, e.id);
         rows_.push_back(row);
@@ -8713,6 +9335,10 @@ void MainWindow::applyUndo(const UndoStep &step, bool undo)
             row.groupId = u->groupId;
             row.groupName = u->groupName;
             db_->setEntryGroup(row.id, u->groupId, u->groupName);
+        }
+        if (row.note != u->note) {
+            row.note = u->note;
+            db_->setEntryNote(row.id, u->note);
         }
         if (row.parked != u->parked) {
             row.parked = u->parked;

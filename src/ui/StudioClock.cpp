@@ -1,3 +1,4 @@
+#include "core/StationTime.h"
 #include "StudioClock.h"
 #include "Theme.h"
 #include "i18n.h"
@@ -105,7 +106,7 @@ void StudioClock::paintEvent(QPaintEvent *)
     p.setBrush(face);
     p.drawEllipse(QPointF(cx, cy), R + size * 0.05, R + size * 0.05);
 
-    const QTime now = time_.isValid() ? time_ : QTime::currentTime();
+    const QTime now = time_.isValid() ? time_ : eter::wallNow().time();
     const int litCount = style_.ringIsMinutes ? 60 - now.minute() : now.second() + 1;
     p.setPen(Qt::NoPen);
     for (int i = 0; i < 60; ++i) {

@@ -42,7 +42,8 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
     // --- Állomásazonosító
     cap(TR("ÁLLOMÁSAZONOSÍTÓ"));
     small(TR("Az állomás neve vagy hívójele az Óra panelen, az óra mellett (keskeny panelen alatta), alatta az üzemállapot: "
-             "ADÁSBAN (valami szól), ÜRESJÁRAT (semmi nem szól), ADÁS NINCS (ez a gép nem adhat: csak olvasó vagy tartalék). "
+             "ADÁSBAN (valami szól), ÜRESJÁRAT (semmi nem szól), ADÁS NINCS (ez a gép nem adhat: csak olvasó, vagy kézzel kikapcsolva), "
+             "VÉSZHELYZET (lásd lent); a tartalék gép ablakában KÉSZENLÉT. "
              "Üres név: nem látszik. A név az adatbázisban van (minden gépen ugyanaz), a kinézet gépenként állítható."));
     auto *form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
@@ -101,6 +102,44 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
     auto *status = new QCheckBox(TR("Az üzemállapot látszik a név alatt"));
     status->setChecked(QSettings().value(QStringLiteral("station/status"), true).toBool());
     form->addRow(QString(), status);
+    // Az állomás kiemelőszíne: az adatbázisban van, így minden gépen (stúdióban) ugyanaz.
+    {
+        auto *w = new QWidget;
+        auto *l = new QHBoxLayout(w);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(4);
+        auto *b = new QPushButton;
+        b->setObjectName("stationAccent");
+        auto *x = new QPushButton(QStringLiteral("×"));
+        x->setToolTip(TR("Vissza a színsémából jövő színre"));
+        x->setFixedWidth(30);
+        w->setMaximumWidth(200);
+        auto refresh = [db, b] {
+            const QColor c(db->setting(QStringLiteral("station_accent"), QString()));
+            QPixmap pm(14, 14);
+            if (c.isValid()) pm.fill(c);
+            b->setIcon(c.isValid() ? QIcon(pm) : QIcon());
+            b->setText(c.isValid() ? c.name() : TR("Témából"));
+        };
+        refresh();
+        connect(b, &QPushButton::clicked, this, [=, this] {
+            const QColor c = QColorDialog::getColor(theme::amber, this, TR("Az állomás kiemelőszíne"));
+            if (!c.isValid()) return;
+            db->setSetting(QStringLiteral("station_accent"), c.name());
+            refresh();
+            main_->applyStationStyle();
+        });
+        connect(x, &QPushButton::clicked, this, [=, this] {
+            db->setSetting(QStringLiteral("station_accent"), QString());
+            refresh();
+            main_->applyStationStyle();
+        });
+        l->addWidget(b, 1);
+        l->addWidget(x);
+        w->setToolTip(TR("A kiemelt gombok, fülek és jelölések színe. Az adatbázisban van: az állomás minden gépén ez látszik, és "
+                         "felülírja a színséma kiemelőszínét."));
+        form->addRow(TR("Kiemelőszín (minden gépen)"), w);
+    }
     root->addLayout(form);
     connect(name, &QLineEdit::editingFinished, this, [this, db, name] {
         db->setSetting(QStringLiteral("station_name"), name->text().trimmed());
@@ -114,6 +153,35 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
         QSettings().setValue(QStringLiteral("station/status"), v);
         main_->applyStationStyle();
     });
+
+    // --- Vészhelyzet
+    root->addSpacing(8);
+    cap(TR("VÉSZHELYZET JELZÉSE"));
+    small(TR("Csak jelez: a playlistet és a lejátszást nem változtatja. A hívójel villog, a Playlist fejlécének gombja piros, és a hibanaplóba "
+             "is bekerül. Kézzel a Playlist „Vészhelyzet…” gombjával jelezhető és nyugtázható."));
+    {
+        auto *f = new QFormLayout;
+        f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto *sil = new QSpinBox;
+        sil->setObjectName("emergencySilence");
+        sil->setRange(0, 600);
+        sil->setSuffix(TR(" mp"));
+        sil->setSpecialValueText(TR("nem figyeli"));
+        sil->setValue(QSettings().value(QStringLiteral("emergency/silenceS"), 10).toInt());
+        sil->setToolTip(TR("Automata módban ennyi ideje semmi nem szól. A „Mindent megállít” utáni csend és a bekapcsolt mikrofon nem számít."));
+        f->addRow(TR("Csend az adásban"), sil);
+        connect(sil, &QSpinBox::valueChanged, this, [](int v) { QSettings().setValue(QStringLiteral("emergency/silenceS"), v); });
+        auto *st = new QCheckBox(TR("Akkor is, ha minden bekapcsolt stream kiesett"));
+        st->setChecked(QSettings().value(QStringLiteral("emergency/streams"), true).toBool());
+        connect(st, &QCheckBox::toggled, this, [](bool v) { QSettings().setValue(QStringLiteral("emergency/streams"), v); });
+        f->addRow(QString(), st);
+        auto *al = new QCheckBox(TR("Villogás és hangjelzés a nyugtázásig"));
+        al->setChecked(QSettings().value(QStringLiteral("emergency/alarm"), true).toBool());
+        al->setToolTip(TR("A hangjelzés az előhallgatás kimenetén szól, és csak akkor, ha az külön van az adás kimenetétől."));
+        connect(al, &QCheckBox::toggled, this, [](bool v) { QSettings().setValue(QStringLiteral("emergency/alarm"), v); });
+        f->addRow(QString(), al);
+        root->addLayout(f);
+    }
 
     // --- Indítás a rendszerrel
     root->addSpacing(8);

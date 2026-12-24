@@ -54,10 +54,21 @@ public:
     void setDuck(float linear) { duck_.store(linear); }
     // Az elem hangerőgörbéje: (frame, lineáris erősítés) párok növekvő sorrendben; üres = nincs.
     // Felületi szálról hívható; a pontok között az erősítés dB-ben egyenletesen változik.
+    // Az elem saját hangereje (a hangtárból): betöltéskor magától beáll, az útvonal szerint. A lekérdező a felületi
+    // szálon állítható be; refreshItemGain() a szóló elemnél is átveszi az új értéket (kattanás nélkül).
+    static void setGainLookup(std::function<float(const std::string &)> f);
+    static float gainFor(const std::string &path);
+    void refreshItemGain() { if (loaded()) itemGain_.store(gainFor(path_)); }
+    float itemGain() const { return itemGain_.load(); }
     void setEnvelope(const std::vector<std::pair<int64_t, float>> &points);
 
     bool playing() const { return playing_.load(); }
     bool fading() const { return fadeTotal_.load() > 0 && fadeStops_.load(); }
+    // Időnyújtás: a tempó változtatása változatlan hangmagassággal (1,02 = 2 %-kal gyorsabb). Csak álló, betöltött fájlnál
+    // állítható; betöltéskor 1. A pozíció és a hossz továbbra is a fájl idejében értendő: lejátszás közben a pozíció
+    // `tempó`-szor gyorsabban halad. A hangszál ettől nem dolgozik többet, a nyújtás a dekódoló szálon történik.
+    bool setTempo(double tempo);
+    double tempo() const { return tempo_.load(); }
     int64_t position() const;
     int64_t duration() const { return duration_.load(); }
     void setDuration(int64_t frames) { duration_.store(frames); }
@@ -99,8 +110,12 @@ private:
     std::atomic<bool> finished_{false};
     std::atomic<int64_t> pos_{0};
     std::atomic<int64_t> duration_{0};
+    std::atomic<double> tempo_{1.0};
+    double posFrac_ = 0;                // a pozíció törtrésze nyújtásnál (a ringMtx_ védi)
     std::atomic<float> gain_{1.f};
     std::atomic<float> duck_{1.f};
+    std::atomic<float> itemGain_{1.f};
+    float itemGainNow_ = 1.f;           // csak a hangszál használja
     float duckNow_ = 1.f;               // csak a hangszál használja
     std::vector<std::pair<int64_t, float>> env_;   // a ringMtx_ védi (a hangszál is csak zárolva olvassa)
     float envAt(int64_t frame) const;

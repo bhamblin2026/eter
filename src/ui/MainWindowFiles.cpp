@@ -99,6 +99,14 @@ void MainWindow::onFilesChecked(const QStringList &checked, const QSet<QString> 
         if (remote_ && remote_->clientCount()) remoteStateTimer_->start();
     }
     updateMissingUi();
+    if (outage_) {                               // visszajöttek a fájlok: a várakozó sorok betöltése
+        const auto next = std::find_if(rows_.cbegin(), rows_.cend(), [](const Row &r) { return r.state == Row::Pending && r.live() && !r.overlay; });
+        if (next == rows_.cend() || !missing_.contains(next->item.path)) {
+            outageProbe_ = 0;
+            reconcile();
+            refreshTable();
+        }
+    }
 }
 
 int MainWindow::missingInPlaylist() const
@@ -149,6 +157,9 @@ void MainWindow::updateMissingUi()
 
 void MainWindow::removeRows(const QVector<int> &rowIds)
 {
+    LockGate gate(this, autoRemoving_ ? QVector<int>() : rowIds, -1, 0,
+                  rowIds.size() == 1 && rowById(rowIds.first()) ? TR("„%1” törlése").arg(rowById(rowIds.first())->item.title) : TR("%1 sor törlése").arg(rowIds.size()));
+    if (!gate) return;
     QVector<Row> keep;
     for (const Row &row : rows_) {
         if (!rowIds.contains(row.id) || row.state == Row::Playing) {

@@ -189,6 +189,7 @@ SpotEditor *MainWindow::openSpotEditor(int itemId)
         });
         connect(spotEditor_, &SpotEditor::nextRequested, this, [this] { newSpot(true); });
         connect(spotEditor_, &SpotEditor::newVersionRequested, this, &MainWindow::newSpotVersion);
+        connect(spotEditor_, &SpotEditor::cartRequested, this, &MainWindow::openCart);
     } else {
         spotEditor_->openItem(itemId);
     }

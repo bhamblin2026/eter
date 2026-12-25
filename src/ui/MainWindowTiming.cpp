@@ -64,7 +64,7 @@ qint64 MainWindow::rowAirMs(const Row &r)
     // Ugyanígy számol a kezdési idők becslése is: a mix pontig, ennek híján a teljes hossz.
     // A kezdőponttól: a jelölőpontok a fájl elejétől mért helyek.
     const qint64 fileMs = r.frames * 1000 / eter::kRate;
-    const qint64 end = r.item.mixOutMs > 0 ? r.item.mixOutMs
+    const qint64 end = r.item.mixOutMs > 0 ? (r.item.cueOutMs > 0 ? std::min(r.item.mixOutMs, r.item.cueOutMs) : r.item.mixOutMs)
                        : r.item.cueOutMs > 0 ? (fileMs > 0 ? std::min(r.item.cueOutMs, fileMs) : r.item.cueOutMs) : fileMs;
     return std::max<qint64>(0, end - r.item.cueInMs);
 }
@@ -334,8 +334,8 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
 
     struct Removable { int rowId; qint64 ms; qint64 cost; };
     QVector<Removable> removable;
-    // Számot csak túllógásnál vesz ki: hiánynál a lista marad, a töltelék csak a hiányt tölti ki.
-    if (allowRemove && diffMs < 0)
+    // Hiánynál csak pontos cserére (a kivett szám helyett olyan, amelyik végigszól): töltelékért nem marad ki szám.
+    if (allowRemove)
         for (int i : removableBeforeFix(at)) removable.push_back({rows_[i].id, rowAirMs(rows_[i]), 4000});
     // „Elsőként marad ki” elem mellett a többi kivétele drágább: csak akkor kerül rájuk sor, ha az előbbiek nem elegek.
     const bool anyFirst = std::any_of(removable.begin(), removable.end(), [&](const Removable &m) {
@@ -351,6 +351,8 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
     // (szerver módban minden beállítás-olvasás hálózati út volt, és ez percekre megállította a felületet).
     const qint64 costTol = std::clamp(db_->setting("fill_tolerance_s", "15").toLongLong(), 0LL, 120LL) * 1000;
     const qint64 costOver = db_->setting("fixed_time_policy", "fade") == QLatin1String("fade") ? std::max<qint64>(costTol, 3000) : 2000;
+    const qint64 earlyMs = hardEarlyMs();
+    const int keepPct = hardKeepPct();
     auto costOf = [costOver](qint64 d) -> qint64 {
         if (d >= 0) return d <= 1500 ? d : 1500 + (d - 1500) * 3;
         const qint64 o = -d;
@@ -413,7 +415,17 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
             // Ha az utolsó betett elem túllóg: töltelékként csak a hiányt tölti ki, a fix pontnál kiúszik. Ez jobb, mint még
             // egy számot kivenni, de a pontosan illő szám jobb nála.
             const qint64 trim = add.size() && d < 0 ? -d : 0;
-            const qint64 c = (trim ? std::min<qint64>(costOf(d), 3000 + trim / 100) : costOf(d)) + base + 1500 * qint64(add.size()) + rank * 20;
+            // Kivéve, ha a nagyobb része nem szólna el (például 2 perces számból 7 mp): az csak végszükség, a csend helyett.
+            bool poor = false;
+            qint64 cost = costOf(d);
+            if (trim > costOver) {
+                const qint64 len = pool[*(add.end() - 1)].airMs();
+                poor = (len - trim) * 100 < len * keepPct;
+                if (poor && (len - trim <= earlyMs || (diffMs >= 0 && !removeIdx.isEmpty()))) return;   // a fix pont ennyivel korábban is indulhat
+                cost = poor ? 60000 + trim / 100 : 3000 + trim / 100;
+                if (!poor && diffMs >= 0 && !removeIdx.isEmpty()) return;
+            }
+            const qint64 c = cost + base + 1500 * qint64(add.size()) + rank * 20;
             int tier = removeTier;
             if (flow.active()) {
                 const Item *p = last;
@@ -427,8 +439,9 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
             if (c >= b.cost) return;
             b.cost = c;
             b.tier = tier;
-            b.afterMs = trim ? 0 : d;
+            b.afterMs = trim > costOver ? 0 : d;
             b.trimMs = trim;
+            b.poor = poor;
             b.remove.clear();
             for (int k : removeIdx) b.remove << removable[k].rowId;
             b.add.clear();
@@ -454,7 +467,7 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
     // Előbb az, ami tempóban és hangnemben is illik; ha ilyen nem ad elfogadható időt, ami a tempóban illik; csak
     // ha az sem, bármi, ami időben belefér. Ha egyik sem elfogadható, a legjobb javulást hozó, illőbb előnyben.
     for (int t = 0; t < 3; ++t)
-        if (bestT[t].cost != std::numeric_limits<qint64>::max() && bestT[t].changes() && adjustAcceptable(bestT[t].afterMs)) return bestT[t];
+        if (bestT[t].cost != std::numeric_limits<qint64>::max() && bestT[t].changes() && !bestT[t].poor && adjustAcceptable(bestT[t].afterMs)) return bestT[t];
     for (int t = 0; t < 3; ++t)
         if (bestT[t].cost != std::numeric_limits<qint64>::max() && bestT[t].changes() && bestT[t].cost + 5000 < adjustCost(diffMs))
             return bestT[t];
@@ -506,7 +519,7 @@ bool MainWindow::dropMisplacedFillers(int fixIndex)
     AdjustPlan p;
     for (int i = fixIndex - 1; i >= 0; --i) {
         const Row &r = rows_[i];
-        if (r.state == Row::Playing || r.state == Row::Played) break;
+        if (r.state == Row::Playing || r.state == Row::Played || r.programId) break;
         if (!r.live() || !r.trans.filler) continue;
         const int n = nextLiveAfter(i);
         if (n >= 0 && n < fixIndex && !rows_[n].trans.filler) p.remove << r.id;
@@ -526,7 +539,7 @@ void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
     auto isMusic = [](const Row &r) { return r.item.kind == QLatin1String("music"); };
     auto droppable = [&](const Row &r) {
         return r.item.kind == QLatin1String("jingle") && r.live() && r.groupId == 0 && !r.fixedAt.isValid() && r.timed == 0
-               && r.trans.drop != 1 && r.id != fixRowId;
+               && r.trans.drop != 1 && !rowLock(r) && r.id != fixRowId;
     };
     // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
     // kihagyottak átugorva).
@@ -647,6 +660,7 @@ void MainWindow::autoAdjustFixes()
     const qint64 softMs = f->softMs;                  // később ennyit érkezhet
     const qint64 softEarly = f->softEarlyMs;          // korábban ennyivel indulhat
     if (const int fi = indexOfRow(rowId); fi > 0 && dropMisplacedFillers(fi)) return;
+    if (!f->soft && how != QLatin1String("manual") && std::llabs(diff) < 1500 && replacePoorFiller(rowId, how)) return;
     if (acceptable(*f)) return;
     // A soft pont igazítása: „mint a hard pontok” (a fenti beállítás), „csak rövidítés” vagy semmi.
     const bool soft = f->soft;
@@ -727,7 +741,9 @@ void MainWindow::autoAdjustFixes()
         // elérésekor ne hiányozzon még a lista.
         qint64 left = diff;
         QSet<int> used;
-        for (int n = 0; n < 8 && left > 5000 && st.applied < 20; ++n) {
+        // Ennyivel a hard pont magától is korábban indul: ennyi hiányért nem kerül be egy csonkán szóló szám.
+        const qint64 enough = std::max<qint64>(5000, soft ? 0 : hardEarlyMs());
+        for (int n = 0; n < 8 && left > enough && st.applied < 20; ++n) {
             int picked = 0;
             if (!gapFillOne(rowId, left, &left, used, &picked)) break;
             used.insert(picked);
@@ -745,12 +761,13 @@ QVector<int> MainWindow::removableBeforeFix(int at) const
     const QDateTime now = eter::now();
     for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
-        if (r.state == Row::Playing || r.state == Row::Played) break;
+        if (r.state == Row::Playing || r.state == Row::Played || r.programId) break;   // a védett műsor előtti rész már nem segít
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
         if (r.trans.filler) continue;             // a töltelék nem számít az időbe: a kivétele nem segítene
         const bool dropFirst = r.trans.drop == 2;
         if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.trans.drop == 1
             || (r.item.kind != QLatin1String("music") && !dropFirst)) continue;
+        if (rowLock(r)) continue;                 // zárolt elem, sorrend vagy óra
         if (i + 1 < rows_.size() && rows_[i + 1].overlay) continue;
         if (i > 0 && rows_[i - 1].overlay) continue;
         const QDateTime start = plannedStart_.value(r.id);
@@ -805,6 +822,36 @@ QString MainWindow::softAdjustReportForTest()
     for (int id : p.remove)
         if (const Row *r = const_cast<MainWindow *>(this)->rowById(id)) rem << r->item.title;
     return out + QStringLiteral("; kimarad: %1; utána %2s").arg(rem.join(", ")).arg(p.afterMs / 1000);
+}
+
+// A fix pont előtti töltelék, amelyből csak egy töredék szólna el (a lista azóta változott, vagy a generáláskor került be): ha a
+// hangtárból a hiány végigszóló számmal kitölthető (engedélyezve: egy másik szám cseréjével), az kerül a helyére; ha a hiány
+// olyan rövid, hogy a hard pont addig korábban indulhat, a töltelék kikerül.
+bool MainWindow::replacePoorFiller(int fixRowId, const QString &how)
+{
+    const int fi = indexOfRow(fixRowId);
+    int at = fi - 1;
+    while (at >= 0 && (rows_[at].overlay || rows_[at].state == Row::Skipped || rows_[at].parked)) --at;
+    if (at < 0 || !rows_[at].live() || !rows_[at].trans.filler || rows_[at].timed || rows_[at].programId) return false;
+    const Row filler = rows_[at];
+    const auto ms = fillerMs_.constFind(filler.id);
+    if (ms == fillerMs_.cend() || *ms * 100 >= rowAirMs(filler) * hardKeepPct()) return false;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch(), gap = *ms;
+    AutoFixState &st = autoFixed_[fixRowId];
+    if (st.applied >= 20 || (st.lastPoorTry && nowMs - st.lastPoorTry < 60000)) return false;
+    st.lastPoorTry = nowMs;
+    AdjustPlan plan = planAdjust(fixRowId, gap, defaultFillCategory(fixRowId), how == QLatin1String("both"), {filler.item.id});
+    const bool better = plan.changes() && !plan.poor && !plan.remove.contains(filler.id) && adjustAcceptable(plan.afterMs);
+    if (!better) {
+        if (gap > std::max<qint64>(5000, hardEarlyMs())) return false;       // jobb híján marad: a csendnél jobb
+        plan = {};
+    }
+    plan.remove.prepend(filler.id);
+    ++st.applied;
+    elog::info(QStringLiteral("Pontos idő"), better ? QStringLiteral("„%1” töltelékből csak %2 szólt volna: pontosabb kitöltés került a helyére").arg(filler.item.title, mmssText(gap))
+                                                     : QStringLiteral("„%1” töltelékből csak %2 szólt volna: kimarad, a fix pont korábban indul").arg(filler.item.title, mmssText(gap)));
+    applyAdjust(fixRowId, plan);
+    return true;
 }
 
 bool MainWindow::gapFillOne(int fixRowId, qint64 gapMs, qint64 *left, const QSet<int> &avoid, int *picked)
@@ -871,6 +918,34 @@ bool MainWindow::gapFillOne(int fixRowId, qint64 gapMs, qint64 *left, const QSet
     return true;
 }
 
+void MainWindow::clearPlaylistForTest()
+{
+    const QVector<Row> old = std::exchange(rows_, {});
+    for (PlayerWidget *p : players_)
+        if (p && p->rowId >= 0) p->eject();
+    for (const Row &r : old) db_->deleteEntry(r.id);
+    autoFixed_.clear();
+}
+
+std::pair<qint64, qint64> MainWindow::fixFillForTest(int fixItemId)
+{
+    for (int n = 0; n < 14; ++n) {
+        updateStartTimes();
+        for (AutoFixState &s : autoFixed_) s.sigAt -= 5000, s.lastTry = s.lastGapTry = s.lastPoorTry = 0;
+        autoAdjustFixes();
+    }
+    updateStartTimes();
+    int fix = -1;
+    for (int i = 0; i < rows_.size() && fix < 0; ++i)
+        if (rows_[i].item.id == fixItemId) fix = i;
+    for (int i = fix - 1; i >= 0; --i) {
+        const Row &r = rows_[i];
+        if (r.overlay || r.parked || (!r.live() && r.state != Row::Playing)) continue;
+        return {plannedStart_.value(r.id).msecsTo(rows_[fix].fixedAt), rowAirMs(r)};
+    }
+    return {-1, -1};
+}
+
 QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) const
 {
     QVector<int> out;
@@ -880,7 +955,7 @@ QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) con
     const QSet<int> adGroups = adGroupIds();          // „Reklám nem marad ki”: a reklámot nem hagyja ki
     for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
-        if (r.state == Row::Playing || r.state == Row::Played) break;
+        if (r.state == Row::Playing || r.state == Row::Played || r.guarded) break;
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
         const QDateTime start = plannedStart_.value(r.id);
         if (!start.isValid() || start < limit) break;    // innen visszafelé már mind elfér a fix pont előtt
@@ -1141,7 +1216,7 @@ bool MainWindow::hardActiveAt(const QDateTime &t) const
 void MainWindow::applyHardTime(Row &r) const
 {
     if (!r.fixedRaw.isValid()) return;
-    r.fixedAt = r.timed || r.trans.fixedMode == QLatin1String("soft") || hardActiveAt(r.fixedRaw) ? r.fixedRaw : QDateTime();
+    r.fixedAt = r.timed || r.programId || r.trans.fixedMode == QLatin1String("soft") || hardActiveAt(r.fixedRaw) ? r.fixedRaw : QDateTime();
 }
 
 void MainWindow::hardTimeChanged()
@@ -1271,6 +1346,8 @@ bool MainWindow::swapRow(int rowId, int itemId)
 {
     const int i = indexOfRow(rowId);
     if (i < 0 || itemId <= 0 || rows_[i].state != Row::Pending || rows_[i].parked) return false;
+    LockGate gate(this, {rowId}, -1, 0, TR("„%1” cseréje").arg(rows_[i].item.title));
+    if (!gate) return true;                                  // a kezelő meggondolta magát: nem hiba
     {
         PlaylistUndo undo(this, TR("csere"));
         Database::Batch batch(db_);
@@ -1318,9 +1395,9 @@ int MainWindow::copyHour(int playlistId)
         if (r.groupId && r.item.kind == QLatin1String("ad")) ads.insert(r.groupId);
     for (const Row &r : std::as_const(rows_)) {
         if (r.playlistId != playlistId || (!r.live() && r.state != Row::Playing)) continue;
-        if (r.timed || (r.groupId && ads.contains(r.groupId))) continue;
+        if (r.timed || r.programId || (r.groupId && ads.contains(r.groupId))) continue;
         UndoRow u;
-        u.itemId = r.item.id;
+        u.itemId = ownItem(r);
         u.groupId = r.groupId;
         u.groupName = r.groupName;
         if (r.fixedRaw.isValid()) {
@@ -1332,6 +1409,7 @@ int MainWindow::copyHour(int playlistId)
         u.note = r.note;
         u.trans = r.trans;
         u.scheduled = r.scheduled;
+        u.rot = r.rot;
         hourClip_.push_back(u);
     }
     return int(hourClip_.size());
@@ -1341,8 +1419,10 @@ int MainWindow::clearHour(int playlistId)
 {
     QVector<int> ids;
     for (const Row &r : std::as_const(rows_))
-        if (r.playlistId == playlistId && r.state == Row::Pending) ids << r.id;
+        if (r.playlistId == playlistId && r.state == Row::Pending && !r.programId) ids << r.id;
     if (ids.isEmpty()) return 0;
+    LockGate gate(this, ids, -1, playlistId, TR("óra törlése"));
+    if (!gate) return -1;
     PlaylistUndo undo(this, TR("óra törlése"));
     Database::Batch batch(db_);
     autoRemoving_ = true;                     // nem „kézzel kivett szám”: a kitöltés később választhatja
@@ -1354,6 +1434,8 @@ int MainWindow::clearHour(int playlistId)
 int MainWindow::pasteHour(int playlistId, bool replace)
 {
     if (hourClip_.isEmpty()) return 0;
+    LockGate gate(this, {}, -1, playlistId, TR("óra beillesztése"));
+    if (!gate) return -1;
     PlaylistUndo undo(this, TR("óra beillesztése"));
     Database::Batch batch(db_);
     if (replace) clearHour(playlistId);
@@ -1376,6 +1458,7 @@ int MainWindow::pasteHour(int playlistId, bool replace)
         if (!u.trans.isPlain()) db_->setEntryTrans(e.id, u.trans);
         if (!u.note.isEmpty()) db_->setEntryNote(e.id, u.note);
         Row row = makeRow(e);
+        if (!u.rot && row.rot) setRowItem(row, row.item, 0);
         row.overlay = u.overlay;
         row.overlayOffsetMs = u.overlayOffsetMs;
         row.overlayDuckDb = u.overlayDuckDb;

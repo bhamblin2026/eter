@@ -1,3 +1,4 @@
+#include "core/Station.h"
 #include "core/StationTime.h"
 #include "RemoteLog.h"
 
@@ -13,7 +14,7 @@
 
 namespace rmtlog {
 
-QString directory() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/tavoli-naplo"); }
+QString directory() { return station::dataDir() + QStringLiteral("/tavoli-naplo"); }
 static QString fileOf(const QDate &d) { return directory() + QLatin1Char('/') + d.toString(QStringLiteral("yyyy-MM")) + QStringLiteral(".jsonl"); }
 
 void add(const QString &who, const QString &from, const QString &area, const QString &what)

@@ -80,9 +80,12 @@ public:
     void setWallGrid(int wallId, int cols, int rows);
     void setCartColor(int slot, const QString &color);     // üres: a fal színe
     void setCartSpan(int slot, int w, int h);
+    void setCartLoop(int slot, bool on);
     void assignItems(int slot, const QVector<int> &itemIds);
     void assignPaths(int slot, const QStringList &paths);
     void trigger(int slot);
+    struct Sounding { int wall, slot; qint64 leftMs; bool loop = false; };
+    QVector<Sounding> sounding() const;        // ami most szól (minden falon), a hátralévő idővel
     // Feltöltés kategóriából. order: "title", "artist", "new" (a legújabb elöl); follow: a fal követi a kategóriát.
     void fillFromCategory(int wallId, int categoryId, const QString &order, bool follow);
     void sortWall(int wallId, bool byCategory);
@@ -94,7 +97,7 @@ signals:
     void started(int slot, const QString &label);          // egy gomb elindult (webhook)
 
 private:
-    struct Voice { int wallId = -1; int slot = -1; };
+    struct Voice { int wallId = -1; int slot = -1; qint64 inMs = 0; };
 
     void reloadWalls();
     void reloadCarts();

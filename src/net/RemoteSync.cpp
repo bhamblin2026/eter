@@ -4,6 +4,7 @@
 #include "audio/Decoder.h"
 #include "db/Database.h"
 #include "db/Dialect.h"
+#include "core/CartNumbers.h"
 #include "i18n.h"
 
 #include <QApplication>
@@ -175,6 +176,7 @@ QStringList settingKeys(Database *db)
 {
     QStringList out = scheduleKeys() + adKeys() + programKeys();
     // Csak olvasásra: ezek az Ütemező becsléseihez kellenek.
+    out << QStringLiteral("numbering");                      // a számok alakja és tartományai (csak olvasásra)
     out << QStringLiteral("ext_enabled") << QStringLiteral("ext_dir") << QStringLiteral("ext_fallback_clock") << QStringLiteral("ext_clock_id");
     for (const Clock &c : db->clocks()) out << QStringLiteral("fix_fill_category_clock_%1").arg(c.id);
     for (const Category &c : db->categories()) out << QStringLiteral("mix_template_cat_%1").arg(c.id);
@@ -279,6 +281,7 @@ static QStringList stringList(const QJsonValue &v)
 // structural: lett új vagy eltűnt elem (a lista sorai változnak, nem csak az adataik).
 static void refreshAfter(Database *db, const QSet<QString> &tbls, const QSet<int> &items, bool structural)
 {
+    if (!items.isEmpty()) cartno::reconcile(db);              // a számok kulcsai a frissen írt elemekhez (és a szám alakja)
     if (tbls.contains(QStringLiteral("categories"))) {
         const QVector<Item> renamed = db->refreshCachedCategoryNames();
         if (!renamed.isEmpty()) db->notifyItemsUpdated(renamed);
@@ -1053,7 +1056,20 @@ QJsonObject Source::applyOne(const QJsonObject &c, const QStringList &perms, QHa
                 taken = taken || q.value(1).toLongLong() == ver;
             }
         if (taken && !fresh) return answer("error", TR("A(z) %1 szám közben foglalt lett a playouton.").arg(ver > 0 ? QStringLiteral("%1-%2").arg(no).arg(ver) : QString::number(no)));
-        if (taken) set.insert(QStringLiteral("version"), top + 1);
+        if (taken) {
+            // Azonos című elem: a szám új változata; más elemnél a következő szabad szám.
+            q.prepare(QStringLiteral("SELECT title FROM items WHERE cart_no = ? ORDER BY version LIMIT 1"));
+            q.addBindValue(no);
+            const bool same = q.exec() && q.next() && q.value(0).toString().compare(set.value("title").toString(), Qt::CaseInsensitive) == 0;
+            const int category = set.value("category_id").toInt();
+            QString kind;
+            q.prepare(QStringLiteral("SELECT kind FROM categories WHERE id = ?"));
+            q.addBindValue(category);
+            if (q.exec() && q.next()) kind = q.value(0).toString();
+            const int next = same ? 0 : db_->nextCartNo(kind, category);
+            if (next) set.insert(QStringLiteral("cart_no"), next);
+            else set.insert(QStringLiteral("version"), top + 1);
+        }
     }
 
     if (!audio && !fresh)
@@ -1370,6 +1386,7 @@ void Mirror::takeSettings(const QJsonObject &m)
     takingSettings_ = false;
     if (!any) return;
     db_->clearSettingsCache();
+    cartno::applyFormat(cartno::config(db_));
     if (program) emit programSettingsChanged();
     emit settingsChanged();
 }

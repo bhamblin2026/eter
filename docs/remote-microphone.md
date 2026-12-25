@@ -39,7 +39,7 @@ Only the networks allowed in *Settings → Remote control (browser)* can connect
 |---|---|
 | <img src="screenshots/remote-mic-phone-test.jpg" alt="The phone page before going on air: microphone, speech level and the Ask to go on air button" width="300"> | <img src="screenshots/remote-mic-phone-on-air.jpg" alt="The phone page on air: red background, time on air, what plays under the voice, Mute and Finish buttons" width="300"> |
 
-The page follows the language of the phone's browser (English, German, Dutch or Hungarian); the pictures show the Hungarian one.
+The page follows the language of the phone's browser (English, German, Dutch, French or Hungarian); the pictures show the Hungarian one.
 
 Opening a remote microphone does what the studio's microphone button does: the music is lowered, *ON AIR* is shown, and the log entry and
 webhook are made. The microphone button closes remote microphones as well. The automatic switch-off (*Settings → Mic*) applies too.

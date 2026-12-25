@@ -97,6 +97,8 @@ public:
     QVector<ExtReport> takeReports();     // a legutóbbi beolvasások (a jelentéshez és az állapotsorhoz)
     const QVector<ExtReport> &recent() const { return recent_; }
 
+    // Egy fájl a hangtárból; ha még nincs benne, felveszi (a külső playlistek kategóriájába). 0: nem olvasható.
+    int addFile(const QString &path, const QString &artist, const QString &title, const QString &category);
     // Az elem útvonala ezen a gépen (útvonal-megfeleltetés, elválasztók).
     QString mapPath(const QString &path) const;
     // A fájlban szereplő Creator-kategóriák (a beállítások táblázatához).

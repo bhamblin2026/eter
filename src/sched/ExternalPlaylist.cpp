@@ -396,6 +396,18 @@ int ExternalPlaylists::categoryFor(const ext::Line &line)
     return id;
 }
 
+int ExternalPlaylists::addFile(const QString &path, const QString &artist, const QString &title, const QString &category)
+{
+    ext::Line line;
+    line.path = path;
+    line.artist = artist;
+    line.title = title;
+    line.category = category;
+    ExtReport rep;
+    const Resolved r = resolve(line, rep);
+    return r.itemId;
+}
+
 ExternalPlaylists::Resolved ExternalPlaylists::resolve(const ext::Line &line, ExtReport &rep)
 {
     Resolved r;
@@ -601,6 +613,7 @@ int ExternalPlaylists::refresh(const QDateTime &now, int aheadHours)
         const int key = eter::keyOf(hour);
         const ExtFile *f = fileFor(hour, files);
         if (!f || hour.addSecs(-300) <= now) continue;   // az óra küszöbén már nem cseréli (készenlétben lehet)
+        if (db_->hourHeld(key)) continue;                // zárolt vagy foglalt óra: nem változik
         const QString rec = recs.value(QString::number(key));
         if (!rec.isEmpty()) {
             if (!reload || rec == sig(*f)) continue;
@@ -661,17 +674,22 @@ int ExternalPlaylists::importFile(const QString &path, const QDateTime &now, QSt
         if (known ? total > kHourMs * 3 / 2 : p.lines.size() > 40) f.target.hour = -1;
     }
     const QDateTime thisHour = eter::hourStart(now);
-    int hours = 0;
+    int hours = 0, held = 0;
     for (int slot = 0; slot < eter::daySlots(f.target.date); ++slot) {      // ősszel az ismétlődő óra mindkét alkalma
         if (!eter::slotExists(f.target.date, slot)) continue;
         if (f.target.hour >= 0 && eter::slotHour(f.target.date, slot) != f.target.hour) continue;
         const QDateTime hour = eter::slotStart(f.target.date, slot);
         if (hour < thisHour) continue;
         const int key = eter::keyOf(hour);
+        if (db_->hourHeld(key)) {
+            ++held;
+            continue;
+        }
         db_->deleteSchedulerEntriesAt(key);
         if (importFrom(f, hour, now) >= 0) ++hours;
     }
-    if (!hours && error) *error = TR("A fájl órái már elmúltak, vagy nincs bennük lejátszható elem.");
+    if (!hours && error)
+        *error = held ? TR("A fájl órái zároltak vagy foglaltak, ezért nem változtak.") : TR("A fájl órái már elmúltak, vagy nincs bennük lejátszható elem.");
     return hours;
 }
 

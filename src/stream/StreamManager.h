@@ -30,6 +30,10 @@ public:
     bool wantsProgram() const;
     QSet<QString> inputDevices() const;
     void feedProgram(const float *stereo, int frames);
+    // Hangbuszok: kikapcsolva a buszra állított enkóder is a fő kimenetet kapja.
+    void setBuses(bool on) { buses_ = on; }
+    bool wantsBus(int bus) const;
+    void feedBus(int bus, const float *stereo, int frames);
     void feedInput(const QString &device, const float *stereo, int frames);
 
     void setNowPlayingConfig(const NowPlaying::Config &c);
@@ -64,6 +68,8 @@ private:
     bool everPlayed_ = false;
     QHash<QString, QString> sentTitle_;
     int limit_ = 0;
+    bool buses_ = false;
+    bool fromProgram(const stream::Config &c) const { return !c.inputSource() && !(buses_ && c.bus()); }
     void watch();
     int notifySec_ = 30;
     QHash<QString, qint64> downSince_;                 // enkóder → mióta nem ad (ms)

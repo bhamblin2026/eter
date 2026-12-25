@@ -65,7 +65,7 @@ QString ago(qint64 ms)
 
 // A jogok jelölőnégyzetei (párosításkor és a Jogok… ablakban).
 struct RightsBoxes {
-    QCheckBox *view, *playlist, *live, *stop, *mic, *self;
+    QCheckBox *view, *playlist, *live, *stop, *mic, *self, *vt, *direct;
     explicit RightsBoxes(QVBoxLayout *v, int rights)
     {
         view = new QCheckBox(TR("Nézés (most szól, playlist, keresés a hangtárban)"));
@@ -77,28 +77,37 @@ struct RightsBoxes {
         mic->setObjectName("rightMic");
         self = new QCheckBox(TR("Megnyitás a stúdió nélkül (maga is adásba kapcsolhat, ha a „Távoli élő” be van kapcsolva)"));
         self->setObjectName("rightMicSelf");
+        vt = new QCheckBox(TR("Voice track a böngészőből (a stúdió jóváhagyásával kerül a playlistbe)"));
+        vt->setObjectName("rightVt");
+        direct = new QCheckBox(TR("A voice trackjéhez nem kell jóváhagyás"));
+        direct->setObjectName("rightVtDirect");
+        vt->setChecked(rights & (Vt | VtDirect));
+        direct->setChecked(rights & VtDirect);
         view->setChecked(rights & View);
         playlist->setChecked(rights & Playlist);
         live->setChecked(rights & Live);
         stop->setChecked(rights & Stop);
         mic->setChecked(rights & (Mic | MicSelf));
         self->setChecked(rights & MicSelf);
-        for (QCheckBox *c : {view, playlist, live, stop, mic, self}) v->addWidget(c);
+        for (QCheckBox *c : {view, playlist, live, stop, mic, self, vt, direct}) v->addWidget(c);
         // Nézés nélkül a vezérlés nem használható; aki csak beszélni jön, annak viszont nem kell. Az önálló megnyitás a mikrofon joga.
         auto sync = [this] {
-            const bool needs = playlist->isChecked() || live->isChecked() || stop->isChecked() || !mic->isChecked();
+            const bool needs = playlist->isChecked() || live->isChecked() || stop->isChecked() || !(mic->isChecked() || vt->isChecked());
             if (needs) view->setChecked(true);
             view->setEnabled(!needs);
             if (!mic->isChecked()) self->setChecked(false);
             self->setEnabled(mic->isChecked());
+            if (!vt->isChecked()) direct->setChecked(false);
+            direct->setEnabled(vt->isChecked());
         };
-        for (QCheckBox *c : {playlist, live, stop, mic}) QObject::connect(c, &QCheckBox::toggled, view, sync);
+        for (QCheckBox *c : {playlist, live, stop, mic, vt}) QObject::connect(c, &QCheckBox::toggled, view, sync);
         sync();
     }
     int value() const
     {
         return (view->isChecked() ? View : 0) | (playlist->isChecked() ? Playlist : 0) | (live->isChecked() ? Live : 0) | (stop->isChecked() ? Stop : 0)
-               | (mic->isChecked() ? Mic : 0) | (self->isChecked() ? MicSelf : 0);
+               | (mic->isChecked() ? Mic : 0) | (self->isChecked() ? MicSelf : 0)
+               | (vt->isChecked() ? Vt : 0) | (direct->isChecked() ? VtDirect : 0);
     }
 };
 

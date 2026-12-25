@@ -1,3 +1,4 @@
+#include "ui/Access.h"
 #include "AdsPage.h"
 #include "DateText.h"
 
@@ -215,6 +216,7 @@ AdsPage::AdsPage(Database *db, QWidget *parent) : QWidget(parent), db_(db)
     views_ = new QStackedWidget;
     for (int i = 0; i < 2; ++i) {
         viewBtn_[i] = new QToolButton;
+        Access::free(viewBtn_[i]);
         viewBtn_[i]->setText(names[i]);
         viewBtn_[i]->setCheckable(true);
         viewBtn_[i]->setObjectName(i ? "adsViewPlaces" : "adsViewCampaigns");
@@ -294,10 +296,12 @@ QWidget *AdsPage::buildCampaigns()
     lh->addWidget(add);
     lv->addLayout(lh);
     search_ = new QLineEdit;
+    Access::free(search_);
     search_->setPlaceholderText(TR("Keresés…"));
     search_->setClearButtonEnabled(true);
     lv->addWidget(search_);
     filter_ = new QComboBox;
+    Access::free(filter_);
     filter_->addItems({TR("Futó"), TR("Jövőbeli"), TR("Lejárt"), TR("Mind")});
     filter_->setCurrentIndex(3);
     lv->addWidget(filter_);
@@ -975,15 +979,19 @@ QWidget *AdsPage::buildPlaces()
     auto *dh = new QHBoxLayout;
     dh->addWidget(caption(TR("TELJESÜLÉS")), 1);
     auto *prev = new QToolButton;
+    Access::free(prev);
     prev->setText(QStringLiteral("◀"));
     prev->setAccessibleName(TR("Előző nap"));
     day_ = new QDateEdit(eter::now().date());
+    Access::free(day_);
     day_->setCalendarPopup(true);
     day_->setDisplayFormat(QStringLiteral("yyyy-MM-dd, dddd"));
     auto *next = new QToolButton;
+    Access::free(next);
     next->setText(QStringLiteral("▶"));
     next->setAccessibleName(TR("Következő nap"));
     auto *todayBtn = new QPushButton(TR("Ma"));
+    Access::free(todayBtn);
     dh->addWidget(prev);
     dh->addWidget(day_);
     dh->addWidget(next);
@@ -1016,6 +1024,7 @@ QWidget *AdsPage::buildPlaces()
     blocks_->setMinimumHeight(150);
     rv->addWidget(blocks_, 2);
     auto *exp = new QPushButton(TR("Riportok…"));
+    Access::free(exp);
     exp->setObjectName("adsReports");
     exp->setToolTip(TR("Ütemezett riport (mely órákra van betervezve egy kampány) és adásigazolás (az adásba ment spotok) egy választott időszakra vagy a kampány idejére, CSV-be menthetően."));
     connect(exp, &QPushButton::clicked, this, &AdsPage::openReports);

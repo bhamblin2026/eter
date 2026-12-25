@@ -145,6 +145,7 @@ private:
     Item item_;
     QLineEdit *title_, *artist_, *album_, *genre_;
     QSpinBox *year_;
+    QSpinBox *number_ = nullptr, *version_ = nullptr;     // cart-szám és változat
     QLineEdit *comment_ = nullptr;
     QComboBox *ending_ = nullptr;
     QSpinBox *rest_ = nullptr;

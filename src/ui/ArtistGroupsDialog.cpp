@@ -117,7 +117,7 @@ void ArtistGroupsDialog::get(const QString &path, const std::function<void(const
 {
     QNetworkRequest req{QUrl(mbBase() + path)};
     req.setHeader(QNetworkRequest::UserAgentHeader,
-                  QStringLiteral("Eter/%1 ( https://github.com/laczfy001/eter )").arg(QCoreApplication::applicationVersion()));
+                  QStringLiteral("Eter/%1 ( https://eter.co.hu )").arg(QCoreApplication::applicationVersion()));
     req.setRawHeader("Accept", "application/json");
     req.setTransferTimeout(20000);
     QNetworkReply *r = nam_.get(req);

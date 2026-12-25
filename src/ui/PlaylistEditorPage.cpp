@@ -1,3 +1,5 @@
+#include "core/CartNumbers.h"
+#include "ui/Access.h"
 #include "i18n.h"
 #include "Widgets.h"
 #include "PlaylistEditorPage.h"
@@ -46,8 +48,10 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     segL->setContentsMargins(2, 2, 2, 2);
     segL->setSpacing(2);
     segSaved_ = new QToolButton;
+    Access::free(segSaved_);
     segSaved_->setText(TR("Mentett playlistek"));
     segDays_ = new QToolButton;
+    Access::free(segDays_);
     segDays_->setText(TR("Generált napok"));
     segDays_->setToolTip(TR("Az ütemező által generált napok (például a holnapi) szerkesztése: minden változás azonnal az adás-playlistbe kerül"));
     for (QToolButton *b : {segSaved_, segDays_}) {
@@ -85,6 +89,7 @@ PlaylistEditorPage::PlaylistEditorPage(Database *db, QWidget *parent) : QWidget(
     lbody->setContentsMargins(10, 10, 10, 10);
     lbody->setSpacing(8);
     filter_ = new QComboBox;
+    Access::free(filter_);
     filter_->setIconSize(QSize(12, 12));
     filter_->setAccessibleName(TR("Playlist kategória szűrő"));
     saved_ = new QListWidget;
@@ -490,7 +495,7 @@ void PlaylistEditorPage::refreshTable()
     mono.setPixelSize(12);
     for (int r = 0; r < items_.size(); ++r) {
         const Item &it = items_[r];
-        const QString cells[5] = {QString::number(r + 1), it.title, it.artist, it.categoryName, formatMs(it.durationMs)};
+        const QString cells[5] = {QString::number(r + 1), cartno::listed(it), it.artist, it.categoryName, formatMs(it.durationMs)};
         for (int c = 0; c < 5; ++c) {
             auto *cell = table_->item(r, c);
             if (!cell) {

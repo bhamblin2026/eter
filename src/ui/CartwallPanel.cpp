@@ -1,3 +1,6 @@
+#include "core/CartNumbers.h"
+#include "core/CartRotation.h"
+#include "core/StationTime.h"
 #include "i18n.h"
 #include "CartwallPanel.h"
 #include "Library.h"
@@ -178,6 +181,22 @@ void CartButton::paintEvent(QPaintEvent *)
     p.setPen(dim);
     text(r.adjusted(8, 6, -8, -6), Qt::AlignLeft | Qt::AlignTop, QString::number(slot_ + 1));
     p.setFont(mono);
+    if (cart_.loop) {                                         // ismétlődő: körbefutó nyíl a sorszám mellett
+        const QRectF a(r.left() + 8 + QFontMetricsF(small).horizontalAdvance(QString::number(slot_ + 1)) + 6, r.top() + 7.5, 10, 10);
+        p.setPen(QPen(playing_ ? fg : dim, 1.6, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(a, 60 * 16, 290 * 16);
+        const QPointF tip(a.center().x() + 2.5, a.top() + 0.7);
+        p.drawLine(tip, tip + QPointF(-0.6, -3));
+        p.drawLine(tip, tip + QPointF(-3, 1.4));
+    }
+    if (cart_.cartNo > 0 && QSettings().value(QStringLiteral("numbers/cart"), false).toBool()) {
+        p.setFont(small);
+        p.setPen(playing_ ? fg : dim);
+        const double x = 8 + QFontMetricsF(small).horizontalAdvance(QString::number(slot_ + 1)) + (cart_.loop ? 22 : 6), room = r.width() - x - 56;
+        text(QRectF(r.left() + x, r.top() + 6, std::max(0.0, room), 16), Qt::AlignLeft | Qt::AlignTop, QFontMetrics(small).elidedText(cart_.rotating > 1 ? cartno::format(cart_.cartNo, 0) + QStringLiteral(" · ") + TR("%1 v.").arg(cart_.rotating) : cartno::format(cart_.cartNo, cart_.version), Qt::ElideRight, int(room)));
+        p.setFont(mono);
+    }
     p.setPen(playing_ ? fg : dim);
     const qint64 shown = playing_ ? std::max<qint64>(0, cart_.durationMs - posMs_) : cart_.durationMs;
     QString time = QStringLiteral("%1:%2").arg(shown / 60000).arg(shown / 1000 % 60, 2, 10, QLatin1Char('0'));
@@ -440,7 +459,7 @@ void CartwallPanel::reloadCarts()
     for (int i = 0; i < kSlots; ++i) {
         buttons_[i]->setCart(carts_[i], color);
         const int voice = voiceOf(wallId_, i);
-        buttons_[i]->setPlaying(voice >= 0, voice >= 0 ? source(voice).position() * 1000 / eter::kRate : 0);
+        buttons_[i]->setPlaying(voice >= 0, voice >= 0 ? source(voice).position() * 1000 / eter::kRate - voices_[voice].inMs : 0);
     }
     layoutGrid();
     int used = 0, shown = 0, hidden = 0;
@@ -893,6 +912,12 @@ void CartwallPanel::cartMenu(int slot, const QPoint &globalPos)
             a->setCheckable(true);
             a->setChecked(carts_[slot].spanW == s.w && carts_[slot].spanH == s.h);
         }
+        {
+            QAction *loop = menu.addAction(TR("Ismétlés, amíg le nem állítják"), this, [this, slot] { setCartLoop(slot, !carts_[slot].loop); });
+            loop->setCheckable(true);
+            loop->setChecked(carts_[slot].loop);
+            loop->setEnabled(!carts_[slot].path.contains(QLatin1String("://")));
+        }
         menu.addAction(TR("Gomb ürítése"), this, [this, slot] {
             const int voice = voiceOf(wallId_, slot);
             if (voice >= 0) source(voice).fadeOutAndStop(150);
@@ -901,6 +926,21 @@ void CartwallPanel::cartMenu(int slot, const QPoint &globalPos)
         });
     }
     menu.exec(globalPos);
+}
+
+void CartwallPanel::setCartLoop(int slot, bool on)
+{
+    if (slot < 0 || slot >= kSlots || carts_[slot].slot < 0) return;
+    Cart c = carts_[slot];
+    c.loop = on;
+    if (c.itemId) {                              // a hangtár címét és hosszát a gomb továbbra is követi
+        const Item it = db_->item(c.itemId);
+        if (c.label == it.title) c.label.clear();
+        c.durationMs = it.durationMs;
+    }
+    db_->setCart(wallId_, c);
+    reloadCarts();
+    if (voiceOf(wallId_, slot) >= 0) emit message(TR("A következő indítástól érvényes."));
 }
 
 void CartwallPanel::pickFromLibrary(int slot)
@@ -1032,7 +1072,7 @@ void CartwallPanel::trigger(int slot)
         emit message(TR("A %1. gomb nem fér el a rácsban (nagyobb rács kell, vagy kisebb gombok).").arg(slot + 1));
         return;
     }
-    const Cart &cart = carts_[slot];
+    Cart &cart = carts_[slot];
     if (cart.slot < 0) {
         cartMenu(slot, buttons_[slot]->mapToGlobal(QPoint(12, buttons_[slot]->height() / 2)));
         return;
@@ -1051,6 +1091,29 @@ void CartwallPanel::trigger(int slot)
         emit message(TR("Egyszerre legfeljebb %1 cart szólhat.").arg(eter::Engine::kCartVoices));
         return;
     }
+    // Rotáló szám: most dől el, melyik változat szól.
+    if (cart.itemId && cart.cartNo > 0 && cartrot::any(db_)) {
+        QSet<int> gone;
+        for (const Item &it : db_->itemVersions(cart.cartNo))
+            if (it.hasAudioFile() && !QFileInfo::exists(it.path)) gone.insert(it.id);
+        cartrot::Rotations rot(db_, gone);
+        if (const cartrot::Cart *c = rot.cart(cart.cartNo); c && c->set.on()) {
+            const Item it = rot.next(cart.cartNo, eter::now());
+            if (!it.id) {
+                emit message(TR("A(z) %1 számnak most nincs érvényes változata.").arg(cartno::format(cart.cartNo, 0)));
+                return;
+            }
+            rot.commit(db_, cart.cartNo);
+            if (it.cartNo != cart.cartNo) rot.commit(db_, it.cartNo);
+            cart.path = it.path;
+            cart.cueInMs = it.cueInMs;
+            cart.cueOutMs = it.cueOutMs;
+            cart.durationMs = it.airMs();
+            if (it.cartNo == cart.cartNo) cart.version = it.version;
+            const auto wall = std::find_if(walls_.cbegin(), walls_.cend(), [this](const Cartwall &w) { return w.id == wallId_; });
+            buttons_[slot]->setCart(cart, wall == walls_.cend() ? QColor() : QColor(wall->color));
+        }
+    }
     std::string err;
     auto &src = source(voice);
     src.takeFinished();
@@ -1058,8 +1121,12 @@ void CartwallPanel::trigger(int slot)
         emit message(TR("Nem játszható le: %1 – %2").arg(cart.label, QString::fromStdString(err)));
         return;
     }
+    // A hangtárelem kezdő- és végpontja (Cue In, Cue Out) itt is érvényes.
+    if (cart.cueInMs > 0) src.seek(cart.cueInMs * eter::kRate / 1000);
+    src.setEnd(cart.cueOutMs * eter::kRate / 1000);
+    if (cart.loop && !src.setLoop(cart.cueInMs * eter::kRate / 1000)) emit message(TR("Ez a hang túl rövid az ismétléshez, egyszer szól: %1").arg(cart.label));
     src.play();
-    voices_[voice] = {wallId_, slot};
+    voices_[voice] = {wallId_, slot, cart.cueInMs};
     buttons_[slot]->setPlaying(true, 0);
     emit started(slot, cart.label);
 }
@@ -1072,6 +1139,17 @@ void CartwallPanel::stopAll(int fadeMs)
         voices_[v] = Voice();
     }
     for (CartButton *b : buttons_) b->setPlaying(false, 0);
+}
+
+QVector<CartwallPanel::Sounding> CartwallPanel::sounding() const
+{
+    QVector<Sounding> out;
+    for (int v = 0; v < eter::Engine::kCartVoices; ++v)
+        if (voices_[v].wallId >= 0) {
+            auto &src = const_cast<CartwallPanel *>(this)->source(v);
+            out.push_back({voices_[v].wallId, voices_[v].slot, std::max<qint64>(0, src.playEnd() - src.position()) * 1000 / eter::kRate, src.looping()});
+        }
+    return out;
 }
 
 bool CartwallPanel::anyPlaying() const
@@ -1099,7 +1177,7 @@ void CartwallPanel::tick(float *peakL, float *peakR)
         }
         any = true;
         if (voice.wallId == wallId_ && voice.slot >= 0 && voice.slot < kSlots)
-            buttons_[voice.slot]->setPlaying(true, src.position() * 1000 / eter::kRate);
+            buttons_[voice.slot]->setPlaying(true, src.position() * 1000 / eter::kRate - voice.inMs);
     }
     stop_->setEnabled(any);
 }

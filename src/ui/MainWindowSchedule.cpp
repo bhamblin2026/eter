@@ -135,6 +135,13 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
         return !ids->isEmpty();
     };
 
+    // Zárolt rész távolról nem módosítható: a feloldás a stúdióban történik.
+    auto lockedBy = [&](const QVector<int> &ids, bool target, bool moving) -> QString {
+        const int before = m.value("before").toInt();
+        const QString bad = lockProblem(ids, target && before ? indexOfRow(before) : -1, target ? db_->playlistFor(date, key % 100) : 0, moving);
+        return bad.isEmpty() ? bad : bad + TR(": a stúdióban oldható fel.");
+    };
+
     if (op == QLatin1String("days")) {
         sendRemoteDays(true);
         return ack({});
@@ -145,6 +152,7 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
         QVector<int> ids;
         if (!waiting(&ids)) return ack(TR("Csak a még várakozó sorok rendezhetők át."));
         const QString title = rowById(ids.first())->item.title;
+        if (const QString bad = lockedBy(ids, true, true); !bad.isEmpty()) return ack(bad);
         dayOps_->move(ids, m.value("before").toInt(), db_->playlistFor(date, key % 100));
         return done(TR("sorrend: %1 (%2)").arg(title, hourName()));
     }
@@ -154,6 +162,7 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
             if (db_->item(v.toInt()).id) items << v.toInt();
         if (items.isEmpty()) return ack(TR("Az elem már nincs a hangtárban."));
         if (items.size() > 200) return ack(TR("Egyszerre legfeljebb 200 elem szúrható be."));
+        if (const QString bad = lockedBy({}, true, false); !bad.isEmpty()) return ack(bad);
         dayOps_->insert(items, m.value("before").toInt(), db_->playlistFor(date, key % 100));
         return done(items.size() == 1 ? TR("beszúrva: %1").arg(db_->item(items.first()).title) : TR("%1 elem beszúrva").arg(items.size()));
     }
@@ -161,10 +170,13 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
         QVector<int> ids;
         if (!waiting(&ids)) return ack(TR("Csak a még várakozó sor törölhető."));
         const QString title = rowById(ids.first())->item.title;
+        if (const QString bad = lockedBy(ids, false, false); !bad.isEmpty()) return ack(bad);
         dayOps_->remove(ids);
         return done(TR("törölve: %1").arg(title));
     }
     if (op == QLatin1String("hourCopy") || op == QLatin1String("hourPaste")) {
+        if (op == QLatin1String("hourPaste"))
+            if (const QString bad = lockedBy({}, true, false); !bad.isEmpty()) return ack(bad);
         // A másolt óra szerkesztőnként külön: a stúdióét nem írja felül.
         std::swap(hourClip_, remoteClips_[me]);
         const bool copy = op == QLatin1String("hourCopy");
@@ -173,6 +185,7 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
         return done(copy ? QString() : TR("óra beillesztve: %1").arg(hourName()), QJsonObject{{"n", n}});
     }
     if (op == QLatin1String("hourClear")) {
+        if (const QString bad = lockedBy({}, true, false); !bad.isEmpty()) return ack(bad);
         const int n = dayOps_->clearHour(db_->playlistFor(date, key % 100));
         return done(TR("óra törölve: %1").arg(hourName()), QJsonObject{{"n", n}});
     }
@@ -188,6 +201,7 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
         for (const SavedPlaylist &p : db_->savedPlaylists())
             if (p.id == id) name = p.name;
         if (name.isEmpty() || db_->savedPlaylistItems(id).isEmpty()) return ack(TR("Ez a playlist üres, nincs mit beilleszteni."));
+        if (const QString bad = lockProblem({}, firstMovable(), 0, false); !bad.isEmpty()) return ack(bad + TR(": a stúdióban oldható fel."));
         insertSavedPlaylist(id);
         return done(TR("playlist beillesztve: %1").arg(name));
     }

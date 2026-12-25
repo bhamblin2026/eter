@@ -136,7 +136,7 @@ QString MainWindow::remoteMicTest(const QString &what)
     else if (w[0] == QLatin1String("live")) remoteCtl_->setLive(w.value(1) == QLatin1String("1"));
     else if (w[0] == QLatin1String("button")) toggleMic();
     else if (w[0] == QLatin1String("kill")) remoteCtl_->disableAll();
-    else if (w[0] == QLatin1String("next")) next();
+    else if (w[0] == QLatin1String("next")) nextNow();
     else if (w[0] == QLatin1String("presenter")) setPresenterMode(w.value(1) == QLatin1String("1"));
     else if (w[0] == QLatin1String("shot")) return grab().save(w.value(1)) ? QStringLiteral("kép") : QStringLiteral("nincs kép");
     else if (w[0] == QLatin1String("freeze")) QThread::msleep(w.value(1).toUInt());

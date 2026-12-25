@@ -25,7 +25,7 @@ inline QColor green("#45d483");
 inline QColor red("#ff8f85");
 inline QColor waveIdle("#4a5160");
 
-enum class Icon { Play, Pause, Stop, Eject };
+enum class Icon { Play, Pause, Stop, Eject, Shield, Lock };
 
 void apply(QApplication &app);
 
@@ -116,6 +116,7 @@ QColor meterColor(int i);                   // szintjelzők: 0 alacsony, 1 köze
 QColor effectiveRole(const QString &key);   // a ténylegesen használt szín (olvashatósági igazítás után)
 void loadColors();
 QString styleSheet();
+void reloadSettings();                      // a beállítások kívülről változtak: a gyorsítótárak újra, majd reapply()
 void reapply();                             // a megváltozott színek alkalmazása (a stíluslap újra)
 QString baseFamily();                       // az alkalmazás betűcsaládja: Windowson Segoe UI, máshol (vagy ha nincs) az IBM Plex Sans
 int fontPx();                               // a program betűmérete (11–22 px, alap 13): élőben érvényes

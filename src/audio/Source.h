@@ -5,6 +5,7 @@
 #include "Decoder.h"
 #include "Stream.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -59,6 +60,7 @@ public:
     static void setGainLookup(std::function<float(const std::string &)> f);
     static float gainFor(const std::string &path);
     void refreshItemGain() { if (loaded()) itemGain_.store(gainFor(path_)); }
+    void setItemGain(float g) { itemGain_.store(g); }        // másolatból játszott elemnél: az eredeti útvonalé
     float itemGain() const { return itemGain_.load(); }
     void setEnvelope(const std::vector<std::pair<int64_t, float>> &points);
 
@@ -71,6 +73,19 @@ public:
     double tempo() const { return tempo_.load(); }
     int64_t position() const;
     int64_t duration() const { return duration_.load(); }
+    // Az elem beállított vége (Cue Out, a fájl elejétől): itt ér véget a lejátszás, mintapontosan, rövid (10 ms-os)
+    // lecsengéssel. 0: a fájl vége. Ha a lejátszás már e pont után áll (oda kattintottak), a fájl végéig szól.
+    void setEnd(int64_t frame) { end_.store(std::max<int64_t>(0, frame)); }
+    int64_t end() const { return end_.load(); }
+    int64_t playEnd() const                      // ahol a lejátszás véget ér
+    {
+        const int64_t d = duration_.load(), e = end_.load();
+        return e > 0 && (d <= 0 || e < d) ? e : d;
+    }
+    // Ismétlés: a `from` és a vég (setEnd, ennek híján a fájl vége) közötti rész megszakítás nélkül újra és újra szól, amíg
+    // le nem állítják. Betöltés után, indítás előtt hívandó; élő bemenetnél nincs. A pozíció körönként visszaugrik.
+    bool setLoop(int64_t from);
+    bool looping() const { return loop_.load(); }
     void setDuration(int64_t frames) { duration_.store(frames); }
 
     // Igaz, ha a legutóbbi hívás óta a lejátszás a végére ért vagy kiúszott.
@@ -79,7 +94,7 @@ public:
     void takePeaks(float &l, float &r);
 
     // Hangszálról hívandó: hozzákeveri a saját jelét `out`-hoz.
-    void mixInto(float *out, int frames);
+    void mixInto(float *out, int frames, float *pre = nullptr);     // pre: ugyanez a csatorna hangereje (a fader) nélkül
 
 private:
     void decodeLoop();
@@ -109,7 +124,9 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<bool> finished_{false};
     std::atomic<int64_t> pos_{0};
-    std::atomic<int64_t> duration_{0};
+    std::atomic<int64_t> duration_{0}, end_{0};
+    std::atomic<bool> loop_{false};
+    std::atomic<int64_t> loopFrom_{0}, loopTo_{0};   // loopTo_: 0, amíg a fájl tényleges vége nem ismert
     std::atomic<double> tempo_{1.0};
     double posFrac_ = 0;                // a pozíció törtrésze nyújtásnál (a ringMtx_ védi)
     std::atomic<float> gain_{1.f};

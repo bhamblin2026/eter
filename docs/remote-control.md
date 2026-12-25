@@ -97,7 +97,7 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | Command  | Right    | Arguments                                                               |
 |----------|----------|-------------------------------------------------------------------------|
 | `search` | view     | `q`: 1–100 characters; `id`: 1–32 letters/digits (echoed with the results) |
-| `add`    | playlist | `item`: library item id; `where`: `"end"` or `"next"`                   |
+| `add`    | playlist | `item`: library item id; `where`: `"end"`, `"next"` or a playlist row id (before that row) |
 | `move`   | playlist | `rows`: 1–50 playlist row ids; `where`: `"end"`, `"next"` or a row id    |
 | `remove` | playlist | `rows`: 1–50 playlist row ids                                            |
 | `undo`   | playlist | –                                                                        |
@@ -105,10 +105,12 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | `mode`   | live     | `kind`: `"manual"`, `"assist"` or `"auto"`; `confirm`: true/false (see below) |
 | `auto`   | live     | `on`: true/false (older pages; Auto or Manual, without the confirmation)  |
 | `fixauto`| live     | `on`: true/false (the persistent *Auto timing* switch for fixed points)   |
+| `emergency`| live   | `on`: true/false (start the emergency programme set for *Started by hand*, or go back to the normal one) |
 | `play`   | live     | `player`: `"A"`, `"B"` or `"C"`; refused when it is empty or already playing |
 | `cue`    | live     | `player`: back to its cue point, ready; refused while it plays           |
 | `fade`   | stop     | `player`: fades it out, like *Fade out* in the studio (silence may follow) |
 | `cart`   | live     | `wall`: cartwall id; `slot`: 0–255                                       |
+| `cartstop` | live   | –  (stops every playing cart, nothing else)                              |
 | `stop`   | stop     | –  (the studio hears a signal and has 5 s to cancel it)                  |
 | `micair` | micself  | `on`: true/false: opens or closes the device's own remote microphone (needs *Remote live*) |
 
@@ -126,17 +128,37 @@ signature, valid for 60 s). Éter answers `{payload, sig}`:
 ```json
 {"v":1,"ts":…,"seq":…,"station":"…","live":true,"state":"onair","auto":true,"mode":"auto","modeGuard":false,"warn":{"s":10,"p":1000,"c":"#e5383b","t":"#ffffff"},
  "hour":{"leftMs":…,"fix":{"at":"14:00:00","inMs":…,"title":…,"diffMs":…,"soft":false,"ok":true}},
- "players":[{"p":"A","title":…,"st":"playing"}],"health":{"missing":0,"db":true,"stream":{"on":1,"active":1,"error":false},"rec":true},
+ "dayMs":…,"players":[{"p":"A","title":…,"artist":…,"st":"playing","posMs":…,"durMs":…,"cueMs":…,"mixMs":…}],"health":{"missing":0,"db":true,"stream":{"on":1,"active":1,"error":false},"rec":true},
  "now":{"title":…,"artist":…,"player":"A","durMs":…,"posMs":…,"mixOutMs":…},
- "playlist":[…up to 60 rows…],"carts":[…up to 12 walls…],"devices":{"<id>":{"name":…,"rights":[…]}},
+ "playlist":[…up to 60 rows…],"pl":{"n":…,"wait":…,"waitMs":…,"rev":"…"},"carts":[…up to 12 walls…],"cartsOn":[{"w":1,"s":4,"leftMs":…}],"devices":{"<id>":{"name":…,"rights":[…]}},
  "acks":[{"dev":"…","seq":…,"ok":true,"msg":"…"}],"search":{"<dev>":{"id":"…","items":[…]}}}
 ```
 
 `state` is `onair`, `idle`, `offair` or `emergency`. `health.emergency` is there only during an emergency and holds the reason
-as text.
+as text. `emg` is there only if an emergency programme is set up: `on`, and while it plays, `title` and `artist`. `dayMs` is Éter's time of day in milliseconds. The times of a player are counted from the start of the file; `durMs` is where it ends
+(its *Cue Out*), and `mixMs`, where the next item starts, is there only for the player on air. `pl` describes the whole playlist: `n` rows,
+of them `wait` still to come in `waitMs`; `rev` changes when the rows change.
 
 The browser shows it only if the signature verifies with the pinned `Epub`, `ts` is fresh and `seq` did not go
 backwards; otherwise it shows *invalid or forged state* and disables the controls.
+
+## Queries
+
+What does not fit in the state is asked for separately: `POST /api/query {payload, sig}`, signed as `ETR1 query\n` + payload:
+
+```json
+{"v":1,"dev":"3fa9c1d2e8b0","id":"9f31c2aa","ts":1764841562001,"what":"lib","args":{"q":"","cat":0,"sort":"title","from":0}}
+```
+
+| `what` | Arguments | Answer |
+|--------|-----------|--------|
+| `rows` | `from`: position, counted from the first row of the state's `playlist` | up to 100 `rows`, and `n` |
+| `cats` | – | `cats`: id, name, item count, colour |
+| `lib`  | `q`: up to 100 characters, may be empty; `cat`: category id with its subcategories, 0 for all; `sort`: `"title"`, `"artist"` or `"new"`; `from` | up to 50 `items`, and `n`; or `busy: true` while Éter builds its index: ask again |
+
+A query changes nothing, so it has no sequence number: it needs the *view* right, a time stamp within 60 s, and at most 120 are answered per
+minute per device. The answer is `{payload, sig}`, signed as `ETR1 reply\n` + payload; its payload holds the `dev`, `id` and `what` of the
+question and the result in `data`, and the page drops an answer that does not match its question.
 
 ## HTTP
 
@@ -147,6 +169,7 @@ backwards; otherwise it shows *invalid or forged state* and disables the control
 | POST   | `/api/pair`        | pairing (10 attempts per minute per address)                 |
 | GET    | `/api/pair-status` | pairing outcome, only for the pairing's own request          |
 | POST   | `/api/cmd`         | a signed command                                             |
+| POST   | `/api/query`       | a signed, read-only question                                  |
 | GET    | `/api/state`       | the signed state (read signature needed)                     |
 
 Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
@@ -172,6 +195,22 @@ The last three need the header `X-Eter-Mic: <sid>`. The session ends when no aud
 The sid and the audio are protected by TLS only. With Éter's own certificate the person accepts it once on the phone; *Settings → Remote microphone*
 shows its SHA-256 fingerprint for comparison. The signatures of `open` let both sides recognise each other regardless of the certificate, and
 opening a microphone without the studio is a signed command. With Tailscale the server listens on 127.0.0.1 only and `tailscale serve` does the TLS.
+
+
+## Voice tracking
+
+The same HTTPS server serves the page `/vt` when *Voice track from the browser* is on. `POST /api/vt/open` works like `/api/mic/open`, signed over
+`"ETR1 vt\n" + dev + "\n" + ts + "\n" + nonce`; the device needs the `vt` right. Answer: `{sid, name, sig}`, signed over
+`"ETR1 vtopen\n" + nonce + "\n" + sid`. The other requests carry the sid in the `X-Eter-Vt` header; it is valid for a day.
+
+| Method | Path | Content |
+|--------|------|---------|
+| GET  | `/api/vt/hours` | the coming hours with a playlist: `{hours: [{key, day, hour, songs}]}` |
+| GET  | `/api/vt/hour?key=` | the rows of an hour; `gap`: speech may go before this row; `tail`, `end`: where the downloadable end of the item begins and where the item ends (ms) |
+| GET  | `/api/vt/audio?entry=&part=tail\|head` | the end or the beginning of an item, MP3, at its on-air level |
+| POST | `/api/vt/up?id=&at=` | a part of a recording (mono, 16 bit, little-endian), at most 256 KB; answer `{have}`: the bytes received so far, -1 if it is already complete |
+| POST | `/api/vt/finish` | `{id, from, to, fromTitle, toTitle, when, start, next, rate, sha}`: `start` is the start of the speech in the previous item (ms), `next` the start of the next item after that (ms, `null`: after the speech), `sha` the SHA-256 of the samples. Answer `{state, note}`: 0 waiting, 1 in the playlist, 2 rejected, 3 in the library |
+| GET  | `/api/vt/mine` | the state of the device's recordings of the last two weeks |
 
 ## Studio side
 

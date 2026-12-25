@@ -4,6 +4,7 @@
 #include "core/SmartMixConfig.h"
 #include "net/WebSync.h"
 #include "net/RemoteControl.h"
+#include "net/RemoteVt.h"
 #include "audio/SmartMix.h"
 #include "audio/Engine.h"
 #include "db/Database.h"
@@ -57,6 +58,7 @@ class QPainter;
 class QStyleOptionViewItem;
 class QStackedWidget;
 
+struct DayPlan;               // core/DayPlan.h
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -289,7 +291,8 @@ public:
     QString rowStatusDebug() const;     // a sorok állapotfelirata (fejlesztéshez)
 
 public slots:
-    void next();
+    void next();                         // a Következő gomb: védett műsor közben kérdez
+    void nextNow();                      // kérdés nélkül (pult, MIDI, távvezérlés)
 
 signals:
     void devicesChanged();
@@ -330,6 +333,14 @@ private:
         QString note;                     // felirat a sor fölött (az órasémák „Jegyzet” eleme)
         ClockTrans trans;                 // az óraséma szerinti átmenet (belépés, kilépés)
         bool parked = false;              // kihagyva, de a helyén marad: nem szól, nem számít az időbe (Pending marad)
+        int lock = 0;                     // 1: zárolt elem, 2: zárolt sorrend (az óra zárolása: rowLock())
+        QString lockInfo;                 // ki, mikor, miért (JSON)
+        int programId = 0;                // védett műsor eleme (programs.id)
+        bool guarded = false;             // a műsor védett: fix pont, időzítés és az igazítás nem bántja
+        int rot = 0;                      // cart-rotáció (Entry::rot)
+        int rotCart = 0, rotOwn = 0;      // a sor saját száma és eleme, amíg a tartalék szám eleme áll benne
+        int cartNo() const { return rotCart ? rotCart : item.cartNo; }
+        bool natural = false;             // természetes lejátszás: a teljes fájl, csenddel, áttűnés nélkül
         bool live() const { return (state == Pending || state == Cued) && !parked; }
     };
     // A táblázat egy sora: playlist-sor, vagy egy blokk fejléce (row < 0; first/count: a blokk sorai).
@@ -373,6 +384,7 @@ private:
         int vtItemId = 0;                 // voice track az átmenet fölött
         qint64 vtOffsetMs = 0;
         double vtDuckDb = -9;
+        bool saved = false;               // erre a párra mentett átmenet tartozik (Mix editor)
         bool nonMusic = false;            // nem zenei elem saját beállítás nélkül: a mix pontnál nem halkul
     };
     // A kimenő elem időzített vége: a mix pont után tovább szól, és a beállított végpontján úszik ki.
@@ -387,6 +399,8 @@ private:
     void startVoiceTrack(int itemId, double duckDb);
     void endVoiceTrack(const QString &reason);
     MixPlan planFor(int outPlayer, int inPlayer);
+    void limitToCueOut(MixPlan &plan, const Row &outRow, int outPlayer);
+    void extendEndForPlan(int player, const MixPlan &plan);
     QString rowPlayerStatus(const Row &row) const;   // „ADÁSBAN · B”, „KIÚSZIK · A”, „KÉSZENLÉT · C”
     int autoMixMode(const Row *from, const Row *to, bool hasSaved) const;
     MixPlan planForBase(int outPlayer, int inPlayer);
@@ -616,6 +630,58 @@ private:
     RemoteControl *remoteCtl_ = nullptr;
     // Távoli mikrofonok (MainWindowRemoteMic.cpp)
     void setupRemoteMic();
+    // Cart-számok (MainWindowNumbers.cpp)
+    bool numbersInList_ = false, numbersOnPlayers_ = false;
+    QPointer<class NumbersDialog> numbers_;
+    QPointer<QDialog> loadNumber_;
+    QString listTitle(const Item &it) const;
+    void refreshRowNumbers();
+    QString playerTitle(const Item &it) const;
+    Item itemByNumber(const QString &text) const;
+public:
+    void applyNumberFormat();
+    static QString who() { return lockWho(); }
+    void openNumbers();
+    void openLoadByNumber();
+    QSet<int> missingItems() const { return missingItems_; }
+private:
+    // Cart-rotáció (MainWindowRotation.cpp)
+    QSet<int> noVersion_;                              // rotáló sorok, amelyeknek a kezdésükkor nem lesz érvényes változata
+    QPointer<class CartDialog> cartDlg_;
+    void setRowItem(Row &row, const Item &it, int rot);
+    void expectVersions();
+    bool decideVersion(Row &row);
+    QString rotChip(const Row &row) const;
+    QString rotTip(const Row &row) const;
+    int ownItem(const Row &row) const;
+    void pinTyped(const QString &text, int rowId);
+    void fixVersion(int rowId, int itemId);
+    void rotateRow(int rowId);
+    void addVersionMenu(QMenu &menu, const Row &row);
+public:
+    void openCart(int cartNo);
+    int fixedRowsOf(int cartNo, bool rotate);
+    void previewItem(int itemId);                      // másodszorra leállítja
+private:
+    // Voice track a böngészőből (MainWindowVt.cpp)
+    RemoteVt *remoteVt_ = nullptr;
+    QPointer<class VtInboxDialog> vtInbox_;
+    QPushButton *vtInboxBtn_ = nullptr;
+    void setupRemoteVt();
+    void updateVtButton();
+    bool vtGap(const Row &a, const Row &b) const;
+    QVector<int> vtRows(int key) const;
+    QJsonArray vtHours();
+    QJsonObject vtHour(int key);
+    bool vtAdjacent(const RemoteVt::Take &t, QString *why) const;
+    bool placeTake(RemoteVt::Take &t, bool byHand, QString *why);
+    bool vtAsRecorded(int fromItem, int toItem, int vtItem) const;
+public:
+    RemoteVt *remoteVt() const { return remoteVt_; }
+    void openVtInbox();
+    bool approveTake(const QString &id, QString *why);
+    void previewTake(const QString &id);
+private:
     void updateRemoteMicDock();
     void addPresenterMicBar();
     QJsonObject remoteMicInfo();
@@ -629,6 +695,7 @@ private:
     QAction *remoteKill_ = nullptr;
     QString remoteLastCmd_;
     QJsonArray remoteCarts_;
+    QHash<int, QString> remoteCatColors_;     // kategória → szín a böngészős lapnak
     QElapsedTimer remoteCartsAge_;
     QPointer<QDialog> remoteStop_;
 public:
@@ -638,6 +705,11 @@ public:
     void reconfigureRemoteMic();
     QString remoteMicTest(const QString &what);         // fejlesztéshez
     void reconfigureRemoteControl();
+    QJsonObject remoteRow(int i) const;
+    QJsonObject remoteQuery(const QString &what, const QJsonObject &args);
+    void buildRemoteLib();
+    std::shared_ptr<struct RemoteLib> remoteLib_;
+    bool remoteLibBusy_ = false, remoteLibStale_ = true;
     QJsonObject remoteControlState();
 private:
     // Kijelölési sáv (két vagy több kijelölt playlist-sornál)
@@ -665,6 +737,9 @@ private:
         ClockTrans trans;
         bool scheduled = false;
         bool parked = false;
+        int lock = 0;
+        QString lockInfo;
+        int rot = 0;
     };
     struct UndoStep {
         QString who;                       // a távoli szerkesztő, aki a lépést tette (üres: a stúdió)
@@ -702,6 +777,8 @@ private:
     void applyUndo(const UndoStep &step, bool undo);
     void updateUndoActions();
     friend struct PlaylistUndo;
+    friend struct LockGate;
+    friend class Access;
 public:
     void undoPlaylist();
     void redoPlaylist();
@@ -744,6 +821,11 @@ private:
     InfoWindow *info_ = nullptr;
     class MidiControl *midi_ = nullptr;
     void setupMidi();
+    void faderStartControl(const QString &id, bool open, bool ends);
+    class ConsoleControl *console_ = nullptr;       // keverőpult, Ember+ (MainWindowConsole.cpp)
+    QPushButton *consoleBtn_ = nullptr;
+    void setupConsole();
+    QVariant consoleState(const QString &state);
     class QAction *infoAction_ = nullptr;
     QPointer<QDialog> logDialog_;
     QPointer<ItemEditorDialog> itemEditor_;
@@ -854,6 +936,31 @@ private:
     QLabel *sqlStatus_ = nullptr;
     class ServerMonitor *dbMonitor_ = nullptr;
     void setupUiCustom();
+    // Felhasználónkénti munkaterek (MainWindowUsers.cpp)
+public:
+    static constexpr int kDockVersion = 1;                // a mentett panelelrendezés változata
+    void notify(const QString &t) { say(t, 5000); }
+    void startWorkspaces();                               // a főablak megjelenése után
+    void flushWorkspaceState();                           // a panelek mostani állapota a beállításokba
+    void applyWorkspaceLive(bool keepModified = false);                           // a beállítások kívülről változtak: a felület újra
+    void updateUserButton();
+    void openUserSwitch(const QString &uid = {});
+    bool saveWorkspace(bool asNew);
+    bool switchWorkspace(const QString &uid, const QString &sid);   // uid üres: az állomás munkatere
+    void checkStationGroups();                            // az állomás közös beállításait itt átírták: mindenkinek, vagy vissza
+    bool workspaceModified();
+private:
+    void fillUserMenu(class QMenu *m);
+    void watchDockGeometry();
+    int storedPlaylistView();
+    bool transitionNear();
+    bool loadWorkspace(const QString &uid, const QString &sid);
+    int wsSwitchToken_ = 0;                               // egy újabb váltás a várakozót leváltja
+    class QToolButton *userBtn_ = nullptr;
+    QPointer<class QDialog> userDialog_;
+    QByteArray wsDock_;                                   // a panelek állapota a betöltéskor (azonos ablakmérettel)
+    QSize wsDockSize_;
+    bool wsReady_ = false, wsSettling_ = false, wsKeepModified_ = false;
     QList<QPointer<QToolButton>> uiProfileBtns_;
     QToolButton *cleanUiProfileBtn_ = nullptr;
     QDockWidget *uiCustomDock_ = nullptr;
@@ -1049,13 +1156,17 @@ private:
     void cleanupTempVoiceTracks();       // az egyszer használatos gyors voice trackek törlése lejátszás után
     int tempVtTick_ = 0;
     bool autoRemoving_ = false;          // az automatikus igazítás töröl (nem kézi)
-    struct AutoFixState { int applied = 0; qint64 lastTry = 0, lastGapTry = 0; size_t sig = 0; qint64 sigAt = 0; };
+    struct AutoFixState { int applied = 0; qint64 lastTry = 0, lastGapTry = 0, lastPoorTry = 0; size_t sig = 0; qint64 sigAt = 0; };
     QHash<int, AutoFixState> autoFixed_;
     QPointer<QDialog> fixDialog_;
     void updateFixBar();
     void autoAdjustFixes();
+    bool replacePoorFiller(int fixRowId, const QString &how);     // csonka töltelék a fix pont előtt: pontosabb csere, vagy kikerül
 public:
     QString applyAdjustForTest();
+    // ETER_FIXFILL_TEST: az igazítás ismételt lefuttatása után a fix pont előtti elem: mennyi szól el belőle, és mennyi a hossza (ms).
+    std::pair<qint64, qint64> fixFillForTest(int fixItemId);
+    void clearPlaylistForTest();
     void dropOrphanJingles(int fixRowId, const QSet<int> &removed);
     QString skipUntilFixForTest();
 private:
@@ -1070,6 +1181,7 @@ public:
         qint64 afterMs = 0;                            // az eltérés utána (> 0: hiány, < 0: túllógás)
         qint64 trimMs = 0;                             // > 0: az utolsó betett elem töltelék, ennyivel rövidebben szól
         qint64 cost = 0;
+        bool poor = false;                             // a töltelék nagy része nem szólna el: csak végszükségben
         int tier = 0;                                  // a zenei folyam: 0 = illik, 1 = csak a tempó, 2 = az sem
         bool changes() const { return !remove.isEmpty() || !add.isEmpty(); }
     };
@@ -1155,6 +1267,7 @@ public:
     void openSettingsPage(const QString &title);   // a Beállítások egy lapja (a fül felirata)
     void toggleInfoWindow();
     class MidiControl *midiControl() const { return midi_; }
+    class ConsoleControl *console() const { return console_; }
     PlayerWidget *playerWidget(int i) const { return i >= 0 && i < kPlayers ? players_[i] : nullptr; }   // fejlesztéshez
     // A használt lejátszók száma (2: A, B; 3: A, B, C). Gépenkénti beállítás (players/count), alapból 3.
     // Két lejátszónál a C nem kap elemet, és eltűnik a felületről, amint elhallgatott.
@@ -1293,6 +1406,58 @@ private:
     QLabel *schedStatus_ = nullptr;
     class QToolButton *extStatus_ = nullptr;   // „Külső playlist: 15:00 betöltve”
     void updateExtStatus();
+    // Védett műsorok (MainWindowProgram.cpp)
+public:
+    struct ProgramSpec {
+        QString name;
+        QDateTime start;
+        QVector<int> items;
+        GuardSettings set;
+    };
+    int insertProgram(ProgramSpec spec, QString *err);       // a műsor azonosítója, 0: hiba
+    bool restoreProgram(int id);                             // a tervezett műsor kivétele, az eredeti visszaállítása
+    void endProgramNow(int id);                              // befejezés, vissza a normál műsorra
+    void resumeProgram(int id, const QString &how);          // újraindítás után: clock, pos, start, next, normal
+    void openProgramDialog(int id, const QDate &date = {});  // 0: új
+    void askEndProgram(int id);
+    void showProgramAside(int id);
+    static qint64 programItemMs(const Item &it, bool natural);
+    // Az újraindítás utáni folytatás helye; idx < 0: a műsor addigra véget ért.
+    struct ProgramPoint { int idx = -1; qint64 posMs = 0; QString title; };
+    ProgramPoint programPoint(const Program &p, const QString &how, const QDateTime &at) const;
+    const Program *programById(int id) const;
+private:
+    QVector<Program> programs_;                              // a tervezettek és a futó
+    QHash<int, qint64> programSaved_;                        // műsor → a haladás legutóbbi mentése (ms)
+    QHash<int, int> programCur_;                             // műsor → a legutóbb mentett szóló sor
+    QSet<int> programEnding_;                                // a műsor utáni rész már elő van készítve
+    QSet<int> programMiss_;                                  // a műsor miatt kimaradó sorok (előrejelzés)
+    int programHoldRow_ = -1;                                // e sor után megáll („megáll, és a kezelőre vár”)
+    int programResume_ = 0;                                  // újraindítás után erre a műsorra vár a döntés
+    QPointer<QDialog> programAsk_;
+    QFrame *programBar_ = nullptr;
+    class ProgramProgress *programLine_ = nullptr;
+    QLabel *programTitle_ = nullptr, *programInfo_ = nullptr, *programNext_ = nullptr;
+    QPushButton *programEndBtn_ = nullptr, *programMissBtn_ = nullptr;
+    QWidget *buildProgramBar();
+    void updateProgramBar();
+    void loadPrograms();
+    void protectRow(Row &r) const;
+    void applyReservations();
+    bool programHold() const;                                // a fix pontok és az időzítések most várnak
+    const Program *programAt(const QDateTime &t) const;      // védett műsor, amelybe ez az időpont esik
+    void programTick();
+    void saveProgramProgress(Program &p, bool items);
+    QVector<int> missAfterProgram(int from, const QDateTime &end, const Program &p) const;
+    void prepareProgramEnd(int id, const QDateTime &end, bool normal = false);
+    void closeProgram(int id);
+    void addProgramMissed(Program &p, const QDateTime &at, const QString &title, bool event);
+    QStringList programMissedLines(const Program &p) const;
+    QString programAfterText(const Program &p) const;
+    void askProgramNext(int id);
+    void checkProgramResume();
+    void askProgramResume(int id);
+    void fireProgramEvent(const TimedEvent &e, const QDateTime &at);
     int lastGenerateMinute_ = -1;
     int lastGenerateLogHour_ = -1;   // óránként egy naplósor az automatikus generálásról
     int topUpBlockedHour_ = -1;      // a lista hossza szerinti pótlás ebben az órában nem talált elemet
@@ -1321,15 +1486,150 @@ private:
     QSet<int> overrunDecided_;                 // már naplózott döntés
     bool overrunRefreshQueued_ = false;
     bool updateOverrunForecast(const QVector<QDateTime> &at);
-    Item pickHardFiller(int fixRowId, qint64 remainMs, const QSet<int> &avoid) const;
+    Item pickHardFiller(int fixRowId, qint64 remainMs, const QSet<int> &avoid, qint64 insteadMs = 0) const;
     int hardKeepPct() const;
     qint64 hardEarlyMs() const;                // ennyivel korábban indulhat a hard fix elem (csend helyett)
     bool hardOverrunOn() const;
     bool adsNeverDrop() const;                 // „Reklám nem marad ki” (Ütemező → Szabályok)
     QSet<int> adGroupIds() const;              // a reklámblokkok csoportjai (−1 is benne: a szabály be van kapcsolva)
     bool adProtected(const Row &r, const QSet<int> &adGroups) const;
+    bool neverDrops(const Row &r, const QSet<int> &adGroups) const;
     void moveRowsAfterFix(const QVector<int> &ids, int fixRowId);
     void disableBrokenItem(int itemId, const QString &title, const QString &reason);
+
+    // Hangbuszok (MainWindowBuses.cpp)
+public:
+    bool setBusConfig(const struct BusConfig &c);            // hamis: most szól valami
+    void setBusLevel(int bus, double db);
+    bool mayLeaveProgram(int src);                           // a PGM-ről levehető-e (kérdez, ha a forrás szól)
+    void toggleBus(int strip, int bus);
+    bool busesOn() const { return busesOn_; }
+    QString busError() const { return busError_; }
+private:
+    bool busesOn_ = false;
+    QString busError_;
+    float busPeak_[4] = {};
+    class BusMeters *busMeters_ = nullptr;
+    void loadRoutes();
+    void openRoutes();
+    QStringList applyBuses();
+    void syncBusButtons();
+    void storeBusSend(int src);
+    void ensureProgramBus();
+    bool onProgramBus(int player) const;                     // a lejátszó az adásba szól-e
+    void playerBusChanged(int player, bool on);
+    void feedBusMeters(float *otherPeak);
+    // Próba: a PGM-ről levett lejátszóba töltött elem; nincs sora a playlistben.
+    Item trial_[3];
+    int trialLog_[3] = {};                                   // ha közben az adásba kapcsolták
+    void loadTrial(const Item &it, int player);
+    void endTrial(int player);
+    void syncTrial();
+    // Belépés, jogok, állomások (MainWindowAccess.cpp)
+public:
+    void setupAccess();
+    QAction *emergencyMarkAction_ = nullptr, *hardDialogAction_ = nullptr;
+    bool switchStation(const QString &id);                   // megerősítés után újraindul; hamis: szól valami, vagy nincs jog
+    // Vészhelyzeti műsor (MainWindowEmergency.cpp)
+public:
+    class EmergencyPlayout *emergencyPlayout() const { return emg_; }
+    bool emergencyPlaying() const;
+    bool startEmergencyProgramme(int cause, int listId, bool byHand);
+    bool backToNormal(bool byHand);                          // hamis: nincs mit indítani
+    void askEmergencyProgramme(int listId);
+    void toggleEmergencyProgramme();                         // kérdés nélkül (MIDI, távvezérlő)
+    int manualEmergencyList() const;
+    void emergencySettingsChanged();
+    void openEmergencyHistory();
+    bool previewEmergency(int listId);
+    bool previewActive() const { return pflActive_; }
+private:
+    class EmergencyPlayout *emg_ = nullptr;
+    QTimer *emgSync_ = nullptr;
+    int emgCause_ = -1, emgOffer_ = -1, emgLogId_ = 0;       // emgOffer_: most ez a baj, de nem szól a vészhelyzeti műsor
+    qint64 emgStartedMs_ = 0, emgSince_ = 0, emgReadyMs_ = 0, emgTickMs_ = 0, emgTried_ = 0, emgStreamsMs_ = 0;
+    QString emgWho_;
+    QSet<int> emgFading_;                                    // az indításkor kiúszó sorok: nem ezek a normál műsor visszatérése
+    bool outage_ = false;                                    // a playlist fájljai nem érhetők el
+    qint64 outageProbe_ = 0, outageAsk_ = 0;
+    QFrame *emgBar_ = nullptr;
+    QLabel *emgTitle_ = nullptr, *emgInfo_ = nullptr;
+    QPushButton *emgAckBtn_ = nullptr, *emgOtherBtn_ = nullptr, *emgBackBtn_ = nullptr;
+    void startEmergencyPlayout();
+    void emergencyPlayoutTick();
+    void emergencyPlayoutEnded();
+    int emergencyCause();
+    bool standbyWaitsForFix();
+    QString emergencyCauseText() const;
+    void fillEmergencyMenu(QMenu *m);
+    QWidget *buildEmergencyBar();
+    void updateEmergencyBar();
+    bool fileReachable(const Row &r);
+    bool holdForOutage(const Row &candidate);
+
+    // Kilépés adás közben és az induláskor megnyíló munkatér (MainWindowStart.cpp)
+public:
+    enum QuitAnswer { QuitCancel, QuitMinimize, QuitCloseOthers, QuitNow };
+    int askQuitOnAir();
+    void minimizeAll();                                      // minden ablak kis méretre, az adás megy tovább
+    QList<QWidget *> otherWindows() const;                   // a főablakon kívül nyitott ablakok és kiemelt panelek
+    void closeOtherWindows();
+    void openStartSpace();                                   // induláskor, a beállítás szerint
+    void askStartSpace();
+    void goToSpace(const QString &key, const QString &layout);
+    void rememberStartSpace();
+    QVector<std::pair<QString, QString>> startSpaces();      // választható munkaterek: kulcs, felirat
+    static QStringList namedLayoutList() { return namedLayouts(); }
+private:
+    QPointer<QDialog> startDialog_;
+
+    // Zárolás, a napok változatai, log beolvasása (MainWindowLocks.cpp)
+public:
+    struct PlanResult {
+        int hours = 0, added = 0, kept = 0, removed = 0, lost = 0, programs = 0;
+        QStringList notes;
+        QString text() const;
+    };
+    static QString lockWho();                                // a mostani felhasználó, ennek híján a gép neve
+    void lockRows(const QVector<int> &rowIds, int level, const QString &note);      // 0: feloldás, 1: elem, 2: sorrend
+    void lockHours(const QVector<int> &playlistIds, bool on, const QString &note);
+    void openLockDialog(const QVector<int> &rowIds, int playlistId, const QDate &date);
+    void askUnlock(const QVector<int> &playlistIds);
+    QVector<int> dayPlaylists(const QDate &date);
+    DayPlan captureDay(const QDate &date);
+    int saveDayVersion(const QDate &date, const QString &kind, const QString &label);
+    PlanResult applyDayPlan(const DayPlan &plan, const QSet<int> &want, bool import);
+    QString restoreVersion(int versionId, const QSet<int> &want);
+    QString installImport(const DayPlan &plan, const QSet<int> &want, const QString &fileName);
+    void openVersionsDialog(const QDate &date);
+    void openLogImport(const QDate &date, const QString &path = {});
+private:
+    QHash<int, QString> hourLocks_;                          // zárolt óra (playlistId) → ki, mikor, miért
+    int lockPass_ = 0;                                       // a program saját művelete, vagy a kezelő már jóváhagyta
+    int lockAnswer_ = 0;                                     // teszthez: 0 kérdez, 1 módosít, 2 felold, −1 nem
+    QSet<QDate> firstSaved_;
+    bool versionsDue_ = true;                                // új óra készült: az első teljes változat mentése
+    int rowLock(const Row &r) const;                         // 0, 1: elem, 2: sorrend, 3: az egész óra
+    static QString lockInfoJson(const QString &note);
+    void loadHourLocks();
+    void lockChanged();
+    void dropUndo();
+    QString lockProblem(const QVector<int> &rowIds, int at, int playlistId, bool moving) const;   // üres: szabad módosítani
+    bool passLock(const QVector<int> &rowIds, int at, int playlistId, const QString &what, bool moving, QPair<int, int> *between, QString *betweenInfo);
+    void beforeRegenerate(const QVector<int> &keys, int fromKey);
+    void noteFirstVersions();
+};
+
+// Kézi módosítás kapuja: ha zárolt részt érint, megkérdezi a kezelőt; az élettartama alatt a beágyazott műveletek már szabadok.
+// at: a beszúrás helye (−1: nincs), playlistId: a cél óra (0: a szomszéd sor szerint), moving: áthelyezés (az önálló zárolt elem szabadon mozog).
+struct LockGate {
+    MainWindow *w;
+    bool ok = false;
+    QPair<int, int> between{0, 0};
+    QString betweenInfo;
+    LockGate(MainWindow *win, const QVector<int> &rowIds, int at, int playlistId, const QString &what, bool moving = false);
+    ~LockGate();
+    explicit operator bool() const { return ok; }
 };
 
 // Egy kézi playlist-módosítás határai a visszavonáshoz (egymásba ágyazva csak a legkülső számít).

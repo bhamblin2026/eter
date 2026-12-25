@@ -1,4 +1,5 @@
 #include "core/StationTime.h"
+#include "core/CartNumbers.h"
 #include "i18n.h"
 #include "ItemEditor.h"
 #include "DateText.h"
@@ -538,6 +539,41 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     artist_->setMaxLength(200);
     form1->addRow(TR("Cím"), title_);
     form1->addRow(TR("Előadó"), artist_);
+    number_ = new QSpinBox;
+    number_->setObjectName("itemNumber");
+    number_->setRange(0, cartno::kMaxNumber);
+    number_->setSpecialValueText(TR("nincs"));
+    number_->setValue(item_.cartNo);
+    number_->setAccessibleName(TR("Szám"));
+    version_ = new QSpinBox;
+    version_->setObjectName("itemVersion");
+    version_->setRange(0, cartno::kMaxVersion);
+    version_->setSpecialValueText(QStringLiteral("–"));
+    version_->setValue(item_.version);
+    version_->setAccessibleName(TR("Változat"));
+    auto *nextNo = new QPushButton(TR("Következő szabad"));
+    nextNo->setObjectName("itemNextNumber");
+    nextNo->setAutoDefault(false);
+    auto *noRow = new QHBoxLayout;
+    noRow->addWidget(number_);
+    noRow->addWidget(new QLabel(QStringLiteral("-")));
+    noRow->addWidget(version_);
+    noRow->addWidget(nextNo);
+    noRow->addStretch(1);
+    form1->addRow(TR("Szám"), noRow);
+    connect(nextNo, &QPushButton::clicked, this, [this] {
+        const int category = category_->currentData().toInt();
+        QString kind;
+        for (const Category &c : db_->itemCategories())
+            if (c.id == category) kind = c.kind;
+        const int no = db_->nextCartNo(kind, category);
+        if (!no) {
+            status_->setText(TR("A tartomány betelt."));
+            return;
+        }
+        number_->setValue(no);
+        version_->setValue(1);
+    });
     auto *form2 = new QFormLayout;
     form2->setHorizontalSpacing(10);
     form2->setVerticalSpacing(8);
@@ -1130,6 +1166,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     for (QDateEdit *d : {from_, until_}) connect(d, &QDateEdit::dateChanged, this, [this] { markDirty(); });
     connect(rest_, &QSpinBox::valueChanged, this, [this] { if (!loading_) markDirty(); });
     for (QLineEdit *e : {title_, artist_, album_, genre_, comment_}) connect(e, &QLineEdit::textEdited, this, [this] { markDirty(); });
+    for (QSpinBox *s : {number_, version_}) connect(s, &QSpinBox::valueChanged, this, [this] { markDirty(); });
     connect(year_, &QSpinBox::valueChanged, this, [this] { if (!loading_) markDirty(); });
     connect(category_, &QComboBox::activated, this, [this] { markDirty(); });
     connect(energy_, &QComboBox::activated, this, [this] { markDirty(); });
@@ -1533,6 +1570,20 @@ bool ItemEditorDialog::save()
     if (cueOut > 0 && cueOut <= std::max({cue, intro, outro, mixIn})) {
         status_->setText(TR("A cue out a kezdőpont, az intro vége, az outro kezdete és a mix in után kell legyen."));
         return false;
+    }
+    const int no = number_->value(), ver = no > 0 ? version_->value() : 0;
+    if (no != item_.cartNo || ver != item_.version) {
+        const cartno::Check c = cartno::check(db_, no, ver, item_.id);
+        if (c.level == cartno::Check::Refuse
+            || (c.level == cartno::Check::Ask && QMessageBox::question(this, TR("Szám"), c.text + QLatin1Char('\n') + TR("Mégis ezt a számot kapja?")) != QMessageBox::Yes)) {
+            status_->setText(c.text);
+            number_->setFocus();
+            return false;
+        }
+        if (!db_->setItemNumber(item_.id, no, ver)) {
+            status_->setText(TR("A számot közben más elem kapta meg."));
+            return false;
+        }
     }
     db_->updateItemDetails(item_.id, category_->currentData().toInt(), title, artist_->text(), album_->text(), year_->value());
     if (extraCats_) {

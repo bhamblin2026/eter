@@ -1,3 +1,4 @@
+#include "ui/Access.h"
 #include "Widgets.h"
 #include "ui/StreamPage.h"
 
@@ -7,6 +8,7 @@
 #include "stream/StreamManager.h"
 #include "ui/Theme.h"
 
+#include <QSettings>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -692,6 +694,7 @@ StreamPage::StreamPage(StreamManager *mgr, eter::Engine *engine, QWidget *parent
         top->addWidget(ceiling_);
         top->addStretch(1);
         monitor_ = new QPushButton(TR("Belehallgatás"));
+        Access::free(monitor_);
         monitor_->setObjectName("streamMonitor");
         monitor_->setCheckable(true);
         monitor_->setToolTip(TR("A feldolgozott stream hangja az előhallgatás kimenetén (fejhallgató) – így hallod, ami az "
@@ -1157,6 +1160,10 @@ void StreamPage::fillSources(const QString &current)
     loading_ = true;
     source_->clear();
     source_->addItem(TR("Fő kimenet (KI) – amit a hallgató hall"), QString());
+    const bool buses = QSettings().value(QStringLiteral("bus/on"), false).toBool();
+    for (const char *b : {"aud", "aux"})
+        if (const QString key = QStringLiteral("bus:") + QLatin1String(b); buses || current == key)
+            source_->addItem(TR("Hangbusz: %1").arg(QString::fromLatin1(b).toUpper()) + (buses ? QString() : TR(" (kikapcsolva, most a fő kimenet)")), key);
     source_->addItem(TR("Bemenet: az alapértelmezett bemenet"), QStringLiteral("in:"));
     if (engine_)
         for (const eter::DeviceInfo &d : engine_->captureDevices())

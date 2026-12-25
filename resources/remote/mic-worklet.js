@@ -36,7 +36,7 @@ class EterMic extends AudioWorkletProcessor {
         const b = this.block;
         this.block = new Int16Array(960);
         this.n = 0;
-        this.port.postMessage({ pcm: b.buffer, peak: this.peak }, [b.buffer]);
+        this.port.postMessage({ pcm: b.buffer, peak: this.peak, t: currentTime }, [b.buffer]);
         this.peak = 0;
       }
       p += this.step;

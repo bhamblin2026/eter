@@ -1,3 +1,4 @@
+#include "core/Station.h"
 #include "ui/QuickVtDialog.h"
 
 #include "audio/Engine.h"
@@ -38,7 +39,7 @@ void repolish(QWidget *w)
 
 QString vtDir()
 {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/voicetracks");
+    const QString dir = station::dataDir() + QStringLiteral("/voicetracks");
     QDir().mkpath(dir);
     return dir;
 }

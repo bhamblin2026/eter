@@ -41,7 +41,7 @@ const MainWindow::StretchCfg &MainWindow::stretchCfg()
 
 bool MainWindow::canStretch(const Row &r) const
 {
-    if (!r.live() || r.overlay || r.frames <= 0 || r.trans.filler || r.trans.noStretch || r.item.trans.noStretch) return false;
+    if (!r.live() || r.overlay || r.frames <= 0 || r.trans.filler || r.trans.noStretch || r.natural || r.item.trans.noStretch) return false;
     if (r.item.kind != QLatin1String("music") || catNoStretch_.contains(r.item.categoryId)) return false;
     return !r.item.path.contains(QLatin1String("://")) && !eter::isLineUrl(r.item.path.toStdString());
 }

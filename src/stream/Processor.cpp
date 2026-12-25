@@ -8,6 +8,9 @@ namespace stream {
 static constexpr int kRate = 48000;
 static constexpr int kBlock = kRate / 10;       // 100 ms
 static constexpr int kBlocks = 30;              // 3 mp rövid távú hangosság
+static constexpr int kPeakBlocks = 100;         // csúcsra szintezés: 10 mp-es ablak
+static constexpr double kPeakGateDb = -40;      // e alatti blokk (csend, lekeverés vége) nem számít
+static constexpr double kPeakDownDb = 1.2, kPeakUpDb = 0.1;    // lépés 100 ms-onként: 12 dB/s lefelé, 1 dB/s felfelé
 static constexpr int kTpDelay = 7;              // a true-peak szűrő késése (+1)
 
 static inline double dbToLin(double db) { return std::pow(10.0, db / 20.0); }
@@ -43,12 +46,12 @@ ProcConfig ProcConfig::fromPreset(int p)
         c.compAttackMs = 5;
         c.compReleaseMs = 150;
         break;
-    case External:      // külső processzor elé: csak lassú szintezés, bőséges csúcstartalékkal; a tömörítés az övé
+    case External:      // külső processzor elé: a csúcs −6 dB-en, kompresszor nélkül; a hangosság és a tömörítés az övé
         c.agc = true;
-        c.targetLufs = -20;
+        c.peakAgc = true;
+        c.targetPeakDb = -6;
         c.agcMaxGainDb = 9;
         c.agcMaxCutDb = 15;
-        c.agcSpeedSec = 12;
         c.comp = false;
         c.limiter = true;
         c.ceilingDbTp = -6;
@@ -85,6 +88,12 @@ Processor::Processor()
 void Processor::configure(const ProcConfig &c)
 {
     const bool limChanged = c.limiter != cfg_.limiter;
+    if (c.peakAgc != cfg_.peakAgc) {
+        peaks_.clear();
+        inPeak_ = 0;
+        peakFrames_ = 0;
+        if (c.peakAgc) agcDb_ = c.targetPeakDb;          // teljes kivezérlésű anyagnál rögtön jó; a halkabbhoz felzárkózik
+    }
     cfg_ = c;
     if (cfg_.agc) {
         agcDb_ = std::clamp(agcDb_, -cfg_.agcMaxCutDb, cfg_.agcMaxGainDb);
@@ -111,7 +120,10 @@ void Processor::reset()
     blockFrames_ = 0;
     blocks_.clear();
     shortTerm_ = -70;
-    agcDb_ = agcTargetDb_ = 0;
+    agcDb_ = agcTargetDb_ = cfg_.agc && cfg_.peakAgc ? cfg_.targetPeakDb : 0;
+    peaks_.clear();
+    inPeak_ = 0;
+    peakFrames_ = 0;
     agcGain_ = 1;
     compEnvDb_ = -120;
     delay_.assign(size_t(look_ + kTpDelay) * 2, 0.f);
@@ -165,11 +177,23 @@ void Processor::loudnessBlock()
     blockSum_ = 0;
     blockFrames_ = 0;
     // AGC: csak ha szól valami (a kapu fölött), és csak a teljes 3 mp-es ablak után.
-    if (cfg_.agc && shortTerm_ > cfg_.gateLufs && int(blocks_.size()) >= kBlocks / 3) {
+    if (cfg_.agc && !cfg_.peakAgc && shortTerm_ > cfg_.gateLufs && int(blocks_.size()) >= kBlocks / 3) {
         const double err = std::clamp(double(cfg_.targetLufs - shortTerm_), -6.0, 6.0);
         agcTargetDb_ += err * (0.1 / std::max(0.5, cfg_.agcSpeedSec));
         agcTargetDb_ = std::clamp(agcTargetDb_, -cfg_.agcMaxCutDb, cfg_.agcMaxGainDb);
     }
+}
+
+void Processor::peakBlock()
+{
+    const double pk = linToDb(inPeak_);
+    inPeak_ = 0;
+    peakFrames_ = 0;
+    if (pk < kPeakGateDb) return;
+    peaks_.push_back(pk);
+    while (int(peaks_.size()) > kPeakBlocks) peaks_.pop_front();
+    const double want = std::clamp(cfg_.targetPeakDb - *std::max_element(peaks_.begin(), peaks_.end()), -cfg_.agcMaxCutDb, cfg_.agcMaxGainDb);
+    agcTargetDb_ += std::clamp(want - agcTargetDb_, -kPeakDownDb, kPeakUpDb);
 }
 
 void Processor::process(float *buf, int frames)
@@ -188,6 +212,10 @@ void Processor::process(float *buf, int frames)
 
         // 1. AGC
         if (cfg_.agc) {
+            if (cfg_.peakAgc) {
+                inPeak_ = std::max(inPeak_, std::max(std::fabs(l), std::fabs(r)));
+                if (++peakFrames_ >= kBlock) peakBlock();
+            }
             agcDb_ += (agcTargetDb_ - agcDb_) * smooth;
             const double g = dbToLin(agcDb_);
             l *= g;

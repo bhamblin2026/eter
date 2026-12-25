@@ -97,6 +97,7 @@ CREATE TABLE items (
     lufs          REAL,                                                  -- mért integrált hangosság (LUFS); NULL = nincs megmérve, -99 = végig csend
     peak_db       REAL,                                                  -- mért true peak (dBTP)
     gain_manual   INTEGER NOT NULL DEFAULT 0,                            -- 1: a gain_db kézi beállítás, a mérés nem írja át
+    rot_weight    INTEGER NOT NULL DEFAULT 1,                            -- a változat súlya a szám rotációjában
 
     -- statisztika, az ismétlési szabályokhoz
     added_at       INTEGER NOT NULL DEFAULT (unixepoch()),
@@ -193,6 +194,9 @@ CREATE TABLE playlists (
     hour         INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 24),   -- 24 csak az őszi óraátállítás napján
     clock_id     INTEGER REFERENCES clocks(id) ON DELETE SET NULL,  -- miből generálódott
     generated_at INTEGER,                    -- NULL = kézzel készült
+    reserved     INTEGER NOT NULL DEFAULT 0, -- foglalt óra (nem generálódik): programs.id, vagy −1 (szándékosan üres)
+    locked       INTEGER NOT NULL DEFAULT 0, -- 1 = zárolt óra: a generálás és az igazítás nem nyúl hozzá
+    lock_info    TEXT NOT NULL DEFAULT '',   -- ki, mikor, miért (JSON)
     UNIQUE (air_date, hour)
 ) STRICT;
 
@@ -212,10 +216,39 @@ CREATE TABLE playlist_entries (
     note          TEXT NOT NULL DEFAULT '',  -- felirat a sor előtt (órasémák „Jegyzet” eleme)
     trans         TEXT NOT NULL DEFAULT '',  -- az óraséma szerinti átmenet (lásd clock_slots.trans)
     parked        INTEGER NOT NULL DEFAULT 0, -- kihagyva, de a helyén marad (visszaállítható); nem szól, nem számít az időbe
+    locked        INTEGER NOT NULL DEFAULT 0, -- 1 = zárolt elem, 2 = zárolt sorrend (a szomszédos ilyenek közé nem kerül semmi)
+    lock_info     TEXT NOT NULL DEFAULT '',   -- ki, mikor, miért (JSON)
+    aside         INTEGER NOT NULL DEFAULT 0, -- egy védett műsor miatt félretéve (programs.id); nincs a playlistben, visszaállítható
+    rot           INTEGER NOT NULL DEFAULT 0, -- cart-rotáció: 0 = ez a változat, 1 = betöltéskor dől el, 2 = rotálva eldőlt
     UNIQUE (playlist_id, position)
 ) STRICT;
 
 CREATE INDEX idx_entries_item ON playlist_entries(item_id);
+
+-- Védett műsorok: egy playlist-blokk (group_id), amelyet fix pont, időzítés és az automatikus igazítás nem bont meg.
+CREATE TABLE programs (
+    id          INTEGER PRIMARY KEY,
+    group_id    INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    start_at    INTEGER NOT NULL,            -- tervezett kezdés és vég (unix mp)
+    end_at      INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','running','done','cancelled')),
+    settings    TEXT NOT NULL DEFAULT '',    -- GuardSettings JSON
+    progress    TEXT NOT NULL DEFAULT '',    -- az elemei és hol tart (újraindítás utáni folytatáshoz), JSON
+    missed      TEXT NOT NULL DEFAULT '',    -- ami a műsor miatt elmaradt, JSON
+    moved       TEXT NOT NULL DEFAULT ''     -- az áthelyezett reklámsorok eredeti helye, JSON
+) STRICT;
+
+-- Egy nap playlistjének mentett változatai (beolvasás, újragenerálás és zárolt rész módosítása előtt, vagy kézzel).
+CREATE TABLE log_versions (
+    id        INTEGER PRIMARY KEY,
+    air_date  TEXT NOT NULL,
+    made_at   INTEGER NOT NULL,              -- unix mp
+    kind      TEXT NOT NULL,                 -- first, import, regen, locked, restore, manual
+    label     TEXT NOT NULL DEFAULT '',
+    who       TEXT NOT NULL DEFAULT '',
+    data      BLOB NOT NULL                  -- tömörített JSON (DayPlan)
+) STRICT;
 
 -- Kézzel készített, elmentett playlistek (Playlist szerkesztő); playlist típusú kategóriába kerülnek.
 CREATE TABLE saved_playlists (
@@ -285,6 +318,7 @@ CREATE TABLE carts (
     color       TEXT NOT NULL DEFAULT '',          -- a gomb saját színe, üres: a fal színe (24. séma)
     span_w      INTEGER NOT NULL DEFAULT 1,        -- a gomb mérete rácshelyekben
     span_h      INTEGER NOT NULL DEFAULT 1,
+    loop_play   INTEGER NOT NULL DEFAULT 0,        -- 1 = ismétlődik, amíg le nem állítják (39. séma)
     PRIMARY KEY (wall_id, slot)
 ) STRICT, WITHOUT ROWID;
 
@@ -303,6 +337,7 @@ CREATE TABLE timed_events (
     on_date           TEXT,
     weekdays          INTEGER NOT NULL DEFAULT 0,
     last_fired_at     INTEGER,
+    program           TEXT NOT NULL DEFAULT '', -- nem üres: védett műsorként indul (GuardSettings JSON)
     CHECK ((item_id IS NULL) <> (saved_playlist_id IS NULL))
 ) STRICT;
 
@@ -413,6 +448,38 @@ CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at);
 CREATE TABLE ad_schedule_hist (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, air_date TEXT NOT NULL, hour INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', status TEXT NOT NULL) STRICT;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
 
-PRAGMA user_version = 36;
+-- Cart- és változatszámok: egy szám és változat csak egy elemé lehet (a kulcs őrzi, két gép egyszerre sem adhatja ki).
+-- item_id NULL: lefoglalt szám (note), vagy törölt elemé volt (released_at, unix mp). A visszavonható tömeges számozások.
+CREATE TABLE cart_numbers (
+    cart_no     INTEGER NOT NULL,
+    version     INTEGER NOT NULL DEFAULT 0,
+    item_id     INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    who         TEXT NOT NULL DEFAULT '',
+    released_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (cart_no, version)
+) STRICT;
+CREATE INDEX idx_cart_numbers_item ON cart_numbers(item_id);
+CREATE TABLE cart_history (
+    id      INTEGER PRIMARY KEY,
+    made_at INTEGER NOT NULL,
+    who     TEXT NOT NULL DEFAULT '',
+    label   TEXT NOT NULL DEFAULT '',
+    data    BLOB NOT NULL,                  -- JSON: [[elem, régi szám, régi változat, új szám, új változat], …]
+    undone  INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- Egy cart-szám változatainak rotációja (nincs sora: nem rotál). mode: off, order, random, weighted; fallback: skip, other, last.
+CREATE TABLE cart_rotation (
+    cart_no   INTEGER PRIMARY KEY,
+    mode      TEXT NOT NULL DEFAULT 'off',
+    no_repeat INTEGER NOT NULL DEFAULT 0,
+    fallback  TEXT NOT NULL DEFAULT 'skip',
+    other_no  INTEGER NOT NULL DEFAULT 0,
+    state     TEXT NOT NULL DEFAULT ''          -- JSON: hol tart
+) STRICT;
+
+PRAGMA user_version = 41;
 
 COMMIT;

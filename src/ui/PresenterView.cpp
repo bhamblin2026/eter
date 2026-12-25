@@ -1,3 +1,4 @@
+#include "ui/Access.h"
 #include "PresenterView.h"
 #include "Shortcuts.h"
 
@@ -128,6 +129,7 @@ PresenterView::PresenterView(MainWindow *main, Database *db, QWidget *parent) : 
     fixed_ = new QLabel;
     fixed_->setObjectName("presenterFixed");
     leave_ = new QPushButton(TR("Teljes nézet"));
+    Access::free(leave_);
     leave_->setObjectName("presenterLeave");
     leave_->setFocusPolicy(Qt::NoFocus);
     leave_->setToolTip(TR("Vissza a teljes főablakhoz (F11)"));

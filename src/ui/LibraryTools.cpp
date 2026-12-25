@@ -1,4 +1,5 @@
 // Hangtár-karbantartás: beépített és mentett szűrők, tömeges javítások, duplikátumok keresése és összevonása.
+#include "ui/Access.h"
 #include "i18n.h"
 #include "Library.h"
 #include "Theme.h"
@@ -334,6 +335,7 @@ static QString countText(int n)
 QWidget *LibraryPanel::makeFilterButton()
 {
     filterBtn_ = new QToolButton;
+    Access::free(filterBtn_);
     filterBtn_->setObjectName("libraryFilter");
     filterBtn_->setText(TR("Szűrő"));
     filterBtn_->setToolTip(TR("Beépített szűrők (intró nélkül, régen nem szólt, hiányzó fájl, duplikátum …), "
@@ -468,6 +470,7 @@ QWidget *LibraryPanel::makeToolBars()
     filterLabel_ = new QLabel;
     filterLabel_->setObjectName("small");
     auto *off = new QToolButton;
+    Access::free(off);
     off->setText(TR("× kikapcsolás"));
     off->setAutoRaise(true);
     off->setFocusPolicy(Qt::NoFocus);

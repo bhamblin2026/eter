@@ -88,7 +88,7 @@ public:
     const QVector<Item> &allItems() const { return all_; }
 
     int rowCount(const QModelIndex & = {}) const override { return int(rows_.size()); }
-    int columnCount(const QModelIndex & = {}) const override { return 11; }
+    int columnCount(const QModelIndex & = {}) const override { return 12; }
     QVariant data(const QModelIndex &index, int role) const override;
     QVariant headerData(int section, Qt::Orientation o, int role) const override;
     void sort(int column, Qt::SortOrder order) override;
@@ -141,6 +141,7 @@ public:
     void setFooter(QWidget *footer);
     bool replaceAudio(int id, const QString &path);                 // másik hangfájl ugyanahhoz az elemhez
     QVector<int> copyItems(const QVector<int> &ids, int categoryId); // önálló másolat (új fájl, új elem)
+    void reloadView();                          // az oszlopok sorrendje, a rendezés és a fa a beállításokból (munkatér betöltése)
     void applyFont();                           // a lista saját betűmérete (ui/libraryFontPx)
     QVector<int> selectedItemIds() const;
     void selectItems(const QVector<int> &ids);   // a megadott elemek kijelölése (szükség esetén a szűrő törlésével)
@@ -175,6 +176,7 @@ signals:
     void previewRequested();
     void editRequested(int itemId);
     void spotEditorRequested(int itemId);
+    void cartRequested(int cartNo);
     void deleteRequested(const QVector<int> &ids);
     void packageRequested(const QVector<int> &ids);
     void sendRequested(const QVector<int> &ids);
@@ -240,6 +242,8 @@ private:
     void treeContextMenu(const QPoint &pos);
     void selectTreeNode();               // a fa kijelölése a mostani szűrő szerint (szűrés nélkül)
     void updateTreeVisibility();
+    void applyColumnOrder();
+    void reloadTreeSettings();
     void updateCrumb();
     void showTreePopup();
     void saveTreeOpen();

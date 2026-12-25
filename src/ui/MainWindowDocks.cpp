@@ -1,4 +1,5 @@
 // A főablak dokkolható panelei: létrehozás, alaphelyzet, teljes méret, zárolás, mentett elrendezések, Ablakok menü.
+#include "Access.h"
 #include "MainWindow.h"
 #include "UiCustom.h"
 #include "UiCustomEditor.h"
@@ -41,7 +42,6 @@
 #include <QBoxLayout>
 #include "Theme.h"
 
-static constexpr int kDockVersion = 1;
 
 // Az Elrendezés gomb ikonja: négy panel (zárolva: lakat, borostyánszínnel).
 static QIcon layoutIcon(bool locked)
@@ -657,6 +657,8 @@ void MainWindow::buildBurgerMenu(QMenu *m)
     m->clear();
     for (QAction *a : menuBar()->actions())
         if (a->menu()) m->addMenu(a->menu());
+    m->addSeparator();
+    m->addAction(TR("Névjegy"), this, &MainWindow::about);
 }
 
 void MainWindow::updateDbStatus()
@@ -788,6 +790,7 @@ void MainWindow::openSwitchMenu()
     uic::Manager &m = uic::Manager::instance();
     auto *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    Access::tag(menu, Access::Mode);
     auto head = [menu](const QString &t) { menu->addAction(t)->setEnabled(false); };
     auto item = [this, menu](const QString &t, bool on, std::function<void()> fn) {
         QAction *a = menu->addAction(t);

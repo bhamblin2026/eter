@@ -413,7 +413,7 @@ void PlayerWidget::play()
 {
     if (!src_->loaded()) return;
     // Ha a szám a végén áll, elölről indul.
-    if (src_->duration() > 0 && src_->position() >= src_->duration() - 2400) src_->seek(cue_);
+    if (src_->duration() > 0 && src_->position() >= src_->playEnd() - 2400) src_->seek(cue_);
     fadeRequested_ = false;
     heldByUser = false;
     src_->play();
@@ -464,19 +464,20 @@ void PlayerWidget::refreshState()
     const bool loaded = src_->loaded();
     const bool playing = src_->playing();
     const bool atStart = src_->position() == cue_;
-    QString state = !loaded ? "empty" : playing ? (leaving_ ? (sounding_ ? "sounding" : "leaving") : "onair") : atStart ? "ready" : "paused";
+    QString state = !loaded ? "empty" : playing && trial_ ? "trial" : playing ? (leaving_ ? (sounding_ ? "sounding" : "leaving") : "onair") : atStart ? "ready" : "paused";
     if (state != lastState_) {
         lastState_ = state;
         pill_->setText(state == "empty" ? TR("ÜRES")
                        : state == "onair" ? TR("ADÁSBAN")
+                       : state == "trial" ? TR("PRÓBA")
                        : state == "leaving" ? TR("KIÚSZIK")
                        : state == "sounding" ? TR("SZÓL")
                        : state == "ready" ? TR("KÉSZENLÉT") : TR("SZÜNET"));
         pill_->setProperty("state", state);
         repolish(pill_);
-        setProperty("onair", playing);
+        setProperty("onair", playing && !trial_);
         repolish(this);
-        remain_->setProperty("onair", playing);
+        remain_->setProperty("onair", playing && !trial_);
         repolish(remain_);
         playBtn_->setProperty("lit", playing);
         refreshIcons();
@@ -549,11 +550,12 @@ void PlayerWidget::tick(float *peakL, float *peakR)
     }
     const qint64 rawPos = src_->position();
     const qint64 pos = dur > 0 ? std::min(rawPos, dur) : rawPos;
+    const qint64 end = std::max<qint64>(pos, src_->playEnd());        // a Cue Out után nem szól tovább
     const bool running = src_->playing() || pos != cue_;
     if (dur > 0) {
-        remain_->setText(running ? QStringLiteral("−") + theme::formatTime(qint64(double(dur - pos) / tempo) + 47999)
-                                 : theme::formatTime(qint64(double(dur) / tempo)));
-        elapsed_->setText(theme::formatTime(pos) + QStringLiteral(" / ") + theme::formatTime(dur));
+        remain_->setText(running ? QStringLiteral("−") + theme::formatTime(qint64(double(end - pos) / tempo) + 47999)
+                                 : theme::formatTime(qint64(double(end) / tempo)));
+        elapsed_->setText(theme::formatTime(pos) + QStringLiteral(" / ") + theme::formatTime(end));
         wave_->setProgress(static_cast<double>(pos) / dur);
     } else {
         remain_->setText(theme::formatTime(pos));

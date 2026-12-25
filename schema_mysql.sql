@@ -65,6 +65,7 @@ CREATE TABLE items (
     lufs DOUBLE,
     peak_db DOUBLE,
     gain_manual BIGINT NOT NULL DEFAULT 0,
+    rot_weight BIGINT NOT NULL DEFAULT 1,
     added_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP()),
     last_played_at BIGINT,
     play_count BIGINT NOT NULL DEFAULT 0,
@@ -149,6 +150,9 @@ CREATE TABLE playlists (
     hour BIGINT NOT NULL CHECK (hour BETWEEN 0 AND 24),
     clock_id BIGINT,
     generated_at BIGINT,
+    reserved BIGINT NOT NULL DEFAULT 0,
+    locked BIGINT NOT NULL DEFAULT 0,
+    lock_info TEXT NOT NULL DEFAULT (''),
     UNIQUE (air_date, hour),
     FOREIGN KEY (clock_id) REFERENCES clocks(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -167,11 +171,36 @@ CREATE TABLE playlist_entries (
     note TEXT NOT NULL DEFAULT (''),
     trans TEXT NOT NULL DEFAULT (''),
     parked BIGINT NOT NULL DEFAULT 0,
+    locked BIGINT NOT NULL DEFAULT 0,
+    lock_info TEXT NOT NULL DEFAULT (''),
+    aside BIGINT NOT NULL DEFAULT 0,
+    rot BIGINT NOT NULL DEFAULT 0,
     UNIQUE (playlist_id, position),
     FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
     FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE INDEX idx_entries_item ON playlist_entries (item_id);
+CREATE TABLE programs (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    group_id BIGINT NOT NULL,
+    name TEXT NOT NULL,
+    start_at BIGINT NOT NULL,
+    end_at BIGINT NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','running','done','cancelled')),
+    settings TEXT NOT NULL DEFAULT (''),
+    progress TEXT NOT NULL DEFAULT (''),
+    missed TEXT NOT NULL DEFAULT (''),
+    moved TEXT NOT NULL DEFAULT ('')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE log_versions (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    air_date VARCHAR(10) NOT NULL,
+    made_at BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT (''),
+    who TEXT NOT NULL DEFAULT (''),
+    data LONGBLOB NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE saved_playlists (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     category_id BIGINT NOT NULL,
@@ -227,6 +256,7 @@ CREATE TABLE carts (
     color TEXT NOT NULL DEFAULT (''),
     span_w BIGINT NOT NULL DEFAULT 1,
     span_h BIGINT NOT NULL DEFAULT 1,
+    loop_play BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (wall_id, slot),
     FOREIGN KEY (wall_id) REFERENCES cartwalls(id) ON DELETE CASCADE,
     FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
@@ -241,6 +271,7 @@ CREATE TABLE timed_events (
     on_date VARCHAR(10),
     weekdays BIGINT NOT NULL DEFAULT 0,
     last_fired_at BIGINT,
+    program TEXT NOT NULL DEFAULT (''),
     CHECK ((item_id IS NULL) <> (saved_playlist_id IS NULL)),
     FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
     FOREIGN KEY (saved_playlist_id) REFERENCES saved_playlists(id) ON DELETE CASCADE
@@ -373,5 +404,33 @@ CREATE TABLE ad_schedule_hist (
     FOREIGN KEY (campaign_id) REFERENCES ad_campaigns(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE INDEX idx_ad_schedule_hist ON ad_schedule_hist (air_date, campaign_id);
+CREATE TABLE cart_numbers (
+    cart_no BIGINT NOT NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    item_id BIGINT,
+    title TEXT NOT NULL DEFAULT (''),
+    note TEXT NOT NULL DEFAULT (''),
+    who TEXT NOT NULL DEFAULT (''),
+    released_at BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (cart_no, version),
+    FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE INDEX idx_cart_numbers_item ON cart_numbers (item_id);
+CREATE TABLE cart_history (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    made_at BIGINT NOT NULL,
+    who TEXT NOT NULL DEFAULT (''),
+    label TEXT NOT NULL DEFAULT (''),
+    data LONGBLOB NOT NULL,
+    undone BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE cart_rotation (
+    cart_no BIGINT NOT NULL PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT ('off'),
+    no_repeat BIGINT NOT NULL DEFAULT 0,
+    fallback TEXT NOT NULL DEFAULT ('skip'),
+    other_no BIGINT NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT ('')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '36');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '41');

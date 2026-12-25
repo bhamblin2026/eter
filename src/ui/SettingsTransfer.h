@@ -4,12 +4,16 @@
 #include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
+#include <QVariant>
 #include <QStringList>
 #include <QVector>
 
 class QWidget;
 
 namespace settingsx {
+
+QJsonValue valueToJson(const QVariant &v);             // egy beállítás JSON-ként (bájtsor is), és vissza
+QVariant valueFromJson(const QJsonValue &v);
 
 QStringList groups();                                  // a csoportok azonosítói (a megjelenítés sorrendjében)
 QString groupName(const QString &group);

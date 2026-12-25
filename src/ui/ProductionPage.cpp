@@ -1,3 +1,4 @@
+#include "ui/Access.h"
 #include "core/StationTime.h"
 #include "ProductionPage.h"
 #include "DateText.h"
@@ -7,6 +8,7 @@
 #include "Widgets.h"
 #include "audio/Engine.h"
 #include "core/VolumeEnvelope.h"
+#include "core/CartNumbers.h"
 #include "i18n.h"
 
 #include <QHeaderView>
@@ -83,7 +85,7 @@ void ProductionModel::apply()
         if (!cats_.isEmpty() && !it.inAnyCategory(cats_)) continue;
         const bool hit = std::all_of(words.begin(), words.end(), [&](const QString &w) {
             return it.title.contains(w, Qt::CaseInsensitive) || it.artist.contains(w, Qt::CaseInsensitive) || it.client.contains(w, Qt::CaseInsensitive)
-                   || it.talent.contains(w, Qt::CaseInsensitive) || (it.cartNo > 0 && it.number().startsWith(w));
+                   || it.talent.contains(w, Qt::CaseInsensitive) || cartno::matches(it.cartNo, it.version, w);
         });
         if (hit) rows_ << i;
     }
@@ -258,6 +260,7 @@ ProductionPage::ProductionPage(Database *db, Engine *engine, std::function<QSet<
     auto *toolRow = new QHBoxLayout;
     toolRow->addWidget(tools, 1);
     search_ = new QLineEdit;
+    Access::free(search_);
     search_->setPlaceholderText(TR("Szám, cím, ügyfél"));
     search_->setClearButtonEnabled(true);
     search_->setFixedWidth(210);
@@ -295,6 +298,7 @@ ProductionPage::ProductionPage(Database *db, Engine *engine, std::function<QSet<
     auto *bar = new QHBoxLayout;
     bar->setSpacing(12);
     play_ = new QPushButton(TR("▶  Meghallgatás"));
+    Access::free(play_);
     play_->setProperty("accent", true);
     play_->setToolTip(TR("Az előhallgatás kimenetén szól, nem megy adásba · Szóköz"));
     auto *mid = new QVBoxLayout;

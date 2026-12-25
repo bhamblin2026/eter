@@ -225,7 +225,7 @@ void SettingsDialog::addShortcutsPage(QVBoxLayout *root)
             f.setBold(true);
             f.setPointSizeF(std::max(7.0, f.pointSizeF() * 0.85));
             groupItem->setFont(0, f);
-            groupItem->setForeground(0, theme::c(theme::muted));
+            groupItem->setForeground(0, theme::muted);
             groupItem->setFlags(Qt::ItemIsEnabled);
         }
         auto *item = new QTreeWidgetItem(tree, {d.label});

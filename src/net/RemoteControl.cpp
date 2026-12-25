@@ -62,7 +62,7 @@ int rightFor(const QString &cmd)
     if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
         return Playlist;
     if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("mode") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto")
-        || cmd == QLatin1String("play") || cmd == QLatin1String("cue"))
+        || cmd == QLatin1String("play") || cmd == QLatin1String("cue") || cmd == QLatin1String("cartstop") || cmd == QLatin1String("emergency"))
         return Live;
     if (cmd == QLatin1String("micair")) return MicSelf;
     if (cmd == QLatin1String("stop") || cmd == QLatin1String("fade")) return Stop;      // a kiúsztatás után csend lehet
@@ -102,19 +102,19 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
              && id.match(a.value("id").toString()).hasMatch();
     } else if (cmd == QLatin1String("add")) {
         ok = keys({"item", "where"}) && isInt(a.value("item"), 1, INT_MAX)
-             && (a.value("where") == QLatin1String("end") || a.value("where") == QLatin1String("next"));
+             && (a.value("where") == QLatin1String("end") || a.value("where") == QLatin1String("next") || isInt(a.value("where"), 1, INT_MAX));
     } else if (cmd == QLatin1String("move")) {
         const QJsonValue w = a.value("where");
         ok = keys({"rows", "where"}) && rows(a.value("rows"))
              && (w == QLatin1String("end") || w == QLatin1String("next") || isInt(w, 1, INT_MAX));
     } else if (cmd == QLatin1String("remove")) {
         ok = keys({"rows"}) && rows(a.value("rows"));
-    } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop")) {
+    } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop") || cmd == QLatin1String("cartstop")) {
         ok = a.isEmpty();
     } else if (cmd == QLatin1String("play") || cmd == QLatin1String("fade") || cmd == QLatin1String("cue")) {
         const QJsonValue p = a.value("player");
         ok = keys({"player"}) && (p == QLatin1String("A") || p == QLatin1String("B") || p == QLatin1String("C"));
-    } else if (cmd == QLatin1String("auto") || cmd == QLatin1String("fixauto") || cmd == QLatin1String("micair")) {
+    } else if (cmd == QLatin1String("auto") || cmd == QLatin1String("fixauto") || cmd == QLatin1String("micair") || cmd == QLatin1String("emergency")) {
         ok = keys({"on"}) && a.value("on").isBool();
     } else if (cmd == QLatin1String("mode")) {
         const QJsonValue k = a.value("kind");
@@ -138,6 +138,8 @@ QString remotectl::rightsText(int rights)
     if (rights & Stop) out << TR("Megállítás");
     if (rights & Mic) out << TR("Távoli mikrofon");
     if (rights & MicSelf) out << TR("Megnyitás a stúdió nélkül");
+    if (rights & VtDirect) out << TR("Voice track jóváhagyás nélkül");
+    else if (rights & Vt) out << TR("Voice track");
     return out.join(QStringLiteral(", "));
 }
 
@@ -725,6 +727,22 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
                      "<script src=\"/mic.js?v=" ETER_VERSION "\" defer></script>\n</head>\n<body>\n<div id=\"app\"></div>\n</body>\n</html>\n";
             return r;
         }
+        // Voice track a böngészőből (net/RemoteVt.h): ugyanúgy HTTPS kell hozzá, mint a mikrofonhoz.
+        if (rq.secure && rq.path == QLatin1String("/vt")) {
+            Response r;
+            r.html = true;
+            r.type = "text/html; charset=utf-8";
+            r.body = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+                     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n"
+                     "<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"theme-color\" content=\"#121418\">\n<title>\xC3\x89ter</title>\n"
+                     "<link rel=\"stylesheet\" href=\"/vt.css?v=" ETER_VERSION "\">\n"
+                     "<script src=\"/eter-crypto.js?v=" ETER_VERSION "\" defer></script>\n"
+                     "<script src=\"/vt.js?v=" ETER_VERSION "\" defer></script>\n</head>\n<body>\n<div id=\"app\"></div>\n</body>\n</html>\n";
+            return r;
+        }
+        if (rq.secure && rq.path == QLatin1String("/vt.js")) return file(":/remote/vt.js", "text/javascript; charset=utf-8");
+        if (rq.secure && rq.path == QLatin1String("/vt-sw.js")) return file(":/remote/vt-sw.js", "text/javascript; charset=utf-8");
+        if (rq.secure && rq.path == QLatin1String("/vt.css")) return file(":/remote/vt.css", "text/css; charset=utf-8");
         if (rq.secure && rq.path == QLatin1String("/mic.js")) return file(":/remote/mic.js", "text/javascript; charset=utf-8");
         if (rq.secure && rq.path == QLatin1String("/mic-worklet.js")) return file(":/remote/mic-worklet.js", "text/javascript; charset=utf-8");
         if (rq.secure && rq.path == QLatin1String("/mic.css")) return file(":/remote/mic.css", "text/css; charset=utf-8");
@@ -740,6 +758,7 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
     } else {
         if (rq.path == QLatin1String("/api/pair")) return apiPair(rq);
         if (rq.path == QLatin1String("/api/cmd")) return apiCmd(rq);
+        if (rq.path == QLatin1String("/api/query")) return apiQuery(rq);
         if (rq.secure && rq.path == QLatin1String("/api/mic/open") && micOpen) return micOpen(rq);
     }
     Response r;
@@ -848,6 +867,41 @@ RemoteControl::Response RemoteControl::apiState(const Request &rq)
     return r;
 }
 
+// Aláírt kérés, aláírt válasz. Nem változtat semmit, ezért a sorszámot nem lépteti (egy párhuzamos parancs nem akad el);
+// a válasz a kérő eszközhöz és a kérés azonosítójához kötött.
+RemoteControl::Response RemoteControl::apiQuery(const Request &rq)
+{
+    auto fail = [](int status, const char *error, const QString &msg) {
+        Response r;
+        r.status = status;
+        r.body = QJsonDocument(QJsonObject{{"error", QLatin1String(error)}, {"message", msg}}).toJson(QJsonDocument::Compact);
+        return r;
+    };
+    const QJsonObject b = QJsonDocument::fromJson(rq.body).object();
+    const QString payload = b.value("payload").toString();
+    const QJsonObject p = QJsonDocument::fromJson(payload.toUtf8()).object();
+    static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9]{1,32}$"));
+    const QString dev = p.value("dev").toString(), id = p.value("id").toString(), what = p.value("what").toString();
+    if (payload.size() > 2048 || p.value("v").toInt() != 1 || !idRe.match(id).hasMatch() || !p.value("args").isObject()) return fail(400, "form", TR("hibás formájú parancs"));
+    const Device *d = verified(dev, "ETR1 query\n" + payload.toUtf8(), b.value("sig").toString());
+    if (!d || std::abs(qint64(p.value("ts").toDouble()) - nowMs()) > 60000) return fail(403, "device", TR("Ez az eszköz nincs párosítva (vagy letiltották)."));
+    if (!(d->rights & View)) return fail(403, "view", TR("Ennek az eszköznek nincs „Nézés” joga."));
+    if (!rateOk(QStringLiteral("query:") + dev, 120)) return fail(429, "rate", TR("túl sok parancs egy percen belül"));
+    const QJsonObject a = p.value("args").toObject();
+    const QString q = a.value("q").toString();
+    bool ok = false;
+    if (what == QLatin1String("rows")) ok = a.size() == 1 && isInt(a.value("from"), 0, 1000000);
+    else if (what == QLatin1String("lib"))
+        ok = a.size() == 4 && a.value("q").isString() && q.size() <= 100 && isInt(a.value("cat"), 0, INT_MAX) && isInt(a.value("from"), 0, 10000000)
+             && (a.value("sort") == QLatin1String("title") || a.value("sort") == QLatin1String("artist") || a.value("sort") == QLatin1String("new"));
+    else if (what == QLatin1String("cats")) ok = a.isEmpty();
+    if (!ok || !query) return fail(400, "args", TR("hibás argumentumok"));
+    const QByteArray out = QJsonDocument(QJsonObject{{"v", 1}, {"dev", dev}, {"id", id}, {"what", what}, {"ts", double(nowMs())}, {"data", query(what, a)}}).toJson(QJsonDocument::Compact);
+    Response r;
+    r.body = QJsonDocument(QJsonObject{{"payload", QString::fromUtf8(out)}, {"sig", signText("ETR1 reply\n" + out)}}).toJson(QJsonDocument::Compact);
+    return r;
+}
+
 // ---- Állapot ------------------------------------------------------------------------------------------------------
 
 void RemoteControl::stateChanged() { dirty_ = true; }
@@ -869,6 +923,7 @@ QJsonObject RemoteControl::signedState()
             if (d.rights & Stop) rights.append("stop");
             if (d.rights & Mic) rights.append("mic");
             if (d.rights & MicSelf) rights.append("micself");
+            if (d.rights & (Vt | VtDirect)) rights.append("vt");
             devs.insert(d.id, QJsonObject{{"name", d.name}, {"rights", rights}});
         }
     st.insert("devices", devs);

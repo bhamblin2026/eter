@@ -177,8 +177,22 @@ void StreamManager::autoStart()
 bool StreamManager::wantsProgram() const
 {
     for (Encoder *e : encoders_)
-        if (!e->config().inputSource()) return true;
+        if (fromProgram(e->config())) return true;
     return false;
+}
+
+bool StreamManager::wantsBus(int bus) const
+{
+    if (!buses_) return false;
+    for (Encoder *e : encoders_)
+        if (e->config().bus() == bus) return true;
+    return false;
+}
+
+void StreamManager::feedBus(int bus, const float *stereo, int frames)
+{
+    for (Encoder *e : encoders_)
+        if (e->config().bus() == bus) e->feed(stereo, frames);
 }
 
 QSet<QString> StreamManager::inputDevices() const
@@ -192,7 +206,7 @@ QSet<QString> StreamManager::inputDevices() const
 void StreamManager::feedProgram(const float *stereo, int frames)
 {
     for (Encoder *e : encoders_)
-        if (!e->config().inputSource()) e->feed(stereo, frames);
+        if (fromProgram(e->config())) e->feed(stereo, frames);
 }
 
 void StreamManager::feedInput(const QString &device, const float *stereo, int frames)

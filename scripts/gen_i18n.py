@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A fordítótáblák előállítása: i18n/en.json, de.json, nl.json, pt.json -> src/i18n_en.cpp, i18n_de.cpp, i18n_nl.cpp, i18n_pt.cpp.
+"""A fordítótáblák előállítása: i18n/en.json, de.json, nl.json, pt.json, fr.json -> src/i18n_<nyelv>.cpp.
 A kulcsok és az értékek C-forráskód szerinti alakban vannak (\\n, \\" stb.), pontosan úgy,
 ahogy a forrásban a TR("...") belsejében állnak. A német és a holland táblában csak a lefordított
 szövegek kellenek; ami hiányzik, az angolul jelenik meg."""
 import json, os
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-langs = [('en', 'kEnglish'), ('de', 'kGerman'), ('nl', 'kDutch'), ('pt', 'kPortuguese')]
+langs = [('en', 'kEnglish'), ('de', 'kGerman'), ('nl', 'kDutch'), ('pt', 'kPortuguese'), ('fr', 'kFrench')]
 english = json.load(open(os.path.join(root, 'i18n', 'en.json'), encoding='utf8'))
 for code, name in langs:
     path = os.path.join(root, 'i18n', code + '.json')

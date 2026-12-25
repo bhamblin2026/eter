@@ -183,8 +183,12 @@ Outcome receive(Database *db, const QJsonObject &d, const QString &filePath, int
         spot.cartNo = made.cartNo;
         spot.version = made.version;
     } else if (in.cartNo > 0 && db->cartOwner(in.cartNo, in.version, id)) {
-        spot.cartNo = db->nextCartNo();                             // a szám itt egy másik elemé: a következő szabadot kapja
+        spot.cartNo = db->nextCartNo(db->item(id).kind, db->item(id).categoryId);                             // a szám itt egy másik elemé: a következő szabadot kapja
         spot.version = in.version > 0 ? 1 : 0;
+    }
+    if (in.cartNo <= 0) {                                             // szám nélkül jött: marad, amit itt magától kapott
+        spot.cartNo = db->item(id).cartNo;
+        spot.version = db->item(id).version;
     }
     db->setItemSpot(spot);
     applyData(db, id, in, trans);

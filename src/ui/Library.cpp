@@ -1,5 +1,7 @@
+#include "ui/Access.h"
 #include "core/StationTime.h"
 #include "core/ExternalEditor.h"
+#include "core/CartNumbers.h"
 #include "i18n.h"
 #include "core/ErrorLog.h"
 #include "ui/TransOutEdit.h"
@@ -410,7 +412,8 @@ void LibraryModel::apply()
         if (!smart_.isEmpty() && !smartMatch(smart_, it)) continue;
         bool match = true;
         for (const QString &w : words) {
-            if (!it.title.contains(w, Qt::CaseInsensitive) && !it.artist.contains(w, Qt::CaseInsensitive) && !it.genre.contains(w, Qt::CaseInsensitive)) {
+            if (!it.title.contains(w, Qt::CaseInsensitive) && !it.artist.contains(w, Qt::CaseInsensitive) && !it.genre.contains(w, Qt::CaseInsensitive)
+                && !cartno::matches(it.cartNo, it.version, w)) {
                 match = false;
                 break;
             }
@@ -448,6 +451,7 @@ bool LibraryModel::sortKeyChanged(const Item &a, const Item &b) const
     case 8: return a.vocal != b.vocal;
     case 9: return a.introMs != b.introMs || a.autoIntroMs != b.autoIntroMs;
     case 10: return a.genre != b.genre;
+    case 11: return a.cartNo != b.cartNo || a.version != b.version;
     default: return a.lastPlayedAt != b.lastPlayedAt || a.disabledAt != b.disabledAt;
     }
 }
@@ -455,7 +459,7 @@ bool LibraryModel::sortKeyChanged(const Item &a, const Item &b) const
 bool LibraryModel::sortUsesPlayInfo() const
 {
     // A rendezés „alapértelmezett” ága (lásd ensureSorted): az Utoljára szólt (kikapcsolt nézetben a kikapcsolás ideje).
-    static const int named[] = {0, 1, 2, 3, 5, 6, 7, 8, 9, 10};
+    static const int named[] = {0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11};
     return std::find(std::begin(named), std::end(named), sortColumn_) == std::end(named) && !disabledView_;
 }
 
@@ -562,6 +566,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
         case 7: return mkey::display(it->musicKey);
         case 8: return it->vocal ? vocal::name(it->vocal) : QStringLiteral("–");
         case 10: return it->genre;
+        case 11: return it->number();
         case 9:
             // Az intró hossza a kezdőponttól (az introMs pozíció a fájl elejétől).
             if (it->introMs > 0) return it->introLenMs() > 0 ? formatMs(it->introLenMs()) : QStringLiteral("–");
@@ -628,7 +633,7 @@ QVariant LibraryModel::headerData(int section, Qt::Orientation o, int role) cons
 {
     if (o != Qt::Horizontal || role != Qt::DisplayRole) return {};
     static const QString names[] = {TR("Cím"), TR("Előadó"), TR("Kategória"),
-                                    TR("Hossz"), TR("Utoljára adásban"), TR("Energia"), TR("BPM"), TR("Hangnem"), TR("Ének"), TR("Intró"), TR("Műfaj")};
+                                    TR("Hossz"), TR("Utoljára adásban"), TR("Energia"), TR("BPM"), TR("Hangnem"), TR("Ének"), TR("Intró"), TR("Műfaj"), TR("Szám")};
     if (section == 4 && disabledView_) return TR("Kikapcsolva (ok)");
     return names[section];
 }
@@ -650,6 +655,31 @@ QMimeData *LibraryModel::mimeData(const QModelIndexList &indexes) const
 }
 
 // -------------------------------------------------------------- panel
+
+// Az oszlopok mentett (vagy eredeti) sorrendje és a rendezés.
+void LibraryPanel::applyColumnOrder()
+{
+    QHeaderView *hh = view_->horizontalHeader();
+    QSettings s;
+    QStringList order = s.value(QStringLiteral("ui/columnOrder/library")).toStringList();
+    if (order.isEmpty())
+        for (int c = 0; c < hh->count(); ++c) order << QString::number(c);
+    for (int v = 0; v < order.size() && order.size() <= hh->count(); ++v)
+        if (const int from = hh->visualIndex(order[v].toInt()); from >= 0 && from != v) hh->moveSection(from, v);
+    const QStringList sort = s.value(QStringLiteral("ui/columnSort/library")).toStringList();
+    if (sort.size() == 2 && sort[0].toInt() >= 0 && sort[0].toInt() < hh->count())
+        view_->sortByColumn(sort[0].toInt(), sort[1] == QLatin1String("desc") ? Qt::DescendingOrder : Qt::AscendingOrder);
+}
+
+void LibraryPanel::reloadView()
+{
+    {
+        const QSignalBlocker b(view_->horizontalHeader());     // a betöltés ne írja vissza a beállítást
+        applyColumnOrder();
+    }
+    view_->viewport()->update();
+    reloadTreeSettings();
+}
 
 LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(db)
 {
@@ -677,8 +707,9 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     viewMode_->setObjectName("libraryView");
     auto *title = viewMode_;
     search_ = new QLineEdit;
+    Access::free(search_);
     search_->setObjectName("librarySearch");
-    search_->setPlaceholderText(TR("Keresés cím, előadó szerint…"));
+    search_->setPlaceholderText(TR("Keresés cím, előadó, szám szerint…"));
     search_->setClearButtonEnabled(true);
     search_->setMinimumWidth(140);
     search_->setAccessibleName(TR("Keresés az adatbázisban"));
@@ -710,6 +741,7 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     h->addWidget(search_, 1);
     h->addWidget(makeFilterButton());
     infoBtn_ = new QPushButton(TR("Infó"));
+    Access::free(infoBtn_);
     infoBtn_->setObjectName("infoBtn");
     infoBtn_->setFocusPolicy(Qt::NoFocus);
     infoBtn_->setToolTip(TR("Infó panel: a kijelölt elem albuma, éve, az előadó adatai és életrajza (Ctrl+I)"));
@@ -769,19 +801,36 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     view_->setColumnWidth(8, 120);
     view_->setColumnWidth(9, 64);
     view_->setColumnWidth(10, 120);
+    view_->setColumnWidth(11, 100);
+    // A fejlécen jobb gombbal: melyik oszlop látszik. A Szám alapból nem.
+    auto showColumns = [this] {
+        const QStringList hidden = QSettings().value(QStringLiteral("ui/columnHidden/library"), QStringList{QStringLiteral("11")}).toStringList();
+        for (int c = 1; c < model_->columnCount(); ++c) view_->setColumnHidden(c, hidden.contains(QString::number(c)));
+    };
+    showColumns();
+    view_->horizontalHeader()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(view_->horizontalHeader(), &QHeaderView::customContextMenuRequested, this, [this, showColumns](const QPoint &p) {
+        QMenu m;
+        for (int c = 1; c < model_->columnCount(); ++c) {
+            QAction *a = m.addAction(model_->headerData(c, Qt::Horizontal, Qt::DisplayRole).toString());
+            Access::free(a);
+            a->setCheckable(true);
+            a->setChecked(!view_->isColumnHidden(c));
+            connect(a, &QAction::toggled, this, [showColumns, c](bool on) {
+                QStringList h = QSettings().value(QStringLiteral("ui/columnHidden/library"), QStringList{QStringLiteral("11")}).toStringList();
+                h.removeAll(QString::number(c));
+                if (!on) h << QString::number(c);
+                QSettings().setValue(QStringLiteral("ui/columnHidden/library"), h);
+                showColumns();
+            });
+        }
+        m.exec(view_->horizontalHeader()->mapToGlobal(p));
+    });
     makeColumnsResizable(view_, QStringLiteral("library"));
     applyFont();
     // Az oszlopok sorrendje (a fejléc húzásával) és a rendezés is megmarad.
     hh->setSectionsMovable(true);
-    {
-        QSettings s;
-        const QStringList order = s.value(QStringLiteral("ui/columnOrder/library")).toStringList();
-        for (int v = 0; v < order.size() && order.size() <= hh->count(); ++v)
-            if (const int from = hh->visualIndex(order[v].toInt()); from >= 0 && from != v) hh->moveSection(from, v);
-        const QStringList sort = s.value(QStringLiteral("ui/columnSort/library")).toStringList();
-        if (sort.size() == 2 && sort[0].toInt() >= 0 && sort[0].toInt() < hh->count())
-            view_->sortByColumn(sort[0].toInt(), sort[1] == QLatin1String("desc") ? Qt::DescendingOrder : Qt::AscendingOrder);
-    }
+    applyColumnOrder();
     connect(hh, &QHeaderView::sectionMoved, this, [hh] {
         QStringList order;
         for (int v = 0; v < hh->count(); ++v) order << QString::number(hh->logicalIndex(v));
@@ -835,6 +884,7 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     }
     log_->hide();
     rightLay->addWidget(log_, 1);
+    Access::tagDouble(log_, Access::Playlist);
     connect(log_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
         if (row >= 0 && row < log_->rowCount())
             if (const int id = log_->item(row, 0)->data(Qt::UserRole).toInt(); id > 0 && db_->item(id).id) emit addToPlaylist({id});
@@ -885,6 +935,7 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
         refilter();
     });
     connect(catBtn, &QPushButton::clicked, this, &LibraryPanel::openCategories);
+    Access::tagDouble(view_, Access::Playlist);
     connect(view_, &QTableView::doubleClicked, this, [this](const QModelIndex &i) {
         if (const Item *it = model_->itemAt(i.row())) emit addToPlaylist({it->id});
     });
@@ -1036,8 +1087,8 @@ void LibraryPanel::contextMenu(const QPoint &pos)
     const QVector<int> ids = selectedItemIds();
     if (ids.isEmpty()) return;
     QMenu menu(this);
-    menu.addAction(TR("Hozzáadás a playlisthez"), this, [this, ids] { emit addToPlaylist(ids); });
-    menu.addAction(TR("Előhallgatás"), this, [this] { emit previewRequested(); });
+    Access::tag(menu.addAction(TR("Hozzáadás a playlisthez"), this, [this, ids] { emit addToPlaylist(ids); }), Access::Playlist);
+    Access::free(menu.addAction(TR("Előhallgatás"), this, [this] { emit previewRequested(); }));
     if (remote_) {
         if (remoteEdit_) {
             menu.addSeparator();
@@ -1075,7 +1126,9 @@ void LibraryPanel::contextMenu(const QPoint &pos)
         });
     if (ids.size() == 1 && db_->item(ids.first()).kind == QLatin1String("ad"))
         menu.addAction(TR("Reklámszerkesztő…"), this, [this, id = ids.first()] { emit spotEditorRequested(id); });
-    menu.addAction(TR("Időzítés…"), this, [this, ids] { emit scheduleRequested(ids.first()); });
+    if (const int no = ids.size() == 1 ? db_->item(ids.first()).cartNo : 0; no > 0)
+        menu.addAction(TR("Változatok és rotáció…"), this, [this, no] { emit cartRequested(no); });
+    Access::tag(menu.addAction(TR("Időzítés…"), this, [this, ids] { emit scheduleRequested(ids.first()); }), Access::Schedule);
     menu.addSeparator();
     QMenu *move = menu.addMenu(TR("Áthelyezés másik kategóriába"));
     for (const Category &c : db_->itemCategories()) {
@@ -2058,7 +2111,7 @@ void CategoriesDialog::reload(int selectId)
         auto *k = new QTreeWidgetItem(tree_);
         k->setText(0, kindLabel(kind).toUpper());
         k->setFont(0, bold);
-        k->setForeground(0, theme::c(theme::muted));
+        k->setForeground(0, theme::muted);
         k->setData(0, Qt::UserRole, -1);
         k->setData(0, Qt::UserRole + 1, kind);
         k->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDropEnabled);
@@ -2076,7 +2129,7 @@ void CategoriesDialog::reload(int selectId)
             n->setText(1, loc.toString(c.branchCount));
             n->setToolTip(1, TR("Saját elemei: %1 · az egész ágban: %2").arg(c.itemCount).arg(c.branchCount));
             n->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-            n->setForeground(1, theme::c(theme::muted));
+            n->setForeground(1, theme::muted);
             n->setIcon(0, swatch(QColor(c.color)));
             n->setData(0, Qt::UserRole, c.id);
             n->setData(0, Qt::UserRole + 1, kind);
@@ -2087,7 +2140,7 @@ void CategoriesDialog::reload(int selectId)
         }
         k->setText(1, loc.toString(kindTotal));
         k->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-        k->setForeground(1, theme::c(theme::muted));
+        k->setForeground(1, theme::muted);
         if (!nodes.isEmpty() || !closed.contains(-1)) k->setExpanded(true);
         for (auto it = nodes.cbegin(); it != nodes.cend(); ++it)
             it.value()->setExpanded(!closed.contains(it.key()));
@@ -2550,7 +2603,7 @@ void LibraryPanel::setDisabledView(bool on)
     viewMode_->setCurrent(0);                          // a kikapcsolt elemek a Hangtár fül alatt, a fában vannak
     if (importBtn_) importBtn_->setVisible(!on && !remote_);
     if (catBtn_) catBtn_->setVisible(!on && !remote_);
-    search_->setPlaceholderText(on ? TR("Keresés a kikapcsolt elemek között…") : TR("Keresés cím, előadó szerint…"));
+    search_->setPlaceholderText(on ? TR("Keresés a kikapcsolt elemek között…") : TR("Keresés cím, előadó, szám szerint…"));
     refilterNow();
     updateTreeVisibility();
 }
@@ -2573,7 +2626,7 @@ void LibraryPanel::setLogMode(bool on)
     viewMode_->setCurrent(on ? 1 : 0);
     if (importBtn_) importBtn_->setVisible(!on && !remote_);
     if (catBtn_) catBtn_->setVisible(!on && !remote_);
-    search_->setPlaceholderText(on ? TR("Keresés a lejátszott elemek között…") : TR("Keresés cím, előadó szerint…"));
+    search_->setPlaceholderText(on ? TR("Keresés a lejátszott elemek között…") : TR("Keresés cím, előadó, szám szerint…"));
     log_->setVisible(on);
     updateTreeVisibility();
     if (on) {

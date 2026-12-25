@@ -31,6 +31,18 @@ struct DayRow {
     QChar player;               // a lejátszó betűje, ha szól vagy betöltve
     bool manual = false;        // kézzel tették be (nem az ütemező)
     QDateTime fixedAt;          // fix kezdési idő, ha van
+    int programId = 0;          // védett műsor eleme
+    int held = 0;               // 1: zárolt elem, 2: zárolt sorrend
+    QString heldInfo;           // ki, mikor, miért
+};
+
+// Védett műsor a napban: egy blokk, több órán át.
+struct DayProgram {
+    int id = 0;
+    QString name;
+    QDateTime start, end;
+    int aside = 0;              // ennyi sor van félretéve az eredeti műsorból
+    bool running = false;
 };
 
 // A főablak műveletei: a szerkesztő ezeken át módosítja az adás-playlistet, így a kettő mindig egyezik.
@@ -46,6 +58,15 @@ struct DayBackend {
     std::function<int(int playlistId)> clearHour;                  // a törölt elemek száma
     // Távoli szerkesztő: az adásnapló a playoutról jön (üres: a helyi adatbázisból).
     std::function<QVector<LogRow>(const QDate &)> log;
+    // Védett műsorok és foglalt órák (a távoli szerkesztőben nincsenek).
+    std::function<QVector<DayProgram>(const QDate &)> programs;
+    std::function<void(int id, const QDate &)> programEdit;        // 0: új
+    std::function<void(int id)> programAside, programRestore, programEnd;
+    std::function<void(int playlistId, bool on)> reserve;          // szándékosan üres óra
+    // Zárolás, változatok, log beolvasása (a távoli szerkesztőben nincsenek).
+    std::function<void(const QVector<int> &, bool on)> lockHours, lockRows;     // playlistId-k; sorok
+    std::function<void(const QDate &, bool on)> lockDay;
+    std::function<void(const QDate &)> versions, importLog;
 };
 
 class PlaylistEditorPage : public QWidget {
@@ -114,11 +135,13 @@ private:
     void updateShiftBar();
     class QLabel *shiftBar_ = nullptr;
     struct DayCell {
-        enum Kind { Header, Row, Empty, Log } kind = Row;
+        enum Kind { Header, Row, Empty, Log, Program, Aside, Reserved, LockNote } kind = Row;   // Program, Aside: entryId = a műsor
         int hour = 0, entryId = 0, lock = 0;
     };
     struct Target { int before = 0, hour = 0; };
     Target targetFor(int tableRow) const;
+    QVector<int> daySelectedRows(int current) const;           // a kijelölt sorok; ha a mostani nincs köztük, csak az
+    void dayContextMenu(const QPoint &pos);
     int playlistOf(int hour);
     void dayMove(int from, int to);
     void dayInsert(const QVector<int> &itemIds, int toTableRow);
@@ -158,7 +181,7 @@ private:
     QSplitter *split_ = nullptr;
     QWidget *left_ = nullptr, *mid_ = nullptr, *dayLeft_ = nullptr, *dayMid_ = nullptr;
     class QToolButton *segSaved_ = nullptr, *segDays_ = nullptr;
-    QPushButton *genMissing_ = nullptr;
+    QPushButton *genMissing_ = nullptr, *programBtn_ = nullptr, *importBtn_ = nullptr, *versionsBtn_ = nullptr, *dayLockBtn_ = nullptr;
     QLabel *dayTitle_ = nullptr, *dayDate2_ = nullptr, *dayInfo_ = nullptr;
     QListWidget *hourList_ = nullptr;
     PlaylistTable *dayTable_ = nullptr;

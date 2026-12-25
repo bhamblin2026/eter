@@ -1,4 +1,8 @@
+#include "core/Station.h"
 #include <QMutex>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include "i18n.h"
 #include "db/DbMigrate.h"
 #include <QStandardPaths>
@@ -6,6 +10,8 @@
 #include <QDir>
 #include "core/ErrorLog.h"
 #include "Database.h"
+#include "core/CartNumbers.h"
+#include "core/CartRotation.h"
 #include "core/FolderWatch.h"
 #include <array>
 #include <functional>
@@ -17,6 +23,8 @@
 #include <QFile>
 #include "ui/DateText.h"
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUuid>
 #include <QHash>
 #include <QSqlDatabase>
@@ -70,8 +78,8 @@ static QString writeError(const DbQuery &q, const QString &conflict)
     "COALESCE(i.mix_in_ms, 0), i.comment, i.ending, i.rest_h, COALESCE(i.modified_at, 0), " \
     "COALESCE(i.valid_from, ''), COALESCE(i.valid_until, ''), " \
     "i.cart_no, i.version, i.client, i.talent, i.out_cue, i.coop_name, i.coop_pct, i.valid_days, i.gain_db, COALESCE(i.lufs, 0), " \
-    "COALESCE(i.peak_db, 0), i.gain_manual"
-static const int kItemColumns = 52;
+    "COALESCE(i.peak_db, 0), i.gain_manual, i.rot_weight"
+static const int kItemColumns = 53;
 static const char *kItemSelect = "SELECT " ETER_ITEM_COLS " FROM items i JOIN categories c ON c.id = i.category_id ";
 
 // Alkategóriák: az elem kategóriájának neve a teljes útvonal („THE MIX › 80s › Rock”); a Database tölti (ensureCatPaths).
@@ -150,6 +158,7 @@ static Item readItem(const DbQuery &q, int o = 0, const QHash<int, QString> *pat
     it.lufs = q.value(o + 49).toDouble();
     it.peakDb = q.value(o + 50).toDouble();
     it.gainManual = q.value(o + 51).toInt() != 0;
+    it.rotWeight = std::max(1, q.value(o + 52).toInt());
     return it;
 }
 
@@ -207,12 +216,14 @@ bool Database::open(const QString &path, QString *err)
         before = tableCounts();
     }
     if (v == 1) {
+        notifyMigrationVersion(v);
         // 2. séma: az automatikusan megtalált mix pont eltárolása az ütemező pontosabb tervezéséhez.
         q.exec("ALTER TABLE items ADD COLUMN auto_mix_out_ms INTEGER");
         q.exec("PRAGMA user_version = 2");
         v = 2;
     }
     if (v == 2) {
+        notifyMigrationVersion(v);
         // 3. séma: voice track az átmenetekhez.
         q.exec("ALTER TABLE transitions ADD COLUMN vt_item_id INTEGER REFERENCES items(id) ON DELETE SET NULL");
         q.exec("ALTER TABLE transitions ADD COLUMN vt_offset_ms INTEGER NOT NULL DEFAULT 0");
@@ -221,12 +232,14 @@ bool Database::open(const QString &path, QString *err)
         v = 3;
     }
     if (v == 3) {
+        notifyMigrationVersion(v);
         // 4. séma: a kimenő elem vége a mix ponttól függetlenül állítható.
         q.exec("ALTER TABLE transitions ADD COLUMN out_end_ms INTEGER");
         q.exec("PRAGMA user_version = 4");
         v = 4;
     }
     if (v == 4) {
+        notifyMigrationVersion(v);
         // 5. séma: kézzel készített playlistek (playlist típusú kategória, mentett listák, blokkok a fő playlistben).
         // A kategória típusának ellenőrzése csak a tábla újraépítésével bővíthető.
         q.exec("PRAGMA foreign_keys = OFF");
@@ -265,6 +278,7 @@ bool Database::open(const QString &path, QString *err)
         v = 5;
     }
     if (v == 5) {
+        notifyMigrationVersion(v);
         // 6. séma: cartwall.
         q.exec("CREATE TABLE cartwalls (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT, "
                "position INTEGER NOT NULL DEFAULT 0) STRICT");
@@ -278,6 +292,7 @@ bool Database::open(const QString &path, QString *err)
         v = 6;
     }
     if (v == 6) {
+        notifyMigrationVersion(v);
         // 7. séma: időzített események.
         q.exec("CREATE TABLE timed_events ("
                "id INTEGER PRIMARY KEY, "
@@ -294,6 +309,7 @@ bool Database::open(const QString &path, QString *err)
         v = 7;
     }
     if (v == 7) {
+        notifyMigrationVersion(v);
         // 8. séma: az átmenetre ráfektetett playlist-elemek.
         q.exec("ALTER TABLE playlist_entries ADD COLUMN overlay_offset_ms INTEGER");
         q.exec("ALTER TABLE playlist_entries ADD COLUMN overlay_duck_db REAL NOT NULL DEFAULT 0");
@@ -301,6 +317,7 @@ bool Database::open(const QString &path, QString *err)
         v = 8;
     }
     if (v == 8) {
+        notifyMigrationVersion(v);
         // 9. séma: energia, tempó és napszak az elemeken; energiasáv az órasémák helyein (ütemező szabályai).
         q.exec("ALTER TABLE items ADD COLUMN energy INTEGER NOT NULL DEFAULT 0 CHECK (energy BETWEEN 0 AND 5)");
         q.exec("ALTER TABLE items ADD COLUMN bpm REAL NOT NULL DEFAULT 0");
@@ -311,6 +328,7 @@ bool Database::open(const QString &path, QString *err)
         v = 9;
     }
     if (v == 9) {
+        notifyMigrationVersion(v);
         // 10. séma: három lejátszó (A, B, C) – a naplóban a lejátszó száma 1–3 lehet. Az ellenőrzés csak a tábla
         // újraépítésével bővíthető.
         q.exec("PRAGMA foreign_keys = OFF");
@@ -342,6 +360,7 @@ bool Database::open(const QString &path, QString *err)
         v = 10;
     }
     if (v == 10) {
+        notifyMigrationVersion(v);
         // 11. séma: az elemek hangerőgörbéje (Mix editor, elemszerkesztő).
         if (!q.exec("ALTER TABLE items ADD COLUMN volume_env TEXT NOT NULL DEFAULT ''") || !q.exec("PRAGMA user_version = 11")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -350,6 +369,7 @@ bool Database::open(const QString &path, QString *err)
         v = 11;
     }
     if (v == 11) {
+        notifyMigrationVersion(v);
         // 12. séma: a darabszámos óraelem lehet „legfeljebb ennyi, amennyi elfér”.
         if (!q.exec("ALTER TABLE clock_slots ADD COLUMN up_to_fit INTEGER NOT NULL DEFAULT 0") || !q.exec("PRAGMA user_version = 12")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -358,6 +378,7 @@ bool Database::open(const QString &path, QString *err)
         v = 12;
     }
     if (v == 12) {
+        notifyMigrationVersion(v);
         // 13. séma: hangnem és a háttérelemzés nyilvántartása.
         if (!q.exec("ALTER TABLE items ADD COLUMN music_key INTEGER NOT NULL DEFAULT 0")
             || !q.exec("ALTER TABLE items ADD COLUMN analysis_ver INTEGER NOT NULL DEFAULT 0") || !q.exec("PRAGMA user_version = 13")) {
@@ -367,6 +388,7 @@ bool Database::open(const QString &path, QString *err)
         v = 13;
     }
     if (v == 13) {
+        notifyMigrationVersion(v);
         // 14. séma: az ének (vokál) jellege.
         if (!q.exec("ALTER TABLE items ADD COLUMN vocal INTEGER NOT NULL DEFAULT 0") || !q.exec("PRAGMA user_version = 14")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -375,6 +397,7 @@ bool Database::open(const QString &path, QString *err)
         v = 14;
     }
     if (v == 14) {
+        notifyMigrationVersion(v);
         // 15. séma: számkérések a weboldalról.
         if (!q.exec("CREATE TABLE web_requests (id INTEGER PRIMARY KEY, remote_id INTEGER NOT NULL UNIQUE, "
                     "item_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', artist TEXT NOT NULL DEFAULT '', "
@@ -387,6 +410,7 @@ bool Database::open(const QString &path, QString *err)
         v = 15;
     }
     if (v == 15) {
+        notifyMigrationVersion(v);
         // 16. séma: „Jegyzet” elem és sweeper az órasémákban, felirat a playlist sorai előtt, több heti rács.
         // A clock_slots és a week_grid ellenőrzése, kulcsa csak a tábla újraépítésével bővíthető.
         q.exec("PRAGMA foreign_keys = OFF");
@@ -441,6 +465,7 @@ bool Database::open(const QString &path, QString *err)
         v = 16;
     }
     if (v == 16) {
+        notifyMigrationVersion(v);
         // 17. séma: online adatok gyorsítótára (TheAudioDB: előadói adatlapok, számok keresése).
         if (!q.exec("CREATE TABLE online_meta (key TEXT PRIMARY KEY, found INTEGER NOT NULL DEFAULT 0, "
                     "data TEXT NOT NULL DEFAULT '', fetched_at INTEGER NOT NULL) STRICT")
@@ -451,6 +476,7 @@ bool Database::open(const QString &path, QString *err)
         v = 17;
     }
     if (v == 17) {
+        notifyMigrationVersion(v);
         // 18. séma: az óraséma elemeinek átmenete (belépés, kilépés), és a playlist sorában is.
         // A 0.40–0.42.1 új adatbázisai már tartalmazták az oszlopokat, de 17-es verziószámmal: ezeknél kihagyjuk.
         auto hasColumn = [](const char *table, const char *column) {
@@ -469,6 +495,7 @@ bool Database::open(const QString &path, QString *err)
         v = 18;
     }
     if (v == 18) {
+        notifyMigrationVersion(v);
         // 19. séma: az automatikus intró-felismerés javaslata (Beállítások → Elemzés), külön a kézzel jelölt introtól.
         if (!q.exec("ALTER TABLE items ADD COLUMN auto_intro_ms INTEGER") || !q.exec("PRAGMA user_version = 19")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -477,6 +504,7 @@ bool Database::open(const QString &path, QString *err)
         v = 19;
     }
     if (v == 19) {
+        notifyMigrationVersion(v);
         // 20. séma: a playlist sora kihagyható úgy, hogy a helyén marad (Delete / Shift+Delete, visszaállítható).
         if (!q.exec("ALTER TABLE playlist_entries ADD COLUMN parked INTEGER NOT NULL DEFAULT 0") || !q.exec("PRAGMA user_version = 20")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -485,6 +513,7 @@ bool Database::open(const QString &path, QString *err)
         v = 20;
     }
     if (v == 20) {
+        notifyMigrationVersion(v);
         // 21. séma: kikapcsolt elemek (az „enabled” oszlop eddig nem volt használva) – az ok és az időpont.
         if (!q.exec("ALTER TABLE items ADD COLUMN disabled_reason TEXT") || !q.exec("ALTER TABLE items ADD COLUMN disabled_at INTEGER")
             || !q.exec("UPDATE items SET enabled = 1") || !q.exec("PRAGMA user_version = 21")) {
@@ -494,6 +523,7 @@ bool Database::open(const QString &path, QString *err)
         v = 21;
     }
     if (v == 21) {
+        notifyMigrationVersion(v);
         // 22. séma: az elem saját kilépése a következő elemre (például a sweeper a következő szám intrójára fekszik).
         if (!q.exec("ALTER TABLE items ADD COLUMN trans TEXT NOT NULL DEFAULT ''") || !q.exec("PRAGMA user_version = 22")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -502,6 +532,7 @@ bool Database::open(const QString &path, QString *err)
         v = 22;
     }
     if (v == 22) {
+        notifyMigrationVersion(v);
         // 23. séma: műfaj (szabad szöveg) az elemeknél: a hangtárban, az ütemező szabályában (azonos műfaj egymás után).
         if (!q.exec("ALTER TABLE items ADD COLUMN genre TEXT NOT NULL DEFAULT ''") || !q.exec("PRAGMA user_version = 23")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -510,6 +541,7 @@ bool Database::open(const QString &path, QString *err)
         v = 23;
     }
     if (v == 23) {
+        notifyMigrationVersion(v);
         // 24. séma: cartwall testreszabása: a fal rácsmérete, gombonkénti szín és méret.
         const char *const steps[] = {
             "ALTER TABLE cartwalls ADD COLUMN cols INTEGER NOT NULL DEFAULT 4",
@@ -527,6 +559,7 @@ bool Database::open(const QString &path, QString *err)
         v = 24;
     }
     if (v == 24) {
+        notifyMigrationVersion(v);
         // 25. séma: egy elem több kategóriában (a fő kategória mellett további kategóriák).
         const char *const steps[] = {
             "CREATE TABLE IF NOT EXISTS item_categories ("
@@ -545,6 +578,7 @@ bool Database::open(const QString &path, QString *err)
         v = 25;
     }
     if (v == 25) {
+        notifyMigrationVersion(v);
         // 26. séma: Mix in pont (a következő elem ide illeszkedik az előző outro kezdetéhez).
         if (!q.exec("ALTER TABLE items ADD COLUMN mix_in_ms INTEGER") || !q.exec("PRAGMA user_version = 26")) {
             if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
@@ -553,6 +587,7 @@ bool Database::open(const QString &path, QString *err)
         v = 26;
     }
     if (v == 26) {
+        notifyMigrationVersion(v);
         // 27. séma: súlyozott kategóriaválasztás a nyílásokban, és beszórás az óraséma szintjén.
         if (!q.exec("CREATE TABLE clock_slot_weights (slot_id INTEGER NOT NULL REFERENCES clock_slots(id) ON DELETE CASCADE, "
                     "category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE, "
@@ -570,6 +605,7 @@ bool Database::open(const QString &path, QString *err)
         v = 27;
     }
     if (v == 27) {
+        notifyMigrationVersion(v);
         // 28. séma: reklám – kampányok, spotok, blokkhelyek, a playlist reklámsorai és az adásigazolás.
         static const char *ddl[] = {
             "CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0) STRICT",
@@ -591,6 +627,7 @@ bool Database::open(const QString &path, QString *err)
         v = 28;
     }
     if (v == 28) {
+        notifyMigrationVersion(v);
         // 29. séma: az ütemezett reklámsorok archívuma (a lejátszott és az elmúlt sorokat a tisztítás törli a playlistből).
         static const char *ddl[] = {
             "CREATE TABLE ad_schedule_hist (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, air_date TEXT NOT NULL, hour INTEGER NOT NULL, block TEXT NOT NULL DEFAULT '', status TEXT NOT NULL) STRICT",
@@ -605,6 +642,7 @@ bool Database::open(const QString &path, QString *err)
         v = 29;
     }
     if (v == 29) {
+        notifyMigrationVersion(v);
         // 30. séma: a kampány ágazata (az ágazat szerinti elkülönítéshez).
         static const char *ddl[] = {
             "ALTER TABLE ad_campaigns ADD COLUMN sector TEXT NOT NULL DEFAULT ''",
@@ -618,6 +656,7 @@ bool Database::open(const QString &path, QString *err)
         v = 30;
     }
     if (v == 30) {
+        notifyMigrationVersion(v);
         // 31. séma: „Reklámblokk” elem az órasémában (slot_type 'ads': az item_count a blokkhely sorszáma az órában,
         // a backtime a visszaidőzítés). A tábla ellenőrzése csak az újraépítéssel bővíthető.
         q.exec("PRAGMA foreign_keys = OFF");
@@ -656,6 +695,7 @@ bool Database::open(const QString &path, QString *err)
         v = 31;
     }
     if (v == 31) {
+        notifyMigrationVersion(v);
         // 32. séma: alkategóriák (categories.parent_id; a név egyedisége a szülőn belül) és az óraséma elemén
         // „csak a saját elemei” (clock_slots.own_only).
         q.exec("PRAGMA foreign_keys = OFF");
@@ -684,6 +724,7 @@ bool Database::open(const QString &path, QString *err)
         v = 32;
     }
     if (v == 32) {
+        notifyMigrationVersion(v);
         // 33. séma: a reklámsor tervezett ideje (ad_entries.due_at, unix mp) – a késve induló spot ennyi idő után kimarad.
         if (!q.exec("ALTER TABLE ad_entries ADD COLUMN due_at INTEGER")
             || !q.exec("ALTER TABLE ad_entries ADD COLUMN expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0,1))")
@@ -694,6 +735,7 @@ bool Database::open(const QString &path, QString *err)
         v = 33;
     }
     if (v == 33) {
+        notifyMigrationVersion(v);
         // 34. séma: megjegyzés, a befejezés fajtája, saját rotáció és a módosítás ideje az elemeken.
         bool ok = q.exec("BEGIN");
         ok = ok && q.exec("ALTER TABLE items ADD COLUMN comment TEXT NOT NULL DEFAULT ''");
@@ -711,6 +753,7 @@ bool Database::open(const QString &path, QString *err)
         v = 34;
     }
     if (v == 34) {
+        notifyMigrationVersion(v);
         // 35. séma: szám és változat, ügyfél, bemondó, kimenő szöveg, közös reklám, érvényes napok, mért hangosság.
         bool ok = q.exec("BEGIN");
         for (const char *col : {"cart_no INTEGER NOT NULL DEFAULT 0", "version INTEGER NOT NULL DEFAULT 0", "client TEXT NOT NULL DEFAULT ''", "talent TEXT NOT NULL DEFAULT ''", "out_cue TEXT NOT NULL DEFAULT ''", "coop_name TEXT NOT NULL DEFAULT ''", "coop_pct INTEGER NOT NULL DEFAULT 0",
@@ -728,6 +771,7 @@ bool Database::open(const QString &path, QString *err)
         v = 35;
     }
     if (v == 35) {
+        notifyMigrationVersion(v);
         // 36. séma: az őszi óraátállítás napján 25 óra van (a playlists.hour 24 is lehet, lásd StationTime.h).
         q.exec("PRAGMA foreign_keys = OFF");
         bool ok = q.exec("BEGIN");
@@ -749,6 +793,94 @@ bool Database::open(const QString &path, QString *err)
         q.exec("PRAGMA foreign_keys = ON");
         v = 36;
     }
+    if (v == 36) {
+        notifyMigrationVersion(v);
+        // 37. séma: védett műsorok (programs), félretett sorok, foglalt órák.
+        bool ok = q.exec("BEGIN");
+        ok = ok && q.exec("ALTER TABLE playlists ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0");
+        ok = ok && q.exec("ALTER TABLE playlist_entries ADD COLUMN aside INTEGER NOT NULL DEFAULT 0");
+        ok = ok && q.exec("ALTER TABLE timed_events ADD COLUMN program TEXT NOT NULL DEFAULT ''");
+        ok = ok && q.exec("CREATE TABLE programs (id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, name TEXT NOT NULL, start_at INTEGER NOT NULL, "
+                          "end_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','running','done','cancelled')), "
+                          "settings TEXT NOT NULL DEFAULT '', progress TEXT NOT NULL DEFAULT '', missed TEXT NOT NULL DEFAULT '', "
+                          "moved TEXT NOT NULL DEFAULT '') STRICT");
+        ok = ok && q.exec("PRAGMA user_version = 37");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        v = 37;
+    }
+    if (v == 37) {
+        notifyMigrationVersion(v);
+        // 38. séma: zárolás (óra, elem, sorrend), a napok mentett változatai.
+        bool ok = q.exec("BEGIN");
+        for (const char *t : {"playlists", "playlist_entries"}) {
+            ok = ok && q.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN locked INTEGER NOT NULL DEFAULT 0").arg(QLatin1String(t)));
+            ok = ok && q.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN lock_info TEXT NOT NULL DEFAULT ''").arg(QLatin1String(t)));
+        }
+        ok = ok && q.exec("CREATE TABLE log_versions (id INTEGER PRIMARY KEY, air_date TEXT NOT NULL, made_at INTEGER NOT NULL, kind TEXT NOT NULL, "
+                          "label TEXT NOT NULL DEFAULT '', who TEXT NOT NULL DEFAULT '', data BLOB NOT NULL) STRICT");
+        ok = ok && q.exec("PRAGMA user_version = 38");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        v = 38;
+    }
+    if (v == 38) {
+        notifyMigrationVersion(v);
+        // 39. séma: ismétlődő cartwall-gomb.
+        if (!q.exec("ALTER TABLE carts ADD COLUMN loop_play INTEGER NOT NULL DEFAULT 0") || !q.exec("PRAGMA user_version = 39")) {
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+            return false;
+        }
+        v = 39;
+    }
+    if (v == 39) {
+        notifyMigrationVersion(v);
+        // 40. séma: cart- és változatszámok (egy pár csak egyszer), és a tömeges számozások előzménye.
+        bool ok = q.exec("BEGIN");
+        ok = ok && q.exec("CREATE TABLE cart_numbers (cart_no INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 0, "
+                          "item_id INTEGER REFERENCES items(id) ON DELETE SET NULL, title TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', "
+                          "who TEXT NOT NULL DEFAULT '', released_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cart_no, version)) STRICT");
+        ok = ok && q.exec("CREATE INDEX idx_cart_numbers_item ON cart_numbers(item_id)");
+        ok = ok && q.exec("CREATE TABLE cart_history (id INTEGER PRIMARY KEY, made_at INTEGER NOT NULL, who TEXT NOT NULL DEFAULT '', "
+                          "label TEXT NOT NULL DEFAULT '', data BLOB NOT NULL, undone INTEGER NOT NULL DEFAULT 0) STRICT");
+        ok = ok && q.exec("PRAGMA user_version = 40");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        v = 40;
+    }
+    if (v == 40) {
+        notifyMigrationVersion(v);
+        // 41. séma: egy szám változatainak rotációja.
+        bool ok = q.exec("BEGIN");
+        ok = ok && q.exec("ALTER TABLE items ADD COLUMN rot_weight INTEGER NOT NULL DEFAULT 1");
+        ok = ok && q.exec("ALTER TABLE playlist_entries ADD COLUMN rot INTEGER NOT NULL DEFAULT 0");
+        ok = ok && q.exec("CREATE TABLE cart_rotation (cart_no INTEGER PRIMARY KEY, mode TEXT NOT NULL DEFAULT 'off', no_repeat INTEGER NOT NULL DEFAULT 0, "
+                          "fallback TEXT NOT NULL DEFAULT 'skip', other_no INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '') STRICT");
+        ok = ok && q.exec("PRAGMA user_version = 41");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        v = 41;
+    }
     if (migration_.from) finishMigration(before, migStart);
     housekeeping();
     return true;
@@ -758,6 +890,40 @@ bool Database::open(const QString &path, QString *err)
 
 static const char *kCountedTables[] = {"items", "categories", "playlists", "playlist_entries", "saved_playlists", "clocks", "clock_slots",
                                        "transitions", "cartwalls", "carts", "timed_events", "play_log", "ad_campaigns", "settings"};
+
+void Database::notifyMigration(MigrationProgress::Stage stage, int percent) const
+{
+    if (migrationObserver_ && migration_.from) migrationObserver_({migration_.from, migration_.to, stage, percent, migrateNoBackup_});
+}
+
+void Database::notifyMigrationVersion(int version) const
+{
+    const int all = migration_.to - migration_.from;
+    notifyMigration(MigrationProgress::Update, all > 0 ? (version - migration_.from) * 100 / all : -1);
+}
+
+void Database::runMigrationJob(MigrationProgress::Stage stage, const std::function<void(QSqlDatabase &)> &job,
+                               const std::function<int()> &percent) const
+{
+    std::atomic_bool done{false};
+    std::thread t([&] {
+        const QString name = QStringLiteral("eter-sema");
+        {
+            QSqlDatabase d = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+            d.setDatabaseName(path_);
+            d.open();                                  // ha nem sikerül, a művelet maga ad hibát
+            job(d);
+            d.close();
+        }
+        QSqlDatabase::removeDatabase(name);
+        done = true;
+    });
+    for (int i = 0; !done; ++i) {
+        if (i % 5 == 0) notifyMigration(stage, percent ? percent() : -1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    t.join();
+}
 
 QHash<QString, qint64> Database::tableCounts()
 {
@@ -778,7 +944,7 @@ bool Database::backupBeforeMigration(int from, QString *err)
         return true;
     }
     const QString stamp = eter::wallNow().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-    const QString dir = (server_ ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter")
+    const QString dir = (server_ ? station::dataDir()
                                  : QFileInfo(path_).absolutePath()) + QStringLiteral("/frissites-elott");
     const QString base = server_ ? QStringLiteral("szerver") : QFileInfo(path_).completeBaseName();
     const QString target = QStringLiteral("%1/%2-sema%3-%4.sqlite").arg(dir, base).arg(from).arg(stamp);
@@ -793,12 +959,19 @@ bool Database::backupBeforeMigration(int from, QString *err)
         }
     }
     if (ok) {
+        notifyMigration(MigrationProgress::Backup);
         if (server_) {
-            ok = dbmig::fromServer(serverCfg_, target, [](int, const QString &) { return true; }, &why);
+            ok = dbmig::fromServer(serverCfg_, target, [this](int pct, const QString &) {
+                notifyMigration(MigrationProgress::Backup, pct);
+                return true;
+            }, &why);
         } else {
-            QSqlQuery q;
-            ok = q.exec(QStringLiteral("VACUUM INTO '%1'").arg(QString(target).replace(QLatin1Char('\''), QStringLiteral("''"))));
-            if (!ok) why = q.lastError().text();
+            const qint64 size = std::max<qint64>(1, QFileInfo(path_).size());
+            runMigrationJob(MigrationProgress::Backup, [&](QSqlDatabase &d) {
+                QSqlQuery q(d);
+                ok = q.exec(QStringLiteral("VACUUM INTO '%1'").arg(QString(target).replace(QLatin1Char('\''), QStringLiteral("''"))));
+                if (!ok) why = q.lastError().text();
+            }, [&] { return int(std::min<qint64>(99, QFileInfo(target).size() * 100 / size)); });
         }
     }
     if (!ok) {
@@ -817,6 +990,7 @@ bool Database::backupBeforeMigration(int from, QString *err)
 
 void Database::finishMigration(const QHash<QString, qint64> &before, qint64 startedMs)
 {
+    notifyMigration(MigrationProgress::Check);
     const QHash<QString, qint64> after = tableCounts();
     QStringList names = before.keys();
     std::sort(names.begin(), names.end());
@@ -827,13 +1001,15 @@ void Database::finishMigration(const QHash<QString, qint64> &before, qint64 star
     else migration_.lines << TR("Adatok: eltérés a sorok számában: %1").arg(lost.join(QStringLiteral(", ")));
     migration_.ok = lost.isEmpty();
     if (!server_) {
-        QSqlQuery q;
         QString res;
-        if (q.exec(QStringLiteral("PRAGMA quick_check(1)")) && q.next()) res = q.value(0).toString();
-        q.finish();
         int fk = 0;
-        if (q.exec(QStringLiteral("PRAGMA foreign_key_check")))
-            while (q.next()) ++fk;
+        runMigrationJob(MigrationProgress::Check, [&](QSqlDatabase &d) {
+            QSqlQuery q(d);
+            if (q.exec(QStringLiteral("PRAGMA quick_check(1)")) && q.next()) res = q.value(0).toString();
+            q.finish();
+            if (q.exec(QStringLiteral("PRAGMA foreign_key_check")))
+                while (q.next()) ++fk;
+        });
         migration_.lines << (res == QLatin1String("ok") ? TR("Az adatbázisfájl ellenőrzése: rendben.") : TR("Az adatbázisfájl ellenőrzése: hiba: %1").arg(res));
         if (fk) migration_.lines << TR("%1 sor hiányzó elemre hivatkozik.").arg(fk);
         migration_.ok = migration_.ok && res == QLatin1String("ok") && !fk;
@@ -845,6 +1021,7 @@ void Database::finishMigration(const QHash<QString, qint64> &before, qint64 star
     setSetting(QStringLiteral("migration_report"), migration_.lines.join(QLatin1Char('\n')));
     if (migration_.ok) elog::info(QStringLiteral("Adatbázis"), migration_.lines.join(QStringLiteral(" | ")));
     else elog::error(QStringLiteral("Adatbázis"), migration_.lines.join(QStringLiteral(" | ")));
+    notifyMigration(MigrationProgress::Done);
 }
 
 QString Database::lastMigrationReport() { return setting(QStringLiteral("migration_report")); }
@@ -921,6 +1098,7 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
         before = tableCounts();
     }
     if (version == 32) {
+        notifyMigrationVersion(version);
         QSqlQuery m;
         if (m.exec(QStringLiteral("ALTER TABLE ad_entries ADD COLUMN due_at BIGINT NULL"))
             && m.exec(QStringLiteral("ALTER TABLE ad_entries ADD COLUMN expired BIGINT NOT NULL DEFAULT 0"))
@@ -928,6 +1106,7 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
             version = 33;
     }
     if (version == 33) {
+        notifyMigrationVersion(version);
         // A MariaDB séma-utasításai nem vonhatók vissza: ami egy megszakadt frissítésből már megvan, azt nem adja hozzá újra.
         QSqlQuery m;
         QSet<QString> have;
@@ -942,6 +1121,7 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
         if (ok && m.exec(QStringLiteral("UPDATE schema_info SET v = '34' WHERE k = 'version'"))) version = 34;
     }
     if (version == 34) {
+        notifyMigrationVersion(version);
         QSqlQuery m;
         QSet<QString> have;
         if (m.exec(QStringLiteral("SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'items'")))
@@ -969,11 +1149,82 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
         if (ok && m.exec(QStringLiteral("UPDATE schema_info SET v = '35' WHERE k = 'version'"))) version = 35;
     }
     if (version == 35) {
+        notifyMigrationVersion(version);
         // Az oszlop CHECK feltétele a MODIFY-jal együtt cserélődik.
         QSqlQuery m;
         if (m.exec(QStringLiteral("ALTER TABLE playlists MODIFY hour BIGINT NOT NULL CHECK (hour BETWEEN 0 AND 24)"))
             && m.exec(QStringLiteral("UPDATE schema_info SET v = '36' WHERE k = 'version'")))
             version = 36;
+    }
+    if (version == 36) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        auto addColumn = [&m](const char *table, const char *col, const char *type) {
+            // Egy megszakadt frissítés után az oszlop már megvan.
+            if (m.exec(QStringLiteral("SHOW COLUMNS FROM %1 LIKE '%2'").arg(QLatin1String(table), QLatin1String(col))) && m.next()) return true;
+            return m.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3").arg(QLatin1String(table), QLatin1String(col), QLatin1String(type)));
+        };
+        if (addColumn("playlists", "reserved", "BIGINT NOT NULL DEFAULT 0") && addColumn("playlist_entries", "aside", "BIGINT NOT NULL DEFAULT 0")
+            && addColumn("timed_events", "program", "TEXT NOT NULL DEFAULT ('')")
+            && m.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS programs (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, group_id BIGINT NOT NULL, "
+                                     "name TEXT NOT NULL, start_at BIGINT NOT NULL, end_at BIGINT NOT NULL, "
+                                     "status VARCHAR(32) NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','running','done','cancelled')), "
+                                     "settings TEXT NOT NULL DEFAULT (''), progress TEXT NOT NULL DEFAULT (''), missed TEXT NOT NULL DEFAULT (''), "
+                                     "moved TEXT NOT NULL DEFAULT ('')) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '37' WHERE k = 'version'")))
+            version = 37;
+    }
+    if (version == 37) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        auto addColumn = [&m](const char *table, const char *col, const char *type) {
+            if (m.exec(QStringLiteral("SHOW COLUMNS FROM %1 LIKE '%2'").arg(QLatin1String(table), QLatin1String(col))) && m.next()) return true;
+            return m.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3").arg(QLatin1String(table), QLatin1String(col), QLatin1String(type)));
+        };
+        bool ok = true;
+        for (const char *t : {"playlists", "playlist_entries"})
+            ok = ok && addColumn(t, "locked", "BIGINT NOT NULL DEFAULT 0") && addColumn(t, "lock_info", "TEXT NOT NULL DEFAULT ('')");
+        if (ok
+            && m.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS log_versions (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, air_date VARCHAR(10) NOT NULL, "
+                                     "made_at BIGINT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL DEFAULT (''), who TEXT NOT NULL DEFAULT (''), "
+                                     "data LONGBLOB NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '38' WHERE k = 'version'")))
+            version = 38;
+    }
+    if (version == 38) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        const bool have = m.exec(QStringLiteral("SHOW COLUMNS FROM carts LIKE 'loop_play'")) && m.next();
+        if ((have || m.exec(QStringLiteral("ALTER TABLE carts ADD COLUMN loop_play BIGINT NOT NULL DEFAULT 0")))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '39' WHERE k = 'version'")))
+            version = 39;
+    }
+    if (version == 39) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        const QString tail = QStringLiteral(" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+        if (m.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS cart_numbers (cart_no BIGINT NOT NULL, version BIGINT NOT NULL DEFAULT 0, item_id BIGINT NULL, "
+                                  "title TEXT NOT NULL DEFAULT (''), note TEXT NOT NULL DEFAULT (''), who TEXT NOT NULL DEFAULT (''), "
+                                  "released_at BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (cart_no, version), KEY idx_cart_numbers_item (item_id), "
+                                  "FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE SET NULL)") + tail)
+            && m.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS cart_history (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, made_at BIGINT NOT NULL, "
+                                     "who TEXT NOT NULL DEFAULT (''), label TEXT NOT NULL DEFAULT (''), data LONGBLOB NOT NULL, undone BIGINT NOT NULL DEFAULT 0)") + tail)
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '40' WHERE k = 'version'")))
+            version = 40;
+    }
+    if (version == 40) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        auto addColumn = [&m](const char *table, const char *col, const char *type) {
+            if (m.exec(QStringLiteral("SHOW COLUMNS FROM %1 LIKE '%2'").arg(QLatin1String(table), QLatin1String(col))) && m.next()) return true;
+            return m.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3").arg(QLatin1String(table), QLatin1String(col), QLatin1String(type)));
+        };
+        if (addColumn("items", "rot_weight", "BIGINT NOT NULL DEFAULT 1") && addColumn("playlist_entries", "rot", "BIGINT NOT NULL DEFAULT 0")
+            && m.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS cart_rotation (cart_no BIGINT NOT NULL PRIMARY KEY, mode VARCHAR(16) NOT NULL DEFAULT 'off', "
+                                     "no_repeat BIGINT NOT NULL DEFAULT 0, fallback VARCHAR(16) NOT NULL DEFAULT 'skip', other_no BIGINT NOT NULL DEFAULT 0, "
+                                     "state TEXT NOT NULL DEFAULT ('')) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '41' WHERE k = 'version'")))
+            version = 41;
     }
     if (migration_.from && version == kSchemaVersion) finishMigration(before, migStart);
     if (version < kSchemaVersion) {
@@ -1199,11 +1450,14 @@ void Database::housekeeping()
            "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id WHERE pe.status <> 'pending'");
     q.exec("DELETE FROM playlist_entries WHERE status <> 'pending'");
     q.exec("DELETE FROM playlists WHERE id NOT IN (SELECT DISTINCT playlist_id FROM playlist_entries) "
-           "AND generated_at IS NULL");
+           "AND generated_at IS NULL AND reserved = 0 AND locked = 0");
+    q.exec(QStringLiteral("DELETE FROM log_versions WHERE made_at < %1").arg(QDateTime::currentSecsSinceEpoch() - 30 * 86400));
+    q.exec(QStringLiteral("DELETE FROM programs WHERE status IN ('done','cancelled') AND end_at < %1").arg(QDateTime::currentSecsSinceEpoch() - 30 * 86400));
     q.exec("UPDATE play_log SET ended_at = started_at, end_reason = 'error' WHERE ended_at IS NULL");
     // Lezárt számkérések egy hét után; a playlistből közben kikerült sorokra mutató kérés „kivéve” lesz.
     q.exec(QStringLiteral("DELETE FROM web_requests WHERE status NOT IN ('pending','queued') AND updated_at < %1")
                .arg(QDateTime::currentSecsSinceEpoch() - 7 * 86400));
+    cartno::reconcile(this);
 }
 
 // ---- Számkérések a weboldalról ----
@@ -1317,6 +1571,64 @@ QString Database::setting(const QString &key, const QString &fallback)
     QMutexLocker lock(&settingsMx_);
     settingsCache_.insert(key, {found, value, now});
     return found ? value : fallback;
+}
+
+QString Database::sharedSetting(const QString &key, bool *ok)
+{
+    if (ok) *ok = false;
+    if (server_ && dialect::offline()) return {};
+    QSqlQuery q;
+    q.prepare(server_ ? QStringLiteral("SELECT value FROM settings WHERE `key` = ?") : QStringLiteral("SELECT value FROM settings WHERE key = ?"));
+    q.addBindValue(key);
+    if (!q.exec()) return {};
+    if (ok) *ok = true;
+    const bool found = q.next();
+    const QString v = found ? q.value(0).toString() : QString();
+    QMutexLocker lock(&settingsMx_);
+    settingsCache_.insert(key, {found, v, QDateTime::currentMSecsSinceEpoch()});
+    return v;
+}
+
+bool Database::setSharedSetting(const QString &key, const QString &value, QString *err)
+{
+    if (server_ && dialect::offline()) {
+        if (err) *err = TR("Az adatbázis most nem érhető el.");
+        return false;
+    }
+    QSqlQuery q;            // nem DbQuery: a csak olvasó mód ezekre nem vonatkozik
+    q.prepare(server_ ? QStringLiteral("INSERT INTO settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)")
+                      : QStringLiteral("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"));
+    q.addBindValue(key);
+    q.addBindValue(value.isNull() ? QStringLiteral("") : value);
+    if (!q.exec()) {
+        if (err) *err = q.lastError().text();
+        return false;
+    }
+    QMutexLocker lock(&settingsMx_);
+    settingsCache_.insert(key, {true, value, QDateTime::currentMSecsSinceEpoch()});
+    return true;
+}
+
+bool Database::removeSharedSetting(const QString &key)
+{
+    if (server_ && dialect::offline()) return false;
+    QSqlQuery q;
+    q.prepare(server_ ? QStringLiteral("DELETE FROM settings WHERE `key` = ?") : QStringLiteral("DELETE FROM settings WHERE key = ?"));
+    q.addBindValue(key);
+    QMutexLocker lock(&settingsMx_);
+    settingsCache_.remove(key);
+    return q.exec();
+}
+
+QHash<QString, QString> Database::sharedSettings(const QString &prefix)
+{
+    QHash<QString, QString> out;
+    if (server_ && dialect::offline()) return out;
+    QSqlQuery q;
+    if (q.exec(server_ ? QStringLiteral("SELECT `key`, value FROM settings WHERE LEFT(`key`, %1) = '%2'").arg(prefix.size()).arg(prefix)
+                       : QStringLiteral("SELECT key, value FROM settings WHERE substr(key, 1, %1) = '%2'").arg(prefix.size()).arg(prefix)))
+        while (q.next()) out.insert(q.value(0).toString(), q.value(1).toString());
+    return out;
 }
 
 void Database::clearSettingsCache()
@@ -1678,7 +1990,9 @@ int Database::addItem(const Item &item, QString *err)
         if (err) *err = q.lastError().text();
         return 0;
     }
-    return q.lastInsertId().toInt();
+    const int made = q.lastInsertId().toInt();
+    autoNumber(made);
+    return made;
 }
 
 QVector<Item> Database::items()
@@ -2272,17 +2586,87 @@ void Database::setItemValidity(int id, int validFrom, int validUntil, int fromMi
     run(q);
 }
 
-void Database::setItemSpot(const Item &it)
+QString Item::number() const { return cartno::format(cartNo, version); }
+
+bool Database::claimNumber(int cartNo, int version, int id, const QString &title)
 {
     DbQuery q;
-    q.prepare("UPDATE items SET cart_no = ?, version = ?, client = ?, talent = ?, out_cue = ?, coop_name = ?, coop_pct = ?, valid_days = ? WHERE id = ?");
-    q.addBindValue(std::max(0, it.cartNo));
-    q.addBindValue(std::max(0, it.version));
+    q.prepare("SELECT item_id FROM cart_numbers WHERE cart_no = ? AND version = ?");
+    q.addBindValue(cartNo);
+    q.addBindValue(version);
+    if (run(q) && q.next()) {
+        const int owner = q.value(0).toInt();
+        if (owner == id) return true;
+        if (owner) return false;
+    }
+    // A lefoglalt vagy törölt elemtől maradt sor helyére: a szám egész foglalása megszűnik.
+    q.prepare("DELETE FROM cart_numbers WHERE cart_no = ? AND item_id IS NULL AND (version = ? OR note <> '')");
+    q.addBindValue(cartNo);
+    q.addBindValue(version);
+    run(q);
+    q.prepare("INSERT OR IGNORE INTO cart_numbers (cart_no, version, item_id, title) VALUES (?, ?, ?, ?)");
+    q.addBindValue(cartNo);
+    q.addBindValue(version);
+    q.addBindValue(id);
+    q.addBindValue(title.isNull() ? QStringLiteral("") : title);
+    if (!run(q)) return false;
+    q.prepare("SELECT item_id FROM cart_numbers WHERE cart_no = ? AND version = ?");   // másik gép megelőzhette
+    q.addBindValue(cartNo);
+    q.addBindValue(version);
+    return run(q) && q.next() && q.value(0).toInt() == id;
+}
+
+bool Database::setItemNumber(int id, int cartNo, int version)
+{
+    cartNo = std::clamp(cartNo, 0, cartno::kMaxNumber);
+    version = cartNo > 0 ? std::clamp(version, 0, cartno::kMaxVersion) : 0;
+    DbQuery q;
+    q.prepare("SELECT cart_no, version, title FROM items WHERE id = ?");
+    q.addBindValue(id);
+    if (!run(q) || !q.next()) return false;
+    const int oldNo = q.value(0).toInt(), oldVer = q.value(1).toInt();
+    const QString title = q.value(2).toString();
+    if (oldNo == cartNo && oldVer == version) return true;
+    if (cartNo > 0 && (cartOwner(cartNo, version, id) || !claimNumber(cartNo, version, id, title))) return false;
+    q.prepare("UPDATE items SET cart_no = ?, version = ? WHERE id = ?");
+    q.addBindValue(cartNo);
+    q.addBindValue(version);
+    q.addBindValue(id);
+    if (!run(q)) return false;
+    q.prepare("DELETE FROM cart_numbers WHERE cart_no = ? AND version = ? AND item_id = ?");
+    q.addBindValue(oldNo);
+    q.addBindValue(oldVer);
+    q.addBindValue(id);
+    run(q);
+    return true;
+}
+
+void Database::autoNumber(int id)
+{
+    if (!setting(QStringLiteral("numbering"), QString()).contains(QLatin1String("\"auto\":true"))) return;
+    DbQuery q;
+    q.prepare("SELECT c.kind, i.category_id FROM items i JOIN categories c ON c.id = i.category_id WHERE i.id = ?");
+    q.addBindValue(id);
+    if (!run(q) || !q.next()) return;
+    const QString kind = q.value(0).toString();
+    const int category = q.value(1).toInt();
+    for (int i = 0; i < 5; ++i) {                                  // közben másik gép is kiadhatta
+        const int no = cartno::nextFree(this, kind, category, true);
+        if (!no || setItemNumber(id, no, 1)) return;
+    }
+}
+
+bool Database::setItemSpot(const Item &it)
+{
+    const bool numbered = setItemNumber(it.id, it.cartNo, it.version);
+    DbQuery q;
+    q.prepare("UPDATE items SET client = ?, talent = ?, out_cue = ?, coop_name = ?, coop_pct = ?, valid_days = ? WHERE id = ?");
     for (const QString &t : {it.client, it.talent, it.outCue, it.coopName}) q.addBindValue(t.trimmed().isEmpty() ? QStringLiteral("") : t.trimmed());
     q.addBindValue(std::clamp(it.coopPct, 0, 100));
     q.addBindValue(it.validDays == 127 ? 0 : it.validDays & 127);
     q.addBindValue(it.id);
     run(q);
+    return numbered;
 }
 
 void Database::setItemLoudness(int id, double lufs, double peakDb)
@@ -2315,13 +2699,7 @@ QVector<Item> Database::itemVersions(int cartNo)
     return out;
 }
 
-int Database::nextCartNo()
-{
-    DbQuery q;
-    int top = 0;
-    if (q.exec("SELECT COALESCE(MAX(cart_no), 0) FROM items") && q.next()) top = q.value(0).toInt();
-    return std::max(1000, top) + 1;
-}
+int Database::nextCartNo(const QString &kind, int categoryId) { return cartno::nextFree(this, kind, categoryId); }
 
 int Database::cartOwner(int cartNo, int version, int exceptId)
 {
@@ -2366,7 +2744,9 @@ int Database::duplicateItem(int id, const QString &newPath, int categoryId, QStr
         if (err) *err = q.lastError().text();
         return 0;
     }
-    return q.lastInsertId().toInt();
+    const int made = q.lastInsertId().toInt();
+    autoNumber(made);
+    return made;
 }
 
 void Database::setItemMarkers(int id, qint64 cueInMs, qint64 introMs, qint64 outroMs)
@@ -2582,12 +2962,18 @@ int Database::playlistFor(const QDate &date, int hour, int *key)
 
 // A „következő hely” belső lekérdezése külön (származtatott) táblából jön: a MySQL 8 nem engedi, hogy az írt táblából
 // közvetlenül olvasson (1093-as hiba). A MariaDB-n és az SQLite-on ugyanaz az eredmény.
-Entry Database::addEntry(int playlistId, int itemId, const QString &source, int fixedStartS, int groupId, const QString &groupName)
+Entry Database::addEntry(int playlistId, int itemId, const QString &source, int fixedStartS, int groupId, const QString &groupName, bool rotate)
 {
     Entry e;
     DbQuery q;
-    q.prepare("INSERT INTO playlist_entries (playlist_id, position, item_id, source, fixed_start_s, group_id, group_name) VALUES "
-              "(?, (SELECT p FROM (SELECT COALESCE(MAX(position), 0) + 1 AS p FROM playlist_entries WHERE playlist_id = ?) x), ?, ?, ?, ?, ?)");
+    // Rotáló szám eleme: a sor is rotál (a változat betöltéskor dől el).
+    if (rotate && cartrot::any(this)) {
+        q.prepare("SELECT 1 FROM cart_rotation r JOIN items i ON i.cart_no = r.cart_no WHERE i.id = ? AND i.cart_no > 0 AND r.mode <> 'off'");
+        q.addBindValue(itemId);
+        if (run(q) && q.next()) e.rot = 1;
+    }
+    q.prepare("INSERT INTO playlist_entries (playlist_id, position, item_id, source, fixed_start_s, group_id, group_name, rot) VALUES "
+              "(?, (SELECT p FROM (SELECT COALESCE(MAX(position), 0) + 1 AS p FROM playlist_entries WHERE playlist_id = ? AND aside = 0) x), ?, ?, ?, ?, ?, ?)");
     q.addBindValue(playlistId);
     q.addBindValue(playlistId);
     q.addBindValue(itemId);
@@ -2595,6 +2981,7 @@ Entry Database::addEntry(int playlistId, int itemId, const QString &source, int 
     q.addBindValue(fixedStartS >= 0 ? QVariant(fixedStartS) : QVariant());
     q.addBindValue(groupId > 0 ? QVariant(groupId) : QVariant());
     q.addBindValue(groupId > 0 ? QVariant(groupName) : QVariant());
+    q.addBindValue(e.rot);
     if (!run(q)) return e;
     e.id = q.lastInsertId().toInt();
     e.groupId = groupId;
@@ -2607,6 +2994,34 @@ Entry Database::addEntry(int playlistId, int itemId, const QString &source, int 
     if (run(q) && q.next()) e.playlistKey = q.value(0).toInt();
     e.item = item(itemId);
     return e;
+}
+
+void Database::setEntryItem(int entryId, int itemId, int rot)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET item_id = ?, rot = ? WHERE id = ?");
+    q.addBindValue(itemId);
+    q.addBindValue(rot);
+    q.addBindValue(entryId);
+    run(q);
+}
+
+void Database::setEntryRot(int entryId, int rot)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET rot = ? WHERE id = ?");
+    q.addBindValue(rot);
+    q.addBindValue(entryId);
+    run(q);
+}
+
+void Database::setItemRotWeight(int itemId, int weight)
+{
+    DbQuery q;
+    q.prepare("UPDATE items SET rot_weight = ? WHERE id = ?");
+    q.addBindValue(std::clamp(weight, 1, 99));
+    q.addBindValue(itemId);
+    run(q);
 }
 
 int Database::nextGroupId()
@@ -2657,11 +3072,333 @@ void Database::setEntryGroup(int entryId, int groupId, const QString &groupName)
 
 // -------------------------------------------------------- időzített események
 
+// ---- Védett műsorok
+
+QString GuardSettings::toJson() const
+{
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"protect", protect}, {"natural", natural}, {"nostretch", noStretch}, {"ads", ads},
+                                                       {"after", after}, {"after_playlist", afterPlaylist}, {"resume", resume}, {"ask_next", askNext}})
+                                 .toJson(QJsonDocument::Compact));
+}
+
+GuardSettings GuardSettings::fromJson(const QString &s)
+{
+    GuardSettings p;
+    const QJsonObject o = QJsonDocument::fromJson(s.toUtf8()).object();
+    p.protect = o.value("protect").toBool(true);
+    p.natural = o.value("natural").toBool(true);
+    p.noStretch = o.value("nostretch").toBool(true);
+    p.ads = std::clamp(o.value("ads").toInt(), 0, 2);
+    const auto pick = [&o](const char *key, const QStringList &ok) {
+        const QString v = o.value(QLatin1String(key)).toString();
+        return ok.contains(v) ? v : ok.first();
+    };
+    p.after = pick("after", {"time", "next", "fix", "playlist", "stop"});
+    p.afterPlaylist = o.value("after_playlist").toInt();
+    p.resume = pick("resume", {"clock", "pos", "start", "next", "normal", "ask"});
+    p.askNext = o.value("ask_next").toBool(true);
+    return p;
+}
+
+static const char *kKeyExpr = "(CAST(REPLACE(air_date, '-', '') AS INTEGER) * 100 + hour)";
+
+// ---- Zárolás és változatok
+
+void Database::setEntriesLocked(const QVector<int> &entryIds, int level, const QString &info)
+{
+    beginBatch();
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET locked = ?, lock_info = ? WHERE id = ?");
+    for (int id : entryIds) {
+        q.bindValue(0, level);
+        q.bindValue(1, level && !info.isEmpty() ? info : QStringLiteral(""));
+        q.bindValue(2, id);
+        run(q);
+    }
+    endBatch();
+}
+
+void Database::setHourLocked(int playlistId, bool on, const QString &info)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlists SET locked = ?, lock_info = ? WHERE id = ?");
+    q.addBindValue(on ? 1 : 0);
+    q.addBindValue(on && !info.isEmpty() ? info : QStringLiteral(""));
+    q.addBindValue(playlistId);
+    run(q);
+}
+
+QHash<int, QString> Database::lockedPlaylists()
+{
+    QHash<int, QString> out;
+    DbQuery q("SELECT id, lock_info FROM playlists WHERE locked <> 0");
+    while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toString());
+    return out;
+}
+
+QHash<int, QString> Database::lockedHours(const QDate &date)
+{
+    QHash<int, QString> out;
+    DbQuery q;
+    q.prepare("SELECT hour, lock_info FROM playlists WHERE air_date = ? AND locked <> 0");
+    q.addBindValue(date.toString(Qt::ISODate));
+    if (run(q))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toString());
+    return out;
+}
+
+bool Database::hourHeld(int key)
+{
+    DbQuery q;
+    q.prepare(QStringLiteral("SELECT p.id FROM playlists p WHERE %1 = ? AND (p.reserved <> 0 OR p.locked <> 0 OR EXISTS "
+                             "(SELECT 1 FROM playlist_entries e WHERE e.playlist_id = p.id AND e.status = 'pending' AND e.locked <> 0))").arg(kKeyExpr));
+    q.addBindValue(key);
+    return run(q) && q.next();
+}
+
+int Database::addLogVersion(const LogVersion &v, const QByteArray &data)
+{
+    DbQuery q;
+    q.prepare("INSERT INTO log_versions (air_date, made_at, kind, label, who, data) VALUES (?, ?, ?, ?, ?, ?)");
+    q.addBindValue(v.date.toString(Qt::ISODate));
+    q.addBindValue(v.madeAt > 0 ? v.madeAt : QDateTime::currentSecsSinceEpoch());
+    q.addBindValue(v.kind);
+    q.addBindValue(v.label.isEmpty() ? QStringLiteral("") : v.label);
+    q.addBindValue(v.who.isEmpty() ? QStringLiteral("") : v.who);
+    q.addBindValue(data);
+    if (!run(q)) return 0;
+    const int id = q.lastInsertId().toInt();
+    // Naponként legfeljebb 60 változat: a legrégebbi automatikusak törlődnek.
+    q.finish();
+    q.prepare("SELECT id FROM log_versions WHERE air_date = ? AND kind <> 'manual' AND kind <> 'first' ORDER BY made_at DESC, id DESC");
+    q.addBindValue(v.date.toString(Qt::ISODate));
+    QStringList old;
+    if (run(q))
+        for (int n = 0; q.next(); ++n)
+            if (n >= 60) old << q.value(0).toString();
+    q.finish();
+    if (!old.isEmpty()) q.exec(QStringLiteral("DELETE FROM log_versions WHERE id IN (%1)").arg(old.join(QLatin1Char(','))));
+    return id;
+}
+
+QVector<LogVersion> Database::logVersions(const QDate &date)
+{
+    QVector<LogVersion> out;
+    DbQuery q;
+    q.prepare("SELECT id, made_at, kind, label, who FROM log_versions WHERE air_date = ? ORDER BY made_at DESC, id DESC");
+    q.addBindValue(date.toString(Qt::ISODate));
+    if (run(q))
+        while (q.next()) out.push_back({q.value(0).toInt(), date, q.value(1).toLongLong(), q.value(2).toString(), q.value(3).toString(), q.value(4).toString()});
+    return out;
+}
+
+QByteArray Database::logVersionData(int id)
+{
+    DbQuery q;
+    q.prepare("SELECT data FROM log_versions WHERE id = ?");
+    q.addBindValue(id);
+    return run(q) && q.next() ? q.value(0).toByteArray() : QByteArray();
+}
+
+static constexpr qint64 kAsideStep = 1000000;      // a félretett sor pozíciója: ennyiszer a műsor azonosítója + az eredeti
+
+QVector<Program> Database::openPrograms()
+{
+    QVector<Program> out;
+    DbQuery q("SELECT id, group_id, name, start_at, end_at, status, settings, progress, missed, moved FROM programs "
+              "WHERE status IN ('planned','running') ORDER BY start_at, id");
+    while (q.next()) {
+        Program p;
+        p.id = q.value(0).toInt();
+        p.groupId = q.value(1).toInt();
+        p.name = q.value(2).toString();
+        p.startAt = q.value(3).toLongLong();
+        p.endAt = q.value(4).toLongLong();
+        p.status = q.value(5).toString();
+        p.set = GuardSettings::fromJson(q.value(6).toString());
+        p.progress = q.value(7).toString();
+        p.missed = q.value(8).toString();
+        p.moved = q.value(9).toString();
+        out.push_back(p);
+    }
+    return out;
+}
+
+bool Database::saveProgram(Program &p)
+{
+    DbQuery q;
+    if (p.id > 0)
+        q.prepare("UPDATE programs SET group_id = ?, name = ?, start_at = ?, end_at = ?, status = ?, settings = ?, progress = ?, missed = ?, moved = ? WHERE id = ?");
+    else
+        q.prepare("INSERT INTO programs (group_id, name, start_at, end_at, status, settings, progress, missed, moved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    // Az üres QString NULL-ként kerülne be, az oszlopok viszont nem lehetnek üresek.
+    auto text = [](const QString &s) { return s.isNull() ? QStringLiteral("") : s; };
+    q.addBindValue(p.groupId);
+    q.addBindValue(text(p.name));
+    q.addBindValue(p.startAt);
+    q.addBindValue(p.endAt);
+    q.addBindValue(p.status);
+    q.addBindValue(p.set.toJson());
+    q.addBindValue(text(p.progress));
+    q.addBindValue(text(p.missed));
+    q.addBindValue(text(p.moved));
+    if (p.id > 0) q.addBindValue(p.id);
+    if (!run(q)) return false;
+    if (p.id <= 0) p.id = q.lastInsertId().toInt();
+    return p.id > 0;
+}
+
+void Database::setProgramProgress(int id, const QString &json)
+{
+    DbQuery q;
+    q.prepare("UPDATE programs SET progress = ? WHERE id = ?");
+    q.addBindValue(json);
+    q.addBindValue(id);
+    run(q);
+}
+
+void Database::setEntriesAside(const QVector<int> &entryIds, int programId)
+{
+    if (entryIds.isEmpty() || programId <= 0) return;
+    beginBatch();
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET aside = ?, position = position + ? WHERE id = ? AND aside = 0");
+    for (int id : entryIds) {
+        q.bindValue(0, programId);
+        q.bindValue(1, kAsideStep * programId);
+        q.bindValue(2, id);
+        run(q);
+    }
+    endBatch();
+}
+
+void Database::returnAside(int entryId, int programId, int playlistId, int position)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET aside = ?, playlist_id = ?, position = ? WHERE id = ? AND status = 'pending'");
+    q.addBindValue(programId);
+    q.addBindValue(playlistId);
+    q.addBindValue(kAsideStep * programId + position);
+    q.addBindValue(entryId);
+    run(q);
+}
+
+QHash<int, int> Database::entryPositions(const QVector<int> &entryIds)
+{
+    QHash<int, int> out;
+    if (entryIds.isEmpty()) return out;
+    QStringList ids;
+    for (int id : entryIds) ids << QString::number(id);
+    DbQuery q;
+    if (q.exec(QStringLiteral("SELECT id, position FROM playlist_entries WHERE id IN (%1)").arg(ids.join(QLatin1Char(',')))))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toInt());
+    return out;
+}
+
+// Az óránkénti sorrend: ami az órában maradt, utána a félretett sorok az eredeti sorrendjükben.
+void Database::restoreAside(int programId, int fromKey)
+{
+    QMap<int, QVector<int>> back;
+    DbQuery q;
+    q.prepare("SELECT e.id, e.playlist_id FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id WHERE e.aside = ? AND e.status = 'pending' "
+              "AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) >= ? ORDER BY e.playlist_id, e.position");
+    q.addBindValue(programId);
+    q.addBindValue(fromKey);
+    if (run(q))
+        while (q.next()) back[q.value(1).toInt()] << q.value(0).toInt();
+    q.finish();
+    beginBatch();
+    for (auto it = back.cbegin(); it != back.cend(); ++it) {
+        q.prepare("SELECT COALESCE(MAX(position), 0) FROM playlist_entries WHERE playlist_id = ? AND aside = 0");
+        q.addBindValue(it.key());
+        int pos = run(q) && q.next() ? q.value(0).toInt() : 0;
+        q.finish();
+        q.prepare("UPDATE playlist_entries SET aside = 0, position = ? WHERE id = ?");
+        for (int id : it.value()) {
+            q.bindValue(0, ++pos);
+            q.bindValue(1, id);
+            run(q);
+        }
+        q.finish();
+    }
+    endBatch();
+}
+
+void Database::finishAside(int programId)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET status = 'skipped' WHERE aside = ? AND status = 'pending'");
+    q.addBindValue(programId);
+    run(q);
+}
+
+int Database::asideCount(int programId)
+{
+    DbQuery q;
+    q.prepare("SELECT COUNT(*) FROM playlist_entries WHERE aside = ? AND status = 'pending'");
+    q.addBindValue(programId);
+    return run(q) && q.next() ? q.value(0).toInt() : 0;
+}
+
+void Database::setAdDue(int entryId, qint64 dueAt)
+{
+    DbQuery q;
+    q.prepare("UPDATE ad_entries SET due_at = ? WHERE entry_id = ? AND due_at IS NOT NULL");
+    q.addBindValue(dueAt);
+    q.addBindValue(entryId);
+    run(q);
+}
+
+void Database::setEntryFixedStart(int entryId, int fixedStartS)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlist_entries SET fixed_start_s = ? WHERE id = ?");
+    q.addBindValue(fixedStartS >= 0 ? QVariant(fixedStartS) : QVariant());
+    q.addBindValue(entryId);
+    run(q);
+}
+
+void Database::setHourReserved(int playlistId, int value)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlists SET reserved = ? WHERE id = ?");
+    q.addBindValue(value);
+    q.addBindValue(playlistId);
+    run(q);
+}
+
+int Database::hourReserved(int playlistId)
+{
+    DbQuery q;
+    q.prepare("SELECT reserved FROM playlists WHERE id = ?");
+    q.addBindValue(playlistId);
+    return run(q) && q.next() ? q.value(0).toInt() : 0;
+}
+
+QHash<int, int> Database::reservedHours(const QDate &date)
+{
+    QHash<int, int> out;
+    DbQuery q;
+    q.prepare("SELECT hour, reserved FROM playlists WHERE air_date = ? AND reserved <> 0");
+    q.addBindValue(date.toString(Qt::ISODate));
+    if (run(q))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toInt());
+    return out;
+}
+
+void Database::clearReservations(int programId)
+{
+    DbQuery q;
+    q.prepare("UPDATE playlists SET reserved = 0 WHERE reserved = ?");
+    q.addBindValue(programId);
+    run(q);
+}
+
 QVector<TimedEvent> Database::timedEvents()
 {
     QVector<TimedEvent> out;
     DbQuery q("SELECT e.id, e.enabled, COALESCE(e.item_id, 0), COALESCE(e.saved_playlist_id, 0), e.action, e.time_s, "
-                "COALESCE(e.on_date, ''), e.weekdays, COALESCE(e.last_fired_at, 0), COALESCE(i.title, p.name, '') "
+                "COALESCE(e.on_date, ''), e.weekdays, COALESCE(e.last_fired_at, 0), COALESCE(i.title, p.name, ''), e.program "
                 "FROM timed_events e LEFT JOIN items i ON i.id = e.item_id "
                 "LEFT JOIN saved_playlists p ON p.id = e.saved_playlist_id ORDER BY e.time_s, e.id");
     while (q.next()) {
@@ -2676,6 +3413,8 @@ QVector<TimedEvent> Database::timedEvents()
         e.weekdays = q.value(7).toInt();
         e.lastFiredAt = q.value(8).toLongLong();
         e.label = q.value(9).toString();
+        e.program = q.value(10).toString();
+        if (!e.program.isEmpty()) e.action = QStringLiteral("program");   // a táblában „start”: egy régebbi program azonnal indítja
         out.push_back(e);
     }
     return out;
@@ -2686,18 +3425,20 @@ int Database::saveTimedEvent(const TimedEvent &e)
     DbQuery q;
     if (e.id > 0)
         q.prepare("UPDATE timed_events SET enabled = ?, item_id = ?, saved_playlist_id = ?, action = ?, time_s = ?, "
-                  "on_date = ?, weekdays = ?, last_fired_at = ? WHERE id = ?");
+                  "on_date = ?, weekdays = ?, last_fired_at = ?, program = ? WHERE id = ?");
     else
-        q.prepare("INSERT INTO timed_events (enabled, item_id, saved_playlist_id, action, time_s, on_date, weekdays, last_fired_at) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        q.prepare("INSERT INTO timed_events (enabled, item_id, saved_playlist_id, action, time_s, on_date, weekdays, last_fired_at, program) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     q.addBindValue(e.enabled ? 1 : 0);
     q.addBindValue(e.itemId > 0 ? QVariant(e.itemId) : QVariant());
     q.addBindValue(e.itemId > 0 || e.playlistId <= 0 ? QVariant() : QVariant(e.playlistId));
-    q.addBindValue(e.action);
+    const bool program = e.action == QLatin1String("program");
+    q.addBindValue(program ? QStringLiteral("start") : e.action);
     q.addBindValue(std::clamp(e.timeS, 0, 86399));
     q.addBindValue(e.date.isValid() ? QVariant(e.date.toString(Qt::ISODate)) : QVariant());
     q.addBindValue(e.weekdays);
     q.addBindValue(e.lastFiredAt > 0 ? QVariant(e.lastFiredAt) : QVariant());
+    q.addBindValue(program ? (e.program.isEmpty() ? GuardSettings().toJson() : e.program) : QStringLiteral(""));
     if (e.id > 0) q.addBindValue(e.id);
     if (!run(q)) return 0;
     const int id = e.id > 0 ? e.id : q.lastInsertId().toInt();
@@ -2781,7 +3522,7 @@ QVector<Cart> Database::carts(int wallId)
     // Hangtárelemnél az útvonal és a hossz mindig a hangtárból jön; a felirat felülírható.
     q.prepare("SELECT c.slot, COALESCE(c.item_id, 0), COALESCE(i.file_path, c.file_path, ''), "
               "CASE WHEN c.label <> '' THEN c.label ELSE COALESCE(i.title, '') END, "
-              "COALESCE(i.duration_ms, c.duration_ms), c.color, c.span_w, c.span_h "
+              "COALESCE(i.duration_ms, c.duration_ms), c.color, c.span_w, c.span_h, COALESCE(i.cue_in_ms, 0), COALESCE(i.cue_out_ms, 0), c.loop_play, COALESCE(i.cart_no, 0), COALESCE(i.version, 0) "
               "FROM carts c LEFT JOIN items i ON i.id = c.item_id WHERE c.wall_id = ? ORDER BY c.slot");
     q.addBindValue(wallId);
     if (run(q))
@@ -2795,19 +3536,30 @@ QVector<Cart> Database::carts(int wallId)
             c.color = q.value(5).toString();
             c.spanW = std::clamp(q.value(6).toInt(), 1, 2);
             c.spanH = std::clamp(q.value(7).toInt(), 1, 2);
+            // Ami a gombon szól: a hangtárelem Cue In és Cue Out pontja között.
+            c.cueInMs = q.value(8).toLongLong();
+            c.cueOutMs = q.value(9).toLongLong();
+            c.loop = q.value(10).toInt() != 0;
+            const qint64 end = c.cueOutMs > 0 && (c.durationMs <= 0 || c.cueOutMs < c.durationMs) ? c.cueOutMs : c.durationMs;
+            c.durationMs = std::max<qint64>(0, end - c.cueInMs);
+            c.cartNo = q.value(11).toInt();
+            c.version = q.value(12).toInt();
             out.push_back(c);
         }
+    if (cartrot::any(this))
+        for (Cart &c : out)
+            if (c.itemId && c.cartNo > 0 && cartrot::settings(this, c.cartNo).on()) c.rotating = int(itemVersions(c.cartNo).size());
     return out;
 }
 
 void Database::setCart(int wallId, const Cart &cart)
 {
     DbQuery q;
-    q.prepare("INSERT INTO carts (wall_id, slot, item_id, file_path, label, duration_ms, color, span_w, span_h) "
-              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+    q.prepare("INSERT INTO carts (wall_id, slot, item_id, file_path, label, duration_ms, color, span_w, span_h, loop_play) "
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
               "ON CONFLICT(wall_id, slot) DO UPDATE SET item_id = excluded.item_id, file_path = excluded.file_path, "
               "label = excluded.label, duration_ms = excluded.duration_ms, color = excluded.color, "
-              "span_w = excluded.span_w, span_h = excluded.span_h");
+              "span_w = excluded.span_w, span_h = excluded.span_h, loop_play = excluded.loop_play");
     q.addBindValue(wallId);
     q.addBindValue(cart.slot);
     q.addBindValue(cart.itemId > 0 ? QVariant(cart.itemId) : QVariant());
@@ -2817,6 +3569,7 @@ void Database::setCart(int wallId, const Cart &cart)
     q.addBindValue(cart.color.isEmpty() ? QStringLiteral("") : cart.color);
     q.addBindValue(std::clamp(cart.spanW, 1, 2));
     q.addBindValue(std::clamp(cart.spanH, 1, 2));
+    q.addBindValue(cart.loop ? 1 : 0);
     run(q);
 }
 
@@ -2987,16 +3740,16 @@ void Database::markGenerated(int playlistId, int clockId)
     run(q);
 }
 
-static const char *kKeyExpr = "(CAST(REPLACE(air_date, '-', '') AS INTEGER) * 100 + hour)";
 
 void Database::deleteSchedulerEntriesFrom(int fromKey)
 {
     DbQuery q;
-    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
-                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 >= ?)").arg(kKeyExpr));
+    // A foglalt órák (védett műsor) érintetlenek.
+    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' AND aside = 0 AND locked = 0 "
+                             "AND playlist_id IN (SELECT id FROM playlists WHERE reserved = 0 AND locked = 0 AND %1 >= ?)").arg(kKeyExpr));
     q.addBindValue(fromKey);
     run(q);
-    q.prepare(QStringLiteral("UPDATE playlists SET generated_at = NULL WHERE %1 >= ?").arg(kKeyExpr));
+    q.prepare(QStringLiteral("UPDATE playlists SET generated_at = NULL WHERE reserved = 0 AND locked = 0 AND %1 >= ?").arg(kKeyExpr));
     q.addBindValue(fromKey);
     run(q);
 }
@@ -3004,11 +3757,11 @@ void Database::deleteSchedulerEntriesFrom(int fromKey)
 void Database::deleteSchedulerEntriesAt(int key)
 {
     DbQuery q;
-    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
-                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 = ?)").arg(kKeyExpr));
+    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' AND aside = 0 AND locked = 0 "
+                             "AND playlist_id IN (SELECT id FROM playlists WHERE reserved = 0 AND locked = 0 AND %1 = ?)").arg(kKeyExpr));
     q.addBindValue(key);
     run(q);
-    q.prepare(QStringLiteral("UPDATE playlists SET generated_at = NULL WHERE %1 = ?").arg(kKeyExpr));
+    q.prepare(QStringLiteral("UPDATE playlists SET generated_at = NULL WHERE reserved = 0 AND locked = 0 AND %1 = ?").arg(kKeyExpr));
     q.addBindValue(key);
     run(q);
 }
@@ -3020,11 +3773,11 @@ void Database::purgeSchedulerEntriesBefore(int beforeKey)
     q.prepare(QStringLiteral("INSERT INTO ad_schedule_hist (campaign_id, item_id, air_date, hour, block, status) "
                              "SELECT a.campaign_id, pe.item_id, p.air_date, p.hour, COALESCE(pe.group_name, ''), 'missed' FROM playlist_entries pe "
                              "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id "
-                             "WHERE pe.source = 'scheduler' AND pe.status = 'pending' AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) < ?"));
+                             "WHERE pe.source = 'scheduler' AND pe.status = 'pending' AND pe.aside = 0 AND p.reserved <= 0 AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) < ?"));
     q.addBindValue(beforeKey);
     run(q);
-    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' "
-                             "AND playlist_id IN (SELECT id FROM playlists WHERE %1 < ?)").arg(kKeyExpr));
+    q.prepare(QStringLiteral("DELETE FROM playlist_entries WHERE source = 'scheduler' AND status = 'pending' AND aside = 0 "
+                             "AND playlist_id IN (SELECT id FROM playlists WHERE reserved <= 0 AND %1 < ?)").arg(kKeyExpr));   // a műsor óráit a műsor zárja le
     q.addBindValue(beforeKey);
     run(q);
 }
@@ -3110,15 +3863,25 @@ void Database::saveOrder(const QVector<QPair<int, int>> &rows)
 
 QVector<Entry> Database::pendingEntries()
 {
+    return readEntries(QStringLiteral("e.status = 'pending' AND e.aside = 0"));
+}
+
+QVector<Entry> Database::asideEntries(int programId)
+{
+    return readEntries(QStringLiteral("e.status = 'pending' AND e.aside = %1").arg(programId));
+}
+
+QVector<Entry> Database::readEntries(const QString &where)
+{
     ensureCatPaths();
     QVector<Entry> out;
     DbQuery q(QStringLiteral(
         "SELECT e.id, e.playlist_id, CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour, "
         ETER_ITEM_COLS ", e.source, COALESCE(e.fixed_start_s, -1), COALESCE(e.group_id, 0), COALESCE(e.group_name, ''), "
-        "e.overlay_offset_ms, e.overlay_duck_db, e.note, e.trans, e.parked "
+        "e.overlay_offset_ms, e.overlay_duck_db, e.note, e.trans, e.parked, e.locked, e.lock_info, e.rot "
         "FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id "
         "JOIN items i ON i.id = e.item_id JOIN categories c ON c.id = i.category_id "
-        "WHERE e.status = 'pending' ORDER BY p.air_date, p.hour, e.position"));
+        "WHERE %1 ORDER BY p.air_date, p.hour, e.position").arg(where));
     while (q.next()) {
         Entry e;
         e.id = q.value(0).toInt();
@@ -3135,6 +3898,9 @@ QVector<Entry> Database::pendingEntries()
         e.note = q.value(9 + kItemColumns).toString();
         e.trans = ClockTrans::fromString(q.value(10 + kItemColumns).toString());
         e.parked = q.value(11 + kItemColumns).toInt() != 0;
+        e.locked = q.value(12 + kItemColumns).toInt();
+        e.lockInfo = q.value(13 + kItemColumns).toString();
+        e.rot = q.value(14 + kItemColumns).toInt();
         out.push_back(e);
     }
     return out;
@@ -3721,7 +4487,7 @@ QVector<Database::AdBlockInfo> Database::adBlocksOn(const QDate &day)
     DbQuery q;
     q.prepare("SELECT p.hour, COALESCE(pe.group_name, ''), COUNT(*), SUM(i.duration_ms) FROM playlist_entries pe "
               "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id JOIN items i ON i.id = pe.item_id "
-              "WHERE p.air_date = ? GROUP BY p.hour, COALESCE(pe.group_id, -pe.id) ORDER BY p.hour, MIN(pe.position)");
+              "WHERE p.air_date = ? AND pe.aside = 0 GROUP BY p.hour, COALESCE(pe.group_id, -pe.id) ORDER BY p.hour, MIN(pe.position)");
     q.addBindValue(day.toString(Qt::ISODate));
     if (run(q))
         while (q.next())

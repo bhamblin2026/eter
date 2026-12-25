@@ -40,7 +40,7 @@ struct Config {
     bool abr = false;              // MP3: átlagos bitráta (ABR) az állandó (CBR) helyett
     int sampleRate = 44100;
     bool mono = false;
-    QString source;                // "" = fő kimenet (KI); "in:<eszköz neve>" = hangkártya-bemenet ("in:" = alapértelmezett)
+    QString source;                // "" = fő kimenet (KI); "in:<eszköz neve>" = hangkártya-bemenet ("in:" = alapértelmezett); "bus:aud", "bus:aux" = hangbusz
     double gainDb = 0;
     ProcConfig proc;               // hangfeldolgozás: AGC, kompresszor, limiter
     bool sendTitle = true;
@@ -62,6 +62,7 @@ struct Config {
     QString audioText() const;     // „44,1 kHz · sztereó”
     bool inputSource() const { return source.startsWith(QLatin1String("in:")); }
     QString inputDevice() const { return source.mid(3); }
+    int bus() const { return source == QLatin1String("bus:aud") ? 1 : source == QLatin1String("bus:aux") ? 2 : 0; }   // hangbusz (Engine::Bus); 0: a fő kimenet
 };
 
 struct Status {

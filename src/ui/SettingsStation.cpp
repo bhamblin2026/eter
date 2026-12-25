@@ -9,6 +9,7 @@
 #include "ui/Theme.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QColorDialog>
 #include <QDir>
 #include <QFileDialog>
@@ -181,6 +182,40 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
         connect(al, &QCheckBox::toggled, this, [](bool v) { QSettings().setValue(QStringLiteral("emergency/alarm"), v); });
         f->addRow(QString(), al);
         root->addLayout(f);
+    }
+
+    // --- Induláskor megnyíló munkatér
+    root->addSpacing(8);
+    cap(TR("INDULÁSKOR MEGNYÍLÓ MUNKATÉR"));
+    small(TR("Ezen a gépen melyik munkatér látszik a program elindulása után, és milyen elrendezéssel. Automata üzemmódban nem kérdez. "
+             "Elrendezést az Elrendezés menüben menthetsz."));
+    {
+        auto *sf = new QFormLayout;
+        sf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto *space = new QComboBox;
+        space->setObjectName("startSpace");
+        space->addItem(TR("a legutóbbi"), QStringLiteral("last"));
+        space->addItem(TR("kérdezze meg"), QStringLiteral("ask"));
+        if (main_)
+            for (const auto &p : main_->startSpaces()) space->addItem(p.second, p.first);
+        space->setCurrentIndex(std::max(0, space->findData(QSettings().value(QStringLiteral("start/space"), QStringLiteral("live")).toString())));
+        auto *layout = new QComboBox;
+        layout->setObjectName("startLayout");
+        space->setMinimumWidth(260);
+        layout->setMinimumWidth(260);
+        layout->addItem(TR("ahogy kilépéskor volt"), QString());
+        for (const QString &n : MainWindow::namedLayoutList()) layout->addItem(n, n);
+        layout->setCurrentIndex(std::max(0, layout->findData(QSettings().value(QStringLiteral("start/layout")).toString())));
+        sf->addRow(TR("Munkatér"), space);
+        sf->addRow(TR("Elrendezés"), layout);
+        root->addLayout(sf);
+        auto sync = [space, layout] { layout->setEnabled(space->currentData().toString() != QLatin1String("ask")); };
+        sync();
+        connect(space, &QComboBox::activated, this, [space, sync] {
+            QSettings().setValue(QStringLiteral("start/space"), space->currentData().toString());
+            sync();
+        });
+        connect(layout, &QComboBox::activated, this, [layout] { QSettings().setValue(QStringLiteral("start/layout"), layout->currentData().toString()); });
     }
 
     // --- Indítás a rendszerrel

@@ -72,6 +72,7 @@ public:
 signals:
     void saved(int itemId);
     void nextRequested();                        // „Mentés és új…”
+    void cartRequested(int cartNo);
     void newVersionRequested(int itemId, int how);   // 0 hangfájlból, 1 felvétellel, 2 hang nélkül
     void previewStarting();
 

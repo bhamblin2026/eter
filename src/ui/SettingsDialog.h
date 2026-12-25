@@ -11,6 +11,8 @@ class MainWindow;
 // csatorna kimenete és a hangrendszer lejátszás közben nem váltható.
 class SettingsDialog : public QDialog {
     Q_OBJECT
+signals:
+    void accessUserChanged();                        // más felhasználó van kijelölve a Felhasználók lapon
 public:
     explicit SettingsDialog(MainWindow *main);
     bool showPage(const QString &title);    // a lap kiválasztása a nevével (a bal oldali listában)
@@ -23,10 +25,18 @@ private:
     void addRemoteControlPage(class QVBoxLayout *root);   // Távoli vezérlés (SettingsRemoteControl.cpp)
     void addPresenterPage(class QVBoxLayout *root, class Database *db);   // Műsorvezetői nézet (SettingsPresenter.cpp)
     void addShortcutsPage(class QVBoxLayout *root);   // Gyorsbillentyűk (SettingsShortcuts.cpp)
+    void addConsolePage(class QVBoxLayout *root);    // Keverőpult, Ember+ (SettingsConsole.cpp)
     void addMicPage(class QVBoxLayout *root);
+    void addNumbersPage(class QVBoxLayout *root);    // Számozás (SettingsNumbers.cpp)
     void addRemoteMicPage(class QVBoxLayout *root);  // Távoli mikrofon (SettingsRemoteMic.cpp)
     void addDiagPage(class QVBoxLayout *root);       // Diagnosztika (SettingsDiag.cpp)
     void addTimePage(class QVBoxLayout *root);       // Óra és időzóna (SettingsTime.cpp)
+    void addUsersPage(class QVBoxLayout *root);      // Felhasználók (SettingsUsers.cpp)
+    void addStationSpacePage(class QVBoxLayout *root);   // Állomás munkatere (SettingsUsers.cpp)
+    void addAccessSection(class QVBoxLayout *root, const std::function<QString()> &current);  // belépés és jogok a Felhasználók lapon (SettingsAccess.cpp)
+    void addBusesPage(class QVBoxLayout *root);      // Hangbuszok (SettingsBuses.cpp)
+    void addStationsPage(class QVBoxLayout *root);   // Állomások (SettingsAccess.cpp)
+    void addEmergencyPage(class QVBoxLayout *root);  // Vészhelyzeti műsor (SettingsEmergency.cpp)
     void addStationPage(class QVBoxLayout *root);    // Állomás és rendszer (SettingsStation.cpp)
 
     MainWindow *main_;

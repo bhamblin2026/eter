@@ -36,6 +36,8 @@ public:
 
     qint64 position() const { return src_->position(); }
     qint64 duration() const { return src_->duration(); }
+    qint64 playEnd() const { return src_->playEnd(); }       // a Cue Out, ennek híján a fájl vége
+    void setEnd(qint64 frame) { src_->setEnd(frame); }
     // Időnyújtás: a pozíció a fájl idejében halad, `tempó`-szor gyorsabban; a kijelzett hátralévő idő a tényleges.
     double tempo() const { return src_->tempo(); }
     bool setTempo(double t) { return src_->setTempo(t); }
@@ -65,6 +67,7 @@ public:
     void setOutputName(const QString &name);
     void refreshArtistInfo() { updateArtistInfo(); }
     // A hangtárban megadott cím és előadó (a fájl saját címkéi helyett).
+    void setTrial(bool on) { trial_ = on; }          // nem az adásba szól (hangbuszok): „PRÓBA” az „ADÁSBAN” helyett
     void setMeta(const QString &title, const QString &artist);
     void setVtChip(const QString &text);
     void setEndWarning(int phase);         // a vége-figyelmeztetés fázisa (theme::endWarnPhase): 0, 1 vagy 2
@@ -134,6 +137,7 @@ private:
     bool leaving_ = false, sounding_ = false;
     QLabel *caption_ = nullptr, *vtChip_ = nullptr, *stretchChip_ = nullptr;
     QString outputName_;
+    bool trial_ = false;
     bool fadeRequested_ = false;
     qint64 cue_ = 0;
     qint64 intro_ = 0;

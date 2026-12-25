@@ -13,6 +13,9 @@
     <file>remote/mic.js</file>
     <file>remote/mic-worklet.js</file>
     <file>remote/mic.css</file>
+    <file>remote/vt.js</file>
+    <file>remote/vt-sw.js</file>
+    <file>remote/vt.css</file>
     <file>remote/eter-crypto.js</file>
   </qresource>
 </RCC>

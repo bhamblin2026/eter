@@ -7,6 +7,7 @@
 #include "PlayerWidget.h"
 #include "CommandPalette.h"
 #include "MainWindow.h"
+#include "EmergencyPlayout.h"
 #include "core/RemoteLog.h"
 #include "Theme.h"
 #include "audio/Source.h"
@@ -15,6 +16,9 @@
 #include "net/RemoteMic.h"
 #include "net/RemoteControl.h"
 
+#include <numeric>
+#include <memory>
+#include <QThread>
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
@@ -89,6 +93,8 @@ void MainWindow::setupRemoteControl()
         return remoteExecute(d, cmd, args);
     };
     remoteCtl_->buildState = [this] { return remoteControlState(); };
+    remoteCtl_->query = [this](const QString &what, const QJsonObject &args) { return remoteQuery(what, args); };
+    connect(db_, &Database::itemsChanged, this, [this] { remoteLibStale_ = true; });
     // A webes felület a program színsémáját követi (a gyári sémánál változatlan).
     remoteCtl_->styleFilter = [](const QByteArray &css) { return theme::mapColors(QString::fromUtf8(css)).toUtf8(); };
 
@@ -157,6 +163,112 @@ void MainWindow::reconfigureRemoteControl()
     applyShortcuts();
 }
 
+// Egy playlist-sor a böngészőnek.
+QJsonObject MainWindow::remoteRow(int i) const
+{
+    static const char *names[] = {"pending", "cued", "playing", "played", "skipped", "skipped"};
+    auto letter = [](int p) { return p >= 0 && p < 3 ? QString(QLatin1Char(char('A' + p))) : QString(); };
+    const Row &r = rows_[i];
+    // A hossz, ameddig szól: a kezdőponttól a végpontig.
+    const qint64 fileMs = r.frames * 1000 / eter::kRate;
+    const qint64 endMs = r.item.cueOutMs > 0 && (fileMs <= 0 || r.item.cueOutMs < fileMs) ? r.item.cueOutMs : fileMs;
+    QJsonObject o{{"id", r.id}, {"start", i < startText_.size() ? startText_[i] : QString()},
+                  {"lenMs", double(std::max<qint64>(0, endMs - r.item.cueInMs))}, {"title", r.item.title}, {"artist", r.item.artist},
+                  {"cat", r.item.categoryName}, {"st", QLatin1String(r.parked ? "skipped" : names[r.state])}, {"player", letter(r.player)}};
+    if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString("HH:mm"));
+    // Túllógás a HARD pont előtt: előre jelzett kihagyás (ovrSkip) vagy a belelógó elem része (a felirat a program nyelvén).
+    if (const auto ov = overrun_.constFind(r.id); ov != overrun_.cend() && r.live()) {
+        o.insert("ovr", ov->text);
+        if (ov->skip) o.insert("ovrSkip", true);
+    }
+    if (const QString c = remoteCatColors_.value(r.item.categoryId); !c.isEmpty()) o.insert("cc", c);
+    return o;
+}
+
+// A hangtár kereshető kivonata a böngészős hangtárhoz. Nagy hangtárnál a felépítése fél másodperc is lehet, ezért külön
+// szálon készül; amíg nincs kész, a böngésző újra kérdez.
+struct RemoteLib {
+    struct E {
+        int id, cat;
+        QVector<int> extra;
+        QString title, artist, hay, keyTitle, keyArtist;
+        qint64 lenMs;
+    };
+    QVector<E> all;
+    QVector<int> byTitle, byArtist, byNew;
+};
+
+void MainWindow::buildRemoteLib()
+{
+    if (remoteLibBusy_) return;
+    remoteLibBusy_ = true;
+    remoteLibStale_ = false;
+    auto out = std::make_shared<RemoteLib>();
+    const QVector<Item> items = db_->items();
+    QThread *t = QThread::create([out, items] {
+        out->all.reserve(items.size());
+        for (const Item &it : items) {
+            if (!it.enabled) continue;                      // kikapcsolt elem: távolról nem adható hozzá
+            const QString ft = CommandPalette::fold(it.title), fa = CommandPalette::fold(it.artist);
+            out->all.push_back({it.id, it.categoryId, it.extraCategories, it.title, it.artist, ft + QLatin1Char(' ') + fa, ft, fa, it.airEndMs()});
+        }
+        const auto &a = out->all;
+        QVector<int> idx(a.size());
+        std::iota(idx.begin(), idx.end(), 0);
+        out->byTitle = out->byArtist = out->byNew = idx;
+        std::sort(out->byTitle.begin(), out->byTitle.end(), [&a](int x, int y) { return a[x].keyTitle != a[y].keyTitle ? a[x].keyTitle < a[y].keyTitle : a[x].id < a[y].id; });
+        std::sort(out->byArtist.begin(), out->byArtist.end(), [&a](int x, int y) {
+            return a[x].keyArtist != a[y].keyArtist ? a[x].keyArtist < a[y].keyArtist : a[x].keyTitle != a[y].keyTitle ? a[x].keyTitle < a[y].keyTitle : a[x].id < a[y].id;
+        });
+        std::sort(out->byNew.begin(), out->byNew.end(), [&a](int x, int y) { return a[x].id > a[y].id; });
+    });
+    connect(t, &QThread::finished, this, [this, out] {
+        remoteLib_ = out;
+        remoteLibBusy_ = false;
+    });
+    connect(t, &QThread::finished, t, &QObject::deleteLater);
+    t->start(QThread::LowPriority);
+}
+
+// A böngésző lekérdezései: „rows” a playlist egy szakasza (az állapotbeli lista elejétől számolva), „lib” a hangtár egy
+// oldala, „cats” a kategóriafa.
+QJsonObject MainWindow::remoteQuery(const QString &what, const QJsonObject &args)
+{
+    if (what == QLatin1String("rows")) {
+        int first = 0;
+        while (first < rows_.size() && (rows_[first].state == Row::Played || rows_[first].state == Row::Skipped || rows_[first].state == Row::Failed)) ++first;
+        first = std::max(0, first - 3);
+        QJsonArray rows;
+        for (int i = first + args.value("from").toInt(); i < rows_.size() && rows.size() < 100; ++i) rows.append(remoteRow(i));
+        return {{"from", args.value("from")}, {"rows", rows}, {"n", int(rows_.size()) - first}};
+    }
+    if (what == QLatin1String("cats")) {
+        QJsonArray out;
+        for (const Category &c : db_->categories()) out.append(QJsonObject{{"id", c.id}, {"name", c.label()}, {"n", c.branchCount}, {"color", c.color}});
+        return {{"cats", out}};
+    }
+    if (!remoteLib_ || remoteLibStale_) buildRemoteLib();
+    if (!remoteLib_) return {{"busy", true}};
+    const RemoteLib &lib = *remoteLib_;
+    const QStringList words = CommandPalette::fold(args.value("q").toString()).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const int cat = args.value("cat").toInt(), from = args.value("from").toInt();
+    const QSet<int> branch = cat ? db_->categoryBranch(cat) : QSet<int>();
+    const QString sort = args.value("sort").toString();
+    const QVector<int> &order = sort == QLatin1String("artist") ? lib.byArtist : sort == QLatin1String("new") ? lib.byNew : lib.byTitle;
+    QJsonArray items;
+    int total = 0;
+    for (int k : order) {
+        const RemoteLib::E &e = lib.all[k];
+        if (cat && !branch.contains(e.cat) && std::none_of(e.extra.begin(), e.extra.end(), [&](int c) { return branch.contains(c); })) continue;
+        if (!std::all_of(words.begin(), words.end(), [&](const QString &w) { return e.hay.contains(w); })) continue;
+        if (total++ < from || items.size() >= 50) continue;
+        QJsonObject o{{"id", e.id}, {"title", e.title}, {"artist", e.artist}, {"lenMs", double(e.lenMs)}};
+        if (const QString c = remoteCatColors_.value(e.cat); !c.isEmpty()) o.insert("cc", c);
+        items.append(o);
+    }
+    return {{"from", from}, {"items", items}, {"n", total}};
+}
+
 // A böngészőnek feltöltött állapot: ami most szól, a playlist környéke, a cartwall gombjai.
 QJsonObject MainWindow::remoteControlState()
 {
@@ -177,12 +289,24 @@ QJsonObject MainWindow::remoteControlState()
                                         {"ok", f.soft ? f.inWindow() : adjustAcceptable(f.diffMs)}});
         }
         st.insert("hour", h);
+        st.insert("dayMs", double(t.time().msecsSinceStartOfDay()));
         QJsonArray pls;
         for (int i = 0; i < activePlayers_ && i < kPlayers; ++i) {
             const Row *r = players_[i]->isLoaded() ? rowById(players_[i]->rowId) : nullptr;
-            pls.append(QJsonObject{{"p", letter(i)}, {"title", r ? r->item.title : QString()},
+            const double tempo = players_[i]->tempo();
+            auto ms = [tempo](qint64 frames) { return double(qint64(double(std::max<qint64>(0, frames)) / tempo) * 1000 / eter::kRate); };
+            QJsonObject o{{"p", letter(i)}, {"title", r ? r->item.title : QString()}, {"artist", r ? r->item.artist : QString()},
                                    {"st", QLatin1String(!players_[i]->isLoaded() ? "empty" : players_[i]->isPlaying() ? (leaving(i) ? "leaving" : "playing")
-                                                        : players_[i]->atCue() ? "ready" : "paused")}});
+                                                        : players_[i]->atCue() ? "ready" : "paused")}};
+            if (players_[i]->isLoaded()) {
+                // A hossz a végpontig (Cue Out), a pozíció a fájl elejétől; a cue: ahonnan indul.
+                o.insert("posMs", ms(players_[i]->position()));
+                o.insert("durMs", ms(players_[i]->playEnd()));
+                o.insert("cueMs", ms(players_[i]->cueFrame()));
+                if (r && i == onAirPlayer() && standbyPlayer() >= 0)
+                    if (const qint64 mix = planFor(i, standbyPlayer()).mixOutFrames; mix > 0) o.insert("mixMs", ms(mix));
+            }
+            pls.append(o);
         }
         st.insert("players", pls);
         QJsonObject health{{"missing", missingInPlaylist()}, {"db", !db_->isServer() || dbOnline_}};
@@ -198,28 +322,45 @@ QJsonObject MainWindow::remoteControlState()
     st.insert("mode", QLatin1String(kinds[modeKind()]));
     st.insert("modeGuard", modeGuardAsks());          // a böngésző is rákérdez a módváltásra
     st.insert("fixAuto", fixAutoEnabled());
+    if (EmergencyPlayout::enabled() && manualEmergencyList()) {
+        QJsonObject o{{"on", emergencyPlaying()}};
+        if (emergencyPlaying())
+            if (const auto *t = emg_->current()) {
+                o.insert("title", t->title);
+                o.insert("artist", t->artist);
+            }
+        st.insert("emg", o);
+    }
     int firstLive = 0;
     while (firstLive < rows_.size()
            && (rows_[firstLive].state == Row::Played || rows_[firstLive].state == Row::Skipped || rows_[firstLive].state == Row::Failed))
         ++firstLive;
     QJsonArray rows;
     QJsonValue now;
-    for (int i = std::max(0, firstLive - 3); i < rows_.size() && rows.size() < 60; ++i) {
-        const Row &r = rows_[i];
-        QJsonObject o{{"id", r.id}, {"start", i < startText_.size() ? startText_[i] : QString()},
-                      {"lenMs", double(r.frames * 1000 / eter::kRate)}, {"title", r.item.title}, {"artist", r.item.artist},
-                      {"cat", r.item.categoryName}, {"st", QLatin1String(r.parked ? "skipped" : names[r.state])}, {"player", letter(r.player)}};
-        if (r.fixedAt.isValid()) o.insert("fixed", r.fixedAt.toString("HH:mm"));
-        // Túllógás a HARD pont előtt: előre jelzett kihagyás (ovrSkip) vagy a belelógó elem része (a felirat a program nyelvén).
-        if (const auto ov = overrun_.constFind(r.id); ov != overrun_.cend() && r.live()) {
-            o.insert("ovr", ov->text);
-            if (ov->skip) o.insert("ovrSkip", true);
+    const int from = std::max(0, firstLive - 3);
+    // A lista többi része kérésre jön (remoteQuery): az állapotban csak a darabszám, a hossz és egy változásjelző van.
+    {
+        int waiting = 0;
+        qint64 waitMs = 0;
+        size_t rev = size_t(from);
+        for (int i = from; i < rows_.size(); ++i) {
+            const Row &r = rows_[i];
+            rev = qHashMulti(rev, r.id, int(r.state), r.parked);
+            if ((r.state == Row::Pending || r.state == Row::Cued) && !r.parked) {
+                ++waiting;
+                if (!r.overlay) waitMs += rowAirMs(r);
+            }
         }
+        st.insert("pl", QJsonObject{{"n", int(rows_.size()) - from}, {"wait", waiting}, {"waitMs", double(waitMs)}, {"rev", QString::number(quint64(rev), 36)}});
+    }
+    for (int i = from; i < rows_.size() && rows.size() < 60; ++i) {
+        const Row &r = rows_[i];
+        const QJsonObject o = remoteRow(i);
         rows.append(o);
         if (r.state == Row::Playing && r.player >= 0 && now.isNull() && !leaving(r.player)) {
             const double tempo = players_[r.player]->tempo();       // nyújtásnál a tényleges idő
             const qint64 pos = qint64(double(players_[r.player]->position()) / tempo) * 1000 / eter::kRate;
-            const qint64 dur = qint64(double(players_[r.player]->duration()) / tempo) * 1000 / eter::kRate;
+            const qint64 dur = qint64(double(players_[r.player]->playEnd()) / tempo) * 1000 / eter::kRate;
             QJsonObject n{{"title", r.item.title}, {"artist", r.item.artist}, {"player", letter(r.player)},
                           {"durMs", double(dur)}, {"posMs", double(pos)}};
             if (r.item.mixOutMs > 0) n.insert("mixOutMs", double(std::max<qint64>(0, qint64(double(r.item.mixOutMs) / tempo) - pos)));
@@ -233,6 +374,9 @@ QJsonObject MainWindow::remoteControlState()
     st.insert("playlist", rows);
     // A cartwall ritkán változik: félpercenként olvassuk újra.
     if (!remoteCartsAge_.isValid() || remoteCartsAge_.elapsed() > 30000) {
+        remoteCatColors_.clear();
+        for (const Category &c : db_->categories())
+            if (const QColor col(c.color); col.isValid()) remoteCatColors_.insert(c.id, col.name());
         QJsonArray walls;
         for (const Cartwall &w : db_->cartwalls()) {
             QJsonArray cartSlots;
@@ -256,6 +400,11 @@ QJsonObject MainWindow::remoteControlState()
         remoteCartsAge_.restart();
     }
     st.insert("carts", remoteCarts_);
+    if (cartPanel_) {
+        QJsonArray on;
+        for (const CartwallPanel::Sounding &c : cartPanel_->sounding()) on.append(QJsonObject{{"w", c.wall}, {"s", c.slot}, {"leftMs", double(c.leftMs)}, {"loop", c.loop}});
+        st.insert("cartsOn", on);
+    }
     return st;
 }
 
@@ -295,6 +444,14 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         const Item it = db_->item(args.value("item").toInt());
         if (!it.id) return Result{false, TR("nincs ilyen elem a hangtárban"), {}};
         const bool next = args.value("where").toString() == QLatin1String("next");
+        if (args.value("where").isDouble()) {                    // egy adott sor elé
+            const int to = indexOfRow(args.value("where").toInt());
+            if (to < 0 || !movable(args.value("where").toInt())) return Result{false, TR("a célhely már nem létezik"), {}};
+            if (const QString bad = lockProblem({}, to, 0, false); !bad.isEmpty()) return Result{false, bad + TR(": a stúdióban oldható fel."), {}};
+            appendItems({it.id}, to);
+            return Result{true, TR("beszúrva: %1").arg(it.title), {}};
+        }
+        if (const QString bad = lockProblem({}, next ? firstMovable() : std::max(firstMovable(), 0), 0, false); !bad.isEmpty()) return Result{false, bad + TR(": a stúdióban oldható fel."), {}};
         appendItems({it.id}, next ? firstMovable() : -1);
         return Result{true, (next ? TR("következőnek: %1") : TR("a playlist végére: %1")).arg(it.title), {}};
     }
@@ -304,6 +461,8 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
             if (movable(id)) ids << id;
         if (ids.isEmpty()) return Result{false, TR("a sorok már nem mozdíthatók (lementek vagy adásban vannak)"), {}};
         const QJsonValue w = args.value("where");
+        if (const QString bad = lockProblem(ids, w == QLatin1String("next") ? firstMovable() : w == QLatin1String("end") ? int(rows_.size()) : indexOfRow(w.toInt()), 0, true); !bad.isEmpty())
+            return Result{false, bad + TR(": a stúdióban oldható fel."), {}};
         if (w == QLatin1String("next")) markNextRows(ids);
         else if (w == QLatin1String("end")) moveRows(ids, rows_.size());
         else {
@@ -314,6 +473,7 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         return Result{true, TR("%1 sor áthelyezve").arg(ids.size()), {}};
     }
     if (cmd == QLatin1String("remove")) {
+        if (const QString bad = lockProblem(rowIds(args.value("rows")), -1, 0, false); !bad.isEmpty()) return Result{false, bad + TR(": a stúdióban oldható fel."), {}};
         PlaylistUndo undo(this, TR("távoli törlés"));
         int removed = 0;
         for (int id : rowIds(args.value("rows"))) {
@@ -336,7 +496,7 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         return Result{true, TR("visszavonás"), {}};
     }
     if (cmd == QLatin1String("next")) {
-        next();
+        nextNow();
         return Result{true, TR("Következő"), {}};
     }
     // Külön parancsok egy lejátszóra, mint a stúdióban a gombjai: indítás, kiúsztatás, vissza a kezdőpontra (CUE).
@@ -378,6 +538,13 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         modeSource_.clear();
         return Result{true, TR("üzemmód: %1").arg(modeName(kind)), {}};
     }
+    if (cmd == QLatin1String("emergency")) {
+        const bool on = args.value("on").toBool();
+        if (on == emergencyPlaying()) return Result{false, on ? TR("a vészhelyzeti műsor már szól") : TR("nem szól vészhelyzeti műsor"), {}};
+        if (!on) return backToNormal(true) ? Result{true, TR("vissza a normál műsorra"), {}} : Result{false, TR("a normál műsorban most nincs lejátszható elem"), {}};
+        if (!EmergencyPlayout::enabled() || !startEmergencyProgramme(EmergencyPlayout::Manual, manualEmergencyList(), true)) return Result{false, TR("a vészhelyzeti műsor nem indult el"), {}};
+        return Result{true, TR("vészhelyzeti műsor: %1").arg(emg_->listName()), {}};
+    }
     if (cmd == QLatin1String("fixauto")) {
         const bool on = args.value("on").toBool();
         setFixAutoEnabled(on, TR("távvezérlés: %1").arg(dev.name));
@@ -398,6 +565,11 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         cartPanel_->selectWall(wall);
         cartPanel_->trigger(slot);
         return Result{true, TR("cartwall: %1").arg(label.isEmpty() ? QString::number(slot + 1) : label), {}};
+    }
+    if (cmd == QLatin1String("cartstop")) {
+        if (!cartPanel_ || !cartPanel_->anyPlaying()) return Result{false, TR("a cartwallon nem szól semmi"), {}};
+        cartPanel_->stopAll(150);
+        return Result{true, TR("cartwall: mind leállítva"), {}};
     }
     if (cmd == QLatin1String("stop")) {
         if (remoteStop_) return Result{false, TR("a megállítás már folyamatban"), {}};

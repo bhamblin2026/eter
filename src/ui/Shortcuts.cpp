@@ -25,6 +25,7 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("mode"), play, TR("Üzemmódváltás: Manuális ↔ Automata (vagy Live Assist)"), QStringLiteral("F9"), 0},
         {QStringLiteral("pfl"), play, TR("Előhallgatás indítása / leállítása"), QStringLiteral("Ctrl+P"), 0},
         {QStringLiteral("fix_auto"), play, TR("Fix pontok automatikus igazítása: be / ki"), QString(), 0},
+        {QStringLiteral("emergency_play"), play, TR("Vészhelyzeti műsor: indítás / vissza"), QString(), 0},
         {QStringLiteral("play_a"), play, TR("A lejátszó: indítás / leállítás"), QString(), 0},
         {QStringLiteral("play_b"), play, TR("B lejátszó: indítás / leállítás"), QString(), 0},
         {QStringLiteral("play_c"), play, TR("C lejátszó: indítás / leállítás"), QString(), 0},
@@ -37,6 +38,7 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("home"), list, TR("Vissza az adásban lévő elemhez (⌂ Adásban)"), QStringLiteral("Home"), 0},
         {QStringLiteral("delete"), list, TR("Kijelölt sorok törlése"), QStringLiteral("Del"), 0},
         {QStringLiteral("quick_vt"), list, TR("Gyors voice track"), QStringLiteral("Ctrl+R"), 0},
+        {QStringLiteral("load_number"), list, TR("Betöltés szám szerint"), QStringLiteral("Ctrl+G"), 0},
         {QStringLiteral("undo"), list, TR("Visszavonás"), QStringLiteral("Ctrl+Z"), 0},
         {QStringLiteral("redo"), list, TR("Újra"), QStringLiteral("Ctrl+Shift+Z"), 0},
     };
@@ -66,6 +68,7 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("fullscreen"), tools, TR("Teljes képernyő be / ki"), QStringLiteral("Ctrl+F11"), 0},
         {QStringLiteral("layout_lock"), tools, TR("Elrendezés zárolása"), QStringLiteral("Ctrl+Shift+L"), 0},
         {QStringLiteral("ui_profile"), tools, TR("Felületprofil váltása (Teljes, Egyszerű, saját)"), QStringLiteral("Ctrl+Shift+U"), 0},
+        {QStringLiteral("user_switch"), tools, TR("Felhasználóváltás…"), QStringLiteral("Ctrl+Shift+F"), 0},
         {QStringLiteral("stream_encoder"), tools, TR("Stream enkóder…"), QStringLiteral("Ctrl+Shift+S"), 0},
         {QStringLiteral("streams_start"), tools, TR("Minden stream indítása"), QString(), 0},
         {QStringLiteral("streams_stop"), tools, TR("Minden stream leállítása"), QString(), 0},

@@ -5,6 +5,7 @@
 #include "i18n.h"
 #include "net/RemoteControl.h"
 #include "net/RemoteMic.h"
+#include "net/RemoteVt.h"
 #include "ui/MainWindow.h"
 
 #include <QApplication>
@@ -167,6 +168,33 @@ void SettingsDialog::addRemoteMicPage(QVBoxLayout *root)
     auto *prog = new QCheckBox(TR("az adás visszaküldése a fülhallgatóba, az eszköz saját hangja nélkül"));
     prog->setChecked(cfg.sendProgram);
     f->addRow(TR("Adás a telefonra"), withHint(prog, TR("Eszközönként kb. 0,8 Mbit/s oda, és ugyanennyi vissza.")));
+
+    root->addWidget(caption(TR("VOICE TRACK A BÖNGÉSZŐBŐL")));
+    f = form();
+    auto *vtOn = new QCheckBox(TR("a párosított eszközök voice tracket vehetnek fel a következő órákhoz"));
+    vtOn->setObjectName("vtOn");
+    vtOn->setChecked(RemoteVt::enabled());
+    f->addRow(TR("Voice track"), withHint(vtOn, TR("Az eszköz letölti az óra műsorát a számok végével és elejével, és közéjük beszél. Csak a beszéd jön vissza. "
+                                                   "Ami beérkezik, az eszköz jogai szerint jóváhagyásra vár, vagy magától a playlistbe kerül.")));
+    auto *vtUrl = new QLabel;
+    vtUrl->setObjectName("vtUrl");
+    vtUrl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *vtRow = new QHBoxLayout;
+    vtRow->setSpacing(8);
+    auto *vtPair = new QPushButton(TR("Párosítás voice trackhez…"));
+    vtPair->setObjectName("vtPair");
+    auto *vtInbox = new QPushButton(TR("Beérkezett voice trackek…"));
+    vtInbox->setObjectName("vtOpenInbox");
+    vtRow->addWidget(vtPair);
+    vtRow->addWidget(vtInbox);
+    vtRow->addStretch(1);
+    f->addRow(TR("Cím a telefonnak"), vtUrl);
+    f->addRow(QString(), vtRow);
+    auto *vtOnce = new QCheckBox(TR("egyszer használatos: a lejátszás után törlődik a hangtárból"));
+    vtOnce->setChecked(QSettings().value(QStringLiteral("remotemic/vtOnce"), false).toBool());
+    f->addRow(TR("A felvétel"), vtOnce);
+    connect(vtOnce, &QCheckBox::toggled, this, [](bool v) { QSettings().setValue(QStringLiteral("remotemic/vtOnce"), v); });
+    connect(vtInbox, &QPushButton::clicked, this, [this] { main_->openVtInbox(); });
     root->addStretch(1);
 
     auto refresh = [=, this] {
@@ -177,6 +205,8 @@ void SettingsDialog::addRemoteMicPage(QVBoxLayout *root)
         url->addItems(u);
         if (const int i = url->findText(was); i >= 0) url->setCurrentIndex(i);
         for (QWidget *w : std::initializer_list<QWidget *>{url, qr, copy, pair}) w->setEnabled(!u.isEmpty());
+        vtPair->setEnabled(!u.isEmpty() && vtOn->isChecked());
+        vtUrl->setText(u.isEmpty() || !vtOn->isChecked() ? QStringLiteral("–") : RemoteVt::url(url->currentText()));
         finger->setText(rm->fingerprint().isEmpty() ? QStringLiteral("–") : rm->fingerprint());
         files->setVisible(cert->currentIndex() == RemoteMic::CertFile);
         const bool want = RemoteMic::loadConfig().enabled;
@@ -187,6 +217,13 @@ void SettingsDialog::addRemoteMicPage(QVBoxLayout *root)
     };
     refresh();
     connect(rm, &RemoteMic::statusChanged, status, refresh);
+    connect(url, &QComboBox::activated, status, refresh);
+    connect(vtOn, &QCheckBox::toggled, this, [=, this](bool v) {
+        RemoteVt::setEnabled(v);
+        if (v && !on->isChecked()) on->setChecked(true);        // ugyanaz a HTTPS-kiszolgáló
+        refresh();
+    });
+    connect(vtPair, &QPushButton::clicked, this, [this, url] { makePairDialog(main_->remoteControl(), this, remotectl::Vt, RemoteVt::url(url->currentText()))->show(); });
     auto apply = [=, this] {
         RemoteMic::Config c = RemoteMic::loadConfig();
         c.enabled = on->isChecked();

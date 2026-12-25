@@ -100,6 +100,7 @@ struct Engine::Impl {
     static constexpr int64_t kRetFrames = kRate * 2;
     MicChannel mics[Engine::kMics];
     Feed micPfl[Engine::kMics];                      // belehallgatás az előhallgatás kimenetén
+    float remoteNow[Engine::kMics][Engine::BusCount] = {};
     std::atomic_flag micLock = ATOMIC_FLAG_INIT;     // két kimenet váltásakor se keverje egyszerre kettő
     float micMono[MicChannel::kBlock], micAir[MicChannel::kBlock], micStereo[MicChannel::kBlock * 2];
     std::atomic<bool> retOn{false};
@@ -111,13 +112,100 @@ struct Engine::Impl {
     std::vector<float> retMic[Engine::kMics];
     int retLast = -1;                                // az olvasó szál használja
 
+    // Hangbuszok (Engine.h). A keverést a PGM eszközének hangszála végzi: a `now` értékek és a pufferek az övéi.
+    static constexpr int kBusFrames = 8192;
+    struct Live {
+        ma_device dev;
+        bool open = false;
+        Feed feed;
+        std::atomic<bool> on{false};
+        std::atomic<int> mode{0};
+        std::atomic<float> gain{0.f}, peak{0.f};
+        float now = 0.f;
+        std::vector<float> tmp = std::vector<float>(size_t(kBusFrames) * 2, 0.f);        // a bemenet hangszála
+    } live[2];
+    struct BusTap {
+        static constexpr int64_t kFrames = kRate * 4;
+        std::vector<float> ring = std::vector<float>(size_t(kFrames) * 2, 0.f);
+        std::atomic<bool> on{false};
+        std::atomic<int64_t> wr{0}, rd{0};
+    } busTap[Engine::BusCount];
+    std::atomic<bool> busOn{false};
+    std::atomic<bool> send[Engine::BusSourceCount][Engine::BusCount];
+    float sendNow[Engine::BusSourceCount][Engine::BusCount] = {};
+    std::atomic<float> busGain[Engine::BusCount], busPk[Engine::BusCount];
+    float busGainNow[Engine::BusCount] = {1.f, 1.f, 1.f, 1.f};      // mindegyiket az az eszköz használja, amelyiken a busz szól
+    std::atomic<bool> cueUsed{false};
+    Feed busFeed[Engine::BusCount];
+    std::vector<float> busBuf[Engine::BusCount], busPost, busPre;
+
+    float *bus(int b) { return busBuf[b].data(); }
+    static void raise(std::atomic<float> &a, float v) { if (v > a.load(std::memory_order_relaxed)) a.store(v, std::memory_order_relaxed); }
+    static float peakOf(const float *x, int n)
+    {
+        float p = 0.f;
+        for (int i = 0; i < n * 2; ++i) p = std::max(p, std::fabs(x[i]));
+        return p;
+    }
+    // Egy forrás jele (post: a fader után, pre: előtte) a buszokra, kattanásmentes be- és kikapcsolással (10 ms).
+    void spread(int src, const float *post, const float *pre, float *out, int n)
+    {
+        const float step = 1.f / (float(kRate) * 0.01f);
+        for (int b = 0; b < Engine::BusCount; ++b) {
+            const float want = send[src][b].load(std::memory_order_relaxed) ? 1.f : 0.f;
+            float g = sendNow[src][b];
+            if (g == 0.f && want == 0.f) continue;
+            const float *x = b == Engine::Cue ? pre : post;
+            float *to = b == Engine::Pgm ? out : bus(b);
+            for (int i = 0; i < n; ++i) {
+                if (g < want) g = std::min(want, g + step);
+                else if (g > want) g = std::max(want, g - step);
+                to[i * 2] += x[i * 2] * g;
+                to[i * 2 + 1] += x[i * 2 + 1] * g;
+            }
+            sendNow[src][b] = g;
+        }
+    }
+    bool onlyProgram(int src) const
+    {
+        for (int b = 0; b < Engine::BusCount; ++b) {
+            const float want = send[src][b].load(std::memory_order_relaxed) ? 1.f : 0.f;
+            if (want != (b == Engine::Pgm ? 1.f : 0.f) || sendNow[src][b] != want) return false;
+        }
+        return true;
+    }
+    // Szint a kimeneten, 30 ms-os átmenettel.
+    void level(int b, float *x, int n)
+    {
+        const float want = busGain[b].load(std::memory_order_relaxed), from = busGainNow[b];
+        if (from == 1.f && want == 1.f) return;
+        float to = from + (want - from) * std::min(1.f, float(n) / float(kRate) / 0.03f);
+        if (std::fabs(to - want) < 1e-4f) to = want;
+        for (int i = 0; i < n; ++i) {
+            const float g = from + (to - from) * float(i) / float(n);
+            x[i * 2] *= g;
+            x[i * 2 + 1] *= g;
+        }
+        busGainNow[b] = to;
+    }
+
     Impl()
     {
+        for (int s = 0; s < Engine::BusSourceCount; ++s)
+            for (int b = 0; b < Engine::BusCount; ++b) {
+                send[s][b].store(b == Engine::Pgm);
+                sendNow[s][b] = b == Engine::Pgm ? 1.f : 0.f;
+            }
+        for (auto &g : busGain) g.store(1.f);
+        for (auto &p : busPk) p.store(0.f);
+        for (auto &v : busBuf) v.assign(size_t(kBusFrames) * 2, 0.f);
+        busPost.assign(size_t(kBusFrames) * 2, 0.f);
+        busPre = busPost;
         for (auto &v : retMic) v.assign(size_t(kRetFrames), 0.f);
     }
 
     // A program jele (a mikrofonok előtt) a visszaküldéshez, majd a gazda kimeneten a mikrofonok hozzákeverése.
-    void mixMics(float *out, int frames, int slot, bool host)
+    void mixMics(float *out, int frames, int slot, bool host, bool toBuses = false)
     {
         const bool retNow = retOn.load(std::memory_order_acquire) && slot >= 0;
         int64_t w = 0;
@@ -137,11 +225,26 @@ struct Engine::Impl {
                 for (int at = 0; at < frames; at += MicChannel::kBlock) {
                     const int n = std::min(MicChannel::kBlock, frames - at);
                     const bool live = m.render(micMono, micAir, n);
-                    if (live)
+                    if (live && toBuses) {
+                        // Mindegyik mikrofon ugyanazokra a buszokra megy; a kapcsolás egy blokk (néhány ms) alatt.
+                        for (int b = 0; b < Engine::Cue; ++b) {
+                            const float g = send[Engine::BusRemote][b].load(std::memory_order_relaxed) ? 1.f : 0.f, was = remoteNow[k][b];
+                            float *to = b == Engine::Pgm ? out : bus(b);
+                            if (g != 0.f || was != 0.f)
+                                for (int i = 0; i < n; ++i) {
+                                    const float v = micAir[i] * (was + (g - was) * float(i + 1) / float(n));
+                                    to[(at + i) * 2] += v;
+                                    to[(at + i) * 2 + 1] += v;
+                                }
+                            if (b == Engine::Pgm && g == 0.f) std::fill(micAir, micAir + n, 0.f);       // a visszaküldött adásban sincs benne
+                            remoteNow[k][b] = g;
+                        }
+                    } else if (live) {
                         for (int i = 0; i < n; ++i) {
                             out[(at + i) * 2] += micAir[i];
                             out[(at + i) * 2 + 1] += micAir[i];
                         }
+                    }
                     if (room)
                         for (int i = 0; i < n; ++i) retMic[k][size_t((w + at + i) % kRetFrames)] = micAir[i];
                     if (live && pflOn) {
@@ -162,6 +265,21 @@ static void auxInputCallback(ma_device *dev, void *, const void *input, ma_uint3
     if (input) im->aux[0].feeds[Engine::Impl::kFeedSlots].push(static_cast<const float *>(input), int(frames));
 }
 
+static void liveInputCallback(ma_device *dev, void *, const void *input, ma_uint32 frames)
+{
+    auto *l = static_cast<Engine::Impl::Live *>(dev->pUserData);
+    const float *x = static_cast<const float *>(input);
+    if (!x || frames > ma_uint32(Engine::Impl::kBusFrames)) return;
+    const int mode = l->mode.load(std::memory_order_relaxed);
+    if (mode == Engine::LiveStereo) {
+        l->feed.push(x, int(frames));
+        return;
+    }
+    const int ch = mode == Engine::LiveRight ? 1 : 0;
+    for (ma_uint32 i = 0; i < frames; ++i) l->tmp[i * 2] = l->tmp[i * 2 + 1] = x[i * 2 + ma_uint32(ch)];
+    l->feed.push(l->tmp.data(), int(frames));
+}
+
 struct Engine::OutDev {
     ma_device dev;
     Engine::Impl *impl = nullptr;
@@ -173,6 +291,7 @@ struct Engine::OutDev {
     double tonePhase = 0.0;
     int feedSlot = -1;                  // a gyűrűje a monitorhoz és a fejhallgatóhoz
     std::atomic<bool> monitorOut{false};   // a monitor ezen az eszközön szól
+    std::atomic<bool> busOut[Engine::BusCount] = {};   // az AUD vagy az AUX busz ezen az eszközön szól
     std::vector<float> scratch = std::vector<float>(8192 * 2, 0.f);   // az előhallgatás különválasztásához
     // Adásrögzítés: az adásba szóló csatornák jele ide is kerül (egy író: a hangszál; egy olvasó: a felület szála).
     static constexpr int64_t kTapFrames = kRate * 10;
@@ -184,7 +303,7 @@ struct Engine::OutDev {
     stream::ProcConfig pend;
     std::atomic_flag cfgLock = ATOMIC_FLAG_INIT;
     std::atomic<bool> dirty{false}, procOn{false}, procPreview{false};
-    std::atomic<float> mLufs{-70}, mGain{0}, mLim{0};
+    std::atomic<float> mLufs{-70}, mGain{0}, mLim{0}, mPeak{-70};
 
     OutDev()
     {
@@ -193,6 +312,8 @@ struct Engine::OutDev {
     bool empty() const
     {
         if (monitorOut.load()) return false;
+        for (auto &b : busOut)
+            if (b.load()) return false;
         for (auto &s : slots)
             if (s.load()) return false;
         return true;
@@ -201,7 +322,7 @@ struct Engine::OutDev {
 
 static bool isProgramChannel(int c)
 {
-    return c == Engine::Player1 || c == Engine::Player2 || c == Engine::Player3 || c == Engine::Vt || c == Engine::Ovl1 || c == Engine::Ovl2
+    return c == Engine::Player1 || c == Engine::Player2 || c == Engine::Player3 || c == Engine::Vt || c == Engine::Ovl1 || c == Engine::Ovl2 || c == Engine::Emg1 || c == Engine::Emg2
            || (c >= Engine::Cart1 && c <= Engine::CartLast);
 }
 
@@ -233,15 +354,83 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
     }
     // Előbb az adás csatornái, hogy a rögzítés ne tartalmazza az előhallgatást (ha ugyanazon a kimeneten szól).
     bool any = false;
-    for (int c = 0; c < Engine::ChannelCount; ++c) {
-        if (!isProgramChannel(c)) continue;
-        if (Source *s = o->slots[c].load(std::memory_order_acquire)) {
-            s->mixInto(out, static_cast<int>(frames));
-            any = true;
+    const bool micHost = o->slots[Engine::Vt].load(std::memory_order_acquire) != nullptr;
+    Engine::Impl *const bim = o->impl;
+    const bool busMaster = micHost && bim && bim->busOn.load(std::memory_order_acquire) && frames <= ma_uint32(Engine::Impl::kBusFrames);
+    if (busMaster) {
+        const int n = static_cast<int>(frames);
+        for (auto &b : bim->busBuf) std::fill(b.begin(), b.begin() + ptrdiff_t(n) * 2, 0.f);
+        static constexpr int groups[][2] = {{Engine::Player1, Engine::BusA}, {Engine::Player2, Engine::BusB}, {Engine::Player3, Engine::BusC}, {Engine::Vt, Engine::BusVt}, {Engine::Cart1, Engine::BusCart}};
+        for (const auto &g : groups) {
+            const int first = g[0], last = first == Engine::Cart1 ? Engine::CartLast : first;
+            const bool direct = bim->onlyProgram(g[1]);
+            if (!direct) {
+                std::fill(bim->busPost.begin(), bim->busPost.begin() + ptrdiff_t(n) * 2, 0.f);
+                std::fill(bim->busPre.begin(), bim->busPre.begin() + ptrdiff_t(n) * 2, 0.f);
+            }
+            auto one = [&](int c) {
+                if (Source *s = o->slots[c].load(std::memory_order_acquire)) {
+                    if (direct) s->mixInto(out, n);
+                    else s->mixInto(bim->busPost.data(), n, bim->busPre.data());
+                }
+            };
+            for (int c = first; c <= last; ++c) one(c);
+            if (first == Engine::Vt) one(Engine::Ovl1), one(Engine::Ovl2);      // a ráfektetett elemek a voice trackkel egy forrás
+            if (!direct) bim->spread(g[1], bim->busPost.data(), bim->busPre.data(), out, n);
+        }
+        for (int c : {int(Engine::Emg1), int(Engine::Emg2)})                   // a vészhelyzeti műsor mindig az adásba szól
+            if (Source *s = o->slots[c].load(std::memory_order_acquire)) s->mixInto(out, n);
+        for (int k = 0; k < 2; ++k) {
+            Engine::Impl::Live &l = bim->live[k];
+            if (!l.on.load(std::memory_order_acquire)) continue;
+            std::fill(bim->busPre.begin(), bim->busPre.begin() + ptrdiff_t(n) * 2, 0.f);
+            l.feed.mix(bim->busPre.data(), n, 1.f, 1.f);
+            const float want = l.gain.load(std::memory_order_relaxed), from = l.now;
+            const float to = std::fabs(want - from) < 1e-4f ? want : from + (want - from) * std::min(1.f, float(n) / float(kRate) / 0.02f);
+            for (int i = 0; i < n; ++i) {
+                const float g = from + (to - from) * float(i) / float(n);
+                bim->busPost[size_t(i) * 2] = bim->busPre[size_t(i) * 2] * g;
+                bim->busPost[size_t(i) * 2 + 1] = bim->busPre[size_t(i) * 2 + 1] * g;
+            }
+            l.now = to;
+            Engine::Impl::raise(l.peak, Engine::Impl::peakOf(bim->busPost.data(), n));
+            bim->spread(k == 0 ? Engine::BusMic : Engine::BusLine, bim->busPost.data(), bim->busPre.data(), out, n);
+        }
+        any = true;
+    } else {
+        for (int c = 0; c < Engine::ChannelCount; ++c) {
+            if (!isProgramChannel(c)) continue;
+            if (Source *s = o->slots[c].load(std::memory_order_acquire)) {
+                s->mixInto(out, static_cast<int>(frames));
+                any = true;
+            }
         }
     }
-    const bool micHost = o->slots[Engine::Vt].load(std::memory_order_acquire) != nullptr;
-    if (o->impl && (any || micHost)) o->impl->mixMics(out, static_cast<int>(frames), o->feedSlot, micHost);
+    if (o->impl && (any || micHost)) o->impl->mixMics(out, static_cast<int>(frames), o->feedSlot, micHost, busMaster);
+    if (busMaster) {
+        const int n = static_cast<int>(frames);
+        Engine::Impl::raise(bim->busPk[Engine::Pgm], Engine::Impl::peakOf(out, n));
+        bool cue = false;
+        for (int s = 0; s < Engine::BusSourceCount; ++s) cue = cue || bim->sendNow[s][Engine::Cue] > 0.f;
+        bim->cueUsed.store(cue, std::memory_order_relaxed);
+        for (int b = Engine::Aud; b < Engine::BusCount; ++b) {
+            Engine::Impl::raise(bim->busPk[b], Engine::Impl::peakOf(bim->bus(b), n));
+            Engine::Impl::BusTap &t = bim->busTap[b];
+            if (t.on.load(std::memory_order_acquire)) {
+                const int64_t wr = t.wr.load(std::memory_order_relaxed);
+                if (wr - t.rd.load(std::memory_order_acquire) + n <= Engine::Impl::BusTap::kFrames) {
+                    for (int i = 0; i < n; ++i) {
+                        const size_t at = size_t((wr + i) % Engine::Impl::BusTap::kFrames) * 2;
+                        t.ring[at] = bim->bus(b)[i * 2];
+                        t.ring[at + 1] = bim->bus(b)[i * 2 + 1];
+                    }
+                    t.wr.store(wr + n, std::memory_order_release);
+                }
+            }
+            const bool here = b == Engine::Cue ? o->slots[Engine::Pfl].load(std::memory_order_acquire) != nullptr : o->busOut[b].load(std::memory_order_acquire);
+            if (!here) bim->busFeed[b].push(bim->bus(b), n);
+        }
+    }
     if (any && o->tap.load(std::memory_order_acquire)) {
         const int64_t wr = o->tapWr.load(std::memory_order_relaxed), rd = o->tapRd.load(std::memory_order_acquire);
         if (wr - rd + frames <= Engine::OutDev::kTapFrames) {      // tele: a felület nem olvasta (elmarad egy darab)
@@ -262,6 +451,20 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
             aim->aux[0].feeds[o->feedSlot].push(out, nf);
         if (!hasPfl && aim->aux[1].on.load(std::memory_order_relaxed)) aim->aux[1].feeds[o->feedSlot].push(out, nf);
     }
+    // A hangbuszok ezen az eszközön: a PGM szintje csak a hangkártyára hat; a többi busz a saját szintjével adódik hozzá.
+    const bool busPlay = bim && bim->busOn.load(std::memory_order_acquire) && frames <= ma_uint32(Engine::Impl::kBusFrames);
+    if (busMaster) bim->level(Engine::Pgm, out, nf);
+    if (busPlay)
+        for (int b : {int(Engine::Aud), int(Engine::AuxBus)}) {
+            if (!o->busOut[b].load(std::memory_order_acquire) || frames * 2 > o->scratch.size()) continue;
+            if (busMaster) std::copy(bim->bus(b), bim->bus(b) + size_t(nf) * 2, o->scratch.begin());
+            else {
+                std::fill(o->scratch.begin(), o->scratch.begin() + ptrdiff_t(nf) * 2, 0.f);
+                bim->busFeed[b].mix(o->scratch.data(), nf, 1.f, 1.f);
+            }
+            bim->level(b, o->scratch.data(), nf);
+            for (int i = 0; i < nf * 2; ++i) out[i] += o->scratch[size_t(i)];
+        }
     const bool splitPreview = hasPfl && !isMon && aim && o->feedSlot >= 0 && frames * 2 <= o->scratch.size() && aim->aux[0].on.load(std::memory_order_relaxed)
                               && aim->aux[0].mode.load(std::memory_order_relaxed) == Engine::AuxPreview;
     if (splitPreview) std::copy(out, out + size_t(frames) * 2, o->scratch.begin());
@@ -297,6 +500,16 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
         im->monRd.store(rd, std::memory_order_release);
         previewing = true;
     }
+    // A CUE busz az előhallgatás kimenetén.
+    if (busPlay && hasPfl) {
+        if (busMaster) {
+            for (int i = 0; i < nf * 2; ++i) out[i] += bim->bus(Engine::Cue)[i] * bim->busGainNow[Engine::Cue];
+            bim->busGainNow[Engine::Cue] = bim->busGain[Engine::Cue].load(std::memory_order_relaxed);
+        } else {
+            bim->busFeed[Engine::Cue].mix(out, nf, 1.f, 1.f);
+        }
+        previewing = previewing || bim->cueUsed.load(std::memory_order_relaxed);
+    }
     // Távoli mikrofon belehallgatása.
     if (o->impl && hasPfl)
         for (int k = 0; k < Engine::kMics; ++k)
@@ -304,6 +517,10 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
                 o->impl->micPfl[k].mix(out, nf, 1.f, 1.f);
                 previewing = true;
             }
+    if (busPlay && hasPfl && !busMaster) {                    // külön fejhallgató-kimenet: az előhallgatásra is a CUE szintje hat
+        Engine::Impl::raise(bim->busPk[Engine::Cue], Engine::Impl::peakOf(out, nf));
+        bim->level(Engine::Cue, out, nf);
+    }
     if (splitPreview) {
         for (size_t i = 0; i < size_t(frames) * 2; ++i) o->scratch[i] = out[i] - o->scratch[i];
         aim->aux[0].feeds[o->feedSlot].push(o->scratch.data(), nf);
@@ -330,6 +547,7 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
             o->mLufs.store(m.shortTermLufs, std::memory_order_relaxed);
             o->mGain.store(m.agcGainDb, std::memory_order_relaxed);
             o->mLim.store(m.limGrDb, std::memory_order_relaxed);
+            o->mPeak.store(std::max(m.truePeakDb, o->mPeak.load(std::memory_order_relaxed) - 2.f * float(frames) / float(kRate)), std::memory_order_relaxed);
         }
     }
     // A monitor és a fejhallgató a feldolgozás után: a kimenet kiegyenlítése rájuk nem hat.
@@ -720,6 +938,12 @@ void Engine::shutdown()
     impl_->auxInOpen = false;
     auxOpen_ = false;
     impl_->aux[0].on.store(false);
+    for (auto &l : impl_->live) {
+        l.on.store(false);
+        if (l.open) ma_device_uninit(&l.dev);
+        l.open = false;
+    }
+    for (bool &b : busOpen_) b = false;
     for (auto &kv : outs_) {
         kv.second->closing.store(true);
         if (kv.second->open) ma_device_uninit(&kv.second->dev);
@@ -797,6 +1021,8 @@ bool Engine::setRoute(Channel ch, const std::string &deviceName, std::string *er
             setRouteOne(Vt, deviceName, nullptr);
             setRouteOne(Ovl1, deviceName, nullptr);
             setRouteOne(Ovl2, deviceName, nullptr);
+            setRouteOne(Emg1, deviceName, nullptr);
+            setRouteOne(Emg2, deviceName, nullptr);
         }
         return ok;
     }
@@ -993,6 +1219,7 @@ Engine::OutProcMeters Engine::outputProcMeters(const std::string &deviceName)
     m.lufs = it->second->mLufs.load(std::memory_order_relaxed);
     m.gainDb = it->second->mGain.load(std::memory_order_relaxed);
     m.limGrDb = it->second->mLim.load(std::memory_order_relaxed);
+    m.peakDb = it->second->mPeak.load(std::memory_order_relaxed);
     return m;
 }
 
@@ -1077,6 +1304,116 @@ int Engine::readProgram(float *dst, int maxFrames)
     }
     return n;
 }
+
+// ---------------------------------------------------------------- hangbuszok
+
+void Engine::setBuses(bool on) { impl_->busOn.store(on, std::memory_order_release); }
+bool Engine::buses() const { return impl_->busOn.load(std::memory_order_acquire); }
+void Engine::setBusSend(BusSource src, Bus bus, bool on) { impl_->send[src][bus].store(on, std::memory_order_relaxed); }
+bool Engine::busSend(BusSource src, Bus bus) const { return impl_->send[src][bus].load(std::memory_order_relaxed); }
+void Engine::setBusGain(Bus bus, float gain) { impl_->busGain[bus].store(gain, std::memory_order_relaxed); }
+float Engine::busPeak(Bus bus) { return impl_->busPk[bus].exchange(0.f, std::memory_order_relaxed); }
+
+bool Engine::setBusOutput(Bus bus, bool on, const std::string &deviceName, std::string *err)
+{
+    if (bus != Aud && bus != AuxBus) return false;
+    if (busOpen_[bus] && (!on || deviceName != busDev_[bus])) {
+        if (auto it = outs_.find(busDev_[bus]); it != outs_.end()) it->second->busOut[bus].store(false);
+        busOpen_[bus] = false;
+        closeIfUnused(busDev_[bus]);
+    }
+    busDev_[bus] = deviceName;
+    if (!on || busOpen_[bus]) return true;
+    if (!impl_->ok) {
+        if (err) *err = i18n::textStd("A hangrendszer nem fut");
+        return false;
+    }
+    OutDev *o = openDevice(deviceName, err);
+    if (!o) return false;
+    o->busOut[bus].store(true, std::memory_order_release);
+    busOpen_[bus] = true;
+    return true;
+}
+
+void Engine::testToneBus(Bus bus, int ms)
+{
+    if (bus == Pgm || bus == Cue) return testTone(bus == Pgm ? Player1 : Pfl, ms);
+    if (!busOpen_[bus]) return;
+    if (auto it = outs_.find(busDev_[bus]); it != outs_.end()) it->second->toneLeft.store(ms * kRate / 1000);
+}
+
+void Engine::setBusTap(Bus bus, bool on)
+{
+    Impl::BusTap &t = impl_->busTap[bus];
+    if (on && !t.on.load()) t.rd.store(t.wr.load());
+    t.on.store(on, std::memory_order_release);
+}
+
+int Engine::readBus(Bus bus, float *dst, int maxFrames)
+{
+    Impl::BusTap &t = impl_->busTap[bus];
+    const int64_t rd = t.rd.load(std::memory_order_relaxed);
+    const int n = int(std::min<int64_t>(t.wr.load(std::memory_order_acquire) - rd, maxFrames));
+    for (int i = 0; i < n; ++i) {
+        const size_t at = size_t((rd + i) % Impl::BusTap::kFrames) * 2;
+        dst[i * 2] = t.ring[at];
+        dst[i * 2 + 1] = t.ring[at + 1];
+    }
+    t.rd.store(rd + std::max(0, n), std::memory_order_release);
+    return std::max(0, n);
+}
+
+bool Engine::setLiveInput(int k, bool on, const std::string &deviceName, LiveMode mode, std::string *err)
+{
+    Impl::Live &l = impl_->live[k ? 1 : 0];
+    l.on.store(false);
+    if (l.open) ma_device_uninit(&l.dev);
+    l.open = false;
+    l.mode.store(mode);
+    if (!on) return true;
+    if (!impl_->ok) {
+        if (err) *err = i18n::textStd("A hangrendszer nem fut");
+        return false;
+    }
+    ma_device_id id;
+    const ma_device_id *idPtr = nullptr;
+    if (!deviceName.empty()) {
+        ma_device_info *infos = nullptr;
+        ma_uint32 n = 0;
+        if (ma_context_get_devices(&impl_->ctx, nullptr, nullptr, &infos, &n) == MA_SUCCESS)
+            for (ma_uint32 i = 0; i < n && !idPtr; ++i)
+                if (deviceName == infos[i].name) id = infos[i].id, idPtr = &id;
+        if (!idPtr) {
+            if (err) *err = i18n::textStd("A bemenet nem található: ") + deviceName;
+            return false;
+        }
+    }
+    ma_device_config cfg = ma_device_config_init(ma_device_type_capture);
+    cfg.capture.pDeviceID = idPtr;
+    cfg.capture.format = ma_format_f32;
+    cfg.capture.channels = 2;
+    cfg.sampleRate = kRate;
+    cfg.periodSizeInMilliseconds = 10;
+    cfg.dataCallback = liveInputCallback;
+    cfg.pUserData = &l;
+    ma_result r = ma_device_init(&impl_->ctx, &cfg, &l.dev);
+    if (r == MA_SUCCESS) {
+        l.open = true;
+        r = ma_device_start(&l.dev);
+    }
+    if (r != MA_SUCCESS) {
+        if (l.open) ma_device_uninit(&l.dev);
+        l.open = false;
+        if (err) *err = i18n::textStd("A bemenet nem nyitható meg: ") + ma_result_description(r);
+        return false;
+    }
+    l.on.store(true, std::memory_order_release);
+    return true;
+}
+
+bool Engine::liveInputOn(int k) const { return impl_->live[k ? 1 : 0].on.load(); }
+void Engine::setLiveGain(int k, float gain) { impl_->live[k ? 1 : 0].gain.store(gain, std::memory_order_relaxed); }
+float Engine::livePeak(int k) { return impl_->live[k ? 1 : 0].peak.exchange(0.f, std::memory_order_relaxed); }
 
 void Engine::testTone(Channel ch, int ms)
 {

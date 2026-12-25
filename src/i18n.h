@@ -10,7 +10,7 @@
 #include <string>
 
 namespace i18n {
-void setLanguage(const QString &code);      // "en", "de", "nl", "pt" vagy "hu" (ismeretlen kód: angol)
+void setLanguage(const QString &code);      // "en", "de", "nl", "pt", "fr" vagy "hu" (ismeretlen kód: angol)
 QStringList languages();                    // a választható nyelvek kódjai
 QString languageName(const QString &code);  // a nyelv neve a saját nyelvén (English, Deutsch, …)
 QString language();

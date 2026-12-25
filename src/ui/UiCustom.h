@@ -56,6 +56,7 @@ class Manager : public QObject {
 public:
     static Manager &instance();
     void install(QWidget *mainWindow);
+    void reload();                                // a beállítások kívülről változtak (munkatér betöltése)
 
     // A felvett elemek a lista sorrendjében (csoportonként).
     QVector<Entry> entries() const;

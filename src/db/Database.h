@@ -1,5 +1,6 @@
 // SQLite adatbázis: hangtár, kategóriák, playlist, adásnapló.
 #pragma once
+#include <QSqlDatabase>
 #include <QMutex>
 #include "core/StationTime.h"
 #include "db/ServerSync.h"
@@ -152,8 +153,9 @@ struct Item {
         return validOn(day) && !(day == validFrom && minute < validFromMin) && !(day == validUntil && minute > validUntilMin);
     }
     bool validAt(const QDateTime &t) const { return validAt(dayKey(t.date()), t.time().hour() * 60 + t.time().minute()); }
+    int rotWeight = 1;              // a változat súlya a szám rotációjában (core/CartRotation.h)
     int cartNo = 0, version = 0;    // szám és változata („1204-2”); 0 = nincs
-    QString number() const { return cartNo <= 0 ? QString() : version > 0 ? QStringLiteral("%1-%2").arg(cartNo).arg(version) : QString::number(cartNo); }
+    QString number() const;         // a beállított alakban (core/CartNumbers.h)
     QString client, talent, outCue; // ügyfél, bemondó, kimenő szöveg (az utolsó szavak)
     QString coopName;               // közös reklám: a partner; üres = nem közös
     int coopPct = 0;                // a partner része (%)
@@ -171,10 +173,15 @@ struct Item {
     ClockTrans trans;               // kilépés a következő elemre (például a következő szám intrójára); auto = a kategória szerint
     // Ennyi ideig tölti ki az adást: a kezdőponttól a mix pontig, ennek híján a végéig, egy becsült átfedéssel. (A
     // jelölőpontok a fájl elejétől mért helyek.)
+    qint64 airEndMs() const                 // amennyi ideig szól: a kezdőponttól a végpontig
+    {
+        const qint64 end = cueOutMs > 0 && (durationMs <= 0 || cueOutMs < durationMs) ? cueOutMs : durationMs;
+        return std::max<qint64>(0, end - cueInMs);
+    }
     qint64 airMs() const
     {
         const qint64 end = cueOutMs > 0 && (durationMs <= 0 || cueOutMs < durationMs) ? cueOutMs : durationMs;
-        const qint64 to = mixOutMs > 0 ? mixOutMs : end - (end - cueInMs > 30000 ? 3000 : 0);
+        const qint64 to = mixOutMs > 0 ? (end > 0 ? std::min(mixOutMs, end) : mixOutMs) : end - (end - cueInMs > 30000 ? 3000 : 0);
         return std::max<qint64>(0, to - cueInMs);
     }
     // Az intró hossza a kezdőponttól (az introMs a fájl elejétől mért pozíció: az ének kezdete). Ha a kezdőpont az
@@ -217,6 +224,9 @@ struct Entry {
     double overlayDuckDb = 0;       // ennyivel halkul alatta a zene
     QString note;                   // felirat a sor előtt (az órasémák „Jegyzet” eleme); üres = nincs
     bool parked = false;            // kihagyva, de a helyén marad (Delete / Shift+Delete); nem szól, nem számít az időbe
+    int locked = 0;                 // 1: zárolt elem, 2: zárolt sorrend
+    QString lockInfo;               // ki, mikor, miért (JSON)
+    int rot = 0;                    // 0: ez a változat, 1: rotáló, betöltéskor dől el, 2: rotálva eldőlt
     Item item;
 };
 
@@ -346,9 +356,13 @@ struct Cart {
     int slot = -1;                  // a gomb helye a falon, 0-tól
     int itemId = 0;                 // hangtárelem; 0 = tallózott fájl
     QString path, label;
-    qint64 durationMs = 0;
+    qint64 durationMs = 0;          // hangtárelemnél a Cue In és a Cue Out között (a carts() így adja)
+    qint64 cueInMs = 0, cueOutMs = 0;   // csak olvasott: a hangtárelemé
     QString color;                  // a gomb saját színe; üres: a fal színe
     int spanW = 1, spanH = 1;       // a gomb mérete rácshelyekben (széles: 2 × 1, magas: 1 × 2, nagy: 2 × 2)
+    bool loop = false;              // ismétlődik, amíg le nem állítják
+    int cartNo = 0, version = 0;    // csak olvasott: a hangtárelem száma
+    int rotating = 0;               // csak olvasott: rotáló számnál a változatok száma
 };
 
 // Időzített esemény: egy hangtárelem vagy egy mentett playlist adott időpontban bekerül a playlistbe,
@@ -358,7 +372,8 @@ struct TimedEvent {
     bool enabled = true;
     int itemId = 0;                 // hangtárelem, vagy …
     int playlistId = 0;             // … mentett playlist (a kettő közül pontosan az egyik)
-    QString action = "next";        // "next": következőként, "end": a playlist végére, "start": azonnal indul
+    QString action = "next";        // "next": következőként, "end": a playlist végére, "start": azonnal indul, "program": védett műsor
+    QString program;                // "program": a beállításai (GuardSettings JSON)
     int timeS = 0;                  // a nap ennyiedik másodperce
     QDate date;                     // egyszeri esemény napja; érvénytelen: hetente ismétlődik
     int weekdays = 0;               // ismétlődő esemény napjai: 1. bit hétfő … 7. bit vasárnap
@@ -366,6 +381,39 @@ struct TimedEvent {
     QString label;                  // megjelenítéshez: az elem címe vagy a playlist neve
 };
 
+
+// Védett műsor beállításai (Védett műsor ablak, Időzítések → Védett műsorként indul).
+struct GuardSettings {
+    bool protect = true;            // fix pont és időzítés nem szakítja meg, a sorrend marad, semmi nem kerül be és nem marad ki
+    bool natural = true;            // természetes lejátszás: a teljes felvétel, csenddel, áttűnés nélkül
+    bool noStretch = true;          // nincs időnyújtás és korai kiúsztatás
+    enum Ads { Around, Between, Skip };
+    int ads = Around;               // reklámblokkok: a műsor előtt és után, két elem között, kimaradnak
+    QString after = QStringLiteral("time");      // utána: time, next, fix, playlist, stop
+    int afterPlaylist = 0;          // after = playlist: a mentett playlist
+    QString resume = QStringLiteral("clock");    // újraindítás után: clock, pos, start, next, normal, ask
+    bool askNext = true;            // a Következő gomb kérdez
+    QString toJson() const;
+    static GuardSettings fromJson(const QString &s);
+};
+
+struct Program {
+    int id = 0, groupId = 0;
+    QString name;
+    qint64 startAt = 0, endAt = 0;  // tervezett kezdés és vég (Unix idő)
+    QString status = QStringLiteral("planned");  // planned, running, done, cancelled
+    GuardSettings set;
+    QString progress, missed, moved;             // JSON
+    bool open() const { return status == QLatin1String("planned") || status == QLatin1String("running"); }
+};
+
+// Egy nap playlistjének mentett változata.
+struct LogVersion {
+    int id = 0;
+    QDate date;
+    qint64 madeAt = 0;
+    QString kind, label, who;
+};
 
 struct LogRow {
     qint64 startedAt = 0, endedAt = 0;
@@ -385,7 +433,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 36;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 41;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -407,6 +455,11 @@ public:
     void bumpExternalVersion() { ++externalVersion_; itemsCacheChanges_ = -1; catPathsValid_ = false; }   // külső változás: a hangtár-gyorsítótár érvénytelen
 
     QString setting(const QString &key, const QString &fallback = {});   // legfeljebb 5 mp-ig a memóriából
+    // Az adástól független közös adatok (munkaterek): mindig frissen olvas, és külső szerveren a csak olvasó gép is írhatja.
+    QString sharedSetting(const QString &key, bool *ok = nullptr);
+    bool setSharedSetting(const QString &key, const QString &value, QString *err);
+    bool removeSharedSetting(const QString &key);
+    QHash<QString, QString> sharedSettings(const QString &prefix);
     void clearSettingsCache();
     void setSetting(const QString &key, const QString &value);
 
@@ -478,11 +531,15 @@ public:
     void touchItems(const QVector<int> &ids);
     void setItemNotes(int id, const QString &comment, int ending, int restHours);
     void setItemValidity(int id, int validFrom, int validUntil, int fromMin = 0, int untilMin = 1439);
-    void setItemSpot(const Item &it);                        // szám, változat, ügyfél, bemondó, kimenő szöveg, közös reklám, napok
+    // hamis: a szám és változat közben másé lett, a többi adat elmentve, a szám a régi maradt
+    bool setItemSpot(const Item &it);                        // szám, változat, ügyfél, bemondó, kimenő szöveg, közös reklám, napok
     void setItemLoudness(int id, double lufs, double peakDb);   // a mérés eredménye
     void setItemGain(int id, double gainDb, bool manual);
     QVector<Item> itemVersions(int cartNo);                  // egy szám változatai, sorrendben
-    int nextCartNo();                                        // a legnagyobb szám után a következő
+    bool setItemNumber(int id, int cartNo, int version);     // hamis: foglalt (a szám nem változott)
+    bool claimNumber(int cartNo, int version, int id, const QString &title);   // a cart_numbers sora; hamis: másé
+    int nextCartNo(const QString &kind = QStringLiteral("ad"), int categoryId = 0);   // a következő szabad a tartományából; 0: betelt
+    void autoNumber(int id);                                 // új elem: ha a tartománya automatikus, számot kap
     int cartOwner(int cartNo, int version, int exceptId);    // melyik elemé ez a szám és változat; 0 = szabad
     int addEmptyItem(const QString &title, int categoryId, QString *err = nullptr);   // elem hang nélkül
     int duplicateItem(int id, const QString &newPath, int categoryId, QString *err = nullptr);
@@ -550,8 +607,36 @@ public:
     int playlistFor(const QDate &date, int slot, int *key = nullptr);   // slot: eter::slotOf (ősszel 0–24)
     int playlistFor(const QDateTime &t, int *key = nullptr) { return playlistFor(t.date(), eter::slotOf(t), key); }
     Entry addEntry(int playlistId, int itemId, const QString &source = "manual", int fixedStartS = -1,
-                   int groupId = 0, const QString &groupName = {});
+                   int groupId = 0, const QString &groupName = {}, bool rotate = true);
     int nextGroupId();
+    // Zárolás (Napló → Generált napok). level: 0 = nincs, 1 = elem, 2 = sorrend
+    void setEntriesLocked(const QVector<int> &entryIds, int level, const QString &info);
+    void setHourLocked(int playlistId, bool on, const QString &info);
+    QHash<int, QString> lockedPlaylists();                       // óra (playlistId) → ki, mikor, miért
+    QHash<int, QString> lockedHours(const QDate &date);          // óraszám → ki, mikor, miért
+    bool hourHeld(int key);                                      // zárolt vagy foglalt óra, vagy van benne zárolt sor
+    // A nap mentett változatai
+    int addLogVersion(const LogVersion &v, const QByteArray &data);
+    QVector<LogVersion> logVersions(const QDate &date);
+    QByteArray logVersionData(int id);
+    // Védett műsorok
+    QVector<Program> openPrograms();                             // a tervezettek és a futók, időrendben
+    bool saveProgram(Program &p);                                // id = 0: új; az azonosítót beírja
+    void setProgramProgress(int id, const QString &json);
+    void setEntriesAside(const QVector<int> &entryIds, int programId);
+    QVector<Entry> asideEntries(int programId);
+    // Az áthelyezett sor (reklám) vissza a félretettek közé: az eredeti órájába és helyére.
+    void returnAside(int entryId, int programId, int playlistId, int position);
+    void restoreAside(int programId, int fromKey = 0);           // fromKey: csak ettől az órától
+    QHash<int, int> entryPositions(const QVector<int> &entryIds);
+    void finishAside(int programId);                             // a műsor lement: a félretett sorok kimaradtak
+    int asideCount(int programId);
+    void setAdDue(int entryId, qint64 dueAt);
+    void setEntryFixedStart(int entryId, int fixedStartS);       // −1: nincs fix időpont
+    void setHourReserved(int playlistId, int value);             // 0: nem foglalt, −1: szándékosan üres, különben a műsor
+    int hourReserved(int playlistId);
+    QHash<int, int> reservedHours(const QDate &date);            // óra → foglalás
+    void clearReservations(int programId);
     // A séma frissítése: előtte mentés, utána ellenőrzés; a jelentése (üres: most nem volt frissítés).
     struct Migration {
         int from = 0, to = 0;
@@ -563,9 +648,25 @@ public:
         bool happened() const { return from > 0 && to > from; }
     };
     const Migration &migration() const { return migration_; }
+    // A sémafrissítés haladása (az indítóképernyőnek). A hosszú szakaszok alatt is rendszeresen jön, a fő szálon.
+    struct MigrationProgress {
+        enum Stage { Backup, Update, Check, Done };
+        int from = 0, to = 0;
+        Stage stage = Backup;
+        int percent = -1;                // -1: nem ismert
+        bool backupSkipped = false;
+    };
+    using MigrationObserver = void (*)(const MigrationProgress &);
+    static void setMigrationObserver(MigrationObserver o) { migrationObserver_ = o; }
     void setMigrateWithoutBackup(bool on) { migrateNoBackup_ = on; }
     QString lastMigrationReport();       // a legutóbbi frissítés jelentése (az adatbázisból)
     Migration migration_;
+    static inline MigrationObserver migrationObserver_ = nullptr;
+    void notifyMigration(MigrationProgress::Stage stage, int percent = -1) const;
+    void notifyMigrationVersion(int version) const;      // az Update szakaszban: eddig a sémáig jutott
+    // Hosszú SQLite-művelet külön szálon, saját kapcsolattal; közben a haladás jelzése (a felület nem áll meg).
+    void runMigrationJob(MigrationProgress::Stage stage, const std::function<void(QSqlDatabase &)> &job,
+                         const std::function<int()> &percent = {}) const;
     bool migrateNoBackup_ = false;
     QHash<QString, qint64> tableCounts();
     bool backupBeforeMigration(int from, QString *err);
@@ -684,12 +785,16 @@ public:
     void setGrid(int weekday, int hour, int clockId);    // az aktív rácsba; clockId 0 = törlés
     void setGrid(int gridId, int weekday, int hour, int clockId);
     void setEntryStatus(int entryId, const QString &status);
+    void setEntryRot(int entryId, int rot);
+    void setEntryItem(int entryId, int itemId, int rot);      // a rotáló sor várható vagy eldőlt változata
+    void setItemRotWeight(int itemId, int weight);
     void setEntryParked(int entryId, bool parked);   // kihagyva, de a helyén marad
     void deleteEntry(int entryId);
     int openEntriesForItem(int itemId);          // hány playlist-sor vár még erre az elemre vagy szól éppen (nem lejátszott, nem kihagyott)
     void deleteDoneEntriesForItem(int itemId);   // az elem lejátszott és kihagyott sorai a playlistekből
     void saveOrder(const QVector<QPair<int, int>> &entryAndPlaylist);
     QVector<Entry> pendingEntries();
+    QVector<Entry> readEntries(const QString &where);
     bool itemInPlaylist(int itemId);
 
     // Mix

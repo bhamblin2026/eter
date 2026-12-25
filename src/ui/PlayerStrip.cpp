@@ -60,6 +60,7 @@ static QString stateText(PlayerStrip::State s)
     case PlayerStrip::Ready: return TR("KÉSZENLÉT");
     case PlayerStrip::Loaded: return TR("BETÖLTVE");
     case PlayerStrip::Paused: return TR("SZÜNET");
+    case PlayerStrip::Trial: return TR("PRÓBA");
     case PlayerStrip::Empty: break;
     }
     return TR("ÜRES");

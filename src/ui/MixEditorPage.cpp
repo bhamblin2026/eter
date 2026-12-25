@@ -1,3 +1,5 @@
+#include "ui/Access.h"
+#include "core/Station.h"
 #include "core/StationTime.h"
 #include "i18n.h"
 #include "Widgets.h"
@@ -995,9 +997,11 @@ MixEditorPage::MixEditorPage(Database *db, eter::Engine *engine, QWidget *parent
     head->box = h;
     head->tools = tools;
     auto *prev = new QPushButton(QStringLiteral("‹"));
+    Access::free(prev);
     prev->setAccessibleName(TR("Előző átmenet"));
     prev->setToolTip(TR("Előző átmenet"));
     auto *nextBtn = new QPushButton(QStringLiteral("›"));
+    Access::free(nextBtn);
     nextBtn->setAccessibleName(TR("Következő átmenet"));
     nextBtn->setToolTip(TR("Következő átmenet"));
     title_ = new ElideLabel;
@@ -1005,19 +1009,24 @@ MixEditorPage::MixEditorPage(Database *db, eter::Engine *engine, QWidget *parent
     title_->setTextFormat(Qt::PlainText);
     title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     triple_ = new QPushButton(TR("3 elem"));
+    Access::free(triple_);
     triple_->setCheckable(true);
     triple_->setToolTip(TR("Három egymást követő elem és a köztük lévő két átmenet szerkesztése egyszerre"));
     triple_->setChecked(QSettings().value("mix/triple", false).toBool());
     triple_->setProperty("active", triple_->isChecked());
     previewBtn_ = new QPushButton(TR("Előhallgatás"));
+    Access::free(previewBtn_);
     previewBtn_->setIcon(theme::icon(theme::Icon::Play, theme::text));
     previewBtn_->setToolTip(TR("Az átmenet meghallgatása az előhallgatás kimenetén, a mix pont előtt 5 másodperccel indítva. Az adást nem érinti."));
     loop_ = new QCheckBox(TR("Ismétlés"));
+    Access::free(loop_);
     loop_->setToolTip(TR("Az előhallgatás a végén újraindul, a közben módosított beállításokkal"));
     loop_->setChecked(QSettings().value("mix/loop", false).toBool());
     auto *zoomOut = new QPushButton(QStringLiteral("−"));
+    Access::free(zoomOut);
     zoomOut->setAccessibleName(TR("Kicsinyítés"));
     auto *zoomIn = new QPushButton(QStringLiteral("+"));
+    Access::free(zoomIn);
     zoomIn->setAccessibleName(TR("Nagyítás"));
     auto *zoomLabel = new QLabel;
     zoomLabel->setObjectName("mono");
@@ -1140,6 +1149,7 @@ MixEditorPage::MixEditorPage(Database *db, eter::Engine *engine, QWidget *parent
     al->setSpacing(6);
     for (int j = 0; j < 2; ++j) {
         act_[j] = new QPushButton(j == 0 ? TR("1 → 2 átmenet") : TR("2 → 3 átmenet"));
+        Access::free(act_[j]);
         act_[j]->setCheckable(true);
         act_[j]->setToolTip(TR("Az alábbi mezők ezt az átmenetet mutatják"));
         al->addWidget(act_[j], 1);
@@ -2296,7 +2306,7 @@ void MixEditorPage::finishRecording()
     last = std::min(samples.size(), last + size_t(eter::kRate) / 4);
     const std::vector<float> cut(samples.begin() + first, samples.begin() + last);
 
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/voicetracks");
+    const QString dir = station::dataDir() + QStringLiteral("/voicetracks");
     QDir().mkpath(dir);
     const QDateTime now = eter::wallNow();
     const QString path = dir + QStringLiteral("/vt-%1.wav").arg(now.toString("yyyyMMdd-HHmmss"));

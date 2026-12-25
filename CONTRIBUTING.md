@@ -15,7 +15,7 @@ If it is about audio, the output of `./Eter-…AppImage --selftest some-file.mp3
   through `TR("magyar szöveg")`; the English text for it goes into `i18n/en.json`, then
   `python3 scripts/gen_i18n.py` regenerates `src/i18n_en.cpp`. A string without an entry in
   `en.json` simply shows in Hungarian.
-- German, Dutch and Portuguese (Brazil): `i18n/de.json`, `i18n/nl.json` and `i18n/pt.json` (same keys as `en.json`; the generator writes
+- German, Dutch, Portuguese (Brazil) and French: `i18n/de.json`, `i18n/nl.json`, `i18n/pt.json` and `i18n/fr.json` (same keys as `en.json`; the generator writes
   `src/i18n_de.cpp`, `src/i18n_nl.cpp` and `src/i18n_pt.cpp`). A string missing there shows in English, so a partial
   translation still works. Corrections by native speakers are very welcome.
 - The database schema is in `schema.sql`. Changing it needs a migration step in

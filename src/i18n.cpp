@@ -20,8 +20,8 @@ extern const I18nPair kGerman[];
 extern const int kGermanCount;
 extern const I18nPair kDutch[];
 extern const int kDutchCount;
-extern const I18nPair kPortuguese[];
-extern const int kPortugueseCount;
+extern const I18nPair kPortuguese[]; extern const I18nPair kFrench[];
+extern const int kPortugueseCount; extern const int kFrenchCount;
 
 namespace i18n {
 
@@ -34,7 +34,7 @@ static std::unordered_map<std::string_view, QString> &table()
 
 // Külső fordítófájlok: translations/<kód>.json. A fájl az i18n/*.json alakját követi (magyar szöveg → fordítás, C-escape-pel),
 // és „@language” (a nyelv neve) meg „@locale” (pl. es_ES) kulcsot is tartalmazhat. Ami a beépített nyelvek egyikének a kódját
-// viseli (en, de, nl, pt), az felülírja a beépített fordítást; más kód új nyelvet ad. Ami hiányzik, angolul jelenik meg.
+// viseli (en, de, nl, pt, fr), az felülírja a beépített fordítást; más kód új nyelvet ad. Ami hiányzik, angolul jelenik meg.
 struct ExtLang { QString code, name, locale, path; };
 static std::vector<ExtLang> &extLangs()
 {
@@ -50,7 +50,7 @@ static std::unordered_map<std::string, QString> &overlay()
 
 static bool builtinCode(const QString &c)
 {
-    return c == QLatin1String("en") || c == QLatin1String("de") || c == QLatin1String("nl") || c == QLatin1String("pt") || c == QLatin1String("hu");
+    return c == QLatin1String("en") || c == QLatin1String("de") || c == QLatin1String("nl") || c == QLatin1String("pt") || c == QLatin1String("fr") || c == QLatin1String("hu");
 }
 
 // A forrásbeli C-escape feloldása (\n, \t, \", \\), hogy a kulcs egyezzen a futásidőbeli szöveggel.
@@ -126,7 +126,7 @@ static const ExtLang *extFor(const QString &code)
 QStringList languages()
 {
     scanExternal();
-    QStringList l{QStringLiteral("en"), QStringLiteral("de"), QStringLiteral("nl"), QStringLiteral("pt")};
+    QStringList l{QStringLiteral("en"), QStringLiteral("de"), QStringLiteral("nl"), QStringLiteral("pt"), QStringLiteral("fr")};
     for (const auto &e : extLangs())
         if (!builtinCode(e.code) && !l.contains(e.code)) l << e.code;
     l << QStringLiteral("hu");
@@ -139,6 +139,7 @@ QString languageName(const QString &code)
     if (code == QLatin1String("de")) return QStringLiteral("Deutsch");
     if (code == QLatin1String("nl")) return QStringLiteral("Nederlands");
     if (code == QLatin1String("pt")) return QStringLiteral("Português (Brasil)");
+    if (code == QLatin1String("fr")) return QStringLiteral("Français");
     if (code == QLatin1String("hu")) return QStringLiteral("Magyar");
     if (const ExtLang *e = extFor(code)) return e->name.isEmpty() ? code : e->name;
     return code;
@@ -151,7 +152,7 @@ void setLanguage(const QString &code)
     t.clear();
     overlay().clear();
     if (current != QLatin1String("hu")) {
-        // A német, a holland és a portugál tábla az angolra épül: ami még nincs lefordítva, az angolul jelenik meg.
+        // A német, a holland, a portugál és a francia tábla az angolra épül: ami még nincs lefordítva, az angolul jelenik meg.
         t.reserve(static_cast<size_t>(kEnglishCount) * 2);
         auto fill = [&t](const I18nPair *pairs, int n) {
             for (int i = 0; i < n; ++i) t.insert_or_assign(pairs[i].hu, QString::fromUtf8(pairs[i].en));
@@ -160,6 +161,7 @@ void setLanguage(const QString &code)
         if (current == QLatin1String("de")) fill(kGerman, kGermanCount);
         if (current == QLatin1String("nl")) fill(kDutch, kDutchCount);
         if (current == QLatin1String("pt")) fill(kPortuguese, kPortugueseCount);
+        if (current == QLatin1String("fr")) fill(kFrench, kFrenchCount);
         // A külső fájl felülírja a beépítettet.
         if (const ExtLang *e = extFor(current)) {
             QFile f(e->path);
@@ -202,6 +204,7 @@ QLocale locale()
     if (current == QLatin1String("de")) return QLocale(QLocale::German, QLocale::Germany);
     if (current == QLatin1String("nl")) return QLocale(QLocale::Dutch, QLocale::Netherlands);
     if (current == QLatin1String("pt")) return QLocale(QLocale::Portuguese, QLocale::Brazil);
+    if (current == QLatin1String("fr")) return QLocale(QLocale::French, QLocale::France);
     if (const ExtLang *e = extFor(current)) {
         const QLocale l(e->locale.isEmpty() ? e->code : e->locale);
         if (l.language() != QLocale::C) return l;

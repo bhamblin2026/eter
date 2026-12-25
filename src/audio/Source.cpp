@@ -37,6 +37,9 @@ float Source::gainFor(const std::string &path)
 bool Source::load(const std::string &path, std::string *err)
 {
     unload();
+    end_.store(0);
+    loop_.store(false);
+    loopTo_.store(0);
     if (isLineUrl(path)) {
         if (!lineOpener_) {
             if (err) *err = "line";
@@ -101,6 +104,7 @@ void Source::unload()
     title_.clear();
     artist_.clear();
     duration_.store(0);
+    end_.store(0);
     pos_.store(0);
     finished_.store(false);
     fadeTotal_.store(0);
@@ -205,6 +209,20 @@ bool Source::setTempo(double tempo)
     return true;
 }
 
+bool Source::setLoop(int64_t from)
+{
+    if (!loaded_.load() || playing_.load() || stream_ || feed_ || tempo_.load() != 1.0) return false;
+    from = std::max<int64_t>(0, from);
+    const int64_t to = playEnd();
+    if (to > 0 && to - from < kRate / 20) return false;          // 50 ms alatt nincs értelme
+    loopFrom_.store(from);
+    loopTo_.store(end_.load() > 0 && end_.load() <= to ? end_.load() : 0);
+    flushPending_.store(true);
+    loop_.store(true);
+    seekReq_.store(from);                // a már dekódolt rész újra készül, a vége után az elejével
+    return true;
+}
+
 int64_t Source::position() const
 {
     const int64_t s = seekReq_.load();
@@ -285,6 +303,8 @@ void Source::decodeLoop()
     }
     std::unique_ptr<Stretch> stretch;           // csak nyújtott elemnél
     bool stretching = false, inputEnd = false;
+    int64_t at = 0;                             // a következő dekódolt képkocka helye a fájlban (ismétlésnél)
+    bool fresh = false;                         // a kör eleje óta még nem jött hang
     while (!quit_.load()) {
         const int64_t s = seekReq_.load();
         if (s >= 0) {
@@ -304,6 +324,8 @@ void Source::decodeLoop()
                 stretch->start(tempo);
             }
             dec_.seek(s);
+            at = s;
+            fresh = true;
             // Ha közben újabb pozicionálás érkezett, azt a következő körben kezeljük.
             int64_t expected = s;
             if (seekReq_.compare_exchange_strong(expected, -1))
@@ -313,7 +335,23 @@ void Source::decodeLoop()
 
         const int64_t space = kRingFrames - (wr_.load() - rd_.load());
         if (space >= kChunk && !decodedEof_.load()) {
-            int n = stretching ? stretch->receive(tmp.data(), kChunk) : dec_.read(tmp.data(), kChunk);
+            const bool loop = loop_.load();
+            int want = kChunk;
+            if (const int64_t to = loopTo_.load(); loop && to > 0) want = int(std::clamp<int64_t>(to - at, 0, kChunk));
+            int n = stretching ? stretch->receive(tmp.data(), kChunk) : want > 0 ? dec_.read(tmp.data(), want) : 0;
+            if (loop) {
+                if (n <= 0 && !fresh) {                       // a kör vége: folytatás az elejéről, a pufferben szünet nélkül
+                    if (loopTo_.load() <= 0 || at < loopTo_.load()) loopTo_.store(at);
+                    at = loopFrom_.load();
+                    dec_.seek(at);
+                    fresh = true;
+                    continue;
+                }
+                if (n > 0) {
+                    at += n;
+                    fresh = false;
+                }
+            }
             if (stretching && n <= 0 && !inputEnd) {
                 const int got = dec_.read(tmp.data(), kChunk);
                 if (got > 0) {
@@ -365,7 +403,7 @@ float Source::envAt(int64_t frame) const
     return g <= floor * 1.01f ? 0.f : g;
 }
 
-void Source::mixInto(float *out, int frames)
+void Source::mixInto(float *out, int frames, float *pre)
 {
     if (!playing_.load(std::memory_order_relaxed) || flushPending_.load(std::memory_order_relaxed))
         return;
@@ -380,8 +418,15 @@ void Source::mixInto(float *out, int frames)
 
     const int64_t r = rd_.load();
     const int64_t avail = wr_.load() - r;
-    const int n = static_cast<int>(std::min<int64_t>(frames, avail));
+    int n = static_cast<int>(std::min<int64_t>(frames, avail));
     if (n < frames && counts) diag::audioUnderrun();
+    // A beállított vég: a hátralévő minták a kimeneten (nyújtásnál a tempó szerint).
+    constexpr int64_t kEndRamp = kRate / 100;
+    const int64_t endAt = end_.load(std::memory_order_relaxed), nowAt = pos_.load(std::memory_order_relaxed);
+    const bool looped = loop_.load(std::memory_order_relaxed);
+    const int64_t endLeft = !looped && endAt > nowAt ? std::max<int64_t>(1, int64_t(double(endAt - nowAt) / tempo_.load(std::memory_order_relaxed))) : -1;
+    const bool endHere = endLeft >= 0 && endLeft <= n;
+    if (endHere) n = static_cast<int>(endLeft);
 
     const float gain = gain_.load(std::memory_order_relaxed);
     const int64_t fadeTotal = fadeTotal_.load(std::memory_order_relaxed);
@@ -405,31 +450,48 @@ void Source::mixInto(float *out, int frames)
         advance = int64_t(posFrac_);
         posFrac_ -= double(advance);
     }
-    const float env0 = hasEnv ? envAt(at) : 1.f, env1 = hasEnv ? envAt(at + advance) : 1.f;
+    int64_t next = at + advance;
+    if (looped)
+        if (const int64_t to = loopTo_.load(std::memory_order_relaxed), from = loopFrom_.load(std::memory_order_relaxed); to > from && next >= to)
+            next = from + (next - to) % (to - from);
+    const float env0 = hasEnv ? envAt(at) : 1.f, env1 = hasEnv ? envAt(looped && next < at ? at : at + advance) : 1.f;
     const float envStep = n > 0 ? (env1 - env0) / float(n) : 0.f;
 
     for (int i = 0; i < n; ++i) {
         duck += (duckTarget - duck) * 0.0004f;
         ig += (igTarget - ig) * 0.0004f;
-        float g = gain * duck * ig;
-        if (hasEnv) g *= env0 + envStep * float(i);
+        float g = gain * duck * ig, h = duck * ig;             // h: a fader előtti jelhez
+        if (hasEnv) {
+            g *= env0 + envStep * float(i);
+            h *= env0 + envStep * float(i);
+        }
         if (fadeTotal > 0) {
             const float p = 1.f - static_cast<float>(fadeLeft) / static_cast<float>(fadeTotal);
-            g *= fadeGain(curve, fadeFrom, fadeTo, p);
+            const float fg = fadeGain(curve, fadeFrom, fadeTo, p);
+            g *= fg;
+            h *= fg;
             if (fadeLeft > 0) --fadeLeft;
+        }
+        if (endLeft >= 0 && endLeft - i < kEndRamp) {
+            g *= float(endLeft - i) / float(kEndRamp);
+            h *= float(endLeft - i) / float(kEndRamp);
         }
         const size_t idx = static_cast<size_t>((r + i) % kRingFrames) * kChannels;
         const float l = ring_[idx] * g;
         const float rr = ring_[idx + 1] * g;
         out[i * 2] += l;
         out[i * 2 + 1] += rr;
+        if (pre) {
+            pre[i * 2] += ring_[idx] * h;
+            pre[i * 2 + 1] += ring_[idx + 1] * h;
+        }
         pl = std::max(pl, std::fabs(l));
         pr = std::max(pr, std::fabs(rr));
     }
     duckNow_ = duck;
     itemGainNow_ = std::fabs(igTarget - ig) < 1e-4f ? igTarget : ig;
     rd_.store(r + n);
-    pos_.fetch_add(advance);
+    pos_.store(next);
 
     if (pl > peakL_.load(std::memory_order_relaxed)) peakL_.store(pl, std::memory_order_relaxed);
     if (pr > peakR_.load(std::memory_order_relaxed)) peakR_.store(pr, std::memory_order_relaxed);
@@ -446,6 +508,10 @@ void Source::mixInto(float *out, int frames)
     }
     if (fadeTotal > 0 && fadeStops && fadeLeft == 0) {
         // kiúszott
+    } else if (endHere) {
+        pos_.store(endAt);
+        playing_.store(false);
+        finished_.store(true);
     } else if (n < frames && decodedEof_.load() && wr_.load() == r + n) {
         playing_.store(false);
         finished_.store(true);

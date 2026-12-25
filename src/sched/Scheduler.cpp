@@ -1,3 +1,4 @@
+#include "core/CartRotation.h"
 #include "core/StationTime.h"
 #include "Scheduler.h"
 #include "AdPlanner.h"
@@ -56,9 +57,41 @@ struct Picker {
     QString genreType;                          // az utolsó megadott műfaj (kisbetűvel) és hányszor jött egymás után
     int genreRun = 0;
 
+    // Rotáló szám: a változatai közül egy áll a készletben; akkor választható, ha bármelyik változata szólhat.
+    cartrot::Rotations rotations;
+    QHash<int, int> repOf;                 // rotáló szám változata → a készletbeli elem
+    QHash<int, int> versionIndex;          // változat elemazonosítója → a helye az all listában
+    QHash<int, int> current;               // szám → a készletben álló (következőnek várt) változat helye
+    QHash<int, QVector<int>> poolKeys;     // szám → a kategóriák, amelyek készletében áll
+    int rep(int id) const { return repOf.isEmpty() ? id : repOf.value(id, id); }
+    // A készletbe a megadott időpontban következő változat kerül.
+    void expect(int no, const QDateTime &at)
+    {
+        const int now = versionIndex.value(rotations.peek(no, at).id, -1), was = current.value(no, -1);
+        if (now < 0 || now == was) return;
+        current[no] = now;
+        for (int k : poolKeys.value(no))
+            for (int &i : byCategory[k])
+                if (i == was) i = now;
+    }
+    void expectAll(int playlistKey, const QDateTime &at)
+    {
+        if (current.isEmpty()) return;
+        rotations.advanceTo(playlistKey);
+        for (int no : current.keys()) expect(no, at);
+    }
+    void used(const Item &it, qint64 at)   // bekerült egy sora: a következő már a rákövetkező változat
+    {
+        if (!current.contains(it.cartNo)) return;
+        const QDateTime t = QDateTime::fromSecsSinceEpoch(at);
+        rotations.next(it.cartNo, t);
+        expect(it.cartNo, t);
+    }
+    bool validAt(const Item &it, const QDateTime &t, int day, int minute) const { return rotations.cartOf(it) ? rotations.anyUsable(it.cartNo, t) : it.validAt(day, minute); }
+
     void note(const Item &it, qint64 at)
     {
-        addTime(itemTimes[it.id], at);
+        addTime(itemTimes[rep(it.id)], at);
         for (const QString &a : namesOf(it)) addTime(artistTimes[a], at);
     }
     static void addTime(QVector<qint64> &v, qint64 at)
@@ -128,7 +161,7 @@ struct Picker {
         struct Key { qint64 away; quint32 r; int i; };
         std::vector<Key> keys;
         keys.reserve(size_t(ok.size()));
-        for (int i : ok) keys.push_back({nearest(itemTimes.value(all[i].id), at), quint32(rng()), i});
+        for (int i : ok) keys.push_back({nearest(itemTimes.value(rep(all[i].id)), at), quint32(rng()), i});
         auto less = [](const Key &a, const Key &b) { return a.away != b.away ? a.away > b.away : a.r < b.r; };
         const auto mid = keys.begin() + std::min<qsizetype>(head, ok.size());
         if (sorted < 0) {
@@ -142,7 +175,7 @@ struct Picker {
 
     bool separated(const Item &it, qint64 at) const
     {
-        if (const auto t = itemTimes.constFind(it.id); t != itemTimes.cend() && nearest(*t, at) < std::max<qint64>(titleGap, qint64(it.restHours) * 3600)) return false;   // a saját rotáció az erősebb
+        if (const auto t = itemTimes.constFind(rep(it.id)); t != itemTimes.cend() && nearest(*t, at) < std::max<qint64>(titleGap, qint64(it.restHours) * 3600)) return false;   // a saját rotáció az erősebb
         for (const QString &a : namesOf(it))
             if (const auto t = artistTimes.constFind(a); t != artistTimes.cend() && nearest(*t, at) < artistGap) return false;
         return true;
@@ -181,7 +214,7 @@ struct Picker {
         return (lo <= 0 || it.energy >= lo) && (hi <= 0 || it.energy <= hi);
     }
 
-    bool inDaypart(const Item &it) const { return it.dayparts == 0 || daypart < 0 || (it.dayparts & (1 << daypart)); }
+    bool inDaypart(const Item &it) const { return it.dayparts == 0 || rotations.cartOf(it) || daypart < 0 || (it.dayparts & (1 << daypart)); }
 
     // Elem választása a kategóriából a tervezett `at` időpontra. bestFitMs > 0: a hátralévő időhöz
     // legjobban illő hosszúságút keresi (óra végi kitöltéshez). energyMin/Max: a hely energiasávja (0 = nincs).
@@ -200,7 +233,7 @@ struct Picker {
             used = level;
             for (int i : pool) {
                 const Item &it = all[i];
-                if (!it.validAt(day, minute)) continue;                 // lejárt vagy még nem érvényes: soha
+                if (!validAt(it, atTime, day, minute)) continue;        // lejárt vagy még nem érvényes: soha
                 if (level < 4 && !inDaypart(it)) continue;
                 if (level < 3 && !separated(it, at)) continue;
                 if (level < 2 && !inBand(it, energyMin, energyMax)) continue;
@@ -263,7 +296,7 @@ struct Picker {
             used = level;
             for (int i : pool) {
                 const Item &it = all[i];
-                if (it.airMs() <= 0 || !it.validAt(day, minute)) continue;
+                if (it.airMs() <= 0 || !validAt(it, atTime, day, minute)) continue;
                 if (level < 4 && !inDaypart(it)) continue;
                 if (level < 3 && !separated(it, at)) continue;
                 if (level < 2 && !inBand(it, energyMin, energyMax)) continue;
@@ -444,11 +477,135 @@ bool Scheduler::sweeperFits(const Item &sweeper, const Item &next)
     return next.introMs > 0 && sweeper.airMs() <= next.introMs + 500;
 }
 
+void Scheduler::noteLocks(const QVector<int> &keys, int fromKey)
+{
+    int key = 0, cluster = 0;
+    qint64 t = 0;
+    const Entry *prev = nullptr;
+    const QVector<Entry> all = db_->pendingEntries();
+    const QHash<int, QString> lockedHours = db_->lockedPlaylists();
+    for (const Entry &e : all) {
+        if (keys.isEmpty() ? e.playlistKey < fromKey : !keys.contains(e.playlistKey)) continue;
+        if (key != e.playlistKey) {
+            key = e.playlistKey;
+            t = 0;
+            prev = nullptr;
+            held_.remove(key);
+        }
+        if (e.fixedStartS >= 0) t = std::max(t, e.fixedStartS * 1000LL);
+        if (e.locked && !lockedHours.contains(e.playlistId)) {
+            const bool joined = prev && prev->locked && ((prev->locked == 2 && e.locked == 2) || (e.groupId && prev->groupId == e.groupId));
+            if (!joined) ++cluster;
+            held_[key].push_back({e.id, t, cluster});
+        }
+        if (!e.overlay && !e.parked) t += e.item.airMs();
+        prev = &e;
+    }
+}
+
+void Scheduler::settleLocks(int key)
+{
+    const QVector<Held> held = held_.take(key);
+    if (held.isEmpty()) return;
+    QHash<int, Entry> kept;
+    QVector<Entry> list;
+    QSet<int> heldIds;
+    for (const Held &h : held) heldIds.insert(h.entry);
+    for (const Entry &e : db_->pendingEntries()) {
+        if (e.playlistKey != key) continue;
+        if (heldIds.contains(e.id)) kept.insert(e.id, e);
+        else list.push_back(e);
+    }
+    if (kept.isEmpty() || list.isEmpty()) return;
+    qint64 credit = 0;                          // a zárolt sorok kieső másai: ennyivel kevesebb új zenének kell kimaradnia
+    auto drop = [&](int i) {
+        db_->deleteEntry(list[i].id);
+        list.remove(i);
+        while (i < list.size() && list[i].overlay && list[i].source == QLatin1String("scheduler")) {   // a ráfektetett elem a párjával megy
+            db_->deleteEntry(list[i].id);
+            list.remove(i);
+        }
+    };
+    // Ami a zárolt sor mása (ugyanaz az elem, vagy ugyanarra a fix időre), abból egy marad: a zárolt.
+    const QHash<int, int> ads = [&] {
+        QVector<int> ids;
+        for (const Entry &e : std::as_const(list)) ids << e.id;
+        return db_->adEntryCampaigns(ids);
+    }();
+    for (const Entry &k : std::as_const(kept))
+        for (int i = int(list.size()) - 1; i >= 0; --i) {
+            const Entry &e = list[i];
+            if (e.source != QLatin1String("scheduler") || e.locked || e.groupId || ads.contains(e.id)) continue;
+            if (e.item.id == k.item.id || (k.fixedStartS >= 0 && e.fixedStartS == k.fixedStartS)) {
+                credit += e.overlay ? 0 : e.item.airMs();
+                drop(i);
+            }
+        }
+    auto removable = [&](int i) {
+        const Entry &e = list[i];
+        return e.source == QLatin1String("scheduler") && !e.locked && !e.groupId && !e.overlay && e.fixedStartS < 0 && e.trans.drop != 1
+               && e.item.kind == QLatin1String("music") && !(i + 1 < list.size() && list[i + 1].overlay);
+    };
+    for (int from = 0; from < held.size();) {
+        QVector<Entry> cluster;
+        const qint64 at = held[from].atMs;
+        const int id = held[from].cluster;
+        qint64 len = 0;
+        for (; from < held.size() && held[from].cluster == id; ++from)
+            if (kept.contains(held[from].entry)) {
+                cluster << kept.value(held[from].entry);
+                if (!cluster.last().overlay && !cluster.last().parked) len += cluster.last().item.airMs();
+            }
+        if (cluster.isEmpty()) continue;
+        qint64 t = 0;
+        int i = 0;
+        for (; i < list.size(); ++i) {
+            if (list[i].fixedStartS >= 0) {
+                if (list[i].fixedStartS * 1000LL > at) break;            // a rá következő fix pont elé
+                t = std::max(t, list[i].fixedStartS * 1000LL);
+            }
+            const qint64 ms = list[i].overlay || list[i].parked ? 0 : list[i].item.airMs();
+            if (list[i].fixedStartS < 0 && t + ms / 2 >= at) break;
+            t += ms;
+        }
+        while (i > 0 && i < list.size() && (list[i].overlay || (list[i].groupId && list[i].groupId == list[i - 1].groupId))) ++i;
+        qint64 freed = std::min(credit, len);
+        credit -= freed;
+        for (int j = i; j < list.size() && freed < len;) {
+            if (list[j].fixedStartS >= 0) break;
+            const qint64 ms = list[j].item.airMs();
+            if (removable(j) && freed + ms / 2 <= len) {
+                freed += ms;
+                drop(j);
+            } else {
+                ++j;
+            }
+        }
+        for (int j = i - 1; j >= 0 && freed < len; --j) {
+            const qint64 ms = list[j].item.airMs();
+            if (removable(j) && freed + ms / 2 <= len) {
+                freed += ms;
+                drop(j);
+                --i;
+            }
+            if (j < list.size() && list[j].fixedStartS >= 0) break;
+        }
+        for (int k = 0; k < cluster.size(); ++k) list.insert(i + k, cluster[k]);
+    }
+    QVector<QPair<int, int>> order;
+    for (const Entry &e : std::as_const(list)) order.push_back({e.id, e.playlistId});
+    db_->saveOrder(order);
+}
+
 GenerateResult Scheduler::generate(const QDateTime &from, int hours, bool replace)
 {
     if (!db_->hasWeekGrid() && !(ext_ && ext_->enabled())) return {};
     const QDateTime start = eter::hourStart(from);
-    if (replace) db_->deleteSchedulerEntriesFrom(keyOf(start));
+    if (replace) {
+        if (beforeReplace) beforeReplace({}, keyOf(start));
+        noteLocks({}, keyOf(start));
+        db_->deleteSchedulerEntriesFrom(keyOf(start));
+    }
     QVector<QDateTime> list;
     for (int h = 0; h < hours; ++h) list << start.addSecs(qint64(h) * 3600);
     return generateHours(list, from, false);
@@ -466,7 +623,17 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     hours.erase(std::unique(hours.begin(), hours.end()), hours.end());
     const QDateTime thisHour = eter::hourStart(now);
     hours.erase(std::remove_if(hours.begin(), hours.end(), [&](const QDateTime &h) { return h < thisHour; }), hours.end());
-    if (replace) {
+    // Foglalt óra (védett műsor, vagy szándékosan üres) és zárolt óra: nem készül el és nem készül újra.
+    hours.erase(std::remove_if(hours.begin(), hours.end(), [&](const QDateTime &h) {
+        if (!db_->reservedHours(h.date()).contains(eter::slotOf(h)) && !db_->lockedHours(h.date()).contains(eter::slotOf(h))) return false;
+        ++result.alreadyDone;
+        return true;
+    }), hours.end());
+    if (replace && !hours.isEmpty()) {
+        QVector<int> keys;
+        for (const QDateTime &h : std::as_const(hours)) keys << keyOf(h);
+        if (beforeReplace) beforeReplace(keys, 0);
+        noteLocks(keys, 0);
         db_->beginBatch();
         for (const QDateTime &h : hours) db_->deleteSchedulerEntriesAt(keyOf(h));
         db_->endBatch();
@@ -496,6 +663,23 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     Picker picker;
     picker.result = &result;
     picker.all = db_->items();
+    // Rotáló számok: a készletbe a következőnek várt változat kerül, a hossza szerint tervez.
+    picker.rotations = cartrot::Rotations(db_, unavailable_);
+    if (!picker.rotations.isEmpty()) {
+        picker.rotations.setWaiting(db_->pendingEntries());
+        QHash<int, int> chosen;
+        for (int i = 0; i < picker.all.size(); ++i) {
+            const Item &it = picker.all[i];
+            const cartrot::Cart *c = picker.rotations.cartOf(it);
+            if (!c || !c->set.on()) continue;
+            if (!chosen.contains(c->no)) {
+                chosen.insert(c->no, it.id);
+                picker.current.insert(c->no, i);
+            }
+            picker.repOf.insert(it.id, chosen.value(c->no));
+            picker.versionIndex.insert(it.id, i);
+        }
+    }
     picker.artistGap = db_->setting("artist_separation_min", "90").toLongLong() * 60;
     picker.titleGap = db_->setting("title_separation_min", "240").toLongLong() * 60;
     picker.artistSeparators = db_->setting("artist_separators", artists::defaultSeparators());
@@ -513,7 +697,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         const Item &it = picker.all[i];
         // Kikapcsolt elem, vagy aminek nincs lejátszható hossza (sérült fájl): nem kerül be. (Élő stream: a tervezett hossza.)
         const bool playable = it.enabled && (it.durationMs > 0 || it.path.contains(QLatin1String("://")));
-        if (playable && !unavailable_.contains(it.id)) {
+        const bool rotating = picker.repOf.contains(it.id);
+        if (rotating ? picker.rep(it.id) == it.id : playable && !unavailable_.contains(it.id)) {
             // Alkategóriák: az elem a kategóriája minden ősének készletébe is bekerül (a szülő kategória az egész ágból
             // válogat); a −azonosító kulcs a kategória saját elemei („csak a saját elemei” az óraséma elemén).
             QSet<int> keys;
@@ -527,6 +712,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             addWithAncestors(it.categoryId);
             for (int c : it.extraCategories) addWithAncestors(c);   // további kategóriák (egy elem több kategóriában)
             for (int k : std::as_const(keys)) picker.byCategory[k] << i;
+            if (rotating) picker.poolKeys.insert(it.cartNo, QVector<int>(keys.cbegin(), keys.cend()));
         }
         if (it.lastPlayedAt > 0) picker.note(it, it.lastPlayedAt);
     }
@@ -590,6 +776,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             }
             ++result.fallback;
         }
+        picker.expectAll(eter::keyOf(hour), std::max(hour, now));
         QVector<ClockSlot> slots_ = db_->clockSlots(clockId);
         for (ClockSlot &cs : slots_)          // „csak a saját elemei”: a kategória saját készlete (−azonosító)
             if (cs.ownOnly && cs.categoryId > 0 && (cs.type == "category" || cs.type == "fill")) cs.categoryId = -cs.categoryId;
@@ -751,6 +938,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                             pendingNote.clear();
                         }
                         picker.note(*sw, base + t / 1000);
+                        picker.used(*sw, base + t / 1000);
                         ++result.entries;
                     }
                 } else {
@@ -765,6 +953,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                 pendingNote.clear();
             }
             picker.note(it, base + t / 1000);
+            picker.used(it, base + t / 1000);
             jingleRun = it.kind == QLatin1String("jingle") ? jingleRun + 1 : 0;
             if (indexOf.contains(it.id)) {
                 const Item *known = &picker.all.at(indexOf.value(it.id));
@@ -806,9 +995,11 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             ClockTrans tr;
             tr.filler = true;
             db_->setEntryTrans(slotEntries.last(), tr);
+            db_->setEntryRot(slotEntries.last(), 0);           // a töltelék hossza számít: nem rotál
             fillerEntries.insert(slotEntries.last());
             t = untilMs;
         };
+        const qint64 earlyMs = qint64(std::clamp(db_->setting("hard_early_s", "20").toInt(), 0, 60)) * 1000;
         auto fillUntil = [&](int category, qint64 untilMs, int eMin, int eMax, const ClockSlot *forSlot = nullptr) {
             // Kitöltés a határig: amíg sok idő van hátra, egyenként választ; az utolsó 1–3 elemet együtt, úgy, hogy
             // összesen a lehető legpontosabban (±tolerancia) érjenek a határhoz. Hosszú (például 6–8 perces) számoknál
@@ -816,7 +1007,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             const qint64 avg = std::max<qint64>(60000, picker.averageMs(category));
             for (int guard = 0; guard < 5000 && t < untilMs; ++guard) {
                 const qint64 left = untilMs - adBefore(untilMs) - t;
-                if (left <= tolMs) break;                       // elég közel: a fix pont pontosan jön
+                // Elég közel: a fix pont pontosan jön, vagy ennyivel korábban is indulhat (egy csonka szám rosszabb lenne).
+                if (left <= std::max(tolMs, earlyMs)) break;
                 if (left <= 3 * avg + tolMs) {
                     const QVector<int> plan = picker.planFit(category, base + t / 1000, left, tolMs, eMin, eMax);
                     if (plan.isEmpty()) break;
@@ -900,11 +1092,12 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             slotEntries.clear();
             if (slot.type == "item") {
                 const Item it = db_->item(slot.itemId);
-                if (it.id && !it.validAt(hour.addSecs(fixed >= 0 ? fixed : std::clamp<qint64>(t / 1000, 0, 3599)))) {
+                const QDateTime slotAt = hour.addSecs(fixed >= 0 ? fixed : std::clamp<qint64>(t / 1000, 0, 3599));
+                if (it.id && !(picker.repOf.contains(it.id) ? picker.rotations.anyUsable(it.cartNo, slotAt) : it.validAt(slotAt))) {
                     ++result.expired;
                     elog::warning(QStringLiteral("Ütemező"), TR("„%1” kimaradt %2-kor: lejárt vagy még nem érvényes.").arg(it.title, hour.toString(QStringLiteral("yyyy-MM-dd HH:00"))));
                 } else if (it.id) {
-                    add(it, fixed);
+                    add(picker.repOf.contains(it.id) ? picker.all.at(picker.current.value(it.cartNo)) : it, fixed);
                 } else {
                     ++result.empty;
                 }
@@ -983,6 +1176,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     }
     ads.commitRotation();
     result.adUnplaced = ads.unplaced();
+    for (const QDateTime &hour : std::as_const(hours)) settleLocks(keyOf(hour));
     db_->endBatch();
     return result;
 }

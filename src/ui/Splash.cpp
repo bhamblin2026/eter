@@ -46,6 +46,7 @@ void Splash::start(const QString &dbName)
     g_splash = new Splash(dbName);
     elog::setStartupObserver(&Splash::onMark);
     elog::setStartupPump(&Splash::pump);
+    Database::setMigrationObserver(&Splash::onMigration);
     g_splash->show();
     g_splash->raise();
     // Az első megjelenéshez egyszer kell az eseménykezelés (ekkor még csak a main() fut, a főablak nincs meg);
@@ -65,6 +66,7 @@ Splash::Splash(const QString &dbName)
 }
 
 void Splash::finish() { onMark(nullptr); }
+void Splash::skipTo(const char *step) { onMark(step); }
 
 // A blokkoló lépések alatt: a képernyő újrarajzolása (az eltelt idő is frissül), és Windowson jelzés a rendszernek,
 // hogy a program fut (PeekMessage, az üzenetek feldolgozása nélkül: így a félig felépült főablakhoz nem jut el semmi).
@@ -84,11 +86,37 @@ void Splash::onMark(const char *step)
     if (!step) {
         elog::setStartupObserver(nullptr);
         elog::setStartupPump(nullptr);
+        Database::setMigrationObserver(nullptr);
         g_splash->close();
         g_splash = nullptr;
         return;
     }
     g_splash->mark(step);
+}
+
+void Splash::onMigration(const Database::MigrationProgress &m)
+{
+    if (!g_splash) return;
+    Splash &s = *g_splash;
+    using P = Database::MigrationProgress;
+    const qint64 now = s.clock_.elapsed();
+    if (!s.migrating_ && m.stage != P::Done) {
+        s.migrating_ = true;
+        s.migStart_ = s.stageStart_ = now;
+        std::fill(std::begin(s.stageTook_), std::end(s.stageTook_), 0);
+    } else if (s.migrating_ && m.stage != s.mig_.stage) {
+        if (s.mig_.stage < P::Done) s.stageTook_[s.mig_.stage] = now - s.stageStart_;
+        s.stageStart_ = now;
+    }
+    const bool newStage = m.stage != s.mig_.stage || !s.mig_.to;
+    s.mig_ = m;
+    if (m.stage == P::Done) {
+        s.migrating_ = false;
+        s.migTook_ = now - s.migStart_;
+    }
+    pump();
+    if (newStage && qEnvironmentVariableIsSet("ETER_SPLASH_GRAB"))
+        s.grab().save(qEnvironmentVariable("ETER_SPLASH_GRAB") + QStringLiteral("-sema%1.png").arg(int(m.stage)));
 }
 
 void Splash::mark(const char *step)
@@ -112,9 +140,9 @@ void Splash::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor panel = theme::c(theme::panel), border = theme::c(theme::border), text = theme::c(theme::text),
-                 muted = theme::c(theme::muted), amber = theme::c(theme::amber), green = theme::c(theme::green),
-                 track = theme::c(theme::panel2);
+    const QColor panel = theme::panel, border = theme::border, text = theme::text,
+                 muted = theme::muted, amber = theme::amber, green = theme::green,
+                 track = theme::panel2;
     QColor faint = muted;
     faint.setAlphaF(0.6);
 
@@ -149,7 +177,7 @@ void Splash::paintEvent(QPaintEvent *)
     const int y = 92;
     p.setPen(text);
     p.setFont(font(base, 13, QFont::DemiBold));
-    const QString now = current_ < kStepCount ? TR(kSteps[current_].label) + QStringLiteral("…") : TR("Indul…");
+    const QString now = migrating_ ? TR("Adatbázis frissítése az új verzióhoz…") : current_ < kStepCount ? TR(kSteps[current_].label) + QStringLiteral("…") : TR("Indul…");
     p.drawText(QRect(pad, y, kW - 2 * pad - 60, 20), Qt::AlignLeft | Qt::AlignVCenter, now);
     p.setPen(muted);
     p.setFont(font(base, 12));
@@ -167,7 +195,8 @@ void Splash::paintEvent(QPaintEvent *)
     p.setPen(border);
     p.drawLine(pad, gy, kW - pad, gy);
     const int colW = (kW - 2 * pad - 24) / 2, rowH = 24;
-    for (int i = 0; i < kStepCount; ++i) {
+    if (migrating_) paintMigration(p, QRect(pad, gy + 12, kW - 2 * pad, 4 * rowH + 30));
+    for (int i = 0; i < kStepCount && !migrating_; ++i) {
         const QRect r(pad + (i / 4) * (colW + 24), gy + 12 + (i % 4) * rowH, colW, rowH);
         const bool done = i < current_, active = i == current_;
         QString mark = done ? QStringLiteral("✓") : active ? QStringLiteral("●") : QStringLiteral("○");
@@ -189,5 +218,49 @@ void Splash::paintEvent(QPaintEvent *)
     p.setPen(muted);
     const QRect foot(pad, kH - 34, kW - 2 * pad, 20);
     p.drawText(foot, Qt::AlignLeft | Qt::AlignVCenter, TR("Adatbázis: %1").arg(dbName_));
-    p.drawText(foot, Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("github.com/laczfy001/eter"));
+    p.drawText(foot, Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("https://eter.co.hu"));
+    if (mig_.to && !migrating_) {
+        p.setPen(green);
+        p.drawText(foot.translated(0, -22), Qt::AlignLeft | Qt::AlignVCenter,
+                   TR("Az adatbázis frissült: %1. → %2. séma, %3 mp").arg(mig_.from).arg(mig_.to).arg(seconds(migTook_)));
+    }
+}
+
+// A sémafrissítés: miért tart tovább az indulás, melyik szakasznál tart, és hogy nem szabad bezárni.
+void Splash::paintMigration(QPainter &p, const QRect &r)
+{
+    using P = Database::MigrationProgress;
+    const QColor text = theme::text, muted = theme::muted, amber = theme::amber, green = theme::green;
+    QColor faint = muted;
+    faint.setAlphaF(0.6);
+    auto font = [](int px, int weight = QFont::Normal) {
+        QFont f = QApplication::font();
+        f.setPixelSize(px);
+        f.setWeight(QFont::Weight(weight));
+        return f;
+    };
+    p.setFont(font(12));
+    p.setPen(text);
+    const QString why = TR("Ez a verzió új adatbázis-sémát használ (%1. → %2.). Csak a frissítés utáni első induláskor fut le, "
+                           "nagy hangtárnál percekig is tarthat. Ne zárd be a programot.").arg(mig_.from).arg(mig_.to);
+    const QRect whyRect(r.x(), r.y() - 4, r.width(), 50);
+    p.drawText(whyRect, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, why);
+    const QString names[3] = {mig_.backupSkipped ? TR("Biztonsági mentés: kihagyva") : TR("Biztonsági mentés"), TR("Séma frissítése"), TR("Ellenőrzés")};
+    for (int i = 0; i < 3; ++i) {
+        const QRect row(r.x(), r.y() + 52 + i * 22, r.width(), 22);
+        const bool done = i < mig_.stage, active = i == mig_.stage;
+        p.setFont(font(12));
+        p.setPen(done ? green : active ? amber : faint);
+        p.drawText(QRect(row.x(), row.y(), 18, row.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                   done ? QStringLiteral("✓") : active ? QStringLiteral("●") : QStringLiteral("○"));
+        p.setPen(done ? muted : active ? text : faint);
+        QString name = names[i];
+        if (active && i != P::Check && mig_.percent > 0) name += QStringLiteral(" · %1%").arg(mig_.percent);
+        p.drawText(QRect(row.x() + 20, row.y(), row.width() - 90, row.height()), Qt::AlignLeft | Qt::AlignVCenter, name);
+        if (done || active) {
+            p.setFont(font(11));
+            p.setPen(muted);
+            p.drawText(row, Qt::AlignRight | Qt::AlignVCenter, TR("%1 mp").arg(seconds(done ? stageTook_[i] : clock_.elapsed() - stageStart_)));
+        }
+    }
 }

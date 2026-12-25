@@ -216,7 +216,8 @@ QString stateLabel(State s)
         return i18n::language() == QLatin1String("hu") ? QStringLiteral("KI")
                : i18n::language() == QLatin1String("de") ? QStringLiteral("AUS")
                : i18n::language() == QLatin1String("nl") ? QStringLiteral("UIT")
-               : i18n::language() == QLatin1String("pt") ? QStringLiteral("DESL.") : QStringLiteral("OFF");
+               : i18n::language() == QLatin1String("pt") ? QStringLiteral("DESL.")
+               : i18n::language() == QLatin1String("fr") ? QStringLiteral("ARRÊT") : QStringLiteral("OFF");
     }
 }
 
@@ -422,7 +423,7 @@ private:
     {
         if (!sock_) return;
         phase_ = Phase::Handshake;
-        const QByteArray ua = QStringLiteral("Eter/%1 ( https://github.com/laczfy001/eter )").arg(QCoreApplication::applicationVersion()).toUtf8();
+        const QByteArray ua = QStringLiteral("Eter/%1 ( https://eter.co.hu )").arg(QCoreApplication::applicationVersion()).toUtf8();
         if (cfg_.server == Server::Icecast) {
             QString mount = cfg_.mount.trimmed();
             if (!mount.startsWith(QLatin1Char('/'))) mount.prepend(QLatin1Char('/'));

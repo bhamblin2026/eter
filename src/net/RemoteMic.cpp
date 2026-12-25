@@ -113,7 +113,10 @@ RemoteMic::RemoteMic(Engine *engine, RemoteControl *rc, QObject *parent) : QObje
     connect(this, &RemoteMic::doStop, server_, &MicServer::stop);
     connect(this, &RemoteMic::doReply, server_, &MicServer::reply);
     connect(this, &RemoteMic::doStatus, server_, &MicServer::sendStatus);
-    connect(server_, &MicServer::forward, this, [this](quint64 id, const HttpRequest &rq) { emit doReply(id, rc_->handleSecure(rq)); });
+    connect(server_, &MicServer::forward, this, [this](quint64 id, const HttpRequest &rq) {
+        if (!vt || !rq.path.startsWith(QLatin1String("/api/vt/")) || rc_->refused(rq)) emit doReply(id, rc_->handleSecure(rq));
+        else vt(rq, [self = QPointer<RemoteMic>(this), id](const HttpResponse &r) { if (self) emit self->doReply(id, r); });
+    });
     connect(server_, &MicServer::control, this, &RemoteMic::control);
     connect(server_, &MicServer::started, this, [this](bool ok, const QString &err) {
         starting_ = false;

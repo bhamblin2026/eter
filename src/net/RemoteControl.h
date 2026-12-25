@@ -17,7 +17,8 @@ class QTcpSocket;
 
 namespace remotectl {
 
-enum Right { View = 1, Playlist = 2, Live = 4, Stop = 8, Mic = 16, MicSelf = 32, AllRights = 63 };   // MicSelf: a stúdió nélkül is adásba kapcsolhat
+enum Right { View = 1, Playlist = 2, Live = 4, Stop = 8, Mic = 16, MicSelf = 32, Vt = 64, VtDirect = 128, AllRights = 255 };
+// MicSelf: a stúdió nélkül is adásba kapcsolhat; Vt: voice tracket küldhet; VtDirect: a voice trackje jóváhagyás nélkül a playlistbe kerül
 
 struct Device {
     QString id, name, pub;          // id: a kulcs SHA-256-jának első 12 hexa jegye; pub: base64url
@@ -98,6 +99,8 @@ public:
     // A végrehajtó (MainWindow): a parancs ellenőrzés után, és az állapot (mostani elem, playlist, cartwall).
     std::function<remotectl::Result(const remotectl::Device &, const QString &cmd, const QJsonObject &args)> execute;
     std::function<QJsonObject()> buildState;
+    // Csak olvasó lekérdezés (a playlist egy szakasza, a hangtár egy oldala): azonnal, aláírva felel, az állapotot nem növeli.
+    std::function<QJsonObject(const QString &what, const QJsonObject &args)> query;
     void stateChanged();                    // valami változott: a következő lekérdezés frissen építi
 
     // A stúdió engedélye az élő parancsokhoz (állapotsor); induláskor mindig ki.
@@ -134,6 +137,7 @@ public:
     std::function<remotectl::HttpResponse(const remotectl::HttpRequest &)> micOpen;     // POST /api/mic/open
     std::function<void()> micKill;          // „minden távoli vezérlés letiltása”
     // A párosított, nem letiltott eszköz, ha az aláírás jó; különben nullptr.
+    int refused(const remotectl::HttpRequest &rq);          // 0: rendben, különben a HTTP-hibakód (idegen cím, másik oldal, túl sok kérés)
     const remotectl::Device *verified(const QString &id, const QByteArray &message, const QString &sig);
     QString signText(const QByteArray &message) const;
     void note(const QString &device, const QString &what, bool ok) { addLog(device, what, ok); }
@@ -160,7 +164,7 @@ private:
     Response apiPairStatus(const Request &rq);
     Response apiCmd(const Request &rq);
     Response apiState(const Request &rq);
-    int refused(const Request &rq);
+    Response apiQuery(const Request &rq);
     bool allowedPeer(const QHostAddress &a) const;
     bool allowedHost(const QByteArray &host, bool secure) const;
     bool rateOk(const QString &key, int perMinute);

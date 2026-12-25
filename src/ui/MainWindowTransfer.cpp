@@ -1,5 +1,6 @@
 // A főablak: elemek törlése és a lejártak szabálya, mentés csomagba, csomag beolvasása, küldés másik Éternek, valamint a
 // monitor- és a fejhallgató-kimenet.
+#include "ui/Access.h"
 #include "core/StationTime.h"
 #include "MainWindow.h"
 #include "ItemTransferDialogs.h"
@@ -82,6 +83,7 @@ void MainWindow::applyMonitorLevel()
 
 void MainWindow::deleteItems(const QVector<int> &ids)
 {
+    if (!Access::allow(Access::LibDelete, TR("Törlés a hangtárból"))) return;
     EraseDialog d(db_, ids, this);
     if (d.exec() != QDialog::Accepted || d.allowed().isEmpty()) return;
     if (spotEditor_ && d.allowed().contains(spotEditor_->itemId()) && !spotEditor_->close()) return;
@@ -124,6 +126,7 @@ void MainWindow::setupTransfer()
         connect(lp, &LibraryPanel::deleteRequested, this, &MainWindow::deleteItems);
         connect(lp, &LibraryPanel::packageRequested, this, &MainWindow::savePackage);
         connect(lp, &LibraryPanel::sendRequested, this, &MainWindow::sendItems);
+        connect(lp, &LibraryPanel::cartRequested, this, &MainWindow::openCart);
         connect(lp, &LibraryPanel::spotEditorRequested, this, [this](int id) { openSpotEditor(id); });
     }
     connect(prodPage_, &ProductionPage::packageRequested, this, &MainWindow::savePackage);

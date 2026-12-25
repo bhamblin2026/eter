@@ -207,6 +207,7 @@ SpotEditor *RemoteEditorWindow::openSpotEditor(int itemId)
         });
         connect(spotEditor_, &SpotEditor::nextRequested, this, [this] { newSpot(true); });
         connect(spotEditor_, &SpotEditor::newVersionRequested, this, &RemoteEditorWindow::newSpotVersion);
+        if (auto *b = spotEditor_->findChild<QPushButton *>(QStringLiteral("spotRotation"))) b->hide();   // a rotáció a stúdióban állítható
     } else {
         spotEditor_->openItem(itemId);
     }

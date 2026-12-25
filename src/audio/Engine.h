@@ -29,7 +29,8 @@ public:
     // Player3: a harmadik (C) lejátszó; saját kimenetre köthető.
     // Pfl6, Pfl7: a ráfektetett elemek előhallgatása a Mix editorban; a Pfl kimenetén szólnak.
     enum Channel { Player1 = 0, Player2 = 1, Pfl = 2, Pfl2 = 3, Vt = 4, Pfl3 = 5, Pfl4 = 6, Pfl5 = 7,
-                   Cart1 = 8, CartLast = 15, Ovl1 = 16, Ovl2 = 17, Pfl6 = 18, Pfl7 = 19, Player3 = 20, ChannelCount = 21 };
+                   Cart1 = 8, CartLast = 15, Ovl1 = 16, Ovl2 = 17, Pfl6 = 18, Pfl7 = 19, Player3 = 20,
+                   Emg1 = 21, Emg2 = 22, ChannelCount = 23 };       // Emg: vészhelyzeti műsor, az A lejátszó kimenetén
     static constexpr int kOverlayVoices = 2;
     static constexpr int kCartVoices = 8;
     static constexpr int kRoutedChannels = 3;
@@ -68,7 +69,7 @@ public:
     // a beállítás megnyitáskor él. Csak az adásba szóló csatornákat vivő kimeneten dolgozik; a rögzítés és a stream
     // a feldolgozatlan jelet kapja.
     void setOutputProcessing(const std::string &deviceName, const stream::ProcConfig &cfg, bool preview = false);   // preview: csak előhallgatást vivő kimeneten is dolgozik
-    struct OutProcMeters { bool active = false; float lufs = -70, gainDb = 0, limGrDb = 0; };
+    struct OutProcMeters { bool active = false; float lufs = -70, gainDb = 0, limGrDb = 0, peakDb = -70; };   // peakDb: lassan eső csúcs
     OutProcMeters outputProcMeters(const std::string &deviceName);
 
     // Adásrögzítéshez: az adásba szóló csatornák (lejátszók, voice track, ráfektetés, cartwall) jele, az előhallgatás
@@ -116,6 +117,31 @@ public:
     void setMicReturn(bool on);
     int readMicReturn(float *base, float *const mics[kMics], int maxFrames);
 
+    // Hangbuszok. Bekapcsolva az adás csatornái mind a PGM kimenetén szólnak (setRoute: ugyanaz az eszköz), az előhallgatás a
+    // CUE kimenetén, és forrásonként választható, melyik buszra megy a jelük. A PGM a rögzítésé és a streamé is. Az AUD,
+    // az AUX és a CUE a PGM hangszálán keverődik, és ha másik eszközön szól, kb. 60 ms késéssel követi. Csak PGM-re küldött
+    // forrásnál a jel útja ugyanaz, mint buszok nélkül. A CUE a fader előtti jelet kapja.
+    enum Bus { Pgm = 0, Aud = 1, AuxBus = 2, Cue = 3, BusCount = 4 };
+    enum BusSource { BusA = 0, BusB = 1, BusC = 2, BusVt = 3, BusCart = 4, BusMic = 5, BusRemote = 6, BusLine = 7, BusSourceCount = 8 };
+    void setBuses(bool on);
+    bool buses() const;
+    void setBusSend(BusSource src, Bus bus, bool on);
+    bool busSend(BusSource src, Bus bus) const;
+    void setBusGain(Bus bus, float gain);                                       // a hangkártyára menő szint; a rögzítést és a streamet nem érinti
+    bool setBusOutput(Bus bus, bool on, const std::string &deviceName, std::string *err = nullptr);   // AUD, AUX (a PGM és a CUE a setRoute-tal)
+    const std::string &busDevice(Bus bus) const { return busDev_[bus]; }
+    bool busOutputOn(Bus bus) const { return busOpen_[bus]; }
+    float busPeak(Bus bus);                                                     // csúcsszint a legutóbbi lekérdezés óta
+    void testToneBus(Bus bus, int ms = 1200);
+    void setBusTap(Bus bus, bool on);                                           // AUD, AUX: a jele streamhez
+    int readBus(Bus bus, float *dst, int maxFrames);
+    // Élő bemenetek a buszokra: 0 a stúdió mikrofonja, 1 a vonalbemenet. A mikrofon csak nyitva szól (setLiveGain 0: zárva).
+    enum LiveMode { LiveStereo = 0, LiveLeft = 1, LiveRight = 2 };              // bal vagy jobb: az a csatorna mindkét oldalon
+    bool setLiveInput(int k, bool on, const std::string &deviceName, LiveMode mode, std::string *err = nullptr);
+    bool liveInputOn(int k) const;
+    void setLiveGain(int k, float gain);
+    float livePeak(int k);                                                      // a fader után
+
     struct Impl;
     struct OutDev;
     struct Recorder;
@@ -137,6 +163,8 @@ private:
     std::unique_ptr<Recorder> rec_;
     std::map<std::string, std::unique_ptr<InputDev>> inputs_;
     bool auxOpen_ = false;
+    std::string busDev_[BusCount];
+    bool busOpen_[BusCount] = {};
     std::string auxDevice_;
     bool tapOn_ = false;
     std::vector<float> tapMix_;

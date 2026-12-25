@@ -1,3 +1,4 @@
+#include "core/Station.h"
 #include "RecorderDialog.h"
 #include "Library.h"
 #include "Theme.h"
@@ -66,7 +67,7 @@ void repolish(QWidget *w)
 
 QString RecorderDialog::defaultFolder()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/recordings");
+    return station::dataDir() + QStringLiteral("/recordings");
 }
 
 RecorderDialog::RecorderDialog(Database *db, Engine *engine, int targetItemId, int categoryId, QWidget *parent)

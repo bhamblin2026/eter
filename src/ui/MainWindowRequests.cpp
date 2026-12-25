@@ -1,6 +1,7 @@
 // Weboldal: a „Most szól” és a „Következő számok” küldése a WordPress-oldalra, és a látogatók számkérései.
 // A kérés a most szóló elem után kerül a playlistbe; ha már vannak kérések a sorban, az utolsó alá. Ha nincs kérés,
 // a playlist a szokásos módon megy tovább. Jóváhagyásos módban a kérés először a Kérések ablakba kerül.
+#include "core/Station.h"
 #include "core/StationTime.h"
 #include "MainWindow.h"
 #include "RequestsPanel.h"
@@ -147,7 +148,7 @@ int MainWindow::requestInsertIndex(const Item &item, bool *moved) const
     i = hopNonMusic(skipRequests(i));
 
     const QDateTime now = eter::now();
-    const qint64 need = item.mixOutMs > 0 ? item.mixOutMs : std::max<qint64>(0, item.durationMs - item.cueInMs);
+    const qint64 need = item.airMs();
     // Mikor ér a j. sorhoz a lánc: az előtte lévő (nem kihagyott) sor kezdése + a kitöltött ideje.
     auto arriveAt = [&](int j) {
         for (int p = j - 1; p >= 0; --p) {
@@ -162,6 +163,12 @@ int MainWindow::requestInsertIndex(const Item &item, bool *moved) const
         return now;
     };
     for (int guard = 0; guard < 64; ++guard) {
+        // Zárolt órába és zárolt sorrend közé nem kerül kérés.
+        while (i > 0 && i < rows_.size() && ((rowLock(rows_[i]) == 3 && (rowLock(rows_[i - 1]) == 3 || !rows_[i - 1].live())) || (rows_[i].lock == 2 && rows_[i - 1].lock == 2)
+                                             || (rowLock(rows_[i - 1]) == 3 && rows_[i].playlistId == rows_[i - 1].playlistId))) {
+            ++i;
+            if (moved) *moved = true;
+        }
         int j = -1;
         for (int k = i; k < rows_.size(); ++k) {
             const Row &r = rows_[k];
@@ -185,7 +192,9 @@ bool MainWindow::queueRequest(const WebRequest &r)
     bool moved = false;
     const int at = requestInsertIndex(db_->item(r.itemId), &moved);
     const int before = rows_.size();
+    ++lockPass_;                                             // a kérés helye már a zárolt részeken kívül van
     appendItems({r.itemId}, at, 0, {}, QStringLiteral("manual"));
+    --lockPass_;
     if (rows_.size() == before) return false;
     int idx = std::clamp(at, firstMovable(), int(rows_.size()) - 1);
     if (rows_[idx].item.id != r.itemId) {
@@ -452,7 +461,7 @@ void MainWindow::cleanupTempVoiceTracks()
 {
     QStringList temp = QSettings().value("quickvt/temp").toStringList();
     if (temp.isEmpty()) return;
-    const QString vtDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/voicetracks/");
+    const QString vtDir = station::dataDir() + QStringLiteral("/voicetracks/");
     QStringList left;
     bool changed = false;
     for (const QString &s : temp) {

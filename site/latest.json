@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.132.4",
- "name": "Éter 0.132.4",
+ "tag_name": "v0.146.0",
+ "name": "Éter 0.146.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-24T15:24:54Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.132.4",
- "body": "<!-- release-notes-since: 0.115.0 -->\n### Fixed\n- The *Remote microphone* panel stayed at the bottom of the window on the other pages (*Log*, *Commercial*, *Prod*, *Back Page*…) and took\n  up to half of the space. It now belongs to the *Control Room*, like the other panels. The bar of a request or a live microphone still\n  shows on every page.",
+ "published_at": "2026-12-25T21:34:14Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.146.0",
+ "body": "### Added\n- **French interface** (*Settings → Language → Français*): all 6255 texts, French date and number formats, and the browser pages (remote control, remote\n  microphone, voice track), which follow the language of the browser. Corrections from native speakers are welcome, see\n  [Translating](docs/TRANSLATING.md).\n- Artist biographies from TheAudioDB in French and Portuguese, where available.\n\n### Fixed\n- In the log of remote changes, the history of numbers and the received voice tracks, a column heading said “Off” instead of the user or the device in\n  every language except Hungarian.",
  "assets": []
 }

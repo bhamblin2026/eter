@@ -233,7 +233,7 @@ void Webhooks::send(const Hook &h, const QHash<QString, QString> &vars, const QS
     }
     QNetworkRequest rq{QUrl(p.url)};
     rq.setHeader(QNetworkRequest::UserAgentHeader,
-                 QStringLiteral("Eter/%1 ( https://github.com/laczfy001/eter )").arg(QCoreApplication::applicationVersion()));
+                 QStringLiteral("Eter/%1 ( https://eter.co.hu )").arg(QCoreApplication::applicationVersion()));
     rq.setTransferTimeout(std::clamp(h.timeoutS, 1, 60) * 1000);
     if (!p.contentType.isEmpty()) rq.setHeader(QNetworkRequest::ContentTypeHeader, p.contentType);
     for (const auto &hd : p.headers) rq.setRawHeader(hd.first, hd.second);

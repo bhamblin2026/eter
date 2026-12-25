@@ -101,6 +101,7 @@ class QTableView;
 // ui/columns/<key>). The columns that were set to stretch keep filling the free space: when the window or another
 // column changes size, they share the difference. Call it after the table's own column setup.
 void makeColumnsResizable(QTableView *view, const QString &key);
+void reloadColumnWidths();            // a mentett oszlopszélességek újra (munkatér betöltése)
 
 // Eszközgomb, amely keskeny helyen „…”-ra rövidíti a feliratát (nem vágja le a két szélén). A méretjavaslat a teljes
 // felirat szerinti marad.

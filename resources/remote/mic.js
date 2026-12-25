@@ -85,8 +85,28 @@
     air: 'ON AIR', under: 'Onder je stem', mute: 'Dempen', unmute: 'Gedempt. Tik om te spreken', done: 'Ik ben klaar', awake: 'Het scherm blijft aan tijdens de uitzending.',
     lost: 'Verbinding verbroken. Opnieuw proberen…', replaced: 'De studio heeft de verbinding verbroken.', again: 'Opnieuw verbinden', forget: 'Dit apparaat vergeten', forgetAsk: 'Dit apparaat vergeten? Het moet dan opnieuw worden gekoppeld.',
   };
+  const FR = {
+    title: 'Éter Micro', connected: 'connecté', connecting: 'connexion…', offline: 'pas de connexion', delay: (s) => `retard ${s} s`,
+    old: 'Ce navigateur est trop ancien pour le micro à distance. Utilisez une version récente de Safari, Chrome, Edge ou Firefox.',
+    pairTitle: 'Associer cet appareil', pairHelp: 'Dans Éter : Réglages → Micro à distance → Associer un nouvel appareil. Saisissez le code affiché.',
+    code: 'Code d’association', devName: 'Nom de cet appareil', pair: 'Associer', badCode: 'Le code comporte 16 caractères (par exemple ABCD-EFGH-JKMN-PQRS).',
+    sending: 'Envoi…', check: 'Nombre de contrôle', checkHelp: 'Si Éter affiche exactement le même nombre, approuvez-le là-bas. S’il est différent, ne le faites pas.',
+    badReply: 'La réponse ne vient pas d’Éter. N’allez pas plus loin, prévenez le studio.', rejectedPair: 'L’association a été refusée ou a expiré. Demandez un nouveau code.', pairFailed: 'Échec de l’association : ',
+    startTitle: 'Parlez à l’antenne depuis cet appareil', startHelp: 'Le studio décide quand on vous entend.', start: 'Activer le micro',
+    denied: 'Le navigateur n’a pas autorisé le micro. Autorisez-le dans les réglages du site, puis réessayez.', noMic: 'Aucun micro trouvé.',
+    testTitle: 'Essayez le micro avant de demander l’antenne', mic: 'Micro', level: 'Niveau de la voix',
+    lvOk: 'Le niveau est bon, gardez cette distance.', lvLow: 'Trop faible : approchez-vous ou parlez plus fort.', lvHigh: 'Trop fort : reculez un peu.', lvNone: 'Dites quelques mots.',
+    before: 'Avant de commencer', head: 'Utilisez un casque, sinon le haut-parleur revient dans le micro.', stay: 'Laissez cette page ouverte. Écran verrouillé, le téléphone coupe le micro.',
+    ask: 'Demander l’antenne', askNote: 'Le studio voit la demande et ouvre le micro.', self: 'Passer à l’antenne', selfNote: 'Cet appareil peut ouvrir son micro sans le studio.',
+    selfOff: 'Le Direct à distance est désactivé au studio, c’est donc le studio qui doit ouvrir le micro.',
+    rejected: 'Le studio n’a pas accepté la demande.', waiting: 'En attente du studio', waitingNote: 'La demande est envoyée. Vous n’êtes pas encore à l’antenne.', withdraw: 'Retirer la demande',
+    ready: 'Vous êtes prêt', readyNote: 'Le studio a accepté. Votre micro n’est pas encore à l’antenne.', now: 'En cours', nothing: 'Rien n’est en lecture', end: 'Fin dans', next: 'Suivant', fix: 'Prochain point fixe',
+    prog: 'Programme dans le casque', on: 'oui', off: 'non', progNote: 'Votre propre voix n’y est pas, vous ne vous entendez donc pas en écho.',
+    air: 'À L’ANTENNE', under: 'Sous votre voix', mute: 'Couper', unmute: 'Coupé. Touchez pour parler', done: 'J’ai terminé', awake: 'L’écran reste allumé pendant que vous êtes à l’antenne.',
+    lost: 'Connexion perdue. Nouvel essai…', replaced: 'Le studio a fermé la connexion.', again: 'Se reconnecter', forget: 'Oublier cet appareil', forgetAsk: 'Oublier cet appareil ? Il faudra l’associer à nouveau.',
+  };
   const lang = (navigator.language || '').toLowerCase().slice(0, 2);
-  const L = { hu: HU, de: DE, nl: NL }[lang] || EN;
+  const L = { hu: HU, de: DE, nl: NL, fr: FR }[lang] || EN;
   document.documentElement.lang = L === EN ? 'en' : lang;
   document.title = L.title;
 

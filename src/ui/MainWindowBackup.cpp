@@ -80,7 +80,9 @@ QString MainWindow::applyHandback(const QJsonObject &m)
     int target = entry;
     const int itemId = m.value("item").toInt();
     if (!rowById(entry) && itemId && db_->item(itemId).id) {
+        ++lockPass_;
         appendItems({itemId}, firstMovable());
+        --lockPass_;
         const int at = firstMovable();
         for (int i = at; i < rows_.size(); ++i)
             if (rows_[i].item.id == itemId && (rows_[i].state == Row::Pending || rows_[i].state == Row::Cued)) {
@@ -95,6 +97,8 @@ QString MainWindow::applyHandback(const QJsonObject &m)
 
 void MainWindow::takeOver(int entryId, qint64 positionMs)
 {
+    programResume_ = 0;                  // védett műsor közben is onnan szól tovább, ahol a fő gép tartott
+    if (programAsk_) programAsk_->close();
     setMode(Auto);
     Row *row = rowById(entryId);
     if (row && (row->state == Row::Pending || row->state == Row::Cued) && positionMs > 0) {
@@ -118,7 +122,7 @@ void MainWindow::takeOver(int entryId, qint64 positionMs)
             refreshTable();
         }
     }
-    next();
+    nextNow();
     sayWarning(QStringLiteral("Tartalék playout"), TR("Adás átvéve: a következő elem indult."), 15000);
 }
 

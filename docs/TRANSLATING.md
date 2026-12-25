@@ -1,7 +1,7 @@
 # Translating Éter
 
 The interface texts are in plain files, not in the C++ code. Each entry is *Hungarian source text → translation*.
-Built-in languages live in `i18n/{en,de,nl,pt}.json`. Any other language is a single file, `translations/<code>.json`,
+Built-in languages live in `i18n/{en,de,nl,pt,fr}.json`. Any other language is a single file, `translations/<code>.json`,
 which Éter loads at startup — **no rebuild needed**. A file named like a built-in language (`de.json`) overrides it.
 Anything not translated is shown in English.
 

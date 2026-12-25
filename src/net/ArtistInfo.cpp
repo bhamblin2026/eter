@@ -37,7 +37,7 @@ static constexpr int kMbIntervalMs = 1100;     // MusicBrainz: legfeljebb egy k�
 static QString userAgent()
 {
     // A MusicBrainz és a Wikimedia is kéri, hogy a program azonosítsa magát egy elérhetőséggel (a projekt címe).
-    return QStringLiteral("Eter/%1 ( https://github.com/laczfy001/eter )").arg(QCoreApplication::applicationVersion());
+    return QStringLiteral("Eter/%1 ( https://eter.co.hu )").arg(QCoreApplication::applicationVersion());
 }
 
 static QString baseUrl()
@@ -575,7 +575,8 @@ void ArtistInfoService::storeArtist(const Job &job, const QJsonObject &a)
                   {"website", s("strWebsite")},   {"disbanded", s("strDisbanded")}, {"formed", n("intFormedYear")},
                   {"born", n("intBornYear")},     {"died", n("intDiedYear")},     {"members", n("intMembers")},
                   {"thumb", s("strArtistThumb")}, {"logo", s("strArtistLogo")},   {"bio_en", s("strBiographyEN")},
-                  {"bio_hu", s("strBiographyHU")}, {"bio_nl", s("strBiographyNL")}, {"bio_de", s("strBiographyDE")}};
+                  {"bio_hu", s("strBiographyHU")}, {"bio_nl", s("strBiographyNL")}, {"bio_de", s("strBiographyDE")},
+                  {"bio_fr", s("strBiographyFR")}, {"bio_pt", s("strBiographyPT")}};
     if (o.value(QStringLiteral("bio_en")).toString().isEmpty()) o.insert(QStringLiteral("bio_en"), s("strBiography"));
     const QString key = keyFor(job.name);
     mergeArtist(job.name, o, QStringLiteral("TheAudioDB"));

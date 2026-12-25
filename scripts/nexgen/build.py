@@ -23,7 +23,7 @@ fills={M:PatternFill("solid",fgColor="D9F2E1"),R:PatternFill("solid",fgColor="FF
 
 # --- Részletes
 ws=wb.active; ws.title="Részletes"
-heads=["#","Rész","Fejezet","Követelmény (a lista alapján)","Állapot","Mi van most az Éterben (0.132.4)","Becsült munka"]
+heads=["#","Rész","Fejezet","Követelmény (a lista alapján)","Állapot","Mi van most az Éterben (0.146.0)","Becsült munka"]
 ws.append(heads)
 for i,(part,sec,req,st,note,eff) in enumerate(rows,1):
     ws.append([i,part,sec,req,st,note,eff])
@@ -49,7 +49,7 @@ ws.auto_filter.ref=f"A1:G{last}"
 s=wb.create_sheet("Összesítő",0)
 s["A1"]="NexGen-stílusú kívánságlista – összevetés az Éterrel"
 s["A1"].font=Font(name=F,bold=True,size=14)
-s["A2"]="Éter 0.132.4 (2026-12-24) alapján. A „Részletes” lap soronként mutatja a követelményt, az állapotot és a mostani megoldást."
+s["A2"]="Éter 0.146.0 (2026-12-25) alapján. A „Részletes” lap soronként mutatja a követelményt, az állapotot és a mostani megoldást."
 s["A2"].font=Font(name=F,size=10,color="555555")
 h=["Rész","Megvan","Részben","Nincs","Összesen","Megvan %","Megvan + részben %"]
 s.append([]); s.append(h)
@@ -106,7 +106,7 @@ notes=["Jelmagyarázat:",
 "Részben – van rá megoldás, de nem teljes, vagy nem úgy működik, ahogy a lista kéri.",
 "Nincs – nincs ilyen funkció.",
 "Becsült munka: Kicsi = néhány óra–1 nap; Közepes = néhány nap; Nagy = 1–3 hét; Nagyon nagy = több hét, az adatmodell vagy az architektúra változásával. Saját becslés, nem ígéret.",
-"A legnagyobb hiányzó egységek: cart/cut számozás és több cut egy carton (III–V.), több állomás egy gépről (I.), felhasználói fiókok és audit (X.), vészhelyzeti playlistek (IX.), szimuláció és logverziók (VI–VII.), teljes böngészős stúdió (VIII.)."]
+"A legnagyobb hiányzó egységek: védett, többórás műsor, zárolás és logimport (XIII.), teljes cart/cut kezelés és több cut egy carton (III–V.), több állomás egy gépről (I.), jogosultságok és audit (X.), vészhelyzeti playlistek (IX.), szimuláció és logverziók (VI–VII.)."]
 for i,t in enumerate(notes):
     c=s.cell(row=lr+i,column=1,value=t); c.font=Font(name=F,size=10,bold=(i==0)); c.alignment=Alignment(wrap_text=False)
 s.freeze_panes="A5"

@@ -1,6 +1,8 @@
+#include "core/Station.h"
 #include "i18n.h"
 #include "Widgets.h"
 #include "SettingsDialog.h"
+#include "Access.h"
 #include "SettingsProgram.h"
 #include "RemoteLogDialog.h"
 #include "net/UpdateCheck.h"
@@ -134,6 +136,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         nav->addItem(title);
         return l;
     };
+    Access::tag(this, Access::System);
     QVBoxLayout *root = newPage(TR("Általános és hang"));
 
     // Nyelv: a program indulásakor dől el, ezért a váltás az újraindítás után érvényes.
@@ -158,6 +161,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             {QStringLiteral("de"), QStringLiteral("Zum Übernehmen das Programm neu starten")},
             {QStringLiteral("nl"), QStringLiteral("Start het programma opnieuw om toe te passen")},
             {QStringLiteral("pt"), QStringLiteral("Reinicie o programa para aplicar")},
+            {QStringLiteral("fr"), QStringLiteral("Redémarrez le programme pour appliquer")},
             {QStringLiteral("hu"), QStringLiteral("A váltáshoz indítsd újra a programot")}};
         const QString chosen = language->currentData().toString();
         const QString en = restart.value(QStringLiteral("en"));
@@ -287,7 +291,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             // Kiegyenlítés a kimeneten: külső hangprocesszor (például Stereo Tool) elé egyenletes jelet ad.
             outProc_[ch] = new QComboBox;
             outProc_[ch]->addItems({TR("Kiegyenlítés: ki"), TR("Kiegyenlítés: enyhe"), TR("Kiegyenlítés: közepes"), TR("Kiegyenlítés: erős"), TR("Külső processzor elé")});
-            outProc_[ch]->setItemData(4, TR("Csak lassú szintezés −20 LUFS-re, −6 dBTP csúcstartalékkal, kompresszor nélkül: a hangzást a külső processzor adja"), Qt::ToolTipRole);
+            outProc_[ch]->setItemData(4, TR("A csúcsszintet −6 dB-re állítja (lassú szintezés és −6 dBTP limiter), kompresszor nélkül: a hangosságot és a hangzást a külső processzor adja"), Qt::ToolTipRole);
             outProc_[ch]->setAccessibleName(names[ch] + TR(" kimenetének kiegyenlítése"));
             if (ch == 3)
                 outProc_[ch]->setToolTip(TR("Az előhallgatás saját feldolgozása, az adásétól függetlenül. Akkor állítható, ha az előhallgatás külön kimeneten szól."));
@@ -765,6 +769,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     root->addStretch(1);
 
     // Adásrögzítés (logger)
+    addBusesPage(newPage(TR("Hangbuszok")));
     root = newPage(TR("Adásrögzítés"));
     {
         auto *cap = new QLabel(TR("ADÁSRÖGZÍTÉS (LOGGER)"));
@@ -1255,6 +1260,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     }
 
     root = newPage(TR("Megjelenés"));
+    Access::free(root->parentWidget());         // a saját felülete: ehhez nem kell rendszergazda
     {
         // Saját színek és a felület mérete; gépenként tárolva.
         auto cap = [&](const QString &t) {
@@ -2050,6 +2056,8 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         root->addStretch(1);
     }
 
+    addUsersPage(newPage(TR("Felhasználók")));
+    addStationSpacePage(newPage(TR("Állomás munkatere")));
     addPresenterPage(newPage(TR("Műsorvezetői nézet")), main_->database());
     addShortcutsPage(newPage(TR("Gyorsbillentyűk")));
 
@@ -2247,7 +2255,10 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         connect(this, &QObject::destroyed, mc, [mc] { mc->cancelLearn(); });
     }
 
+    addConsolePage(newPage(TR("Keverőpult")));
+
     root = newPage(TR("Lapok"));
+    Access::free(root->parentWidget());
     {
         // A főablak fülei: amelyik nem kell, elrejthető. A rejtett lap a háttérben tovább működik.
         auto *cap = new QLabel(TR("LÁTHATÓ LAPOK"));
@@ -2501,6 +2512,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     const ProgramSettings program{main_->database(), main_->playerCount(), [this] { main_->reloadMixSettings(); }};
     buildMixSettings(this, newPage(TR("Automatikus mix")), program);
 
+    addNumbersPage(newPage(TR("Számozás")));
     addExternalPage(newPage(TR("Külső playlistek")));
     addWatchPage(newPage(TR("Figyelt mappák")));
     addWebhooksPage(newPage(TR("Webhookok")));
@@ -3284,7 +3296,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
                     return;
                 }
                 path = QFileDialog::getOpenFileName(this, TR("Visszaállítás mentésből"),
-                                                    QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/biztonsagi-mentesek"),
+                                                    station::dataDir() + QStringLiteral("/biztonsagi-mentesek"),
                                                     TR("SQLite (*.sqlite)"));
                 if (path.isEmpty()) return;
                 if (!qEnvironmentVariableIsSet("ETER_SQL_AUTOCONFIRM")
@@ -3713,6 +3725,8 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
 
     addRemoteControlPage(newPage(TR("Távoli vezérlés (böngésző)")));
     addDiagPage(newPage(TR("Diagnosztika")));
+    addEmergencyPage(newPage(TR("Vészhelyzeti műsor")));
+    addStationsPage(newPage(TR("Állomások")));
     addStationPage(newPage(TR("Állomás és rendszer")));
 
     auto *bottom = new QHBoxLayout;
@@ -3745,13 +3759,13 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         for (int ch = 0; ch < kRows; ++ch) {
             const bool busy = main_->channelBusy(channelOf(ch));
             const bool unused = ch == 2 && main_->playerCount() < MainWindow::kPlayers && !busy;
-            device_[ch]->setEnabled(!busy && !unused);
+            device_[ch]->setEnabled(!busy && !unused && !main_->busesOn());
             test_[ch]->setEnabled(!unused);
-            QString st = busy ? TR("szól – zárolva") : unused ? TR("nem használt (2 lejátszó)") : QString();
+            QString st = main_->busesOn() ? (ch == 3 ? QStringLiteral("CUE") : QStringLiteral("PGM")) : busy ? TR("szól – zárolva") : unused ? TR("nem használt (2 lejátszó)") : QString();
             if (outProc_[ch]) {
                 outProc_[ch]->setEnabled(!unused && !(ch == 3 && main_->previewShared()));
                 const auto m = main_->engine()->outputProcMeters(main_->outputDeviceOf(channelOf(ch)).toStdString());
-                if (m.active && !unused) st += (st.isEmpty() ? QString() : QStringLiteral(" · ")) + TR("%1 LUFS").arg(m.lufs, 0, 'f', 1);
+                if (m.active && !unused) st += (st.isEmpty() ? QString() : QStringLiteral(" · ")) + (outProc_[ch]->currentIndex() == 4 ? TR("csúcs %1 dB").arg(m.peakDb, 0, 'f', 1) : TR("%1 LUFS").arg(m.lufs, 0, 'f', 1));
             }
             state_[ch]->setText(st);
         }

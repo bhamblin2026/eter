@@ -670,12 +670,12 @@ QColor playedColor()
     return QColor();
 }
 
+static bool g_stateLoaded = false;
 static QHash<QString, QColor> &stateColorCache()
 {
     static QHash<QString, QColor> h;
-    static bool loaded = false;
-    if (!loaded) {
-        loaded = true;
+    if (!g_stateLoaded) {
+        g_stateLoaded = true;
         for (const auto &[k, label] : stateColorKeys())
             if (k != QLatin1String("played")) h.insert(k, QColor(QSettings().value(QStringLiteral("ui/state/") + k).toString()));
     }
@@ -715,6 +715,12 @@ bool currentModified()
     for (const Role &r : roles())
         if (cur.value(r.key).rgb() != s.colors.value(r.key).rgb()) return true;
     return false;
+}
+
+void reloadSettings()
+{
+    g_stateLoaded = false;
+    reapply();
 }
 
 void setCurrentColors(const Colors &col, const QString &schemeId)
@@ -983,6 +989,28 @@ static QPixmap drawIcon(Icon type, const QColor &color)
         path.closeSubpath();
         p.drawPath(path);
         p.drawLine(QPointF(3, 12.5), QPointF(13, 12.5));
+        break;
+    }
+    case Icon::Lock: {
+        p.drawRoundedRect(QRectF(3, 7, 10, 7), 1.5, 1.5);
+        QPainterPath path;
+        path.moveTo(5, 7);
+        path.lineTo(5, 5);
+        path.cubicTo(5, 1, 11, 1, 11, 5);
+        path.lineTo(11, 7);
+        p.drawPath(path);
+        break;
+    }
+    case Icon::Shield: {
+        QPainterPath path;
+        path.moveTo(8, 1.8);
+        path.lineTo(13, 3.6);
+        path.lineTo(13, 7.6);
+        path.cubicTo(13, 11, 10.6, 13.2, 8, 14.2);
+        path.cubicTo(5.4, 13.2, 3, 11, 3, 7.6);
+        path.lineTo(3, 3.6);
+        path.closeSubpath();
+        p.drawPath(path);
         break;
     }
     }

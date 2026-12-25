@@ -19,6 +19,7 @@ static constexpr double kLabelH = 16, kDbH = 14, kMuteH = 16, kGap = 3;
 
 ChannelMixer::ChannelMixer(QWidget *parent) : QWidget(parent)
 {
+    hidden_[Mic] = hidden_[Line] = true;
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
     QSettings s;
@@ -28,7 +29,7 @@ ChannelMixer::ChannelMixer(QWidget *parent) : QWidget(parent)
 
 QString ChannelMixer::label(int i)
 {
-    static const char *l[] = {"A", "B", "C", "VT", "CART", "KI"};
+    static const char *l[] = {"A", "B", "C", "VT", "CART", "KI", "MIC", "LINE"};
     return i == Out ? TR("KI") : QString::fromLatin1(l[i]);
 }
 
@@ -40,6 +41,8 @@ QString ChannelMixer::name(int i)
     case C: return TR("%1 lejátszó").arg(label(i));
     case Vt: return TR("Voice track");
     case Cart: return TR("Cartwall");
+    case Mic: return TR("Mikrofon");
+    case Line: return TR("Vonalbemenet");
     default: return TR("Fő kimenet");
     }
 }
@@ -47,7 +50,7 @@ QString ChannelMixer::name(int i)
 QColor ChannelMixer::color(int i)
 {
     const QColor c[] = {theme::c("#f5a524"), theme::c("#5cb0ff"), theme::c("#3fd0b5"), theme::c("#c79bff"), theme::c("#ff8f85"),
-                               theme::c("#e8eaed")};
+                               theme::c("#e8eaed"), theme::c("#ff6b6b"), theme::c("#5fd6d6")};
     if (i >= 0 && i < 3) return theme::playerColor(i);    // a lejátszók saját színe (Beállítások → Megjelenés)
     return c[std::clamp(i, 0, int(Count) - 1)];
 }
@@ -169,8 +172,10 @@ int ChannelMixer::shownCount() const
 
 int ChannelMixer::slotOf(int strip) const
 {
+    // A kimenet mindig az utolsó.
     int slot = 0;
-    for (int i = 0; i < strip; ++i) slot += hidden_[i] ? 0 : 1;
+    for (int i = 0; i < Count; ++i)
+        if (!hidden_[i] && i != strip && i != Out && (strip == Out || i < strip)) ++slot;
     return slot;
 }
 
@@ -190,7 +195,7 @@ QRectF ChannelMixer::stripRect(int i) const
 QRectF ChannelMixer::meterRect(int i) const
 {
     const QRectF s = stripRect(i);
-    return QRectF(s.left() + 3, kLabelH + kGap + 4, s.width() - 6, height() - kLabelH - kDbH - kMuteH - 3 * kGap - 4);
+    return QRectF(s.left() + 3, kLabelH + kGap + 4, s.width() - 6, height() - kLabelH - kDbH - kMuteH - 3 * kGap - 4 - busHeight());
 }
 
 QRectF ChannelMixer::clipRect(int i) const
@@ -203,7 +208,60 @@ QRectF ChannelMixer::muteRect(int i) const
 {
     const QRectF s = stripRect(i);
     const double w = std::min(30.0, s.width() - 8);
-    return QRectF(s.center().x() - w / 2, height() - kMuteH, w, kMuteH);
+    return QRectF(s.center().x() - w / 2, height() - kMuteH - busHeight(), w, kMuteH);
+}
+
+// Széles csatornánál a négy gomb egymás mellett, különben kettesével.
+double ChannelMixer::busHeight() const
+{
+    if (!buses_ || height() < 150) return 0;
+    return double(width()) / shownCount() >= 116 ? 20 : 37;
+}
+
+QRectF ChannelMixer::busRect(int i, int bus) const
+{
+    const double h = busHeight();
+    if (h <= 0 || i == Out) return {};
+    const QRectF s = stripRect(i).adjusted(3, 0, -3, 0);
+    const bool row = h < 30;
+    const double w = s.width() / (row ? 4 : 2), top = height() - h + 4;
+    return row ? QRectF(s.left() + bus * w + 1, top, w - 2, 16) : QRectF(s.left() + (bus % 2) * w + 1, top + (bus / 2) * 17, w - 2, 15);
+}
+
+void ChannelMixer::setBuses(bool on)
+{
+    if (buses_ == on) return;
+    buses_ = on;
+    updateGeometry();
+    update();
+}
+
+void ChannelMixer::setBus(int strip, int bus, bool on)
+{
+    if (strips_[strip].bus[bus] == on) return;
+    strips_[strip].bus[bus] = on;
+    update();
+}
+
+void ChannelMixer::paintBuses(QPainter &p, int i)
+{
+    static const char *full[] = {"PGM", "AUD", "AUX", "CUE"}, *one[] = {"P", "A", "X", "C"};
+    static const char *on[] = {"#3fae72", "#d99a2b", "#8f7ae5", "#4a9be8"};
+    QFont f = font();
+    f.setPixelSize(9);
+    f.setBold(true);
+    p.setFont(f);
+    for (int b = 0; b < 4; ++b) {
+        const QRectF r = busRect(i, b);
+        if (r.isEmpty()) return;
+        const bool lit = strips_[i].bus[b];
+        const QColor bg = lit ? theme::c(on[b]) : theme::c("#22262e");
+        p.setPen(QPen(b == 0 && !lit ? theme::c("#e5484d") : lit ? bg : theme::c("#3a404b"), 1));     // nem megy adásba: piros keret
+        p.setBrush(bg);
+        p.drawRoundedRect(r, 3, 3);
+        p.setPen(lit ? theme::onColor(bg) : theme::c("#9aa1ab"));
+        p.drawText(r, Qt::AlignCenter, QString::fromLatin1(r.width() >= 25 ? full[b] : one[b]));
+    }
 }
 
 double ChannelMixer::yOf(const QRectF &m, double db) const
@@ -262,6 +320,7 @@ void ChannelMixer::paintCompact(QPainter &p)
     for (int i = 0; i < Count; ++i) {
         if (hidden_[i]) continue;
         const S &s = strips_[i];
+        k = slotOf(i);
         const QRectF col(gap + k * (slot + gap) + (slot - w) / 2, area.top(), w, area.height());
         p.setPen(Qt::NoPen);
         p.setBrush(theme::c("#16181d"));
@@ -274,7 +333,6 @@ void ChannelMixer::paintCompact(QPainter &p)
         }
         p.setPen(s.onAir ? color(i) : s.muted ? theme::c("#6b727c") : theme::c("#9aa3af"));
         p.drawText(QRectF(col.left() - 4, col.bottom() + 2, col.width() + 8, labelH), Qt::AlignCenter, label(i));
-        ++k;
     }
 }
 
@@ -372,6 +430,7 @@ void ChannelMixer::paintEvent(QPaintEvent *)
         p.setFont(f);
         p.setPen(s.muted ? theme::c("#ffb4ae") : theme::c("#9aa1ab"));
         p.drawText(mr, Qt::AlignCenter, QStringLiteral("M"));
+        if (buses_) paintBuses(p, i);
     }
 }
 
@@ -385,6 +444,11 @@ void ChannelMixer::mousePressEvent(QMouseEvent *e)
         toggleMute(i);
         return;
     }
+    for (int b = 0; b < 4 && buses_; ++b)
+        if (busRect(i, b).contains(pt)) {
+            emit busClicked(i, b);
+            return;
+        }
     if (clipRect(i).adjusted(-4, -3, 4, 3).contains(pt)) {
         strips_[i].clip = false;
         strips_[i].holdDb = -100;
@@ -454,6 +518,14 @@ void ChannelMixer::contextMenuEvent(QContextMenuEvent *e)
     menu.addSection(name(i));
     menu.addAction(TR("0 dB"), this, [this, i] { setDb(i, 0.0); });
     menu.addAction(strips_[i].muted ? TR("Némítás feloldása") : TR("Némítás"), this, [this, i] { toggleMute(i); });
+    if (buses_ && i != Out) {
+        menu.addSeparator();
+        for (int b = 0; b < 4; ++b) {
+            QAction *a = menu.addAction(QStringList{TR("PGM: adás"), TR("AUD: próba"), TR("AUX: kiegészítő"), TR("CUE: fejhallgató")}[b], this, [this, i, b] { emit busClicked(i, b); });
+            a->setCheckable(true);
+            a->setChecked(strips_[i].bus[b]);
+        }
+    }
     menu.addSeparator();
     menu.addAction(TR("Minden csatorna vissza 0 dB-re"), this, [this] { resetAll(); });
     menu.exec(e->globalPos());

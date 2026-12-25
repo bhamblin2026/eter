@@ -70,6 +70,8 @@ public:
     void setPfl(int key, bool on);
     remotectl::Result selfAir(const remotectl::Device &d, bool on);     // az eszköz maga kapcsol (aláírt parancs)
 
+    // Voice track a böngészőből: a /api/vt/ kérések (a válasz később is jöhet).
+    std::function<void(const remotectl::HttpRequest &, const std::function<void(const remotectl::HttpResponse &)> &)> vt;
     std::function<QJsonObject()> buildInfo;  // ami a telefonon látszik: most szól, vége, következő, fix pont
 
 signals:

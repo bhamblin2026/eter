@@ -2,6 +2,7 @@
 // A playlist generálása (Scheduler) hívja óránként; a blokkok a blokkhely percéhez legközelebbi két elem közé kerülnek,
 // csoportként („REKLÁMBLOKK hh:mm”), a blokk-intró és -zárás jingle közé.
 #pragma once
+#include "core/CartRotation.h"
 #include "db/Database.h"
 
 #include <QHash>
@@ -42,6 +43,7 @@ private:
     QVector<AdCampaign> camps_;
     QHash<int, int> rot_;
     QHash<int, Item> items_;
+    cartrot::Rotations rotations_;
     QHash<int, int> slotUse_;            // blokkhely (perc) → eddig kapott adások (a helyek váltakozó használatához)
     int unplaced_ = 0;
 };

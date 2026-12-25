@@ -1,4 +1,5 @@
 // A Mikrofon (ON AIR) gomb és a webhookok eseményei (Beállítások → Mikrofon, Beállítások → Webhookok).
+#include "ui/Access.h"
 #include "core/StationTime.h"
 #include "ui/MainWindow.h"
 #include "ui/Shortcuts.h"
@@ -108,6 +109,7 @@ void MainWindow::toggleMic()
 void MainWindow::setMic(bool on, const QString &reason)
 {
     micLocal_ = on;
+    applyMixerGains();                         // a hangbuszok mikrofonja nyílik vagy zárul
     applyMonitorLevel();                       // a monitor elnémul, amíg a stúdió mikrofonja él (gerjedés ellen)
     updateMicState(reason);
 }
@@ -203,6 +205,7 @@ bool MainWindow::micKeyEvent(QKeyEvent *k, bool press)
     if (QWidget *f = QApplication::focusWidget(); !fkey && f
         && (qobject_cast<QLineEdit *>(f) || qobject_cast<QAbstractSpinBox *>(f) || qobject_cast<QTextEdit *>(f) || qobject_cast<QPlainTextEdit *>(f)))
         return false;
+    if (press && !Access::allow(Access::Play, TR("Mikrofon"))) return true;
     if (micCfg_.ptt) setMic(press);
     else if (press) toggleMic();
     return true;

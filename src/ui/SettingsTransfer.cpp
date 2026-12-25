@@ -1,3 +1,4 @@
+#include "core/Station.h"
 #include "core/StationTime.h"
 #include "i18n.h"
 #include "SettingsTransfer.h"
@@ -45,7 +46,7 @@ const QVector<Group> &table()
         {"ui", QT_TRANSLATE_NOOP("", "Felület, elrendezések és panelek"),
          {"ui", "window", "playlist", "library", "editor", "palette", "text", "application"}},
         {"audio", QT_TRANSLATE_NOOP("", "Hangeszközök, keverő, mikrofon"), {"audio", "mixer", "mix", "decoder", "mic"}},
-        {"midi", QT_TRANSLATE_NOOP("", "MIDI vezérlők és hozzárendelések"), {"midi"}},
+        {"midi", QT_TRANSLATE_NOOP("", "MIDI vezérlők, keverőpult és hozzárendelések"), {"midi", "console"}},
         {"webhooks", QT_TRANSLATE_NOOP("", "Webhookok"), {"webhooks"}},
         {"output", QT_TRANSLATE_NOOP("", "Stream, adásrögzítés, mentés, mixdown"), {"stream", "logger", "backup", "mixdown"}},
         {"net", QT_TRANSLATE_NOOP("", "Kapcsolatok (távoli elérés, SQL szerver, weboldal, most szól, frissítés)"),
@@ -101,6 +102,9 @@ QVariant fromJson(const QJsonValue &j)
 }
 
 } // namespace
+
+QJsonValue valueToJson(const QVariant &v) { return toJson(v); }
+QVariant valueFromJson(const QJsonValue &v) { return fromJson(v); }
 
 QStringList groups()
 {
@@ -323,7 +327,7 @@ QString autoDir()
 {
     const QString custom = QSettings().value("autosave/dir").toString().trimmed();
     if (!custom.isEmpty()) return custom;
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath(QStringLiteral("eter/settings-backups"));
+    return station::dataDir() + QStringLiteral("/settings-backups");
 }
 void setAutoDir(const QString &dir) { QSettings().setValue("autosave/dir", dir.trimmed()); }
 QDateTime autoLast() { return QSettings().value("autosave/lastSave").toDateTime(); }

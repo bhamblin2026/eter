@@ -49,7 +49,7 @@ RemoteLogDialog::RemoteLogDialog(QWidget *parent) : QDialog(parent)
     v->addLayout(top);
     table_ = new QTableWidget(0, 5);
     table_->setObjectName("remoteLogTable");
-    table_->setHorizontalHeaderLabels({TR("Mikor"), TR("Ki"), TR("Honnan"), TR("Hol"), TR("Mit")});
+    table_->setHorizontalHeaderLabels({TR("Mikor"), TR("Felhasználó"), TR("Honnan"), TR("Hol"), TR("Mit")});
     table_->verticalHeader()->hide();
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -133,7 +133,7 @@ void RemoteLogDialog::saveCsv()
         if (!s.isEmpty() && QStringLiteral("=+-@").contains(s[0])) s.prepend(QLatin1Char('\''));
         return QStringLiteral("\"") + s.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QStringLiteral("\"");
     };
-    QString out = QChar(0xFEFF) + QStringList{field(TR("Mikor")), field(TR("Ki")), field(TR("Honnan")), field(TR("Hol")), field(TR("Mit"))}.join(QLatin1Char(';')) + QStringLiteral("\r\n");
+    QString out = QChar(0xFEFF) + QStringList{field(TR("Mikor")), field(TR("Felhasználó")), field(TR("Honnan")), field(TR("Hol")), field(TR("Mit"))}.join(QLatin1Char(';')) + QStringLiteral("\r\n");
     for (const rmtlog::Entry &e : std::as_const(shown_))
         out += QStringList{field(eter::local(e.at).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))), field(e.who), field(e.from), field(e.area), field(e.what)}.join(QLatin1Char(';')) + QStringLiteral("\r\n");
     f.write(out.toUtf8());

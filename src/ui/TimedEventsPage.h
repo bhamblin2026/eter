@@ -44,6 +44,8 @@ private:
     void remove();
     void markDirty();
     void updateSource();
+    void updateProgram();                   // a védett műsor beállításainak összegzése és az ütközések
+    void editProgram();
     void reloadPlaylists();
 
     Database *db_;
@@ -53,6 +55,9 @@ private:
     QPushButton *chooseItem_, *save_, *delete_, *new_;
     QComboBox *playlist_, *action_;
     QTimeEdit *time_;
+    QLabel *programNote_, *clash_;
+    QPushButton *programBtn_;
+    QString program_;                       // GuardSettings JSON
     QDateEdit *date_;
     QCheckBox *days_[7];
     QCheckBox *enabled_;

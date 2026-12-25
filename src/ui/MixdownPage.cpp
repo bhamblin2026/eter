@@ -1,3 +1,5 @@
+#include "ui/Access.h"
+#include "core/Station.h"
 #include "core/StationTime.h"
 #include "Theme.h"
 #include "i18n.h"
@@ -532,6 +534,7 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     bl->addWidget(saveBtn);
     bl->addSpacing(12);
     playBtn_ = new QPushButton(TR("▶ Előhallgatás innen"));
+    Access::free(playBtn_);
     playBtn_->setToolTip(TR("A piros vonaltól másfél percet kever ki és játszik le az előhallgatáson"));
     bl->addWidget(playBtn_);
     envBtn_ = new QPushButton(TR("Hangerőgörbe"));
@@ -620,6 +623,7 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     trKind_ = new QLabel;
     trKind_->setObjectName("muted");
     trPlay_ = new QPushButton(TR("▶ Átmenet meghallgatása"));
+    Access::free(trPlay_);
     trAuto_ = new QPushButton(TR("Vissza automatikusra"));
     trHead->addWidget(trTitle_);
     trHead->addWidget(trKind_);
@@ -664,9 +668,11 @@ MixdownPage::MixdownPage(Database *db, eter::Engine *engine, QWidget *parent)
     rl->setContentsMargins(8, 8, 8, 8);
     auto *rs = new QHBoxLayout;
     libSearch_ = new QLineEdit;
+    Access::free(libSearch_);
     libSearch_->setPlaceholderText(TR("Keresés…"));
     libSearch_->setClearButtonEnabled(true);
     libCat_ = new QComboBox;
+    Access::free(libCat_);
     libCat_->setMaximumWidth(190);
     libCat_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     libCat_->setMinimumContentsLength(15);
@@ -1452,7 +1458,7 @@ void MixdownPage::recordVoiceTrack()
     first = first > size_t(kRate) / 10 ? first - kRate / 10 : 0;
     last = std::min(samples.size(), last + size_t(kRate) / 4);
     // Mono 16 bites WAV a voice trackek mappájába.
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/eter/voicetracks");
+    const QString dir = station::dataDir() + QStringLiteral("/voicetracks");
     QDir().mkpath(dir);
     const QDateTime now = eter::wallNow();
     const QString path = dir + QStringLiteral("/mixdown-vt-%1.wav").arg(now.toString("yyyyMMdd-HHmmss"));

@@ -7,6 +7,7 @@
 #include "Widgets.h"
 #include "audio/Decoder.h"
 #include "audio/Engine.h"
+#include "core/CartNumbers.h"
 #include "i18n.h"
 
 #include <QApplication>
@@ -112,7 +113,7 @@ int newVersion(Database *db, int srcId, const QString &path, QString *err)
     {
         Database::Batch batch(db);
         if (src.cartNo <= 0 || src.version <= 0) {
-            if (src.cartNo <= 0) src.cartNo = db->nextCartNo();
+            if (src.cartNo <= 0) src.cartNo = db->nextCartNo(src.kind, src.categoryId);
             src.version = 1;
             db->setItemSpot(src);
         }
@@ -410,6 +411,12 @@ SpotEditor::SpotEditor(Database *db, Engine *engine, const Backend &b, int itemI
     verMenu->addAction(TR("Felvétellel…"), this, [this] { if (saveFirst()) emit newVersionRequested(item_.id, 1); });
     verMenu->addAction(TR("Hang nélkül (a felvétel később készül)"), this, [this] { if (saveFirst()) emit newVersionRequested(item_.id, 2); });
     addVer->setMenu(verMenu);
+    auto *rotation = new QPushButton(TR("Rotáció…"));
+    rotation->setObjectName("spotRotation");
+    rotation->setAutoDefault(false);
+    rotation->setToolTip(TR("Változatok és rotáció: melyik változat mikor és milyen arányban szóljon"));
+    connect(rotation, &QPushButton::clicked, this, [this] { if (saveFirst() && item_.cartNo > 0) emit cartRequested(item_.cartNo); });
+    verHead->addWidget(rotation);
     verHead->addWidget(addVer);
     versions_ = new QTableWidget(0, 5);
     versions_->setHorizontalHeaderLabels({TR("Szám"), TR("Cím"), TR("Hossz"), TR("Érvényes eddig"), TR("Állapot")});
@@ -423,7 +430,7 @@ SpotEditor::SpotEditor(Database *db, Engine *engine, const Backend &b, int itemI
     versions_->setColumnWidth(3, 140);
     versions_->setColumnWidth(4, 110);
     versions_->setFixedHeight(156);
-    versions_->setToolTip(TR("Dupla kattintás: ennek a változatnak a szerkesztése. A kampányban a változatok felváltva mennek."));
+    versions_->setToolTip(TR("Dupla kattintás: ennek a változatnak a szerkesztése. A kampányban a változatok felváltva mennek, vagy a szám rotációja szerint, ha be van kapcsolva."));
     v->addWidget(versions_);
 
     status_ = new QLabel;
@@ -484,7 +491,7 @@ SpotEditor::SpotEditor(Database *db, Engine *engine, const Backend &b, int itemI
     });
     connect(enabled_, &QCheckBox::toggled, this, &SpotEditor::markDirty);
     connect(nextNo, &QPushButton::clicked, this, [this] {
-        number_->setValue(db_->nextCartNo());
+        number_->setValue(db_->nextCartNo(item_.kind, item_.categoryId));
         version_->setValue(1);
     });
     connect(cueIn_, &QDoubleSpinBox::valueChanged, this, [this](double s) {
@@ -798,7 +805,7 @@ void SpotEditor::wizard()
         }
     }
     if (num->isChecked()) {
-        number_->setValue(db_->nextCartNo());
+        number_->setValue(db_->nextCartNo(item_.kind, item_.categoryId));
         version_->setValue(1);
     }
     if (valid->isChecked()) {
@@ -904,6 +911,11 @@ bool SpotEditor::save()
         for (const Item &v : db_->itemVersions(no)) freeV = std::max(freeV, v.version + 1);
         return fail(TR("A %1 szám már foglalt: „%2”. A következő szabad változat: %3.").arg(o.number(), o.title).arg(freeV), version_);
     }
+    if (no != item_.cartNo || ver != item_.version) {
+        const cartno::Check c = cartno::check(db_, no, ver, item_.id);
+        if (c.level == cartno::Check::Refuse) return fail(c.text, number_);
+        if (c.level == cartno::Check::Ask && QMessageBox::question(this, TR("Szám"), c.text + QLatin1Char('\n') + TR("Mégis ezt a számot kapja?")) != QMessageBox::Yes) return fail(c.text, number_);
+    }
     const qint64 in = qint64(std::llround(cueIn_->value() * 1000)), out = qint64(std::llround(cueOut_->value() * 1000));
     if (item_.hasAudioFile() && ((out > 0 && out <= in) || (durMs_ > 0 && in >= durMs_))) return fail(TR("A Cue Out a kezdőpont után kell legyen."), cueOut_);
     const int f = fromOn_->isChecked() ? Item::dayKey(from_->date()) : 0, u = untilOn_->isChecked() ? Item::dayKey(until_->date()) : 0;
@@ -915,6 +927,7 @@ bool SpotEditor::save()
     if (!mask) return fail(TR("Legalább egy nap legyen bejelölve. Ha nem mehet adásba, az Ütemezhető jelölést vedd ki."), days_[0]);
     if (coop_->isChecked() && coopName_->text().trimmed().isEmpty()) return fail(TR("Add meg a közös reklám partnerét, vagy vedd ki a jelölést."), coopName_);
 
+    bool numbered = true;
     {
         Database::Batch batch(db_);
         if (title != item_.title) db_->setItemTitleArtist(item_.id, title, item_.artist);
@@ -927,7 +940,7 @@ bool SpotEditor::save()
         it.coopName = coop_->isChecked() ? coopName_->text() : QString();
         it.coopPct = coop_->isChecked() ? coopPct_->value() : 0;
         it.validDays = mask;
-        db_->setItemSpot(it);
+        numbered = db_->setItemSpot(it);
         db_->setItemNotes(item_.id, comment_->toPlainText(), item_.ending, item_.restHours);
         db_->setItemValidity(item_.id, f, u, fm, um);
         if (in != item_.cueInMs) db_->setItemMarkers(item_.id, in, item_.introMs, item_.userMixOutMs);
@@ -950,11 +963,12 @@ bool SpotEditor::save()
     item_ = db_->item(item_.id);
     loading_ = true;
     version_->setValue(item_.version);
+    if (!numbered) number_->setValue(item_.cartNo);
     loading_ = false;
     setDirty(false);
     loadVersions();
     updateInfo();
-    status_->setText(TR("Elmentve."));
+    status_->setText(numbered ? TR("Elmentve.") : TR("Elmentve, de a számot közben más elem kapta meg."));
     db_->notifyItemsChanged();
     emit saved(item_.id);
     return true;

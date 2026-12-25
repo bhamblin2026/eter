@@ -5,6 +5,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 
 struct GenerateResult {
     int hours = 0;          // ennyi órához készült playlist
@@ -59,6 +60,9 @@ public:
     // újra elkészíti; különben a már elkészült órák maradnak.
     GenerateResult generateHours(QVector<QDateTime> hours, const QDateTime &now, bool replace);
 
+    // Mielőtt egy újragenerálás kicserélné az órákat (a változat mentéséhez): a megadott órák, vagy fromKey-től minden.
+    std::function<void(const QVector<int> &keys, int fromKey)> beforeReplace;
+
     // Ezek az elemek nem kerülnek be (például mert a fájljuk nem érhető el).
     void setUnavailable(const QSet<int> &itemIds) { unavailable_ = itemIds; }
     // Külső playlistek (figyelt mappa): a „Külső playlist” sémájú és a séma nélküli órák ebből készülnek.
@@ -83,6 +87,12 @@ public:
     static int keyOf(const QDateTime &t) { return eter::keyOf(t); }
 
 private:
+    // Zárolt sorok az újragenerált órában: a régi időpontjuk közelébe kerülnek vissza, és annyi új zene marad ki, amennyi a hosszuk.
+    struct Held { int entry = 0; qint64 atMs = 0; int cluster = 0; };
+    void noteLocks(const QVector<int> &keys, int fromKey);
+    void settleLocks(int key);
+    QHash<int, QVector<Held>> held_;           // óra → a zárolt sorai (a törlés előtt)
+
     Database *db_;
     class ExternalPlaylists *ext_ = nullptr;
     QSet<int> unavailable_;

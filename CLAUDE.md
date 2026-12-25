@@ -30,10 +30,10 @@ Kiadásonként: `CMakeLists.txt` verzió, `CHANGELOG.md` új szakasz (angolul, l
 
 ## Fordítás
 1. Az új szöveg magyarul kerül a forrásba: `TR("...")`. Paraméter: `TR("%1 elem").arg(n)`.
-2. Fordítás hozzáadása a `i18n/en.json`, `de.json`, `nl.json` fájlokba (a kulcs a magyar szöveg *a forrás szerinti, escape-elt alakban*,
+2. Fordítás hozzáadása a `i18n/en.json`, `de.json`, `nl.json`, `pt.json`, `fr.json` fájlokba (a kulcs a magyar szöveg *a forrás szerinti, escape-elt alakban*,
    például a `\` kétszeres; indent=1, `ensure_ascii=False`, záró újsor).
 3. `python3 scripts/gen_i18n.py` → `src/i18n_*.cpp` (ezeket nem kézzel szerkesztjük).
-A német/holland fordítás gépi; anyanyelvi átnézés várat magára.
+A német, holland, portugál és francia fordítás gépi; anyanyelvi átnézés várat magára. A franciában a „: ; ? ! » %” előtt nem törhető szóköz áll. A böngészős oldalak (`resources/remote/*.js`) szótára külön van.
 
 ## Teszt: fejlesztői kapcsolók
 Nincs egység-teszt keretrendszer; a `src/main.cpp`-ben `ETER_…_TEST` környezeti változók futtatnak célzott ellenőrzést felület nélkül:
@@ -81,8 +81,54 @@ egy ideiglenes mappa legyen, hogy a felhasználó adatai ne keveredjenek.
   `scripts/nexgen/rows.py` (soronként: rész, fejezet, követelmény, állapot, megjegyzés, becsült munka); módosítás után
   `python3 scripts/nexgen/build.py`, majd a képletek újraszámolása (LibreOffice) – a kiadott xlsx ebből készül.
 
+## Rögzített viselkedés: kitöltés a fix pontok előtt (a felhasználó kérése, 2026-12-25)
+**Új funkció ezt nem változtathatja meg; csak kifejezett kérésre módosítható.** A 0.137.1 szabálya (`planAdjust`, `gapFillOne`, `replacePoorFiller`, `pickHardFiller`,
+`Scheduler` `fillUntil`):
+- „Automatikus kitöltés, rövidítés és csere”: hiánynál és túllógásnál is cserélhet egy-két ütemezett dalt, hogy a fix pont előtti dal végigszóljon.
+- Dal csak pontos csere miatt marad ki, töltelék miatt nem. Olyan dal, amelynek a 70 %-ánál kevesebb szólna el, csak végszükségben kerül be (különben csend lenne).
+- Annyi hiányért, amennyivel a hard pont korábban indulhat (`hard_early_s`, 20 mp), nem kerül be semmi.
+- A sima „automatikus kitöltés” nem vesz ki dalt a listából.
+Minden kiadás előtt: `sh scripts/check_fix_fill.sh` (kilépési kód 0). Zárolásnál, importnál és minden új funkciónál is hibátlannak kell maradnia.
+
+## Zárolás, változatok, logimport (0.138.0)
+- Kézi playlist-módosítás csak `LockGate`-en át (`MainWindowLocks.cpp`); a program saját művelete `++lockPass_ … --lockPass_` közé kerül, hogy ne nyisson ablakot adás közben.
+- Távoli művelet előtt `lockProblem()`; a zárolt rész csak a stúdióban oldható fel. Automatika: `rowLock(row)` ≠ 0 → nem marad ki, nem cserélődik.
+- Órák tartalmát cserélő új funkció: `saveDayVersion()` előtte, `applyDayPlan()` a cseréhez.
+
+## Vészhelyzeti műsor (0.140.0)
+`EmergencyPlayout` saját csatornákon (Emg1, Emg2) szól, a `rows_`-t és az adatbázist nem érinti; a döntés a `MainWindowEmergency.cpp`-ben van. Ami a normál
+műsort magától indítja, annak nézni kell az `emergencyPlaying()`-et. Betöltés előtt a `holdForOutage()` dönt: kiesett meghajtónál a sorok várakoznak.
+
+## Belépés és jogok (0.141.0)
+Az `Access` eseményszűrője csak a kezelőfelületet szűri, a `tag`-elt területek szerint (`MainWindow::setupAccess`). Új panelnél, lapnál, menüpontnál meg kell adni a
+jogát; a csak nézetet váltó vezérlő `Access::free`. Ami billentyűről vagy ablak nélkül indul, ott `Access::allow` kell. Adatmappa mindig `station::dataDir()`.
+
+## Hangbuszok (0.142.0)
+A buszokat a PGM eszközének hangszála keveri (`Engine.cpp` dataCallback, `busMaster`); kikapcsolva a jel útja a régi. Ami a lejátszókat az adás szempontjából nézi,
+annak az `onProgramBus()`-t is nézni kell. Automata módban A, B, C mindig PGM (`ensureProgramBus`). Teszt több hangkártyával: PulseAudio null-sinkek.
+
+## Böngészős voice track (0.143.0)
+`net/RemoteVt` (kérések, beérkezett lista: `voicetracks/inbox.json`), `MainWindowVt.cpp` (óra a telefonnak, elhelyezés), `resources/remote/vt.*`.
+A jóváhagyás az alapértelmezés; a `VtDirect` jog sem tesz be semmit megváltozott, készenlétben álló vagy zárolt helyre. A böngészőből jött felvétel
+átmenetét az automatikus mix nem számolja újra (`vtAsRecorded`). A `/vt` oldal CSP-je tiltja az evalt; a teszt: `/tmp/h/vtrun.sh` mintájára Chrome-mal.
+
+## Cart-számok (0.144.0)
+`core/CartNumbers` (alak, tartományok, `settings.numbering`), `cart_numbers` (a kulcs őrzi az egyediséget; törölt elemé és foglalásé is), `cart_history`.
+Számot csak a `Database::setItemNumber` (vagy a `setItemSpot`) írhat; nyers SQL írás után `cartno::reconcile`. A szám megjelenítése mindig
+`Item::number()` / `cartno::format`, a keresés `cartno::matches`. Tartomány nélkül minden úgy megy, mint a 0.143.0-ban: magától semmi nem kap számot.
+A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi; a zenék nem kapnak maguktól számot; a változat (0.145.0) betöltéskor dől el.
+
+## Változatok és rotáció (0.145.0)
+
+- `playlist_entries.rot`: 0 rögzített, 1 rotál (a sorban a várható változat áll), 2 eldőlt. Csak `decideVersion()` dönt, a lejátszóba töltéskor; a várhatót
+  `expectVersions()` tartja karban. Új betöltési út is a `loadIntoPlayer()`-en vagy a `decideVersion()`-en menjen át.
+- A választás csak a `cartrot::Rotations`-ban van. Aki előre tervez (ütemező, reklámtervező), ugyanabból az állapotból léptesse: `setWaiting`, `advanceTo`,
+  `peek`, `next`; mentés (`commit`) csak valódi lejátszáskor.
+- Töltelék sor és védett műsor eleme nem rotál (rot = 0). A fix pont előtti kitöltés szabálya nem változott, csak a várható változat hosszával számol.
+- A tartalék szám eleme várakozás közben csak a képernyőn áll a sorban (`Row::rotOwn`); mentéshez `ownItem()`.
+
 ## Kézbesítés
-- Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14).
+- Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 
 ## Az állomás ideje (0.130.0)
 - Minden idő az `eter::` függvényekből jön (`src/core/StationTime.h`): `now()`, `today()`, `local(secs)`, `at(dátum, idő)`, `dayStart()`. `QDateTime::currentDateTime()` és

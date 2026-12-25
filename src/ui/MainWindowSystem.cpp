@@ -1,8 +1,10 @@
 // Állomásállapot és vészhelyzet, a munkaterek (lapok) sorrendje és elférése, a Rendszer oldal adatai.
+#include "Access.h"
 #include "MainWindow.h"
 #include "PlaylistTable.h"
 
 #include "SystemPage.h"
+#include "EmergencyPlayout.h"
 #include "Theme.h"
 #include "UiCustom.h"
 #include "audio/ProgramLogger.h"
@@ -36,12 +38,16 @@ using eter::Engine;
 // Miért van vészhelyzet; üres = nincs. Kézi jelzés, tartós csend Automata módban, vagy minden bekapcsolt stream kiesett.
 QString MainWindow::emergencyReason() const
 {
+    if (emergencyPlaying()) return TR("vészhelyzeti műsor szól: „%1” (%2)").arg(emg_->listName(), emergencyCauseText());
     if (emergencyManual_) return TR("kézi jelzés");
+    if (emgOffer_ >= 0) return emergencyCauseText();
     QSettings s;
     const int secs = s.value(QStringLiteral("emergency/silenceS"), 10).toInt();
     if (secs > 0 && mode_ == Auto && !playoutHeld_ && hadPlayback_ && !stoppedByUser_ && !micOn_ && lastSoundMs_ > 0) {
         const qint64 quiet = QDateTime::currentMSecsSinceEpoch() - lastSoundMs_;
-        if (quiet >= secs * 1000LL) return TR("csend az adásban %1 mp óta").arg(quiet / 1000);
+        // Természetes lejátszásnál a felvétel csendje szándékos: legalább egy percig nem riaszt.
+        const Row *air = onAirPlayer() >= 0 ? const_cast<MainWindow *>(this)->rowById(players_[onAirPlayer()]->rowId) : nullptr;
+        if (quiet >= (air && air->natural ? std::max(60, secs) : secs) * 1000LL) return TR("csend az adásban %1 mp óta").arg(quiet / 1000);
     }
     if (s.value(QStringLiteral("emergency/streams"), true).toBool() && streams_) {
         int on = 0;
@@ -95,6 +101,7 @@ void MainWindow::setEmergencyManual(bool on)
 void MainWindow::openEmergencyMenu()
 {
     QMenu m(this);
+    Access::tag(&m, Access::Emergency);
     if (emergencyOn_) {
         m.addAction(TR("VÉSZHELYZET: %1").arg(emergencyWhy_))->setEnabled(false);
         m.addSeparator();
@@ -107,7 +114,9 @@ void MainWindow::openEmergencyMenu()
     if (emergencyManual_) m.addAction(TR("A kézi jelzés vége"), this, [this] { setEmergencyManual(false); });
     else m.addAction(TR("Vészhelyzet jelzése"), this, [this] { setEmergencyManual(true); });
     m.addSeparator();
-    m.addAction(TR("Beállítások…"), this, [this] { openSettingsPage(TR("Állomás és rendszer")); });
+    fillEmergencyMenu(&m);
+    m.addSeparator();
+    Access::free(m.addAction(TR("Beállítások…"), this, [this] { openSettingsPage(TR("Vészhelyzeti műsor")); }));
     m.exec(emergencyBtn_->mapToGlobal(QPoint(0, emergencyBtn_->height())));
 }
 
@@ -115,7 +124,7 @@ void MainWindow::syncEmergencyUi()
 {
     if (!emergencyBtn_) return;
     emergencyBtn_->setText(emergencyOn_ ? TR("VÉSZHELYZET") : TR("Vészhelyzet…"));
-    if (!emergencyOn_) emergencyBtn_->setToolTip(TR("Kézi vészhelyzet-jelzés: csak jelez, a playlistet nem változtatja"));
+    if (!emergencyOn_) emergencyBtn_->setToolTip(TR("Vészhelyzet jelzése, vagy a vészhelyzeti műsor indítása"));
     const QColor c = theme::stateColor("emergency").isValid() ? theme::stateColor("emergency") : QColor(QStringLiteral("#b4141a"));
     theme::rawCss(emergencyBtn_);
     emergencyBtn_->setStyleSheet(emergencyOn_ ? QStringLiteral("QPushButton { background: %1; color: %2; border: 1px solid %1; font-weight: 700; padding: 0 8px; }")

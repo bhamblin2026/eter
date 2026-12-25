@@ -13,7 +13,7 @@ using remotectl::HttpRequest;
 using remotectl::HttpResponse;
 
 namespace {
-constexpr int kMaxConns = 64, kMaxPerPeer = 16, kMaxAudio = 64 * 1024;
+constexpr int kMaxConns = 64, kMaxPerPeer = 16, kMaxAudio = 64 * 1024, kMaxVt = 256 * 1024;
 constexpr int kBlockFrames = 960;                    // 20 ms
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 const QString kArea = QStringLiteral("Távoli mikrofon");
@@ -133,14 +133,14 @@ void MicServer::readable(QSslSocket *s)
         c.buf += s->readAll();
         c.last = nowMs();
         if (c.busy || c.down) {                      // válasz előtt újabb kérés: a böngésző ilyet nem küld
-            if (c.buf.size() > remotectl::kMaxHttpHeader + kMaxAudio) drop(s);
+            if (c.buf.size() > remotectl::kMaxHttpHeader + kMaxVt) drop(s);
             return;
         }
         if (c.buf.isEmpty()) return;
         HttpRequest rq;
         qsizetype used = 0;
         const int bad = remotectl::parseHttp(c.buf, &rq, &used, [](const QString &path) {
-            return path == QLatin1String("/api/mic/up") ? kMaxAudio : remotectl::kMaxHttpBody;
+            return path == QLatin1String("/api/mic/up") ? kMaxAudio : path == QLatin1String("/api/vt/up") ? kMaxVt : remotectl::kMaxHttpBody;
         });
         if (bad < 0) return;                         // még jön
         if (bad > 0) {

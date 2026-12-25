@@ -10,7 +10,7 @@ fordítani, majd ellenőrzi és visszaolvassa a kitöltött táblázatot.
   import <nyelv> <fájl.csv> [--name "Español"] [--locale es_ES] [--source]
         A kitöltött táblázat ellenőrzése és mentése.
         Alapból a translations/<nyelv>.json fájlba kerül (futásidőben betölti az Éter, nem kell újrafordítani).
-        --source: a beépített nyelvek (en, de, nl, pt) forrásába, az i18n/<nyelv>.json-ba ír
+        --source: a beépített nyelvek (en, de, nl, pt, fr) forrásába, az i18n/<nyelv>.json-ba ír
         (utána: python3 scripts/gen_i18n.py és újrafordítás).
   check <nyelv | fájl.json>
         Egy fordítófájl ellenőrzése és a lefedettség kiírása.
@@ -21,7 +21,7 @@ szöveggel; az érték ne tartalmazzon egyenes idézőjelet (helyette „ ” va
 import argparse, csv, io, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BUILTIN = ('en', 'de', 'nl', 'pt')
+BUILTIN = ('en', 'de', 'nl', 'pt', 'fr')
 
 
 def load_json(path):

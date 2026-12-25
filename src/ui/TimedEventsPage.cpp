@@ -1,7 +1,10 @@
+#include "ui/Access.h"
 #include "TimedEventsPage.h"
 #include "Widgets.h"
 #include "i18n.h"
 #include "Library.h"
+#include "MainWindow.h"
+#include "ProgramDialog.h"
 #include "SchedulerPage.h"
 #include "Theme.h"
 
@@ -37,6 +40,7 @@ QString TimedEventsPage::actionText(const QString &action)
 {
     if (action == QLatin1String("start")) return TR("Azonnal indul");
     if (action == QLatin1String("end")) return TR("A playlist végére");
+    if (action == QLatin1String("program")) return TR("Védett műsorként indul");
     return TR("Következőként");
 }
 
@@ -244,10 +248,27 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     action_->addItem(actionText("next"), QStringLiteral("next"));
     action_->addItem(actionText("end"), QStringLiteral("end"));
     action_->addItem(actionText("start"), QStringLiteral("start"));
+    action_->addItem(actionText("program"), QStringLiteral("program"));
+    action_->setItemData(3, TR("Öt perccel előbb bekerül a playlistbe; az időpontban elindul, és a végéig fix pont, időzítés és igazítás nem bontja meg, több órán át sem. A lefedett órák eredeti műsorát félreteszi."), Qt::ToolTipRole);
     action_->setItemData(0, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban a „Fix időpontkor” szabály szerint indul (kiúsztatja vagy megvárja a szóló elemet). Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
     action_->setItemData(1, TR("A kézzel betett elemek után, a playlist végére kerül"), Qt::ToolTipRole);
     action_->setItemData(2, TR("Öt perccel előbb bekerül a playlistbe, fix időponttal; az időpontban elindul, a szóló elemet kiúsztatja – manuális módban is. Az óraséma ugyanerre az időre eső fix eleme utána szól."), Qt::ToolTipRole);
     rv->addWidget(action_);
+    auto *pr = new QHBoxLayout;
+    programNote_ = new QLabel;
+    programNote_->setObjectName("small");
+    programNote_->setWordWrap(true);
+    programBtn_ = new QPushButton(TR("Beállítások…"));
+    programBtn_->setObjectName("timedProgram");
+    pr->addWidget(programNote_, 1);
+    pr->addWidget(programBtn_, 0, Qt::AlignTop);
+    rv->addLayout(pr);
+    connect(programBtn_, &QPushButton::clicked, this, &TimedEventsPage::editProgram);
+    clash_ = new QLabel;
+    clash_->setObjectName("timedClash");
+    clash_->setWordWrap(true);
+    clash_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::c("#f5a524").name()));
+    rv->addWidget(clash_);
     enabled_ = new QCheckBox(TR("Aktív"));
     rv->addWidget(enabled_);
     nextRun_ = new QLabel;
@@ -280,6 +301,7 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
         clearForm();
     });
     connect(table_, &QTableWidget::itemSelectionChanged, this, &TimedEventsPage::showCurrent);
+    Access::tagClick(table_);
     connect(table_, &QTableWidget::cellClicked, this, [this](int r, int c) {
         // Az „Aktív” oszlopra kattintva be- és kikapcsol.
         if (c != 0 || r < 0 || r >= events_.size()) return;
@@ -311,6 +333,9 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     for (QCheckBox *c : days_)
         connect(c, &QCheckBox::toggled, this, [this](bool on) { if (on) weekly_->setChecked(true); markDirty(); });
     connect(action_, &QComboBox::activated, this, &TimedEventsPage::markDirty);
+    connect(action_, &QComboBox::currentIndexChanged, this, &TimedEventsPage::updateProgram);
+    connect(time_, &QTimeEdit::timeChanged, this, &TimedEventsPage::updateProgram);
+    connect(playlist_, &QComboBox::currentIndexChanged, this, &TimedEventsPage::updateProgram);
     connect(enabled_, &QCheckBox::toggled, this, &TimedEventsPage::markDirty);
     connect(save_, &QPushButton::clicked, this, &TimedEventsPage::save);
     connect(delete_, &QPushButton::clicked, this, &TimedEventsPage::remove);
@@ -410,6 +435,7 @@ void TimedEventsPage::clearForm()
     once_->setChecked(true);
     for (QCheckBox *c : days_) c->setChecked(false);
     action_->setCurrentIndex(0);
+    program_.clear();
     enabled_->setChecked(true);
     delete_->setEnabled(false);
     loading_ = false;
@@ -471,6 +497,7 @@ void TimedEventsPage::showCurrent()
         weekly_->setChecked(true);
     }
     for (int d = 0; d < 7; ++d) days_[d]->setChecked(e.weekdays & (1 << d));
+    program_ = e.program;
     action_->setCurrentIndex(std::max(0, action_->findData(e.action)));
     enabled_->setChecked(e.enabled);
     delete_->setEnabled(true);
@@ -489,6 +516,70 @@ void TimedEventsPage::updateSource()
     playlist_->setEnabled(srcPlaylist_->isChecked());
     date_->setEnabled(once_->isChecked());
     for (QCheckBox *c : days_) c->setEnabled(weekly_->isChecked());
+    updateProgram();
+}
+
+// A védett műsor hossza a jelenlegi beállításokkal, és hogy melyik másik időzítés esik bele (az aznap kimarad).
+void TimedEventsPage::updateProgram()
+{
+    const bool on = action_->currentData().toString() == QLatin1String("program");
+    programNote_->setVisible(on);
+    programBtn_->setVisible(on);
+    clash_->clear();
+    auto lengthOf = [this](const TimedEvent &e, const GuardSettings &s) {
+        qint64 ms = 0;
+        if (e.itemId) ms = MainWindow::programItemMs(db_->item(e.itemId), s.natural);
+        else
+            for (const Item &it : db_->savedPlaylistItems(e.playlistId)) ms += MainWindow::programItemMs(it, s.natural);
+        return ms;
+    };
+    const QDateTime now = eter::now();
+    QStringList hits;
+    if (on) {
+        const GuardSettings s = GuardSettings::fromJson(program_);
+        TimedEvent e;
+        e.itemId = srcItem_->isChecked() ? itemId_ : 0;
+        e.playlistId = srcItem_->isChecked() ? 0 : playlist_->currentData().toInt();
+        const qint64 ms = lengthOf(e, s);
+        QStringList t{s.protect ? TR("Védelem a teljes műsorra") : TR("Védelem nélkül")};
+        if (s.natural) t << TR("természetes lejátszás");
+        const QTime from = time_->time();
+        programNote_->setText(t.join(QStringLiteral(", ")) + QLatin1Char('.')
+                              + (ms > 0 ? QLatin1Char('\n') + TR("Szól: %1 – %2").arg(from.toString(QStringLiteral("HH:mm:ss")), from.addMSecs(int(ms % 86400000)).toString(QStringLiteral("HH:mm:ss"))) : QString()));
+        if (s.protect && ms > 0)
+            for (const TimedEvent &x : std::as_const(events_)) {
+                if (x.id == editingId_ || !x.enabled) continue;
+                const int d = (x.timeS - QTime(0, 0).secsTo(from) + 86400) % 86400;
+                if (d * 1000LL >= ms || (d == 0 && x.action == QLatin1String("program"))) continue;
+                hits << QStringLiteral("%1 %2").arg(QTime(0, 0).addSecs(x.timeS).toString(QStringLiteral("HH:mm")), x.label);
+            }
+        if (!hits.isEmpty()) clash_->setText(TR("A műsorba esik, ezért azokon a napokon kimarad: %1.").arg(hits.mid(0, 4).join(QStringLiteral(", ")) + (hits.size() > 4 ? QStringLiteral(" …") : QString())));
+    } else if (editingId_) {
+        // Ez az időzítés esik-e egy védett műsorba a következő alkalmával.
+        for (const TimedEvent &me : std::as_const(events_)) {
+            if (me.id != editingId_ || !me.enabled) continue;
+            const QDateTime at = nextOccurrence(me, now);
+            if (!at.isValid()) break;
+            for (const TimedEvent &x : std::as_const(events_)) {
+                if (!x.enabled || x.action != QLatin1String("program")) continue;
+                const GuardSettings s = GuardSettings::fromJson(x.program);
+                const QDateTime p = nextOccurrence(x, at.addSecs(-86400));
+                if (!s.protect || !p.isValid() || p > at || p.msecsTo(at) >= lengthOf(x, s)) continue;
+                clash_->setText(TR("A következő alkalma (%1) a „%2” védett műsorba esik, ezért aznap kimarad.").arg(i18n::locale().toString(at, TR("MMM d. HH:mm")), x.label));
+            }
+        }
+    }
+    clash_->setVisible(!clash_->text().isEmpty());
+}
+
+void TimedEventsPage::editProgram()
+{
+    ProgramDialog d(db_, ProgramDialog::Settings, this);
+    d.setSettings(GuardSettings::fromJson(program_));
+    if (d.exec() != QDialog::Accepted) return;
+    program_ = d.settings().toJson();
+    updateProgram();
+    markDirty();
 }
 
 void TimedEventsPage::markDirty()
@@ -535,6 +626,7 @@ void TimedEventsPage::save()
         }
     }
     e.action = action_->currentData().toString();
+    e.program = e.action == QLatin1String("program") ? GuardSettings::fromJson(program_).toJson() : QString();
     e.enabled = enabled_->isChecked();
     const QDateTime now = eter::now();
     if (once_->isChecked() && eter::at(e.date, t) <= now) {

@@ -1,5 +1,241 @@
 # Changelog
 
+## 0.146.0
+
+### Added
+- **French interface** (*Settings → Language → Français*): all 6255 texts, French date and number formats, and the browser pages (remote control, remote
+  microphone, voice track), which follow the language of the browser. Corrections from native speakers are welcome, see
+  [Translating](docs/TRANSLATING.md).
+- Artist biographies from TheAudioDB in French and Portuguese, where available.
+
+### Fixed
+- In the log of remote changes, the history of numbers and the received voice tracks, a column heading said “Off” instead of the user or the device in
+  every language except Hungarian.
+- In languages with longer words, buttons of the scheduler covered the week grid selector.
+
+## 0.145.0
+
+### Added
+- **Versions and rotation**: a cart number with several versions can rotate in order, at random or by weight, optionally never the same one twice in a row.
+  Expired, disabled and missing versions and those outside their dayparts are left out. See [Versions and rotation](docs/cart-rotation.md).
+- The version is decided when the row is loaded into a player. Until then the playlist shows the expected one, and it follows every change.
+- If no version can play: skip the row with a warning, play another number, or play the most recently valid version (not for ads).
+- *Fix version* and *Back to rotation* in the context menu of the playlist. *Load by number* with a version keeps that version.
+- Rotating numbers in the scheduler, in ad campaigns and on the cartwall.
+- A window for the versions of a number, with a preview of the next ten plays.
+
+### Changed
+- The time before a fixed point is filled by the same rule as before; for rotating numbers it uses the length of the expected version.
+- Database schema 41.
+
+## 0.144.0
+
+### Added
+- **Numbering** (*Settings → Numbering*): the form of cart numbers (short, or up to 7 + 3 digits with leading zeros), ranges for types and categories,
+  automatic numbers for new items, blocked ranges and rules. The defaults keep everything as it was. See [Cart numbers](docs/cart-numbers.md).
+- **Manage numbers** (*Database → Manage numbers…*): occupancy of each range, reservations, conflicts, items without a number, bulk assignment and
+  renumbering with a preview, CSV import and export, and a history that can be undone.
+- A number and version can belong to one item only, enforced by the database, also between two computers.
+- Numbers in the playlist, on the players and on the cartwall (optional), a *Number* column in the library, and number and version in the item editor.
+- **Load by number** (Ctrl+G) into the playlist, a player or the cartwall. The library search finds numbers.
+- The columns of the library can be shown and hidden by right-clicking the header.
+
+### Changed
+- Database schema 40.
+
+## 0.143.0
+
+### Added
+- **Voice tracking in the browser** (*Settings → Remote microphone → Voice track from the browser*, off by default): a paired phone, tablet or laptop
+  downloads an hour with the end and the beginning of the songs, records speech between them, also without a connection, and sends only the voice.
+  The transition is played on air as it was recorded.
+- **Received voice tracks** (*Tools → Received voice tracks…*, and a button next to the playlist): listen, approve or reject. Approval is the default;
+  a device can get the right to do without it. A recording whose place has changed, is cued or locked always waits.
+  See [Voice tracking in the browser](docs/browser-voice-tracking.md).
+
+## 0.142.0
+
+### Added
+- **Audio buses** (*Settings → Audio buses*, off by default): PGM, AUD, AUX and CUE, with a matrix of sources and buses, a sound card and level for each
+  bus, and bus buttons and meters in the mixer. AUD and AUX can feed a stream encoder. See [Audio buses](docs/audio-buses.md).
+- **Live inputs** on the buses: the studio microphone, opened by the Mic button, and a line input, both with a fader.
+- **Audition on a player**: a player taken off PGM plays without going on air, without changing the playlist and without a log entry. In Live Assist and
+  Auto mode the players are always on PGM.
+
+## 0.141.0
+
+### Added
+- **Sign-in and permissions** (*Settings → Users*, off by default): users sign in with a password, and their role decides what they may change. Ten
+  permissions with yes, ask and no; own roles; one-time permission with a colleague's password; sign-out after inactivity; a sign-in log. Playout, timed
+  events, MIDI and remote devices work without signing in. See [Sign-in and permissions](docs/sign-in-and-permissions.md).
+- **Stations** (*Settings → Stations*, or double-click the station name): several stations on one computer, each with its own database, streams, users
+  and settings. Changing the station restarts Éter. `eter --station <id>` starts a given one.
+
+## 0.140.0
+
+### Added
+- **Emergency programme** (*Settings → Emergency programme*, off by default): a saved playlist starts when there is silence on air, nothing left to
+  play, a lost network drive or SQL server, or when no stream is sending; also by hand from the *Emergency* button, a shortcut, MIDI or the browser
+  remote. Its files are copied to the playout computer. The normal playlist does not change, and the normal programme returns by itself once it has
+  been playable for 15 seconds and the item has ended. A hard fixed point still starts on time. With acknowledgement, history and a preview test.
+  See [Emergency programme](docs/emergency-programme.md).
+
+### Fixed
+- When a network drive was lost, every waiting row could be marked as failed within seconds. The rows now wait, and playback goes on when the files
+  are back. A single missing file is still skipped.
+
+## 0.139.0
+
+### Added
+- **Looping cartwall buttons**: right-click a button and choose *Loop until stopped*. The sound repeats without a gap between its Cue In and Cue
+  Out points. A round arrow marks these buttons, in the browser remote too while they play.
+- **Workspace shown at startup** (*Settings → Station and system*): the Control Room as before, the last one, a fixed one, or ask. A saved layout
+  can be loaded with it. It is set for each computer, and it never asks in automatic mode.
+
+### Changed
+- **Quitting while something is playing** now offers *Minimize*, *Close other windows*, *Quit* and *Cancel*. Cancel is the default.
+- If a monitor is unplugged or its resolution changes, windows that ended up out of sight move to the nearest screen. Until now this was only
+  checked at startup.
+- The database schema is now version 39. The database is backed up before the update, as usual.
+
+## 0.138.0
+
+### Added
+- **Locks**: lock selected items, their order, a block, an hour or a whole day, with a note. Regenerating does not overwrite a locked hour, and
+  automatic adjustment before fixed points does not swap or remove locked items. Changing a locked part asks first. See
+  [Locks, log import and versions](docs/locks-and-log-import.md).
+  - A hard fixed point still starts on time and may fade out a locked song. Use a protected programme if nothing may interrupt it.
+  - Remote editors and the browser remote cannot change locked parts.
+- **Log import**: read the playlist of a day or some hours from CSV, TSV, other delimited text, JSON or extended M3U. You set what each column
+  means and can save it as a format.
+  - The file is compared with the current day before anything changes. Missing, disabled and expired items, clashing timed events, early
+    repeats and length differences are listed.
+  - The chosen hours are installed in one step. The playing and the loaded item and all other hours stay.
+  - *Save the day as CSV* writes the current day in the same form.
+- **Versions**: Éter saves the state of a day before an import, a regeneration, a change to a locked part and a restore, and you can save one
+  yourself. Compare a version with the current day and restore the hours you choose. Versions are kept for 30 days.
+- Several rows can be selected, moved and deleted together in the generated days.
+- `scripts/check_fix_fill.sh` checks that no song of a few seconds is placed before a fixed point.
+
+### Changed
+- The database schema is now version 38. The database is backed up before the update, as usual.
+
+### Fixed
+- A watched external playlist no longer adds items to an hour that is reserved or covered by a protected programme.
+
+## 0.137.1
+
+### Fixed
+- **No more songs of a few seconds before a fixed point.** Since 0.116.1 a song cut off by the fixed point counted as an almost perfect fit, so a
+  gap of 4 or 19 seconds, or of a minute, was filled with a whole song that faded out right away.
+  - *Automatic fill, trim and swap* swaps songs again when time is missing, as it did before 0.116.1, so that the song before the fixed point
+    plays to its end. A song is only taken out when another one takes its place exactly, never to make room for a filler.
+  - A song of which only a small part could play is a last resort: it is used only when nothing fits and there would be silence.
+  - If the gap is not longer than the time by which a hard point may start early (20 seconds by default), nothing is added.
+  - A filler that has become too short because the playlist changed is replaced or removed.
+  - Generated hours no longer end with such a song before a fixed point if the gap is that short.
+- Before a hard point, a song that would be cut is no longer replaced by an even longer one, unless a filler category is set.
+
+## 0.137.0
+
+### Added
+- **Protected programmes**: a recording, a saved playlist or a block that plays from start to end, even over several hours. No fixed point, timed
+  event or automatic adjustment breaks it up. See [Protected programmes](docs/protected-programmes.md).
+  - Insert it from *Log → Playlist editor → Generated days*, or as the new timed event action *Start as a protected programme*.
+  - Give the start, or the time when it must end.
+  - **Natural playback** plays the whole file, silence included, without crossfades.
+  - The original content of the covered hours is set aside and can be restored.
+  - Ad breaks play before and after it, between two items, or are skipped.
+  - You choose what comes after it. What was missed during it is not played later.
+  - The control room shows its progress, its end and what was skipped. *Next* asks before it cuts the programme.
+- **Continue after a restart**: if Éter restarts during a protected programme, it continues where the programme would be by the exact time, or as
+  you set it.
+- **Reserved hours**: an hour can be left empty on purpose. The scheduler does not build it and it does not count as missing.
+
+### Changed
+- With *Ads are never dropped* on, ads that are still waiting when the hour changes are kept too.
+- The database schema is now version 37. The database is backed up before the update, as usual.
+
+## 0.136.0
+
+### Added
+- **Mixing consoles over Ember+** (*Settings → Mixing console*, off by default, **experimental**): the faders and buttons of a console on the
+  network, for example a DHD, start and stop the players, the microphone, the cartwall and *Next*. The lamps and displays of the console can show
+  what Éter is doing. See [Mixing console](docs/mixing-console.md).
+  - Choose the signals from the list the console gives, or press the button on the console and let Éter learn it.
+  - **Test mode** writes the signals to a log without starting anything.
+  - Assignments can be saved to a console profile and loaded on another computer.
+  - Nothing is started when Éter connects, and nothing stops if the connection is lost.
+- It was tested with a simulated console only. **If you have a console with Ember+, please try it and send us the log.**
+
+### Changed
+- The settings export has the mixing console together with the MIDI controllers.
+
+## 0.135.0
+
+### Added
+- **The browser remote is now a control room** (*Settings → Remote control (browser)*). It replaces the old single page; paired devices
+  and their rights stay as they are. See [Browser remote control](docs/browser-remote.md).
+  - Every player shows its own remaining time, progress and mix point. The clock, the end of the hour and the next fixed point are always in
+    view.
+  - **The whole playlist**, not only the first 60 rows. A library item can be inserted before any waiting row.
+  - **The library by category**, ordered by title, artist or newest.
+  - The cartwall shows what is playing and for how long, and can stop all the carts.
+- **Layouts for a desktop, a tablet and a phone.** The phone has tabs at the bottom, with the item on air and *Next* always at hand.
+
+### Changed
+- On a phone, *Next* asks before it starts the next item.
+- A device sees only the buttons it has a right to; before, the others were there but greyed out.
+- The lengths in the browser count with *Cue In* and *Cue Out*.
+
+## 0.134.1
+
+### Fixed
+- **An item now always stops at its Cue Out.** A jingle with an *Outro* and a *Cue Out* point played on to the end of the file under the next
+  track, unless a fade-out time was set too. The end is now kept in every case: before the next item, as the last item, with the automatic
+  mix, laid over another item, as a voice track, and on the cartwall. It stops there exactly, without a click.
+- The automatic mix ignored the audio after the *Cue Out* only when it was silent. Now it plans the transition as if the item ended there.
+- Cartwall buttons start at the *Cue In* of the library item. The remaining times, the estimated start times and the scheduler count with
+  the *Cue Out* too.
+
+## 0.134.0
+
+### Added
+- **Users and workspaces** (*Settings → Users*, off by default): everyone works with their own pages, panels, interface profile, colour
+  scheme, font size, playlist view and columns. Click the name in the header to switch; the broadcast is not affected. A user can have
+  several workspaces and an optional PIN.
+- **Station workspace** (*Settings → Station workspace*): new users start from it, and for each setting you can choose whether the user or
+  the station decides. Shortcuts and status colours are shared by default.
+- The workspaces are stored in the station's database. With an SQL server they are the same on every computer, and computers that only read
+  the database can save them too. See [Users and workspaces](docs/users-and-workspaces.md).
+
+### Fixed
+- **For an external processor** (*Equalizing* of an output) now really brings the peaks to −6 dB. Before, it levelled to −20 LUFS, and −6 dB
+  was only an upper limit, so dense music peaked at about −12 dB. **The output will be louder than before with this setting**: check the
+  input level of the processor. *Settings → General and audio* shows the measured peak next to the output.
+
+## 0.133.1
+
+### Changed
+- *About* is now easy to find: it is at the bottom of the ☰ menu too, not only under *Help*. It shows the website, https://eter.co.hu, and
+  the email address, contact@eter.co.hu. Both can be clicked and copied.
+- The startup screen shows https://eter.co.hu instead of the GitHub address. The program also gives this address when it identifies itself
+  to other services (stream servers, MusicBrainz, webhooks).
+
+## 0.133.0
+
+### Added
+- **The startup screen shows when the database is being updated.** If a new version uses a new database schema, the first start says so:
+  from which schema to which, that it can take minutes with a large library, and that the program should not be closed. It shows the
+  running step (*Backup* with a percentage, *Updating the schema*, *Checking*) with its time. It works with the local database and with an
+  external SQL server. A normal start looks the same as before.
+- The startup screen comes back after a question at startup (failed backup, unreachable server), so a longer step after it is visible too.
+
+### Fixed
+- The clock on the startup screen stopped during the backup and the check of the database, as if the program had frozen.
+- With a colour scheme other than the default, the startup screen and some texts and icons in the library and in the shortcut settings had
+  wrong colours. For example, the startup screen was black with the light scheme.
+
 ## 0.132.4
 
 <!-- release-notes-since: 0.115.0 -->

@@ -6,7 +6,7 @@ Radio playout and automation for Linux, Windows and macOS: three players (A, B, 
 a cartwall, a music library, a scheduler, a mix editor, remote playlist editing, a program logger, now playing output
 for Icecast and a backup playout in one desktop application.
 
-**Website and downloads: [laczfy001.github.io/eter](https://laczfy001.github.io/eter/)** · *Magyar leírás: [README.hu.md](README.hu.md)*
+**Website and downloads: [eter.co.hu](https://eter.co.hu)** · *Magyar leírás: [README.hu.md](README.hu.md)*
 
 **User guides:** [Documentation index](docs/README.md) · [Install Éter](#install) ·
 [Remote editing](docs/remote-editing.md) · [Backup playout](docs/backup-playout.md) ·
@@ -146,7 +146,7 @@ for Icecast and a backup playout in one desktop application.
   Alt+P to the playlist, F6 / Shift+F6 cycle through the panes. All of them can be changed under *Shortcuts*.
 - **Output equalizing** (*Settings → General and audio*, per output): an even volume on an output, for example in front of
   an external audio processor (Stereo Tool). A slow AGC to −16 LUFS, with a compressor and a true-peak limiter at the
-  stronger levels (Off / Light / Medium / Strong). It runs on the output device's own audio thread, so it never holds up
+  stronger levels (Off / Light / Medium / Strong). *For an external processor* sets the peaks to −6 dB instead. It runs on the output device's own audio thread, so it never holds up
   the interface; recording and the stream encoders get the unprocessed signal.
 - **Stream encoders** (*Stream* tab, *Tools → Stream encoder…*): Éter streams to Icecast 2 or Shoutcast (v1, v2)
   servers itself, in MP3 (32–320 kbit/s, CBR or ABR) or Ogg Vorbis (48–320 kbit/s), with sample rate and mono/stereo
@@ -160,6 +160,22 @@ for Icecast and a backup playout in one desktop application.
 - **MIDI control** (*Settings → MIDI*): a MIDI mixer such as the RØDECaster Pro, or any controller, with learn mode:
   buttons start and stop players, *Next*, fade-out and cartwall; faders set volumes or work as fader start, and a
   mic fader can switch the Mic (ON AIR) on when raised and off when pulled down.
+- **Locks, log import and versions**: lock items, their order, hours or days; import a day from CSV, TSV, JSON or M3U after comparing it with the
+  current one; restore earlier states hour by hour. See [Locks, log import and versions](docs/locks-and-log-import.md).
+- **Cart numbers**: a permanent number and version for every item, with ranges, automatic numbering, bulk assignment that can be undone, conflict
+  protection in the database, search and loading by number. See [Cart numbers](docs/cart-numbers.md).
+- **Versions and rotation**: several versions of one number, chosen in order, at random or by weight, within their dates and dayparts, in the playlist,
+  the ad campaigns and on the cartwall. See [Versions and rotation](docs/cart-rotation.md).
+- **Voice tracking in the browser** (optional): record speech between the songs of the coming hours on a phone or laptop, also without a connection;
+  recordings wait for approval in the studio, or go straight into the playlist. See [Voice tracking in the browser](docs/browser-voice-tracking.md).
+- **Audio buses** (optional): PGM, AUD, AUX and CUE with a source matrix, bus buttons and meters in the mixer, a live microphone and line input, and
+  audition on a player without going on air. See [Audio buses](docs/audio-buses.md).
+- **Emergency programme**: a saved playlist, with local copies of its files, starts when there is silence, nothing left to play, or a lost network
+  drive or SQL server; the normal programme returns by itself. See [Emergency programme](docs/emergency-programme.md).
+- **Protected programmes**: recordings and blocks over several hours that no fixed point, timed event or adjustment breaks up, with natural
+  playback, the original content kept for restoring, and continuation after a restart. See [Protected programmes](docs/protected-programmes.md).
+- **Mixing consoles over Ember+** (*Settings → Mixing console*, experimental): fader start, buttons, and lamps and displays that follow Éter,
+  with learn mode, test mode and console profiles. See [Mixing console](docs/mixing-console.md).
 - **Interface customisation** (*Windows → Interface → Customise interface…*): hide or show any element (panel titles,
   buttons, tabs, status bar parts), change button icons and labels; *Full*, *Simple* and your own profiles, switched with
   the header button or *Ctrl+Shift+U*, exportable to a file.
@@ -186,6 +202,10 @@ for Icecast and a backup playout in one desktop application.
   ![Prod: the items with number, type, length, start, end and status](docs/screenshots/prod.png)
 - **Monitor output** for the studio speaker (air, preview or microphone; mutes while the microphone is on), and the air signal
   in the **headphones** when nothing is previewed.
+- **[Sign-in and permissions](docs/sign-in-and-permissions.md)** (optional): roles, one-time permission from a colleague, sign-in log; playout runs
+  without signing in. **Stations**: several stations on a computer, each with its own database and settings.
+- **[Users and workspaces](docs/users-and-workspaces.md)**: every user has their own pages, panels, colours and columns, with an optional PIN;
+  the station decides which settings are shared. Switching does not affect the broadcast.
 - **[Remote microphone](docs/remote-microphone.md)**: a phone or laptop on the station network (or Tailscale) goes on air from its browser. The
   speaker asks, the studio accepts and opens the microphone; the music is lowered, and the phone hears the program without its own voice.
 
@@ -194,11 +214,12 @@ for Icecast and a backup playout in one desktop application.
   | <img src="docs/screenshots/remote-mic-phone-test.jpg" alt="The phone page before going on air: microphone, speech level and the Ask to go on air button (Hungarian interface)" width="280"> | <img src="docs/screenshots/remote-mic-phone-on-air.jpg" alt="The phone page on air: red background, time on air, Mute and Finish buttons (Hungarian interface)" width="280"> |
 
   ![In the studio: the remote microphone is on air, with its bar at the top and its panel at the bottom right](docs/screenshots/remote-mic-on-air.png)
-- **Browser remote**: play, fade and cue per player, the end of the hour, the next fixed point and the state of the station.
+- **Browser remote**: a control room in a browser, arranged for a desktop, a tablet or a phone. Players with their own times and mix point, the
+  whole playlist, the library by category, the cartwall, the end of the hour, the next fixed point and the state of the station.
 
-  ![The browser remote: the item on air, the players, the mode, the playlist, the library search and the cartwall (Hungarian interface)](docs/screenshots/browser-remote.png)
+  ![The browser remote on a desktop: clock and players, the playlist, the playback control and the cartwall (Hungarian interface)](docs/screenshots/browser-remote.png)
 - **Streams**: retry rule, and a notification (also by webhook) when a stream is down. **Backup before every database update**,
-  with a check and a report.
+  with a check and a report; the startup screen shows the progress of the update.
 - **Copy, paste or clear an hour** of a generated day, browse past days from the play log, duplicates marked; **validity dates**
   per item; **HARD points on/off** by time; swap a row in one undoable step.
 - **Replace the audio file** of an item, or make an **independent copy** (library, right-click); per item: **ending** (fade or
@@ -224,7 +245,8 @@ for Icecast and a backup playout in one desktop application.
   only if at least 70 % of it can play (configurable), otherwise a song from later in the list that fits, or a filler
   (an instrumental bed, say) takes its place, or the hard point starts up to 20 seconds early. Ads are never dropped or
   cut by these rules: an ad that would not finish before a hard point moves right after it. When time is missing before a
-  fixed point, a **filler** of any length fills just the gap and fades out there; nothing else in the list is dropped. In
+  fixed point, songs are swapped or added so that the last one plays to its end; a **filler** that
+  fades out there is used only when nothing fits. In
   the clock each element can be set to *never dropped* or *dropped first*. A persistent **Auto timing** on/off
   switch (playlist header, *Play* menu, MIDI, browser remote) turns all automatic timing off: the difference is then
   only shown. It can also follow the mode: on in Auto, off in Live Assist and Manual.
@@ -338,7 +360,7 @@ See the [backup playout guide](docs/backup-playout.md) for setup, takeover behav
 ### Other
 
 - **File tags (ID3, Vorbis, MP4), read-only**: import reads album and year too; the item editor shows all tags and the embedded cover and can take them over; *Re-read tags from the files…* refreshes many items at once (empty fields only, or overwrite); the cover shows in the Info panel. Éter never writes to the audio files.
-- English, German, Dutch, Brazilian Portuguese and Hungarian interface (Settings → Language); the browser remote follows the browser's language. More languages can be added (or a built-in one corrected) with a plain `translations/<code>.json` file, no rebuild needed – see [docs/TRANSLATING.md](docs/TRANSLATING.md).
+- English, German, Dutch, French, Brazilian Portuguese and Hungarian interface (Settings → Language); the browser remote follows the browser's language. More languages can be added (or a built-in one corrected) with a plain `translations/<code>.json` file, no rebuild needed – see [docs/TRANSLATING.md](docs/TRANSLATING.md).
 - **Command palette** (Ctrl+K): find and add a track, play a cartwall button, open a page or run any menu action from
   one field.
 - **Undo / redo in the playlist** (Ctrl+Z, Ctrl+Shift+Z) and multi-row selection (Ctrl/Shift + click).
@@ -458,7 +480,7 @@ build the AppImage, the Windows zip and the macOS disk image and attach them to 
 
 ### Website
 
-The project website ([laczfy001.github.io/eter](https://laczfy001.github.io/eter/)) is built from `site/` by
+The project website ([eter.co.hu](https://eter.co.hu)) is built from `site/` by
 `.github/workflows/pages.yml` after every push to `main`: an English summary of the features, the screenshots from
 `docs/screenshots`, and the newest section of `CHANGELOG.md` as "What's new". The download buttons look up the files
 of the latest release in the browser, so a new release needs no change to the site. One-time setup on GitHub:
@@ -478,7 +500,7 @@ of the latest release in the browser, so a new release needs no change to the si
 - `src/db` – SQLite layer and migrations; `schema.sql` – the database schema
 - `src/sched` – playlist generation
 - `packaging` – desktop entry, Windows resources, the libproxy stand-in used in the AppImage
-- `i18n/en.json`, `i18n/de.json`, `i18n/nl.json`, `i18n/pt.json` – English, German, Dutch and Brazilian Portuguese interface text (see [CONTRIBUTING.md](CONTRIBUTING.md)); `translations/` – external language files; `scripts/i18n_tool.py` – translator export/import/check
+- `i18n/en.json`, `i18n/de.json`, `i18n/nl.json`, `i18n/pt.json`, `i18n/fr.json` – English, German, Dutch, Brazilian Portuguese and French interface text (see [CONTRIBUTING.md](CONTRIBUTING.md)); `translations/` – external language files; `scripts/i18n_tool.py` – translator export/import/check
 
 Source comments are in Hungarian. The changes of each version are listed in [CHANGELOG.md](CHANGELOG.md); a summary of what is new since 0.18 is in
 [docs/whats-new-since-0.18.md](docs/whats-new-since-0.18.md).

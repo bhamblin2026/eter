@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QHeaderView>
 #include <QPainter>
+#include <QPointer>
 #include <QSet>
 #include <QSettings>
 #include <QTableView>
@@ -307,19 +308,8 @@ public:
             h->setSectionResizeMode(c, QHeaderView::Interactive);
         }
         h->setMinimumSectionSize(28);
-        QSettings s;
-        const QStringList saved = s.value(QStringLiteral("ui/columns/") + key_).toStringList();
-        if (!saved.isEmpty() && saved.size() <= h->count()) {      // újabb verzióban új oszlop kerülhetett a végére
-            restored_ = true;
-            fitting_ = true;
-            for (int c = 0; c < saved.size(); ++c)
-                if (const int w = saved[c].toInt(); w >= 20) h->resizeSection(c, w);
-            fitting_ = false;
-            for (const QString &c : s.value(QStringLiteral("ui/columnsPinned/") + key_).toStringList())
-                if (c.toInt() < h->count() && flex_.contains(c.toInt())) pinned_.insert(c.toInt());
-        }
-        keepWanted();
-        for (int c : std::as_const(pinned_)) want_.insert(c, std::max(20, saved.value(c).toInt()));
+        for (int c = 0; c < h->count(); ++c) factory_ << h->sectionSize(c);
+        load();
         saveTimer_.setSingleShot(true);
         saveTimer_.setInterval(400);
         connect(&saveTimer_, &QTimer::timeout, this, [this] { save(); });
@@ -336,6 +326,40 @@ public:
         connect(h, &QHeaderView::sectionCountChanged, this, [this] { QTimer::singleShot(0, this, [this] { fit(-1); }); });
         viewport_ = view->viewport();
         viewport_->installEventFilter(this);
+    }
+
+    // The saved widths (or the original ones) again: another user's workspace was loaded.
+    void reload()
+    {
+        saveTimer_.stop();
+        pinned_.clear();
+        want_.clear();
+        fitting_ = true;
+        QHeaderView *h = view_->horizontalHeader();
+        for (int c = 0; c < h->count() && c < factory_.size(); ++c) h->resizeSection(c, factory_[c]);
+        fitting_ = false;
+        restored_ = false;
+        load();
+        fit(-1);
+    }
+
+private:
+    void load()
+    {
+        QHeaderView *h = view_->horizontalHeader();
+        QSettings s;
+        const QStringList saved = s.value(QStringLiteral("ui/columns/") + key_).toStringList();
+        if (!saved.isEmpty() && saved.size() <= h->count()) {      // újabb verzióban új oszlop kerülhetett a végére
+            restored_ = true;
+            fitting_ = true;
+            for (int c = 0; c < saved.size(); ++c)
+                if (const int w = saved[c].toInt(); w >= 20) h->resizeSection(c, w);
+            fitting_ = false;
+            for (const QString &c : s.value(QStringLiteral("ui/columnsPinned/") + key_).toStringList())
+                if (c.toInt() < h->count() && flex_.contains(c.toInt())) pinned_.insert(c.toInt());
+        }
+        keepWanted();
+        for (int c : std::as_const(pinned_)) want_.insert(c, std::max(20, saved.value(c).toInt()));
     }
 
 protected:
@@ -463,11 +487,18 @@ private:
     QSet<int> flex_, toContents_;
     QHash<int, int> want_;
     QSet<int> pinned_;          // stretching columns whose width the user set
+    QVector<int> factory_;      // the widths set in the code
     QTimer saveTimer_;
     bool fitting_ = false;
     bool restored_ = false;
     bool shown_ = false;
 };
+
+QList<QPointer<ColumnFitter>> &fitters()
+{
+    static QList<QPointer<ColumnFitter>> l;
+    return l;
+}
 
 } // namespace
 
@@ -475,7 +506,14 @@ void makeColumnsResizable(QTableView *view, const QString &key)
 {
     if (!view || view->horizontalHeader()->property("eterColumns").isValid()) return;
     view->horizontalHeader()->setProperty("eterColumns", key);
-    new ColumnFitter(view, key);
+    fitters() << new ColumnFitter(view, key);
+}
+
+void reloadColumnWidths()
+{
+    fitters().removeAll(nullptr);
+    for (const QPointer<ColumnFitter> &f : std::as_const(fitters()))
+        if (f) f->reload();
 }
 
 

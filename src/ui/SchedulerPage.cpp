@@ -1,3 +1,4 @@
+#include "ui/Access.h"
 #include "core/StationTime.h"
 #include "i18n.h"
 #include "Widgets.h"
@@ -73,6 +74,7 @@ static QWidget *segmentBox(QButtonGroup *g, const QStringList &labels)
     l->setSpacing(2);
     for (int i = 0; i < labels.size(); ++i) {
         auto *b = new QToolButton;
+        Access::free(b);
         b->setText(labels[i]);
         b->setCheckable(true);
         b->setFocusPolicy(Qt::TabFocus);
@@ -190,8 +192,10 @@ QWidget *SchedulerPage::buildGridPanel()
     gb->setSpacing(6);
     auto *gridLabel = new QLabel(TR("Rács"));
     gridSel_ = new QComboBox;
+    Access::free(gridSel_);
     gridSel_->setObjectName("weekGridSelect");
-    gridSel_->setMinimumWidth(230);
+    gridSel_->setMinimumWidth(100);                 // hosszabb feliratú nyelveknél a gombok elől húzódik össze, nem alájuk csúszik
+    gridSel_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     gridSel_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     gridLabel->setBuddy(gridSel_);
     auto *gridNew = new QToolButton;
@@ -773,10 +777,11 @@ QWidget *SchedulerPage::buildClockPanel()
     auto *title = new QLabel(TR("Óraséma"));
     title->setObjectName("panelTitle");
     clock_ = new QComboBox;
-    clock_->setMinimumWidth(150);
+    Access::free(clock_);
+    clock_->setMinimumWidth(110);
     clock_->setAccessibleName(TR("Óraséma kiválasztása"));
     clockName_ = new QLineEdit;
-    clockName_->setMinimumWidth(120);   // a név ne csak néhány betűnyi darabja látszódjon
+    clockName_->setMinimumWidth(100);   // a név ne csak néhány betűnyi darabja látszódjon
     clockName_->setPlaceholderText(TR("A séma neve"));
     clockName_->setMaxLength(40);
     clockName_->setAccessibleName(TR("A séma neve"));
@@ -1166,6 +1171,7 @@ QWidget *SchedulerPage::buildClockPanel()
     // Szabályok
     // A szabályok külön ablakban nyílnak (az Ütemező lapján nem férnek el); a beállítások azonnal érvényesek.
     auto *rulesToggle = new QPushButton;
+    Access::free(rulesToggle);
     rulesToggle->setObjectName("rulesToggle");
     rulesToggle->setText(TR("Szabályok…"));
     rulesToggle->setToolTip(TR("Az ütemező szabályai (elválasztás, fix időpontok, folyam, sweeper, automatikus generálás) "
@@ -1391,12 +1397,7 @@ QWidget *SchedulerPage::buildClockPanel()
     fixAdjust_->addItem(TR("kézzel (csak jelzi)"), "manual");
     fixAdjust_->addItem(TR("automatikus kitöltés"), "fill");
     fixAdjust_->addItem(TR("automatikus kitöltés, rövidítés és csere"), "both");
-    fixAdjust_->setToolTip(TR("Automata üzemmódban a fix idejű elem előtt legfeljebb 30 perccel: ha a playlist nem érne oda "
-                              "pontosan (a „Kitöltés pontossága” tűrésén belül), hiánynál elemet tesz be (kitöltés): ha nincs "
-                              "pontosan illő, a betett elem csak a hiányt tölti ki, a fix pontnál kiúszik, és a lista többi "
-                              "eleme marad. Túllógásnál az ütemező által betett, még el nem indult zenék közül kivesz "
-                              "egyet-kettőt, és ha kell, illőt tesz a helyükre (rövidítés és csere). Kézzel betett elemhez "
-                              "nem nyúl."));
+    fixAdjust_->setToolTip(TR("Automata üzemmódban, a fix idejű elem előtt legfeljebb 30 perccel, ha a playlist nem érne oda pontosan (a „Kitöltés pontossága” tűrésén belül). Automatikus kitöltés: hiánynál elemet tesz be, a listából semmit nem vesz ki; ha nincs pontosan illő, a betett elem a fix pontnál kiúszik. Kitöltés, rövidítés és csere: hiánynál és túllógásnál is lecserélhet egy-két, az ütemező által betett zenét úgy, hogy a fix pont előtti szám végigszóljon; ez adja a legpontosabb érkezést. Kézzel betett elemhez nem nyúl."));
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
     row(gFix, TR("Fix pontok igazítása"), fixAdjust_, TR("automata módban a fix pont előtt legfeljebb 30 perccel"));
     {
@@ -2415,6 +2416,7 @@ ItemPickerDialog::ItemPickerDialog(Database *db, QWidget *parent, const QString 
     root->setContentsMargins(18, 16, 18, 14);
     root->setSpacing(10);
     auto *search = new QLineEdit;
+    Access::free(search);
     search->setPlaceholderText(TR("Keresés cím, előadó szerint…"));
     search->setClearButtonEnabled(true);
     search->setAccessibleName(TR("Keresés"));

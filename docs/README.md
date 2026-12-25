@@ -11,6 +11,16 @@ Start with the guide that matches what you want to do:
 - [Backup playout](backup-playout.md) — prepare a second computer to take over if the main playout fails.
 - [Connect a website](website-integration.md) — choose the WordPress plugin or Éter Web.
 - [Browser remote control](browser-remote.md) — pair a browser and control the playout on a station network or VPN.
+- [Users and workspaces](users-and-workspaces.md) — an own interface for every user, and shared settings for the station.
+- [Sign-in, permissions and stations](sign-in-and-permissions.md) — who may do what in the studio, and more than one station on a computer.
+- [Locks, log import and versions](locks-and-log-import.md) — protecting, importing and restoring parts of the playlist.
+- [Protected programmes](protected-programmes.md) — programmes of several hours that nothing breaks up.
+- [Emergency programme](emergency-programme.md) — what plays when the normal programme cannot.
+- [Versions and rotation](cart-rotation.md) — several versions of one number, and which of them plays.
+- [Cart numbers](cart-numbers.md) — ranges, automatic and bulk numbering, conflicts, loading by number.
+- [Voice tracking in the browser](browser-voice-tracking.md) — record speech between the songs on a phone or laptop; approval in the studio.
+- [Audio buses](audio-buses.md) — PGM, AUD, AUX and CUE: what goes on air, to a test output or the headphones.
+- [Mixing console](mixing-console.md) — control the players from an Ember+ console, and light its lamps.
 - [Remote microphone](remote-microphone.md) — speak on air from the browser of a phone or laptop.
 - [Feature overview and screenshots](../README.md#features) — what Éter can do.
 
@@ -22,4 +32,4 @@ Start with the guide that matches what you want to do:
 - [Contributing](../CONTRIBUTING.md) — reporting issues, building, and working on the code.
 - [Hungarian overview](../README.hu.md) — a magyar nyelvű leírás.
 
-Éter's website and downloads are at [laczfy001.github.io/eter](https://laczfy001.github.io/eter/).
+Éter's website and downloads are at [eter.co.hu](https://eter.co.hu).

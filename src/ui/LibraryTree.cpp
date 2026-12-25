@@ -1,4 +1,5 @@
 // A hangtár kategóriafája (a régi kategória-legördülő helyett) és a panel hozzá tartozó részei.
+#include "ui/Access.h"
 #include "LibraryTree.h"
 #include "i18n.h"
 #include "Library.h"
@@ -58,6 +59,7 @@ LibraryTree::LibraryTree(QWidget *parent) : QTreeWidget(parent)
     setAccessibleName(TR("Kategóriafa"));
     // Alul: az alkategóriák kapcsolója (a fával együtt költözik, ha a fa felugró ablakban látszik).
     branch_ = new QCheckBox(TR("Alkategóriákkal együtt"), this);
+    Access::free(branch_);
     branch_->setObjectName("libraryTreeBranch");
     uic::tag(branch_, "library.branch", TR("„Alkategóriákkal együtt” kapcsoló"), uic::groupLibrary(), uic::SimpleHidden);
     branch_->setToolTip(TR("Be: egy kategória kijelölésekor az alkategóriáinak elemei is látszanak (az egész ág), a számok is az ágé.\n"
@@ -157,9 +159,9 @@ void LibraryTree::drawRow(QPainter *p, const QStyleOptionViewItem &opt, const QM
 {
     if (hover_.isValid() && index.siblingAtColumn(0) == QModelIndex(hover_)) {
         p->save();
-        QColor fill = theme::c(theme::amber);
+        QColor fill = theme::amber;
         fill.setAlpha(50);
-        p->setPen(QPen(theme::c(theme::amber), 1, Qt::DashLine));
+        p->setPen(QPen(theme::amber, 1, Qt::DashLine));
         p->setBrush(fill);
         p->drawRoundedRect(QRectF(opt.rect).adjusted(1.5, 0.5, -1.5, -0.5), 4, 4);
         p->restore();
@@ -172,12 +174,12 @@ void LibraryTree::drawRow(QPainter *p, const QStyleOptionViewItem &opt, const QM
 
 static QColor kindColor(const QString &kind)
 {
-    if (kind == QLatin1String("music")) return theme::c(theme::blue);
-    if (kind == QLatin1String("jingle")) return theme::c(theme::amber);
-    if (kind == QLatin1String("ad")) return theme::c(theme::red);
-    if (kind == QLatin1String("news")) return theme::c(theme::green);
+    if (kind == QLatin1String("music")) return theme::blue;
+    if (kind == QLatin1String("jingle")) return theme::amber;
+    if (kind == QLatin1String("ad")) return theme::red;
+    if (kind == QLatin1String("news")) return theme::green;
     if (kind == QLatin1String("voicetrack")) return theme::c("#3fd0b5");
-    return theme::c(theme::muted);
+    return theme::muted;
 }
 
 // A fa elrejtése/megjelenítése gomb ikonja: egy ablak, a bal sávja kitöltve.
@@ -187,7 +189,7 @@ static QIcon sidebarIcon()
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor c = theme::c(theme::text);
+    const QColor c = theme::text;
     p.setPen(QPen(c, 2.4));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(4, 6, 24, 20), 3, 3);
@@ -195,6 +197,20 @@ static QIcon sidebarIcon()
     p.setBrush(c);
     p.drawRect(QRectF(5.2, 7.2, 7.5, 17.6));
     return QIcon(pm);
+}
+
+void LibraryPanel::reloadTreeSettings()
+{
+    QSettings st;
+    if (!split_->restoreState(st.value("library/treeSplit").toByteArray())) split_->setSizes({220, 800});
+    const bool on = st.value("library/treeVisible", true).toBool();
+    const bool stored = st.contains("library/treeVisible");
+    treeBtn_->setChecked(on);
+    if (!stored) QSettings().remove("library/treeVisible");
+    const bool branch = st.value("library/treeBranch", true).toBool();
+    if (tree_->branchMode() != branch) tree_->setBranchMode(branch);
+    tree_->clear();              // a nyitott ágak a beállításból
+    scheduleTreeReload();
 }
 
 static QJsonArray savedFilters()
@@ -221,6 +237,7 @@ QWidget *LibraryPanel::buildTree(QWidget *right)
     connect(split_, &QSplitter::splitterMoved, this, [this] { QSettings().setValue("library/treeSplit", split_->saveState()); });
 
     treeBtn_ = new QToolButton;
+    Access::free(treeBtn_);
     treeBtn_->setObjectName("libraryTreeBtn");
     treeBtn_->setIcon(sidebarIcon());
     treeBtn_->setIconSize(QSize(16, 16));
@@ -236,6 +253,7 @@ QWidget *LibraryPanel::buildTree(QWidget *right)
         updateTreeVisibility();
     });
     crumbBtn_ = new QToolButton;
+    Access::free(crumbBtn_);
     crumbBtn_->setObjectName("libraryCrumb");
     crumbBtn_->setFocusPolicy(Qt::NoFocus);
     crumbBtn_->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -377,7 +395,7 @@ void LibraryPanel::reloadTree()
 
     treeRebuilding_ = true;
     tree_->clear();
-    const QColor muted = theme::c(theme::muted);
+    const QColor muted = theme::muted;
     QFont sectionFont = tree_->font();
     sectionFont.setPointSizeF(std::max(7.0, sectionFont.pointSizeF() * 0.85));
     sectionFont.setBold(true);

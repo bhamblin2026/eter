@@ -7,7 +7,7 @@
 class PlayerStrip : public QWidget {
     Q_OBJECT
 public:
-    enum State { Empty, Loaded, Ready, OnAir, Leaving, Sounding, Paused };
+    enum State { Empty, Loaded, Ready, OnAir, Leaving, Sounding, Paused, Trial };      // Trial: szól, de nem az adásba (hangbuszok)
     struct Tile {
         QString letter;
         QColor color;

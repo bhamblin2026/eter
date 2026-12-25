@@ -41,10 +41,10 @@ inline QString letter(int v)
 {
     static const char *hu[] = {"", "F", "N", "E", "V", "I"}, *en[] = {"", "M", "F", "G", "X", "I"},
                       *de[] = {"", "M", "W", "G", "X", "I"}, *nl[] = {"", "M", "V", "G", "X", "I"},
-                      *pt[] = {"", "M", "F", "G", "X", "I"};
+                      *pt[] = {"", "M", "F", "G", "X", "I"}, *fr[] = {"", "H", "F", "G", "X", "I"};
     if (!valid(v)) return QString();
     const QString l = i18n::language();
-    return QString::fromLatin1(l == QLatin1String("hu") ? hu[v] : l == QLatin1String("de") ? de[v] : l == QLatin1String("nl") ? nl[v] : l == QLatin1String("pt") ? pt[v] : en[v]);
+    return QString::fromLatin1(l == QLatin1String("hu") ? hu[v] : l == QLatin1String("de") ? de[v] : l == QLatin1String("nl") ? nl[v] : l == QLatin1String("pt") ? pt[v] : l == QLatin1String("fr") ? fr[v] : en[v]);
 }
 inline QColor color(int v)
 {

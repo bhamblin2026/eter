@@ -530,6 +530,16 @@ void Manager::load()
     if (!profiles_.contains(current_)) current_ = QStringLiteral("full");
 }
 
+void Manager::reload()
+{
+    if (edit_) setEditMode(false);
+    profiles_.clear();
+    order_.clear();
+    load();
+    applyAll();
+    emit profileChanged();
+}
+
 void Manager::save(const QString &id) const
 {
     QSettings s;

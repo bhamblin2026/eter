@@ -6,7 +6,7 @@ Rádiós adáslebonyolító Linuxra, Windowsra és macOS-re: három lejátszó (
 cartwall, hangtár, ütemező, mix editor, távoli playlist-szerkesztés, adásrögzítés, „most szól” kiírás Icecasthoz és
 tartalék playout egyetlen asztali alkalmazásban.
 
-**Weboldal és letöltés: [laczfy001.github.io/eter](https://laczfy001.github.io/eter/)** (angolul) · *English: [README.md](README.md)*
+**Weboldal és letöltés: [eter.co.hu](https://eter.co.hu)** (angolul) · *English: [README.md](README.md)*
 
 ![A Vezérlőterem: az adásban lévő lejátszó a hullámformával, a keverő, az adásvezérlés, az állomás órája, a playlist reklámblokkal és ráfektetett jingle-ekkel, és a hangtár](docs/screenshots/on-air.png)
 
@@ -126,8 +126,13 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Súlyozott kategóriák és beszórás az órasémában**: egy hely több kategóriából is válogathat megadott százalékban, és az órasémának
   lehetnek beszórási szabályai: egy másodlagos kategória (például karácsonyi) adott valószínűséggel kerül az órába, akár évente
   ismétlődő időszakban.
+- **[Belépés és jogok](docs/sign-in-and-permissions.md)** (nem kötelező): szerepek, egyszeri engedély egy kollégától, belépési napló; az adás belépés
+  nélkül is megy. **Állomások**: egy gépen több állomás, mindegyik saját adatbázissal és beállításokkal.
+- **[Felhasználónkénti munkaterek](docs/users-and-workspaces.md)**: mindenkinek saját lapjai, paneljei, színei és oszlopai vannak, nem kötelező
+  PIN-kóddal; az állomás dönti el, mi közös. A váltás az adást nem érinti.
 - **Kimenet kiegyenlítése** (kimenetenként): egyenletes hangerő például egy külső hangprocesszor (Stereo Tool) előtt. Lassú AGC
-  −16 LUFS-re, az erősebb fokozatokban kompresszorral és true-peak limiterrel. Az adásrögzítés és a stream a feldolgozatlan hangot
+  −16 LUFS-re, az erősebb fokozatokban kompresszorral és true-peak limiterrel. A *Külső processzor elé* fokozat ehelyett
+  a csúcsszintet állítja −6 dB-re. Az adásrögzítés és a stream a feldolgozatlan hangot
   kapja.
 - **Stream enkóderek** (*Stream* fül, *Eszközök → Stream enkóder…*): az Éter maga küldi az adást Icecast 2 vagy
   Shoutcast (v1, v2) szerverre, MP3-ban (32–320 kbit/s, CBR vagy ABR) vagy Ogg Vorbisban (48–320 kbit/s), enkóderenként
@@ -142,6 +147,22 @@ tartalék playout egyetlen asztali alkalmazásban.
   gombok indítják és leállítják a lejátszókat, a Következő, a kiúsztatás és a cartwall gombjai; a faderek hangerőt
   állítanak, vagy fader-indításként működnek; a mikrofon fadere felhúzva bekapcsolja, lehúzva kikapcsolja a
   Mikrofon (ON AIR) gombot.
+- **Zárolás, logimport, változatok**: elem, sorrend, óra vagy nap zárolása; egy nap beolvasása CSV-ből, TSV-ből, JSON-ból vagy M3U-ból, a mostanival
+  összevetve; korábbi állapot visszaállítása óránként. Leírás: [Locks, log import and versions](docs/locks-and-log-import.md) (angolul).
+- **Cart-számok**: állandó szám és változat minden elemnek, tartományokkal, automatikus és tömeges, visszavonható kiosztással, ütközésvédelemmel az
+  adatbázisban, kereséssel és betöltéssel szám szerint. Leírás: [Cart numbers](docs/cart-numbers.md) (angolul).
+- **Változatok és rotáció**: egy szám több változata sorban, véletlenül vagy súlyozva, a dátumuk és a napszakuk szerint, a playlistben, a
+  reklámkampányokban és a cartwallon. Leírás: [Versions and rotation](docs/cart-rotation.md) (angolul).
+- **Voice track a böngészőből** (nem kötelező): telefonon vagy laptopon, kapcsolat nélkül is felvehető beszéd a következő órák számai közé; a stúdió
+  jóváhagyása után vagy egyből a playlistbe kerül. Leírás: [Voice tracking in the browser](docs/browser-voice-tracking.md) (angolul).
+- **Hangbuszok** (nem kötelező): PGM, AUD, AUX és CUE forrásmátrixszal, buszgombokkal és szintmérőkkel a keverőben, élő mikrofonnal és vonalbemenettel;
+  lejátszón is lehet próbálni adás nélkül. Leírás: [Audio buses](docs/audio-buses.md) (angolul).
+- **Vészhelyzeti műsor**: csendnél, elfogyott műsornál, kiesett hálózati meghajtónál vagy SQL szervernél egy mentett playlist indul, a fájljai helyi
+  másolatából; a normál műsor magától visszatér. Leírás: [Emergency programme](docs/emergency-programme.md) (angolul).
+- **Védett műsor**: több órás felvétel vagy blokk, amelyet fix pont, időzítés és igazítás nem bont meg; természetes lejátszással, az eredeti
+  műsor félretételével és visszaállításával, újraindítás után folytatással. Leírás: [Protected programmes](docs/protected-programmes.md) (angolul).
+- **Keverőpult Ember+-on** (*Beállítások → Keverőpult*, kísérleti): fader-indítás, gombok, valamint az Éter állapotát követő lámpák és
+  feliratok, tanulással, próbaüzemmel és pultprofilokkal. Leírás: [Mixing console](docs/mixing-console.md) (angolul).
 - **Külső SQL szerver** (MariaDB 10.5+ / MySQL 8.0.13+, *Beállítások → SQL szerver*; a régebbi szervert érthető üzenettel elutasítja): a szerver a fő tároló, helyi tartalékkal,
   így az adás sosem függ a hálózattól; a meglévő adatbázis átvihető (migrálás).
 - **Adatbázis-mód** (*Beállítások → SQL szerver*): helyi SQLite fájl (alap), vagy egy MariaDB / MySQL szerver az egyetlen adatbázisként;
@@ -175,11 +196,12 @@ tartalék playout egyetlen asztali alkalmazásban.
   | <img src="docs/screenshots/remote-mic-phone-test.jpg" alt="A telefon oldala adás előtt: mikrofon, beszédszint és az Adásba kérek gomb" width="280"> | <img src="docs/screenshots/remote-mic-phone-on-air.jpg" alt="A telefon oldala adásban: piros háttér, az adásidő, Némítás és Befejeztem gomb" width="280"> |
 
   ![A stúdióban: a távoli mikrofon adásban van, fent a sávja, jobbra lent a panelje](docs/screenshots/remote-mic-on-air.png)
-- **Böngészős távvezérlő**: lejátszónként lejátszás, kiúsztatás és cue, az óra vége, a következő fix pont és az állomás állapota.
+- **Böngészős távvezérlő**: vezérlőterem a böngészőben, asztali gépre, tabletre és telefonra rendezve. Lejátszók saját idővel és mix ponttal,
+  a teljes playlist, a hangtár kategóriánként, a cartwall, az óra vége, a következő fix pont és az állomás állapota.
 
-  ![A böngészős távvezérlő: a szóló elem, a lejátszók, az üzemmód, a playlist, a hangtár keresője és a cartwall](docs/screenshots/browser-remote.png)
+  ![A böngészős távvezérlő asztali gépen: óra és lejátszók, playlist, vezérlés és cartwall](docs/screenshots/browser-remote.png)
 - **Stream**: újrapróbálási szabály, és értesítés (webhookkal is), ha egy stream kiesik. **Mentés minden adatbázis-frissítés
-  előtt**, ellenőrzéssel és jelentéssel.
+  előtt**, ellenőrzéssel és jelentéssel; az indítóképernyő mutatja a frissítés haladását.
 - **Óra másolása, beillesztése, törlése** a generált napokban, múltbeli napok az adásnaplóból, ismétlődések jelzése;
   elemenként **érvényességi idő**; **HARD pontok be/ki** időpont szerint; sor cseréje egy visszavonható lépésben.
 - **Hangfájl cseréje** az elem megtartásával és **önálló másolat** (hangtár, jobb gomb); elemenként a **befejezés** (kiúszó vagy
@@ -258,8 +280,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   a belelógó utolsó zene csak akkor marad, ha legalább 70 %-a elszól (állítható), különben a lista egy beleférő eleme,
   töltelék (például instrumentális alap), vagy legfeljebb 20 mp-cel korábban induló hard pont kerül a helyére. A
   reklámot ezek a szabályok nem hagyják ki és nem vágják el: ami a hard pont előtt nem szólna végig, utána kerül adásba.
-  Ha a fix pont előtt hiány van, a **töltelék** (bármilyen hosszú) csak a hiányt tölti ki, és a fix pontnál kiúszik; a
-  listából semmi nem marad ki miatta. Az óraséma elemeinél megadható, hogy *soha ne* vagy *elsőként* maradjon ki. Az **Auto igazítás** tartós főkapcsolóval
+  Ha a fix pont előtt hiány van, a program úgy cserél vagy tesz be számot, hogy a
+  pont előtti szám végigszóljon; **töltelék** (a fix pontnál kiúszó szám) csak akkor jön, ha pontos megoldás nincs. Az óraséma elemeinél megadható, hogy *soha ne* vagy *elsőként* maradjon ki. Az **Auto igazítás** tartós főkapcsolóval
   (playlist fejléce, *Lejátszás* menü, MIDI, böngészős távvezérlő) minden automatikus igazítás kikapcsolható: ilyenkor
   csak jelzi az eltérést. Követheti az üzemmódot is: Automata módban be, Live Assist és Manuális módban ki.
 - **Hangnem és harmonikus keverés**: a hangtárban Hangnem oszlop van, Camelot (8A) vagy hagyományos (Am) jelöléssel
@@ -354,8 +376,8 @@ fut, mindkettő adásba kerülhet: a tartalék a lefagyó vagy áramszünet miat
 
 ### Egyéb
 
-- Angol, német, holland, brazil portugál és magyar felület (Beállítások → Nyelv); a böngészős távvezérlő és a telefonos mikrofon oldala a
-  böngésző nyelvét követi (magyar, angol, német, holland).
+- Angol, német, holland, francia, brazil portugál és magyar felület (Beállítások → Nyelv); a böngészős távvezérlő és a telefonos mikrofon oldala a
+  böngésző nyelvét követi (magyar, angol, német, holland, francia).
 - **Parancskereső** (Ctrl+K): szám keresése és felvétele, cartwall gomb lejátszása, lap megnyitása vagy bármelyik menüpont egyetlen mezőből.
 - **Visszavonás és ismétlés a playlistben** (Ctrl+Z, Ctrl+Shift+Z), és több sor kijelölése (Ctrl/Shift + kattintás).
 - **Mentetlen munka**: kilépés előtt rákérdez, ha a szerkesztett playlist vagy a mixdown nincs elmentve.
@@ -473,7 +495,7 @@ megépíti az AppImage-et, a windowsos zipet és a macOS-es lemezképet, és egy
 
 ### Weboldal
 
-A program weboldala ([laczfy001.github.io/eter](https://laczfy001.github.io/eter/), angolul) a `site/` mappából
+A program weboldala ([eter.co.hu](https://eter.co.hu), angolul) a `site/` mappából
 készül: minden `main` ágra feltöltés után a `.github/workflows/pages.yml` munkafolyamat építi és teszi közzé. Benne
 a funkciók összefoglalója, a `docs/screenshots` képei, és a `CHANGELOG.md` legújabb része („What's new”). A letöltő
 gombok a böngészőben kérdezik le a legutóbbi kiadás fájljait, így új kiadásnál az oldalon nem kell változtatni.
@@ -493,7 +515,7 @@ Egyszeri beállítás a GitHubon: *Settings → Pages → Build and deployment �
 - `src/db` – SQLite réteg és adatbázis-frissítések; `schema.sql` – az adatbázis sémája
 - `src/sched` – playlist-generálás
 - `packaging` – asztali bejegyzés, windowsos erőforrások, az AppImage-ben használt libproxy-helyettesítő
-- `i18n/en.json`, `i18n/de.json`, `i18n/nl.json` – a felület angol, német és holland szövegei
+- `i18n/en.json`, `i18n/de.json`, `i18n/nl.json`, `i18n/pt.json`, `i18n/fr.json` – a felület angol, német, holland, brazil portugál és francia szövegei
 
 A forrás megjegyzései magyarul vannak. Az egyes verziók változásai: [CHANGELOG.md](CHANGELOG.md); a 0.18 óta érkezett újdonságok angol nyelvű
 összefoglalója: [docs/whats-new-since-0.18.md](docs/whats-new-since-0.18.md).

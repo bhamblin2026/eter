@@ -1,0 +1,22 @@
+name: WMRN portable core
+on:
+  pull_request:
+    branches: [wmrn-development]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and run C++20 tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in schedule_timing remote_snapshot; do
+            g++ -std=c++20 -Wall -Wextra -UNDEBUG -Iwmrn/src "wmrn/tests/$test.cpp" -o "$RUNNER_TEMP/$test"
+            "$RUNNER_TEMP/$test"
+          done

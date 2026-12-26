@@ -16,7 +16,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for test in schedule_timing remote_snapshot; do
+          for test in schedule_timing remote_snapshot broadcast_workflows continuity; do
             g++ -std=c++20 -Wall -Wextra -UNDEBUG -Iwmrn/src "wmrn/tests/$test.cpp" -o "$RUNNER_TEMP/$test"
             "$RUNNER_TEMP/$test"
           done

@@ -13,3 +13,20 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 wmrn/test_global_carts.py
+      - name: Verify NexGen log identities at compile time
+        run: |
+          g++ -std=c++20 -Iwmrn/src -x c++ -fsyntax-only - <<'CPP'
+          #include "NexGenLog.h"
+          using namespace wmrn;
+          constexpr auto nl=Profile::NaturalLog, nm=Profile::NaturalMusic;
+          static_assert(parseLog("03","001490",nm)->kind==Kind::Song);
+          static_assert(parseLog("04","001490-000",nl)->kind==Kind::Rotator);
+          static_assert(parseLog("04","001490-001",nl)->kind==Kind::Cut);
+          static_assert(parseLog("04","001490-150",nl)->cut==150);
+          static_assert(!parseLog("04","001490-151",nl));
+          static_assert(parseLog("04","001490-999",nm)->number==1490);
+          static_assert(!parseLog("04","001490-000",nm));
+          static_assert(!parseLog("04","000000-001",nl));
+          static_assert(!parseLog("04","001490-01",nl));
+          static_assert(!parseLog("03","001490-001",nm));
+          CPP

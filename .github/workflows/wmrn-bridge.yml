@@ -1,0 +1,16 @@
+name: WMRN migration rehearsal
+on:
+  pull_request:
+    branches: [wmrn-development]
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 wmrn/test_bridge.py -v

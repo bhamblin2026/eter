@@ -16,6 +16,7 @@ struct Input {
     qint64 inCue = 0, inEnd = 0;     // a bejövőé
     qint64 inIntro = 0;              // a bejövő zene intrójának vége (a fájl elejétől); 0: nincs, vagy nem zene
     qint64 mixOut = 0;               // az eddigi terv mix pontja
+    qint64 markTail = 0;             // rövid elem a saját jelölőjén indítaná a következőt: ennyi hallatszik még belőle (0: nem ilyen)
 };
 
 struct Result {
@@ -26,6 +27,13 @@ struct Result {
     double startLevelDb = 0;
     bool cut = false;                // csak a kiúsztatás változik (fadeIn, startLevel marad)
 };
+
+// Mennyivel lóghat rá a rövid elem vége a következő számra: −1, ha a jelölő jó, ahogy van; különben a szám intrójának hossza (vagy 0).
+inline qint64 markOverlap(qint64 intro, qint64 tail, qint64 unit)
+{
+    intro = std::max<qint64>(0, intro);
+    return tail <= std::max<qint64>(1000 * unit, intro > 0 ? intro + 500 * unit : 0) ? -1 : intro;
+}
 
 inline Result apply(const Input &x)
 {
@@ -62,6 +70,14 @@ inline Result apply(const Input &x)
         r.applies = r.cut = true;
         r.mixOut = x.mixOut;
         r.fadeOutMs = 500;
+    } else if (x.markTail > 0) {
+        // A sweeper vége nem szólhat bele az énekbe: csak a szám intrójára fekhet, a rövid lecsengés (1 mp) bármire.
+        const qint64 intro = markOverlap(x.inIntro > 0 ? x.inIntro - x.inCue : 0, x.markTail, x.unit);
+        if (intro < 0) return r;
+        r.applies = true;
+        r.mixOut = std::max(x.mixOut, outEnd - intro);
+        r.outEnd = outEnd;
+        r.fadeOutMs = 100;
     }
     return r;
 }

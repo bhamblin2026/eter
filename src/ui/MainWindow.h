@@ -894,6 +894,8 @@ private:
     // A playlist követi az adásban lévő elemet, amíg kézzel el nem görgetik róla.
     bool follow_ = true, programmaticScroll_ = false;
     int followedRowId_ = -1;
+    QElapsedTimer listTouched_;            // mikor nyúltak utoljára a playlisthez
+    void returnToPlaying();                // egy ideje senki nem nyúlt az elgörgetett listához: vissza a szóló elemhez
     int followTargetView() const;          // az adásban lévő (ennek híján a készenlétben álló) elem sora a táblázatban
     bool followTargetVisible() const;
     void followPlaying();
@@ -1180,7 +1182,7 @@ public:
     // ETER_FIXFILL_TEST: az igazítás ismételt lefuttatása után a fix pont előtti elem: mennyi szól el belőle, és mennyi a hossza (ms).
     std::pair<qint64, qint64> fixFillForTest(int fixItemId);
     void clearPlaylistForTest();
-    void dropOrphanJingles(int fixRowId, const QSet<int> &removed);
+    void dropOrphanJingles(int fixRowId, const QSet<int> &removed, bool automatic = false);
     QString skipUntilFixForTest();
 private:
     const FixInfo *nextFix() const;
@@ -1208,7 +1210,13 @@ public:
     // első zenei sor indexe (−1, ha nincs). A ráfektetett elemek nem számítanak.
     void musicAround(int fixIndex, QVector<int> *before, int *after) const;            // mennyire rossz egy eltérés (a tervek összevetéséhez)
     bool adjustAcceptable(qint64 diffMs) const;        // a tűrésen belül van-e
-    void applyAdjust(int fixRowId, const AdjustPlan &plan);
+    // automatic: az igazítás magától dolgozik – amit kivesz, az a helyén parkol, és mindkettő nyomot hagy (ClockTrans::adjust).
+    void applyAdjust(int fixRowId, const AdjustPlan &plan, bool automatic = false);
+    void setRowAdjust(Row &r, int adjust);                 // a nyom a sorban és az adatbázisban
+    void takenByHand(const QVector<int> &ids);             // kézzel nyúltak hozzá: innen a kezelőé, a kikapcsolás nem bántja
+    void fixAutoSwitched(bool was);                        // a kapcsoló vagy az üzemmód változása után
+    void releaseAutoAdjust();                              // kikapcsoláskor: a kivett sorok vissza, a betett kitöltők ki
+    void storeFixOverride() const;
     QVector<Item> fillPool(int fixRowId, int categoryId, const QSet<int> &avoidItems = {}) const;   // beszúrható számok
     bool gapFillOne(int fixRowId, qint64 gapMs, qint64 *left = nullptr, const QSet<int> &avoid = {}, int *picked = nullptr);       // hiány: egy szám, amely kitölti (kicsit túllóghat)
     QHash<int, QDateTime> plannedStart_;
@@ -1472,6 +1480,11 @@ private:
     void askProgramResume(int id);
     void fireProgramEvent(const TimedEvent &e, const QDateTime &at);
     int lastGenerateMinute_ = -1;
+    // Napi generálás: a hátralévő órák kis adagokban készülnek (hogy az átmenetek közben ne akadjon meg semmi).
+    QVector<QDateTime> dailyQueue_;
+    GenerateResult dailyTotal_;
+    void checkDailyGenerate(const QDateTime &now);
+    void stepDailyGenerate(const QDateTime &now);
     int lastGenerateLogHour_ = -1;   // óránként egy naplósor az automatikus generálásról
     int topUpBlockedHour_ = -1;      // a lista hossza szerinti pótlás ebben az órában nem talált elemet
     bool waitingForFixed_ = false;

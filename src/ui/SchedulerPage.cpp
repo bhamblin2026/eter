@@ -526,8 +526,8 @@ void SchedulerPage::generateNow()
         emit message(TR("A heti rács üres: előbb rendelj sémát legalább egy órához."));
         return;
     }
-    const int hours = std::clamp(db_->setting("generate_ahead_hours", "24").toInt(), 1, 168);
     const QDateTime from = eter::now();
+    const int hours = Scheduler::aheadHours(db_, from);
     if (generator_) {
         GenerateResult g;
         FlowStats flow;
@@ -1499,7 +1499,7 @@ QWidget *SchedulerPage::buildClockPanel()
         follow->setObjectName("fixAutoFollow");
         follow->addItem(TR("kézi kapcsoló"), QStringLiteral("0"));
         follow->addItem(TR("az üzemmódot követi"), QStringLiteral("1"));
-        follow->setCurrentIndex(db_->setting("fix_auto_follow", "0") == QLatin1String("1") ? 1 : 0);
+        follow->setCurrentIndex(db_->fixAutoFollows() ? 1 : 0);
         follow->setToolTip(TR("„Az üzemmódot követi”: Automata módban mindig be van kapcsolva, Live Assist és Manuális módban ki, mert ott "
                               "a műsorvezető irányít. A playlist gombjával ilyenkor is átkapcsolható, de csak a következő módváltásig. "
                               "„Kézi kapcsoló”: a fenti kapcsoló dönt, módváltáskor nem változik."));
@@ -1618,13 +1618,60 @@ QWidget *SchedulerPage::buildClockPanel()
     autoGen_ = new QCheckBox(TR("bekapcsolva"));
     autoGen_->setToolTip(TR("Percenként ellenőrzi, és előre elkészíti a hiányzó órák playlistjét"));
     autoGen_->setChecked(db_->setting("auto_generate", "1") == "1");
-    row(gGen, TR("Automatikus generálás"), autoGen_, TR("percenként elkészíti a hiányzó órák playlistjét"));
+    row(gGen, TR("Automatikus generálás"), autoGen_, TR("elkészíti a hiányzó órák playlistjét; a kész órákhoz nem nyúl"));
+    auto *genMode = new QComboBox;
+    genMode->setObjectName("generateMode");
+    genMode->addItem(TR("folyamatosan"), "ahead");
+    genMode->addItem(TR("naponta, megadott időben"), "daily");
+    genMode->setToolTip(TR("Folyamatosan: percenként ellenőrzi, és mindig legalább a beállított óraszámot tartja előre.\n"
+                           "Naponta: a megadott időben a következő teljes nap (vagy napok) minden óráját elkészíti. Ha a gép akkor nem "
+                           "ment, a következő induláskor pótolja. Ha a lista közben elfogyna, a következő óra magától elkészül."));
+    row(gGen, TR("Mikor generáljon"), genMode);
     ahead_ = spinBox(TR(" óra"), 168, "generate_ahead_hours", "24");
     ahead_->setMinimum(1);
     ahead_->setToolTip(TR("Az automatikus generálás legalább ennyi órányi műsort tart a playlistben: az óra szerint a "
                           "következő órákat, és ha a lista rövidebb (például a lejátszás az óra elé szaladt), a lista "
                           "utolsó órája utániakat is."));
     row(gGen, TR("Előre"), ahead_, TR("legalább ennyi órányi műsor legyen a playlistben"));
+    auto *genAt = new QTimeEdit;
+    genAt->setObjectName("generateAt");
+    genAt->setDisplayFormat("HH:mm");
+    genAt->setMinimumWidth(110);
+    row(gGen, TR("Generálás ideje"), genAt, TR("minden nap ekkor készül el a következő napok műsora"));
+    auto *genDays = new QSpinBox;
+    genDays->setObjectName("generateDays");
+    genDays->setRange(1, 7);
+    genDays->setSuffix(TR(" nap"));
+    genDays->setMinimumWidth(110);
+    row(gGen, TR("Napok száma"), genDays, TR("ennyi teljes napra, holnaptól számítva"));
+    refreshGen_ = [=, this] {
+        const QSignalBlocker b1(genMode), b2(genAt), b3(genDays), b4(autoGen_), b5(ahead_);
+        const bool daily = Scheduler::dailyMode(db_);
+        genMode->setCurrentIndex(daily ? 1 : 0);
+        genAt->setTime(Scheduler::dailyAt(db_));
+        genDays->setValue(Scheduler::dailyDays(db_));
+        autoGen_->setChecked(db_->setting("auto_generate", "1") == "1");
+        ahead_->setValue(db_->setting("generate_ahead_hours", "24").toInt());
+        // Csak a választott mód sorai látszanak.
+        for (int i = 0; i < gGen->count(); ++i) {
+            int r, c, rs, cs;
+            gGen->getItemPosition(i, &r, &c, &rs, &cs);
+            QWidget *w = gGen->itemAt(i)->widget(), *key = nullptr;
+            if (auto *k = gGen->itemAtPosition(r, 1)) key = k->widget();
+            if (w && key == ahead_) w->setVisible(!daily);
+            else if (w && (key == genAt || key == genDays)) w->setVisible(daily);
+        }
+    };
+    refreshGen_();
+    connect(genMode, &QComboBox::activated, this, [this, genMode] {
+        db_->setSetting("generate_mode", genMode->currentData().toString());
+        refreshGen_();
+    });
+    connect(genAt, &QTimeEdit::editingFinished, this, [this, genAt] {
+        const QString v = genAt->time().toString("HH:mm");
+        if (v != Scheduler::dailyAt(db_).toString("HH:mm")) db_->setSetting("generate_at", v);
+    });
+    connect(genDays, &QSpinBox::valueChanged, this, [this](int v) { db_->setSetting("generate_days", QString::number(v)); });
     {
         auto *sweepIntro = new QComboBox;
         sweepIntro->setObjectName("sweeperIntroOnly");
@@ -1632,7 +1679,8 @@ QWidget *SchedulerPage::buildClockPanel()
         sweepIntro->addItem(TR("mindig ráfekszik a szám elejére"), "0");
         sweepIntro->setToolTip(TR("Csak intróra: a sweeper csak akkor fekszik rá a szám elejére, ha a számnak van intrója (az "
                                   "elemszerkesztőben vagy a mix editorban megjelölve), és a sweeper belefér; különben önállóan, a szám "
-                                  "előtt szól, így nem beszél bele az énekbe. Mindig: intró nélküli számra is ráfekszik."));
+                                  "előtt szól, így nem beszél bele az énekbe. A saját outro jelölővel rendelkező rövid elemre (legfeljebb 30 mp) is ez "
+                                  "érvényes: intró nélküli szám csak a végén indul. Mindig: intró nélküli számra is ráfekszik."));
         sweepIntro->setCurrentIndex(std::max(0, sweepIntro->findData(db_->setting("sweeper_intro_only", "1"))));
         row(gGen, TR("Sweeper"), sweepIntro, TR("ne beszéljen bele az énekbe"));
         connect(sweepIntro, &QComboBox::activated, this, [this, sweepIntro] { db_->setSetting("sweeper_intro_only", sweepIntro->currentData().toString()); });
@@ -2566,10 +2614,11 @@ void SchedulerPage::rowRenumbered(const QString &table, int before, int now)
 void SchedulerPage::refreshFixSettings()
 {
     if (refreshStretch_) refreshStretch_();
+    if (refreshGen_) refreshGen_();
     fixAdjust_->setCurrentIndex(std::max(0, fixAdjust_->findData(db_->setting("fix_adjust", "manual"))));
     if (auto *gap = findChild<QCheckBox *>("gapFill")) gap->setChecked(db_->setting("fix_gap_fill", "0") == QLatin1String("1"));
     if (auto *fo = findChild<QComboBox *>("fixAutoFollow")) {
-        fo->setCurrentIndex(db_->setting("fix_auto_follow", "0") == QLatin1String("1") ? 1 : 0);
+        fo->setCurrentIndex(db_->fixAutoFollows() ? 1 : 0);
         if (auto *fa = findChild<QCheckBox *>("fixAutoSetting")) fa->setEnabled(fo->currentIndex() == 0);
     }
     if (auto *fa = findChild<QCheckBox *>("fixAutoSetting")) {

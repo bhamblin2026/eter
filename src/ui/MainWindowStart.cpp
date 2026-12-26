@@ -202,6 +202,8 @@ MainWindow::StartPoint MainWindow::startPoint() const
     for (int i = from; i < rows_.size() && rows_[i].playlistKey == nowKey; ++i) {
         const Row &r = rows_[i];
         if (r.overlay || !r.live()) continue;
+        // Még nem esedékes fix idejű elemre nem ugrik: az idő előtt indulna. Addig az előtte álló elem szól.
+        if (r.fixedAt.isValid() && now.msecsTo(r.fixedAt) > hardEarlyMs()) break;
         if (r.fixedAt.isValid() && (r.fixedAt > t || !isSoftFix(r))) t = r.fixedAt;
         const bool inBlock = r.groupId && i > from && rows_[i - 1].groupId == r.groupId;
         if (!inBlock) {

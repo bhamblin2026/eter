@@ -46,6 +46,8 @@ public:
     // kijelölt jelölő körül nagyítanak.
     void zoomBy(double factor, qint64 aroundMs);
     void resetZoom();
+    void scrollTo(qint64 startMs);             // a látható rész kezdete
+    class QScrollBar *makeScrollBar(QWidget *parent);   // a hullámforma alá; csak nagyításkor látszik
     bool zoomed() const { return viewSpan() < durMs_; }
     void showMs(qint64 ms);                    // ha nagyítva kívül esik, odagörget
     // A csend határai a hullámkép szerint (a küszöb dB-ben): az első és az utolsó hangos pont; −1: nincs ilyen.
@@ -53,6 +55,7 @@ public:
     qint64 lastAbove(double db) const;
 
 signals:
+    void viewChanged();                        // más rész látszik (nagyítás, görgetés, új hullámkép)
     void envelopeEdited();
     void markerMoved(int marker, qint64 ms);
     void seekRequested(qint64 ms);
@@ -66,6 +69,7 @@ protected:
     void wheelEvent(QWheelEvent *) override;
 
 private:
+    void viewMoved();
     qint64 viewStart() const { return std::clamp<qint64>(view0_, 0, std::max<qint64>(0, durMs_ - viewSpan())); }
     qint64 viewSpan() const { return span_ > 0 && span_ < durMs_ ? span_ : durMs_; }
     qint64 view0_ = 0, span_ = 0;              // a látható rész (span_ 0: az egész)

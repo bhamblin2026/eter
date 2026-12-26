@@ -15,7 +15,8 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QMenu>
 #include <QProgressBar>
 #include <QPushButton>
@@ -203,8 +204,21 @@ ProductionPage::ProductionPage(Database *db, Engine *engine, std::function<QSet<
     auto *cap = new QLabel(TR("KATEGÓRIÁK"));
     cap->setObjectName("caption");
     lv->addWidget(cap);
-    cats_ = new QListWidget;
+    // Mint a Hangtár fája: típusok, alattuk a kategóriák és alkategóriák, az elemszám a jobb szélen.
+    cats_ = new QTreeWidget;
+    cats_->setObjectName("productionTree");
     cats_->setAccessibleName(TR("Kategóriák"));
+    cats_->setColumnCount(2);
+    cats_->setHeaderHidden(true);
+    cats_->header()->setStretchLastSection(false);
+    cats_->header()->setMinimumSectionSize(20);
+    cats_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    cats_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    cats_->setIndentation(13);
+    cats_->setIconSize(QSize(12, 12));
+    cats_->setUniformRowHeights(true);
+    cats_->setFrameShape(QFrame::NoFrame);
+    cats_->setStyleSheet(QStringLiteral("QTreeWidget::item { padding: 5px 4px; }"));
     cats_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lv->addWidget(cats_, 1);
     split->addWidget(left);
@@ -216,7 +230,7 @@ ProductionPage::ProductionPage(Database *db, Engine *engine, std::function<QSet<
     rv->setSpacing(8);
     split->addWidget(right);
     split->setStretchFactor(1, 1);
-    split->setSizes({200, 1000});
+    split->setSizes({250, 950});
     if (const QByteArray st = QSettings().value(QStringLiteral("production/split")).toByteArray(); !st.isEmpty()) split->restoreState(st);
     connect(split, &QSplitter::splitterMoved, this, [split] { QSettings().setValue(QStringLiteral("production/split"), split->saveState()); });
 
@@ -353,7 +367,17 @@ ProductionPage::ProductionPage(Database *db, Engine *engine, std::function<QSet<
     connect(minute, &QTimer::timeout, view_->viewport(), qOverload<>(&QWidget::update));
     minute->start(30000);
 
-    connect(cats_, &QListWidget::currentRowChanged, this, [this] { if (!filling_) applyFilter(); });
+    connect(cats_, &QTreeWidget::currentItemChanged, this, [this] { if (!filling_) applyFilter(); });
+    auto fold = [this](QTreeWidgetItem *n, bool open) {
+        if (filling_) return;
+        QStringList closed = QSettings().value(QStringLiteral("production/closed")).toStringList();
+        const QString key = nodeKey(n);
+        closed.removeAll(key);
+        if (!open) closed << key;
+        QSettings().setValue(QStringLiteral("production/closed"), closed);
+    };
+    connect(cats_, &QTreeWidget::itemExpanded, this, [fold](QTreeWidgetItem *n) { fold(n, true); });
+    connect(cats_, &QTreeWidget::itemCollapsed, this, [fold](QTreeWidgetItem *n) { fold(n, false); });
     connect(search_, &QLineEdit::textChanged, this, &ProductionPage::applyFilter);
     connect(view_->selectionModel(), &QItemSelectionModel::selectionChanged, this, &ProductionPage::updateButtons);
     connect(view_, &QTableView::doubleClicked, this, [this](const QModelIndex &i) { if (const Item *it = model_->at(i.row())) emit editRequested(it->id); });
@@ -383,42 +407,52 @@ void ProductionPage::reloadNow()
 {
     stale_ = false;
     delay_->stop();
-    const int cat = currentCategory(), keep = currentItem();
+    const int keep = currentItem();
+    const QString sel = nodeKey(cats_->currentItem());
+    const int treeScroll = cats_->verticalScrollBar()->value();
     const int scroll = view_->verticalScrollBar() ? view_->verticalScrollBar()->value() : 0;
     const QVector<Item> all = db_->items();
     filling_ = true;
     cats_->clear();
-    // A szám a név után, halványabban, a sor jobb szélén (saját felirattal, hogy a hosszú név ne tolja ki).
-    auto add = [this](const QString &name, int count, int id, int depth, const QColor &color) {
-        auto *i = new QListWidgetItem;
-        i->setData(Qt::UserRole, id);
-        i->setData(Qt::AccessibleTextRole, QStringLiteral("%1, %2").arg(name).arg(count));
-        i->setToolTip(name);
-        cats_->addItem(i);
-        auto *w = new QWidget;
-        w->setAttribute(Qt::WA_TransparentForMouseEvents);
-        auto *h = new QHBoxLayout(w);
-        h->setContentsMargins(6 + depth * 12, 3, 6, 3);
-        h->setSpacing(6);
-        if (color.isValid()) {
-            auto *dot = new QLabel;
-            dot->setPixmap(swatchIcon(color).pixmap(10, 10));
-            h->addWidget(dot);
-        }
-        auto *n = new ElideLabel(name);
-        auto *c = new QLabel(i18n::locale().toString(count));
-        c->setObjectName("small");
-        h->addWidget(n, 1);
-        h->addWidget(c);
-        i->setSizeHint(QSize(10, 28));
-        cats_->setItemWidget(i, w);
+    const QVector<Category> list = db_->itemCategories();
+    const QStringList closed = QSettings().value(QStringLiteral("production/closed")).toStringList();
+    QTreeWidgetItem *current = nullptr;
+    auto add = [&](QTreeWidgetItem *parent, const QString &name, int count, int id, const QString &kind) {
+        auto *n = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(cats_);
+        n->setText(0, name);
+        n->setToolTip(0, name);
+        n->setText(1, i18n::locale().toString(count));
+        n->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        n->setForeground(1, theme::c("#9aa3b0"));
+        n->setData(0, Qt::UserRole, id);
+        n->setData(0, Qt::UserRole + 1, kind);
+        if (nodeKey(n) == sel) current = n;
+        return n;
     };
-    add(TR("Minden elem"), int(all.size()), 0, 0, QColor());
-    for (const Category &c : db_->itemCategories()) add(c.name, c.branchCount, c.id, c.depth, QColor(c.color));
-    int row = 0;
-    for (int i = 0; i < cats_->count(); ++i)
-        if (cats_->item(i)->data(Qt::UserRole).toInt() == cat) row = i;
-    cats_->setCurrentRow(row);
+    QTreeWidgetItem *allNode = add(nullptr, TR("Minden elem"), int(all.size()), 0, QString());
+    for (const QString &kind : kindKeys()) {
+        QSet<int> ids;
+        for (const Category &c : list)
+            if (c.kind == kind) ids.insert(c.id);
+        if (ids.isEmpty()) continue;
+        const int count = int(std::count_if(all.cbegin(), all.cend(), [&](const Item &it) { return it.inAnyCategory(ids); }));
+        QTreeWidgetItem *k = add(nullptr, kindLabel(kind), count, 0, kind);
+        QFont bold = cats_->font();
+        bold.setWeight(QFont::DemiBold);
+        k->setFont(0, bold);
+        QHash<int, QTreeWidgetItem *> nodes;
+        for (const Category &c : list) {                                 // a lista fa szerint rendezett: a szülő előbb jön
+            if (c.kind != kind) continue;
+            QTreeWidgetItem *n = add(nodes.value(c.parentId, k), c.name, c.branchCount, c.id, QString());
+            n->setToolTip(0, c.label());
+            n->setIcon(0, swatchIcon(QColor(c.color)));
+            nodes.insert(c.id, n);
+        }
+        k->setExpanded(!closed.contains(nodeKey(k)));
+        for (QTreeWidgetItem *n : std::as_const(nodes)) n->setExpanded(!closed.contains(nodeKey(n)));
+    }
+    cats_->setCurrentItem(current ? current : allNode);
+    cats_->verticalScrollBar()->setValue(treeScroll);
     filling_ = false;
     model_->setItems(all, missing_ ? missing_() : QSet<int>());
     applyFilter();
@@ -426,13 +460,34 @@ void ProductionPage::reloadNow()
     if (view_->verticalScrollBar()) view_->verticalScrollBar()->setValue(scroll);
 }
 
-int ProductionPage::currentCategory() const { return cats_->currentItem() ? cats_->currentItem()->data(Qt::UserRole).toInt() : 0; }
+// A fa csomópontjának állandó neve: „k:típus”, „c:azonosító”, vagy üres (Minden elem).
+QString ProductionPage::nodeKey(const QTreeWidgetItem *n)
+{
+    if (!n) return {};
+    const QString kind = n->data(0, Qt::UserRole + 1).toString();
+    const int id = n->data(0, Qt::UserRole).toInt();
+    return !kind.isEmpty() ? QStringLiteral("k:") + kind : id ? QStringLiteral("c:%1").arg(id) : QString();
+}
+
+int ProductionPage::currentCategory() const { return cats_->currentItem() ? cats_->currentItem()->data(0, Qt::UserRole).toInt() : 0; }
+
+// A kijelölt csomópont kategóriái: egy kategória az egész ágával, egy típus minden kategóriája; üres: minden elem.
+QSet<int> ProductionPage::currentBranch() const
+{
+    if (const int cat = currentCategory()) return db_->categoryBranch(cat);
+    const QString kind = cats_->currentItem() ? cats_->currentItem()->data(0, Qt::UserRole + 1).toString() : QString();
+    QSet<int> out;
+    if (kind.isEmpty()) return out;
+    out.insert(-1);
+    for (const Category &c : db_->itemCategories())
+        if (c.kind == kind) out.insert(c.id);
+    return out;
+}
 
 void ProductionPage::applyFilter()
 {
     const int keep = currentItem();
-    const int cat = currentCategory();
-    model_->setFilter(cat ? db_->categoryBranch(cat) : QSet<int>(), search_->text());
+    model_->setFilter(currentBranch(), search_->text());
     empty_->setVisible(model_->rowCount() == 0);
     if (const int r = model_->rowOf(keep); keep && r >= 0) view_->selectRow(r);
     updateButtons();
@@ -461,7 +516,7 @@ void ProductionPage::selectItem(int id)
     int r = model_->rowOf(id);
     if (r < 0 && db_->item(id).id) {                                     // a szűrő elrejti: mutassa
         search_->clear();
-        cats_->setCurrentRow(0);
+        cats_->setCurrentItem(cats_->topLevelItem(0));
         r = model_->rowOf(id);
     }
     if (r < 0) return;
@@ -605,6 +660,6 @@ QStringList ProductionPage::rowsForTest() const
 void ProductionPage::setSearchForTest(const QString &t) { search_->setText(t); }
 void ProductionPage::selectCategoryForTest(int id)
 {
-    for (int i = 0; i < cats_->count(); ++i)
-        if (cats_->item(i)->data(Qt::UserRole).toInt() == id) cats_->setCurrentRow(i);
+    for (QTreeWidgetItemIterator it(cats_); *it; ++it)
+        if ((*it)->data(0, Qt::UserRole).toInt() == id && (*it)->data(0, Qt::UserRole + 1).toString().isEmpty()) cats_->setCurrentItem(*it);
 }

@@ -129,7 +129,7 @@ private:
     bool loading_ = false;
 
     QSpinBox *artistGap_, *titleGap_, *ahead_;
-    std::function<void()> refreshStretch_;
+    std::function<void()> refreshStretch_, refreshGen_;
     QComboBox *policy_, *fixAdjust_, *fixCategory_;
     void reloadFixCategories();
     void reloadClockFill();               // a kijelölt séma saját „Kitöltés ebből” beállítása

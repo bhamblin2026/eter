@@ -252,7 +252,8 @@ for Icecast and a backup playout in one desktop application.
   fades out there is used only when nothing fits. In
   the clock each element can be set to *never dropped* or *dropped first*. A persistent **Auto timing** on/off
   switch (playlist header, *Play* menu, MIDI, browser remote) turns all automatic timing off: the difference is then
-  only shown. It can also follow the mode: on in Auto, off in Live Assist and Manual.
+  only shown. By default it follows the mode: on in Auto, off in Live Assist and Manual. What it removed stays in its place
+  marked *auto removed*, what it put in is marked *auto added*; switching it off brings the first back and takes the second out.
 - **Time stretch** (off by default, *Scheduler → Rules → Fixed times*): in Auto mode the last few songs before a fixed point play
   slightly faster or slower at the same pitch (at most ±3 % by default), so that the point comes on time without cutting a song. The
   playlist and the player show the tempo. A song on air never changes. Jingles, ads and speech are never stretched, and a song or a
@@ -319,7 +320,7 @@ for Icecast and a backup playout in one desktop application.
   on your computer. Suggestions are accepted in the item editor or in bulk, uncertain ones are marked, and the accuracy can be checked against your own
   markers. See [Intro detection](docs/intro-detection.md).
 - **Scheduler** (on screens below 1920×1080 it opens in its own window): clocks built from categories, fixed-time elements and fills, note rows, copy / paste / duplicate of rows (also between clocks), per-row sweepers and per-element transition styles (back to back, over the previous end, over the next intro, hard fade; “over the next intro” can also be set on an item or a whole category, for example sweepers),
-  several week grids switched by hand or by date period, artist (“A and B” counts as two) and title separation, automatic generation ahead of time. Items can have an energy (1–5), a tempo (estimated
+  several week grids switched by hand or by date period, artist (“A and B” counts as two) and title separation, automatic generation ahead of time, continuously or daily at a set time for the next 1–7 days. Items can have an energy (1–5), a tempo (estimated
   from the audio or tapped in), a musical key and dayparts; rules keep slow songs apart, limit energy jumps and tempo
   changes, and a clock slot can ask for an energy band. Fills end close to the next fixed point (the last 1–3 tracks
   are chosen together).

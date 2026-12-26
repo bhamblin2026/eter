@@ -144,6 +144,22 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Playlist-sorok vágólapja: `MainWindowClip.cpp`. Másolat = kézzel betett, fix idő nélkül; kivágás utáni első beillesztés = áthelyezés. Kampányreklám nem másolható.
 - Sáv vagy gombsor, amely a szélességéhez igazítja a tartalmát: a saját legkisebb mérete ne hasson vissza a szülőre (végtelen átméretezés).
 
+## Az automatikus igazítás nyoma (0.150.0)
+- `ClockTrans::adjust`: Out = kivette (a sor ilyenkor `parked`, a helyén marad), In = betette, Keep = a kezelő visszaállította, többé nem vehető ki.
+  Az automatikus `applyAdjust(…, true)` írja; a kézi *Igazítás…* ablak nem jelöl. Kikapcsoláskor `releaseAutoAdjust()` egy visszavonható lépésben rendez.
+- Új kézi művelet, amely egy sort áthelyez vagy átállít: `takenByHand(ids)`. Másolat, terv, zárolt nap: `trans.withoutAdjust()`.
+- A kapcsoló alapja az üzemmód (`Database::fixAutoFollows()`); aki korábban kikapcsolta, annál kézi marad. Minden változás után `fixAutoSwitched(volt)`.
+
+## Rövid elem vége és a követés (0.150.1)
+- Rövid elem (≤ 30 mp) saját outro jelölője intró nélküli számra csak 1 mp-et lóghat rá; különben a szám a végén, rövid intrónál `vége − intró`-nál indul.
+  A szabály a `transplan::markOverlap`-ban van; az adás, a Mix editor és az időbecslés (`transAdvanceMs`) is ezt hívja. `sweeper_intro_only = 0` kikapcsolja.
+- Az elgörgetett playlist `follow/returnS` (alap 30) mp tétlenség után visszaáll a szóló elemre (`returnToPlaying`).
+
+## Napi generálás (0.151.0)
+- `generate_mode` ahead / daily, `generate_at` (HH:mm), `generate_days` (1–7 teljes nap holnaptól). A terv hosszát mindenhol `Scheduler::aheadHours()` adja.
+- Az utolsó futás: `generate_last` („HH:mm|időpont”); a mód vagy az idő váltása újrakezdi. A munka 6 órás adagokban megy (`dailyQueue_`), elem vége és fix pont előtt vár.
+- Napi módban is mindig elkészül a folyó és a következő óra, hogy a lista ne fogyjon el.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

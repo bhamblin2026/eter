@@ -239,6 +239,25 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
         root->addLayout(sf);
     }
 
+    // --- Az elgörgetett playlist
+    root->addSpacing(8);
+    cap(TR("AZ ELGÖRGETETT PLAYLIST"));
+    small(TR("Ha a playlistet elgörgetik, és a szóló elem kikerül a látható részből, a lista ennyi idő után magától visszaáll rá. "
+             "Az idő az utolsó görgetéstől vagy kattintástól számít."));
+    {
+        auto *sf = new QFormLayout;
+        sf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto *back = new QComboBox;
+        back->setObjectName("followReturn");
+        back->setMinimumWidth(260);
+        for (int s : {15, 30, 60, 120, 300}) back->addItem(s < 60 ? TR("%1 mp után").arg(s) : TR("%1 perc után").arg(s / 60), s);
+        back->addItem(TR("soha, csak az Adásban gombbal"), 0);
+        back->setCurrentIndex(std::max(0, back->findData(QSettings().value(QStringLiteral("follow/returnS"), 30).toInt())));
+        connect(back, &QComboBox::activated, this, [back] { QSettings().setValue(QStringLiteral("follow/returnS"), back->currentData().toInt()); });
+        sf->addRow(TR("Vissza a szóló elemhez"), back);
+        root->addLayout(sf);
+    }
+
     // --- Indítás a rendszerrel
     root->addSpacing(8);
     cap(TR("INDÍTÁS A RENDSZERREL"));

@@ -49,6 +49,8 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QKeyEvent>
 #include <QWheelEvent>
@@ -111,10 +113,10 @@ void MarkerWave::setWave(const QVector<float> &peaks, qint64 durMs)
 {
     peaks_ = peaks;
     durMs_ = durMs;
-    update();
+    viewMoved();
 }
 
-void MarkerWave::setDuration(qint64 durMs) { durMs_ = durMs; update(); }
+void MarkerWave::setDuration(qint64 durMs) { durMs_ = durMs; viewMoved(); }
 void MarkerWave::setMarker(Marker m, qint64 ms)
 {
     ms_[m] = ms;
@@ -150,14 +152,52 @@ void MarkerWave::zoomBy(double factor, qint64 aroundMs)
     span_ = span >= durMs_ ? 0 : span;
     view0_ = aroundMs - qint64(rel * span);
     view0_ = viewStart();
-    update();
+    viewMoved();
 }
 
 void MarkerWave::resetZoom()
 {
     span_ = 0;
     view0_ = 0;
+    viewMoved();
+}
+
+void MarkerWave::viewMoved()
+{
     update();
+    emit viewChanged();
+}
+
+void MarkerWave::scrollTo(qint64 startMs)
+{
+    if (startMs == viewStart()) return;
+    view0_ = startMs;
+    view0_ = viewStart();
+    viewMoved();
+}
+
+// Nagyításkor a hullámforma alatt: mutatja és húzható, hol jár a látható rész. A helye megmarad, hogy a hullámforma ne ugráljon.
+QScrollBar *MarkerWave::makeScrollBar(QWidget *parent)
+{
+    auto *bar = new QScrollBar(Qt::Horizontal, parent);
+    bar->setObjectName("waveScroll");
+    bar->setAccessibleName(TR("A hullámforma görgetése"));
+    QSizePolicy sp = bar->sizePolicy();
+    sp.setRetainSizeWhenHidden(true);
+    bar->setSizePolicy(sp);
+    bar->hide();
+    auto sync = [this, bar] {
+        const QSignalBlocker b(bar);
+        const qint64 span = viewSpan();
+        bar->setRange(0, int(std::max<qint64>(0, durMs_ - span)));
+        bar->setPageStep(int(std::max<qint64>(1, span)));
+        bar->setSingleStep(int(std::max<qint64>(1, span / 10)));
+        bar->setValue(int(viewStart()));
+        bar->setVisible(zoomed());
+    };
+    connect(this, &MarkerWave::viewChanged, bar, sync);
+    connect(bar, &QScrollBar::valueChanged, this, [this](int v) { scrollTo(v); });
+    return bar;
 }
 
 void MarkerWave::showMs(qint64 ms)
@@ -167,7 +207,7 @@ void MarkerWave::showMs(qint64 ms)
     if (ms >= s + span / 20 && ms <= s + span - span / 20) return;
     view0_ = ms - span / 2;
     view0_ = viewStart();
-    update();
+    viewMoved();
 }
 
 void MarkerWave::wheelEvent(QWheelEvent *e)
@@ -179,7 +219,7 @@ void MarkerWave::wheelEvent(QWheelEvent *e)
         const int steps = (std::abs(d.x()) > std::abs(d.y()) ? d.x() : d.y()) / 120;
         view0_ = viewStart() - steps * viewSpan() / 10;
         view0_ = viewStart();
-        update();
+        viewMoved();
     } else if (d.y() != 0) {
         zoomBy(std::pow(1.25, d.y() / 120.0), msAt(e->position().x()));
     }
@@ -941,6 +981,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         markDirty();
     });
     root->addWidget(wave_, 1);
+    root->addWidget(wave_->makeScrollBar(this));
 
     auto *transport = new QHBoxLayout;
     play_ = new QPushButton(TR("▶  Előhallgatás"));

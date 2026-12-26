@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.151.0
+
+### Added
+- **Daily generation at a set time**: *Scheduler → Rules → Generation and sweepers → When to generate* can be *daily*, for example at 23:45 for the next
+  1–7 full days. Only missing hours are created. If the computer was off at that time, it catches up at the next start; if the list would run out earlier,
+  the next hour is still created by itself.
+- **Scroll bar under the waveform** in the item editor and the spot editor, shown when zoomed in.
+- **Category tree on the Production page**: grouped by type like the library, with subcategories that can be folded. Selecting a type shows all its items.
+
+## 0.150.1
+
+### Fixed
+- **The playing item was lost from view** after the playlist had been scrolled, until the *On air* button was pressed. The list now returns to it after
+  30 seconds without scrolling or clicking (*Settings → Station and system → Scrolled-away playlist*; can be changed or switched off).
+- **A sweeper with its own outro marker talked over songs without an intro.** Such a song now starts when the sweeper ends; with a short intro, just late enough
+  for the sweeper to finish before the vocals. A tail of up to 1 second may still overlap. A transition saved by hand is not changed, and
+  *Scheduler → Rules → Sweeper: always* keeps the old behaviour.
+- Category names on the *Production* page were cut off, and could overlap with a larger font.
+
+## 0.150.0
+
+### Added
+- **Switching Auto timing off takes its effect back**: songs it removed before a fixed time return to their place, and fillers it added go out. The item on air,
+  locked rows and rows moved or changed by hand are left alone. It is one step, and Ctrl+Z undoes it.
+- Rows show what Auto timing did: *auto removed* and *auto added*. The marks survive a restart.
+- **Restore a single removed song** from its context menu, also while Auto timing is on; Auto timing will not remove it again.
+
+### Changed
+- Auto timing now follows the mode by default: on in Auto, off in Live Assist and Manual. Stations that had switched it off keep the manual switch
+  (*Scheduler → Rules → Fixed times*).
+- A manual override of the switch now survives a restart, until the next mode change.
+- Songs removed by Auto timing stay in their place in the playlist, greyed out, until the fixed time passes.
+
+### Fixed
+- Starting in the middle of the hour could jump to a fixed-time item that was not due yet and play it too early, when the items before it were already over
+  by the estimate. The last item before the fixed time plays now.
+
 ## 0.149.0
 
 ### Added

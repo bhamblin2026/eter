@@ -152,6 +152,7 @@ void MainWindow::setRowNoStretch(int rowId, bool off)
     Row *r = rowById(rowId);
     if (!r || !r->live()) return;
     r->trans.noStretch = off;
+    if (r->trans.adjust == ClockTrans::In) r->trans.adjust = ClockTrans::NoAdjust;   // kézzel állította: a kezelőé
     db_->setEntryTrans(r->id, r->trans);
     refreshTable();
 }

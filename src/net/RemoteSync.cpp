@@ -122,7 +122,7 @@ static const QStringList &scheduleKeys()
         for (const char *x : {"artist_separation_min", "title_separation_min", "artist_separators", "artist_groups", "rule_slow_max", "rule_jingle_max", "rule_energy_jump",
                               "rule_bpm_jump_pct", "rule_key", "rule_vocal_max", "rule_genre_max", "fixed_time_policy", "fix_adjust", "fix_fill_category", "fill_tolerance_s",
                               "fix_gap_fill", "fix_gap_over_s", "fix_auto_enabled", "fix_auto_follow", "stretch_on", "stretch_pct", "stretch_songs", "stretch_use", "hard_overrun", "hard_keep_pct", "hard_filler_category", "hard_early_s",
-                              "ads_never_drop", "soft_window_min", "soft_early_min", "soft_late_min", "soft_adjust", "auto_generate", "generate_ahead_hours", "sweeper_intro_only",
+                              "ads_never_drop", "soft_window_min", "soft_early_min", "soft_late_min", "soft_adjust", "auto_generate", "generate_ahead_hours", "generate_mode", "generate_at", "generate_days", "sweeper_intro_only",
                               "daypart_starts", "active_week_grid"})
             k << QLatin1String(x);
         return k;

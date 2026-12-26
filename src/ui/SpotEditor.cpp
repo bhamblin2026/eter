@@ -31,6 +31,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
@@ -294,6 +295,7 @@ SpotEditor::SpotEditor(Database *db, Engine *engine, const Backend &b, int itemI
     wave_->setMinimumHeight(118);
     wave_->setAccessibleName(TR("Hullámforma a jelölőpontokkal"));
     v->addWidget(wave_, 1);
+    v->addWidget(wave_->makeScrollBar(this));
     auto spin = [](double top) {
         auto *s = new QDoubleSpinBox;
         s->setRange(0, top);

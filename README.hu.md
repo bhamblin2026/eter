@@ -274,7 +274,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Testreszabható gyorsbillentyűk** minden művelethez, ütközésvizsgálattal, exporttal és importtal; a felület nagy része billentyűzetről is
   elérhető (Alt+1/2/3, Ctrl+F, Alt+P, F6).
 - **Ütemező** (1920×1080-nál kisebb képernyőn külön ablakban nyílik): órasémák kategóriákból, fix idejű elemekkel, kitöltéssel, jegyzet sorokkal, soronkénti sweeperrel és elemenkénti átmenettel (egymás után, az előző végére, a következő intrójára, kiúsztatás; „a következő szám intrójára” egy elemre vagy egy egész kategóriára, például a sweeperekre is beállítható),
-  több heti rács kézi vagy időszak szerinti váltással, előadó- (az „A and B” két előadó) és számismétlési szabályok, automatikus előre generálás. Az elemeknek energiája (1–5), tempója (a hangból
+  több heti rács kézi vagy időszak szerinti váltással, előadó- (az „A and B” két előadó) és számismétlési szabályok, automatikus előre generálás folyamatosan, vagy naponta megadott időben a következő 1–7 napra. Az elemeknek energiája (1–5), tempója (a hangból
   becsülve vagy kopogtatva), hangneme és napszakai lehetnek; a szabályok szétválasztják a lassú számokat, korlátozzák
   az energiaugrást és a tempóváltást, és egy séma-hely energiasávot is kérhet. A kitöltés a következő fix pont közelében
   ér véget (az utolsó 1–3 számot együtt választja ki). A **SOFT** fix pontoknak (például reklám :20-kor és :40-kor)
@@ -288,7 +288,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   Ha a fix pont előtt hiány van, a program úgy cserél vagy tesz be számot, hogy a
   pont előtti szám végigszóljon; **töltelék** (a fix pontnál kiúszó szám) csak akkor jön, ha pontos megoldás nincs. Az óraséma elemeinél megadható, hogy *soha ne* vagy *elsőként* maradjon ki. Az **Auto igazítás** tartós főkapcsolóval
   (playlist fejléce, *Lejátszás* menü, MIDI, böngészős távvezérlő) minden automatikus igazítás kikapcsolható: ilyenkor
-  csak jelzi az eltérést. Követheti az üzemmódot is: Automata módban be, Live Assist és Manuális módban ki.
+  csak jelzi az eltérést. Alapból az üzemmódot követi: Automata módban be, Live Assist és Manuális módban ki. Amit kivett,
+  *auto kivette* jelöléssel a helyén marad, amit betett, *auto betette* jelölést kap; kikapcsoláskor az előbbi visszajön, az utóbbi kikerül.
 - **Hangnem és harmonikus keverés**: a hangtárban Hangnem oszlop van, Camelot (8A) vagy hagyományos (Am) jelöléssel
   (Beállítások → Elemzés). A hangnem a fájl címkéjéből (TKEY, INITIALKEY), az elemszerkesztőből (kézzel vagy
   *Becslés*), vagy a **háttérelemzésből** jön: ez a legkisebb prioritással végignézi a zenéket, és kitölti a hiányzó

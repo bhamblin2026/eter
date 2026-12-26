@@ -3,6 +3,7 @@
 #include "ui/SettingsDialog.h"
 
 #include "i18n.h"
+#include "sched/Scheduler.h"
 #include "sched/ExternalPlaylist.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
@@ -146,7 +147,7 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
     cap(TR("BEOLVASÁS"));
     auto *bform = new QFormLayout;
     bform->addRow(TR("Mikor"), new QLabel(TR("az Ütemező „Előre” szabálya szerint (most: %1 óra)")
-                                              .arg(db->setting("generate_ahead_hours", "24"))));
+                                              .arg(Scheduler::aheadHours(db, eter::now()))));
     auto *noFile = new QComboBox;
     noFile->setObjectName("extFallback");
     noFile->addItem(TR("az Éter a tartalék sémából generál"), "1");
@@ -243,7 +244,7 @@ void SettingsDialog::addExternalPage(QVBoxLayout *root)
     auto refresh = [this, db, ext, files, cats] {
         const QVector<ExtFile> list = ext->scan();
         const QDateTime now = eter::now();
-        const int ahead = std::clamp(db->setting("generate_ahead_hours", "24").toInt(), 1, 168);
+        const int ahead = Scheduler::aheadHours(db, now);
         const QDateTime thisHour = eter::hourStart(now);
         files->setRowCount(0);
         QHash<QString, int> catCount;

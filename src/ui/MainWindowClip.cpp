@@ -78,9 +78,10 @@ void MainWindow::copyRows(bool cut)
         c.row.overlayDuckDb = r.overlayDuckDb;
         c.row.note = r.note;
         c.row.trans = r.trans;
+        c.row.trans.adjust = ClockTrans::NoAdjust;
         c.row.trans.filler = false;                                 // kézzel beillesztve rendes elem
         c.row.scheduled = r.scheduled;
-        c.row.parked = r.parked;
+        c.row.parked = r.parked && r.trans.adjust != ClockTrans::Out;
         c.row.rot = r.rot;
         c.block = r.groupId && groupTotal.value(r.groupId) == groupTaken.value(r.groupId);
         if (!r.overlay) {

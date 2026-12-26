@@ -56,6 +56,12 @@ public:
     explicit Scheduler(Database *db) : db_(db) {}
 
     // `from` órájától `hours` órányit generál. replace: a már meglévő ütemezett sorokat újra elkészíti.
+    // Az automatikus generálás módja: folyamatosan (mindig „generate_ahead_hours” óra előre), vagy naponta egyszer
+    // („generate_at”) a következő „generate_days” teljes napra. aheadHours: a folyó órától ennyi óra tartozik a tervbe.
+    static bool dailyMode(Database *db);
+    static QTime dailyAt(Database *db);
+    static int dailyDays(Database *db);
+    static int aheadHours(Database *db, const QDateTime &now);
     GenerateResult generate(const QDateTime &from, int hours, bool replace);
     // A megadott órákat generálja (a már elmúltakat kihagyja). replace: ezeknek az óráknak a meglévő ütemezett sorait
     // újra elkészíti; különben a már elkészült órák maradnak.

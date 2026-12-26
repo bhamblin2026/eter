@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.149.0",
- "name": "Éter 0.149.0",
+ "tag_name": "v0.151.0",
+ "name": "Éter 0.151.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-26T11:39:25Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.149.0",
- "body": "### Added\n- **Copy, cut and paste in the playlist**: Ctrl+C, Ctrl+X, Ctrl+V and the context menu, for one or more rows or a whole block. Transitions (those saved in the Mix editor\n  too), notes and overlays come along. A copy counts as added by hand and has no fixed time; the first paste after a cut moves the rows. Locks and protected\n  programmes are respected, campaign ads cannot be copied, and every step can be undone.\n- **Several genres in one field**, separated by commas, semicolons or slashes. For the rule *Same genre in a row* one genre in common is enough. The suggestions\n  in the item editor and in the library list single genres.\n\n### Fixed\n- With several rows selected, the program could freeze at certain widths of the playlist panel, because the selection bar kept resizing itself.",
+ "published_at": "2026-12-26T20:15:14Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.151.0",
+ "body": "### Added\n- **Daily generation at a set time**: *Scheduler → Rules → Generation and sweeper → When to generate* can be *daily*, for example at 23:45 for the next\n  1–7 full days. Only missing hours are created. If the computer was off at that time, it catches up at the next start; if the list would run out earlier,\n  the next hour is still created by itself.\n- **Scroll bar under the waveform** in the item editor and the spot editor, shown when zoomed in.\n- **Category tree on the Production page**: grouped by type like the library, with subcategories that can be folded. Selecting a type shows all its items.",
  "assets": []
 }

@@ -3893,6 +3893,13 @@ void Database::saveOrder(const QVector<QPair<int, int>> &rows)
     endBatch();
 }
 
+bool Database::fixAutoFollows()
+{
+    const QString v = setting(QStringLiteral("fix_auto_follow"));
+    if (!v.isEmpty()) return v == QLatin1String("1");
+    return setting(QStringLiteral("fix_auto_enabled"), QStringLiteral("1")) != QLatin1String("0");
+}
+
 QVector<Entry> Database::pendingEntries()
 {
     return readEntries(QStringLiteral("e.status = 'pending' AND e.aside = 0"));

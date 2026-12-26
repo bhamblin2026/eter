@@ -52,8 +52,13 @@ struct ClockTrans {
     // fér a fix pont elé, utána szól), 2 = elsőként marad ki.
     int drop = 0;
     bool noStretch = false;         // az időnyújtás nem nyúl hozzá (a playlist sorában, az elemnél vagy a kategóriánál)
+    // Az automatikus igazítás nyoma a playlist sorában: Out = kivette (a sor ilyenkor parkol, a helyén marad), In = betette,
+    // Keep = a kezelő visszaállította, az igazítás többé nem veszi ki. Kikapcsoláskor az Out visszajön, az In kikerül.
+    enum Adjust { NoAdjust, Out, In, Keep };
+    int adjust = NoAdjust;
+    ClockTrans withoutAdjust() const { ClockTrans t = *this; t.adjust = NoAdjust; return t; }     // másolathoz, tervhez
     bool isAuto() const { return in == QLatin1String("auto") && out == QLatin1String("auto"); }
-    bool isPlain() const { return isAuto() && fixedMode.isEmpty() && !filler && !drop && !noStretch; }     // nincs mit tárolni
+    bool isPlain() const { return isAuto() && fixedMode.isEmpty() && !filler && !drop && !noStretch && !adjust; }     // nincs mit tárolni
     QString toString() const
     {
         if (isPlain()) return QStringLiteral("");
@@ -62,9 +67,10 @@ struct ClockTrans {
         if (fixedMode == QLatin1String("soft") && (softWindowMin >= 0 || softEarlyMin >= 0))
             s += QStringLiteral(":%1:%2").arg(softWindowMin >= 0 ? QString::number(softWindowMin) : QString(),
                                               softEarlyMin >= 0 ? QString::number(softEarlyMin) : QString());
-        // 8. mező: jelzők. F = töltelék, N = soha nem marad ki, E = elsőként marad ki, S = időnyújtás nélkül.
+        // 8. mező: jelzők. F = töltelék, N = soha nem marad ki, E = elsőként marad ki, S = időnyújtás nélkül, R / A / K = az igazítás kivette / betette / nem veheti ki.
         const QString flags = (filler ? QStringLiteral("F") : QString()) + (drop == 1 ? QStringLiteral("N") : drop == 2 ? QStringLiteral("E") : QString())
-                              + (noStretch ? QStringLiteral("S") : QString());
+                              + (noStretch ? QStringLiteral("S") : QString())
+                              + (adjust == Out ? QStringLiteral("R") : adjust == In ? QStringLiteral("A") : adjust == Keep ? QStringLiteral("K") : QString());
         if (!flags.isEmpty()) s += QString(7 - int(s.count(QLatin1Char(':'))), QLatin1Char(':')) + flags;
         return s;
     }
@@ -93,6 +99,7 @@ struct ClockTrans {
             t.filler = p[7].contains(QLatin1Char('F'));
             t.noStretch = p[7].contains(QLatin1Char('S'));
             t.drop = p[7].contains(QLatin1Char('N')) ? 1 : p[7].contains(QLatin1Char('E')) ? 2 : 0;
+            t.adjust = p[7].contains(QLatin1Char('R')) ? Out : p[7].contains(QLatin1Char('A')) ? In : p[7].contains(QLatin1Char('K')) ? Keep : NoAdjust;
         }
         return t;
     }
@@ -457,6 +464,8 @@ public:
     void serverHousekeeping() { housekeeping(); }   // szerver mód: csak az író gép futtatja, a zár megszerzése után
     void bumpExternalVersion() { ++externalVersion_; itemsCacheChanges_ = -1; catPathsValid_ = false; }   // külső változás: a hangtár-gyorsítótár érvénytelen
 
+    // Az automatikus igazítás az üzemmódot követi (alap). Aki korábban tartósan kikapcsolta, annál a kézi kapcsoló marad.
+    bool fixAutoFollows();
     QString setting(const QString &key, const QString &fallback = {});   // legfeljebb 5 mp-ig a memóriából
     // Az adástól független közös adatok (munkaterek): mindig frissen olvas, és külső szerveren a csak olvasó gép is írhatja.
     QString sharedSetting(const QString &key, bool *ok = nullptr);

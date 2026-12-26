@@ -585,6 +585,22 @@ void Scheduler::settleLocks(int key)
     db_->saveOrder(order);
 }
 
+bool Scheduler::dailyMode(Database *db) { return db->setting(QStringLiteral("generate_mode"), QStringLiteral("ahead")) == QLatin1String("daily"); }
+
+QTime Scheduler::dailyAt(Database *db)
+{
+    const QTime t = QTime::fromString(db->setting(QStringLiteral("generate_at"), QStringLiteral("23:45")), QStringLiteral("HH:mm"));
+    return t.isValid() ? t : QTime(23, 45);
+}
+
+int Scheduler::dailyDays(Database *db) { return std::clamp(db->setting(QStringLiteral("generate_days"), QStringLiteral("1")).toInt(), 1, 7); }
+
+int Scheduler::aheadHours(Database *db, const QDateTime &now)
+{
+    if (!dailyMode(db)) return std::clamp(db->setting(QStringLiteral("generate_ahead_hours"), QStringLiteral("24")).toInt(), 1, 168);
+    return int(std::max<qint64>(1, eter::hourStart(now).secsTo(eter::dayStart(now.date().addDays(dailyDays(db) + 1))) / 3600));
+}
+
 GenerateResult Scheduler::generate(const QDateTime &from, int hours, bool replace)
 {
     if (!db_->hasWeekGrid() && !(ext_ && ext_->enabled())) return {};

@@ -35,6 +35,7 @@ CREATE TABLE items (
     fade_curve VARCHAR(32) CHECK (fade_curve IN ('linear','log','scurve')),
     auto_mix_out_ms BIGINT,
     auto_intro_ms BIGINT,
+    auto_intro_conf BIGINT,
     volume_env TEXT NOT NULL DEFAULT (''),
     energy BIGINT NOT NULL DEFAULT 0 CHECK (energy BETWEEN 0 AND 5),
     bpm DOUBLE NOT NULL DEFAULT 0,
@@ -433,4 +434,4 @@ CREATE TABLE cart_rotation (
     state TEXT NOT NULL DEFAULT ('')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '41');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '42');

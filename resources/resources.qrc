@@ -6,6 +6,7 @@
     <file>fonts/IBMPlexMono-Regular.ttf</file>
     <file>fonts/IBMPlexMono-Medium.ttf</file>
     <file>fonts/IBMPlexMono-SemiBold.ttf</file>
+    <file>models/vocal.bin</file>
     <file alias="schema.sql">../schema.sql</file>
     <file alias="schema_mysql.sql">../schema_mysql.sql</file>
     <file>remote/app.js</file>

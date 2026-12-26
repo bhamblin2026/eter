@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.149.0
+
+### Added
+- **Copy, cut and paste in the playlist**: Ctrl+C, Ctrl+X, Ctrl+V and the context menu, for one or more rows or a whole block. Transitions (those saved in the Mix editor
+  too), notes and overlays come along. A copy counts as added by hand and has no fixed time; the first paste after a cut moves the rows. Locks and protected
+  programmes are respected, campaign ads cannot be copied, and every step can be undone.
+- **Several genres in one field**, separated by commas, semicolons or slashes. For the rule *Same genre in a row* one genre in common is enough. The suggestions
+  in the item editor and in the library list single genres.
+
+### Fixed
+- With several rows selected, the program could freeze at certain widths of the playlist panel, because the selection bar kept resizing itself.
+
+## 0.148.0
+
+### Added
+- **Starting in the middle of the hour**: when Éter starts again, the playlist continues at the estimated position instead of the first unplayed item of the
+  hour. In Auto mode this happens by itself; in Live Assist and Manual mode Éter asks (in Live Assist it goes on after 30 seconds without an answer).
+  It counts from the end of the last item played, or from the start of the hour, and respects fixed times. After a short stop it goes on with the next item.
+  Items added by hand, locked items and protected ads are kept; skipped ads are reported. The step can be undone. *Settings → Station* changes the behaviour.
+
+### Fixed
+- After a restart in the middle of the hour, a new order of the playlist was not always saved, because it collided with the rows already played.
+
+## 0.147.1
+
+### Fixed
+- **The outro marker of a short item (up to 30 s) was ignored** when the item or its category was set to *Over the next song's intro*: the sweeper started together
+  with the song until the transition was saved by hand. Its own outro marker is now used; a transition set in the clock or in the playlist row still comes first.
+- The Mix editor and the transition opened in the playlist did not show the transition set in the clock, the item or the category, nor the Mix in point.
+  They now show what will be played.
+- Changes to the Mix in point, the fade-out and the ending of an item reach the playlist at once.
+
+## 0.147.0
+
+### Added
+- **New intro detection**: a built-in singing detector (a small neural network, 1 MB, running on your computer) finds where sustained singing starts, and
+  the sound itself gives the exact place. Instrumentals get no marker. See [Intro detection](docs/intro-detection.md).
+- Uncertain suggestions are marked with a question mark, and have their own filter in the library.
+- *Settings → Analysis → Check detection…* compares the detection with the intros you marked by hand, and can save the result to a text file.
+- *Recalculate old automatic markers…* replaces the intros written by the old method. Intros set by hand are not touched.
+
+### Changed
+- Intro suggestions of the old method that were not accepted are calculated again in the background.
+- Writing detected intros straight in is off after this update even if it was on, and it now writes only confident results.
+- The pause between two songs of the background analysis is shorter when a song took little time.
+- Database schema 42.
+
 ## 0.146.0
 
 ### Added

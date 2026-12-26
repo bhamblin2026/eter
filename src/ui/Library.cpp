@@ -449,7 +449,7 @@ bool LibraryModel::sortKeyChanged(const Item &a, const Item &b) const
     case 6: return a.bpm != b.bpm;
     case 7: return a.musicKey != b.musicKey;
     case 8: return a.vocal != b.vocal;
-    case 9: return a.introMs != b.introMs || a.autoIntroMs != b.autoIntroMs;
+    case 9: return a.introMs != b.introMs || a.autoIntroMs != b.autoIntroMs || a.autoIntroConf != b.autoIntroConf;
     case 10: return a.genre != b.genre;
     case 11: return a.cartNo != b.cartNo || a.version != b.version;
     default: return a.lastPlayedAt != b.lastPlayedAt || a.disabledAt != b.disabledAt;
@@ -570,7 +570,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
         case 9:
             // Az intró hossza a kezdőponttól (az introMs pozíció a fájl elejétől).
             if (it->introMs > 0) return it->introLenMs() > 0 ? formatMs(it->introLenMs()) : QStringLiteral("–");
-            if (it->autoIntroMs > 0) return it->autoIntroLenMs() > 0 ? QStringLiteral("~") + formatMs(it->autoIntroLenMs()) : QStringLiteral("–");
+            if (it->autoIntroMs > 0) return it->autoIntroLenMs() > 0 ? QStringLiteral("~") + formatMs(it->autoIntroLenMs()) + (it->autoIntroUnsure() ? QStringLiteral(" ?") : QString()) : QStringLiteral("–");
             return QStringLiteral("–");
         default:
             if (disabledView_)
@@ -598,7 +598,8 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
             return mono;
         }
         if (role == Qt::ToolTipRole)
-            return it->autoIntroMs > 0 ? TR("Intró-javaslat (még nincs elfogadva): %1").arg(formatMs(it->autoIntroMs)) : TR("Nincs intró megjelölve");
+            return it->autoIntroUnsure() ? TR("Bizonytalan intró-javaslat, elfogadás előtt hallgasd meg: %1").arg(formatMs(it->autoIntroMs))
+                   : it->autoIntroMs > 0 ? TR("Intró-javaslat (még nincs elfogadva): %1").arg(formatMs(it->autoIntroMs)) : TR("Nincs intró megjelölve");
     }
     if (role == Qt::TextAlignmentRole && c >= 3) return int((c >= 7 && c != 9 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
     if (role == Qt::FontRole && c >= 3) {
@@ -1209,9 +1210,10 @@ void LibraryPanel::contextMenu(const QPoint &pos)
             else if (cur != g) { cur.clear(); break; }
         }
         QStringList all = db_->genres();
+        if (!cur.isEmpty() && !all.contains(cur)) all.prepend(cur);     // több műfaj együtt („Pop, Rock”)
         bool ok = false;
         const QString g = QInputDialog::getItem(window(), TR("Műfaj beállítása"),
-                                                TR("Műfaj (üresen hagyva: nincs megadva):"), all, std::max<int>(0, int(all.indexOf(cur))), true, &ok);
+                                                TR("Műfaj, több is vesszővel elválasztva (üresen hagyva: nincs megadva):"), all, std::max<int>(0, int(all.indexOf(cur))), true, &ok);
         if (!ok) return;
         db_->setItemGenre(ids, g);
         db_->touchItems(ids);

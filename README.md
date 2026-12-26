@@ -102,6 +102,9 @@ for Icecast and a backup playout in one desktop application.
 - **Stop after this item**: the stop button next to the crossfade icon (or right-click → "Stop after this") holds
   playback after that item, even in Automatic mode: the next item waits for Next. A red line marks the stop; it
   applies once and is kept across restarts. Fixed-time items still start at their time.
+- **Starting in the middle of the hour**: after a restart the playlist continues where it would be by now, not with the first unplayed item of the hour.
+  In Auto mode by itself, otherwise Éter asks; *Settings → Station* changes this. Items added by hand and protected ads are kept.
+- **Copy, cut and paste in the playlist** (Ctrl+C, Ctrl+X, Ctrl+V or right-click): one or more rows or a whole block, with their transitions, notes and overlays.
 - **Overlay**: an item can be laid over the transition between the items before and after it, so all three
   play at once (for example a jingle over a crossfade). It plays on its own channel; right-click a waiting
   item → "Overlay on the transition", or drag in the Mix editor (see below).
@@ -312,8 +315,9 @@ for Icecast and a backup playout in one desktop application.
   no tempo/key, no artist, short/long, possible duplicate, recently imported), saved searches, bulk actions for the
   selected items (category, fixing spaces/capitals, splitting "Artist - Title", analysis, delete) and a **duplicates**
   window that merges copies into one item while keeping their play history and playlist rows.
-- **Automatic intro detection** (optional, off by default): the background analysis suggests where the vocals come in
-  for music without an intro; suggestions are accepted in the item editor or in bulk.
+- **Automatic intro detection** (optional, off by default): a built-in singing detector finds where the vocals come in for music without an intro. It runs
+  on your computer. Suggestions are accepted in the item editor or in bulk, uncertain ones are marked, and the accuracy can be checked against your own
+  markers. See [Intro detection](docs/intro-detection.md).
 - **Scheduler** (on screens below 1920×1080 it opens in its own window): clocks built from categories, fixed-time elements and fills, note rows, copy / paste / duplicate of rows (also between clocks), per-row sweepers and per-element transition styles (back to back, over the previous end, over the next intro, hard fade; “over the next intro” can also be set on an item or a whole category, for example sweepers),
   several week grids switched by hand or by date period, artist (“A and B” counts as two) and title separation, automatic generation ahead of time. Items can have an energy (1–5), a tempo (estimated
   from the audio or tapped in), a musical key and dayparts; rules keep slow songs apart, limit energy jumps and tempo

@@ -63,6 +63,7 @@ CREATE TABLE items (
     fade_curve    TEXT CHECK (fade_curve IN ('linear','log','scurve')),
     auto_mix_out_ms INTEGER,                    -- a program által megtalált mix pont (a hullámformából)
     auto_intro_ms INTEGER,                      -- a háttérelemzés intró-javaslata; NULL = nem nézte, 0 = nem talált
+    auto_intro_conf INTEGER,                    -- az intró-javaslat bizonyossága 0..100; NULL = régi módszer vagy nem nézte, -1 = újraszámolásra vár
     volume_env    TEXT NOT NULL DEFAULT '',     -- hangerőgörbe: "ms:dB;ms:dB" (üres = változatlan)
 
     -- az ütemező szabályaihoz
@@ -480,6 +481,6 @@ CREATE TABLE cart_rotation (
     state     TEXT NOT NULL DEFAULT ''          -- JSON: hol tart
 ) STRICT;
 
-PRAGMA user_version = 41;
+PRAGMA user_version = 42;
 
 COMMIT;

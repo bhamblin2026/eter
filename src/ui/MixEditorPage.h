@@ -32,6 +32,8 @@ struct MixPair {
     QString startText;               // a bejövő elem becsült kezdése
     bool fromOnAir = false;          // a kimenő elem éppen adásban van
     bool toOnAir = false;
+    ClockTrans fromTrans, toTrans;   // a sorok érvényes átmenete (óraséma, elem, kategória)
+    bool fromNatural = false;        // természetes lejátszás: a fájl végéig szól, átfedés nélkül
     // Az átmenetre ráfektetett playlist-elem (a két sor között áll a playlistben); ovlEntry == 0: nincs
     int ovlEntry = 0;
     Item ovlItem;
@@ -243,6 +245,7 @@ private:
     const eter::SmartMixSettings &smartFor(const Item &from) const { return mixCache_.get(db_, from.categoryId).smart; }
     void updateAutoBanner();
     MixParams resolve(const MixPair &pair, int *kind) const;
+    MixParams resolveBase(const MixPair &pair, int *kind) const;  // az átmenet-beállítások és a Mix in pont nélkül
     MixParams resolveMix(const MixPair &pair, int *kind) const;   // a ráfektetett elem nélkül
     void requestWave(const Item &item);
     std::function<bool(const Item &)> audioProvider_;

@@ -39,6 +39,7 @@
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include "net/Remote.h"
+#include "IntroCheckDialog.h"
 #include "MainWindow.h"
 #include "audio/ProgramLogger.h"
 #include "LoggerWeekGrid.h"
@@ -2790,7 +2791,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         introOn->setObjectName("analysisIntro");
         introOn->setChecked(cur.intro);
         root->addWidget(introOn);
-        auto *introApply = new QCheckBox(TR("A felismert intrót rögtön be is írja (különben csak javaslat)"));
+        auto *introApply = new QCheckBox(TR("A biztos találatot rögtön be is írja (különben csak javaslat)"));
         introApply->setObjectName("analysisIntroApply");
         introApply->setChecked(cur.introApply);
         introApply->setEnabled(cur.intro);
@@ -2800,13 +2801,47 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         applyRowIntro->addStretch(1);
         root->addLayout(applyRowIntro);
         connect(introOn, &QCheckBox::toggled, introApply, &QWidget::setEnabled);
-        auto *introNote = new QLabel(TR("A háttérelemzés a szám első másfél percében megkeresi, hol lép be az ének (ahol a hangkép "
-                                        "megváltozik, és a középen szóló ének sávja megerősödik). Ez becslés: alapból csak javaslat, "
-                                        "amit az elemszerkesztőben vagy a hangtárban (Szűrő → Intró-javaslattal) lehet elfogadni. "
-                                        "A kézzel megjelölt intrót soha nem írja felül."));
+        auto *introNote = new QLabel(TR("A háttérelemzés egy énekfelismerő modellel megkeresi, hol kezdődik a tartós ének. A gépen fut, "
+                                        "internet nem kell hozzá. Alapból csak javaslat, amit az elemszerkesztőben vagy a hangtárban "
+                                        "(Szűrő → Intró-javaslattal) lehet elfogadni; a bizonytalant kérdőjel jelzi. Hangszeres számhoz nem "
+                                        "ad jelölőt, a suttogást nem mindig veszi észre. A kézzel megjelölt intrót soha nem írja felül."));
         introNote->setObjectName("small");
         introNote->setWordWrap(true);
         root->addWidget(introNote);
+        auto *introRow = new QHBoxLayout;
+        auto *introCheck = new QPushButton(TR("Felismerés ellenőrzése…"));
+        introCheck->setObjectName("introCheckOpen");
+        introCheck->setToolTip(TR("A kézzel megjelölt intrókhoz méri a felismerést; a hangtárban semmit nem változtat"));
+        auto *introRedo = new QPushButton(TR("Régi automatikus jelölők újraszámolása…"));
+        introRedo->setObjectName("introRedo");
+        introRedo->setToolTip(TR("A korábbi változatok automatikusan beírt intróit az új felismeréssel cseréli"));
+        introRow->addWidget(introCheck);
+        introRow->addWidget(introRedo);
+        introRow->addStretch(1);
+        root->addLayout(introRow);
+        connect(introCheck, &QPushButton::clicked, this, [this, an] {
+            IntroCheckDialog d(main_->database(), an, this);
+            d.exec();
+        });
+        connect(introRedo, &QPushButton::clicked, this, [this, an] {
+            const int n = main_->database()->oldAutoIntroCount();
+            if (!n) {
+                QMessageBox::information(this, TR("Intró-felismerés"), TR("A hangtárban nincs régi módszerrel beírt intró."));
+                return;
+            }
+            if (!an->config().intro || !an->config().enabled) {
+                QMessageBox::information(this, TR("Intró-felismerés"), TR("Előbb kapcsold be a háttérelemzést és az automatikus intró-felismerést, majd nyomd meg az Alkalmazás gombot."));
+                return;
+            }
+            if (QMessageBox::question(this, TR("Intró-felismerés"),
+                                      TR("%1 intró egyezik a régi automatikus értékkel. A háttérelemzés ezeket újraszámolja: biztos találatnál az új "
+                                         "érték kerül a helyére, bizonytalannál az intró üres lesz, és csak javaslat marad. A kézzel állított intrókhoz "
+                                         "nem nyúl, de azokat is újraszámolja, amelyeket régi javaslatból fogadtál el. Mehet?").arg(n))
+                != QMessageBox::Yes)
+                return;
+            main_->database()->redoOldAutoIntros();
+            an->configure(an->config());
+        });
 
         auto *cap2 = new QLabel(TR("HANGNEM JELÖLÉSE"));
         cap2->setObjectName("caption");

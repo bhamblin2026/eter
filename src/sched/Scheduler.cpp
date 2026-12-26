@@ -54,8 +54,7 @@ struct Picker {
     const Item *prev = nullptr;
     int slowRun = 0;
     int vocalType = 0, vocalRun = 0;            // az utolsó számító ének és hányszor jött egymás után
-    QString genreType;                          // az utolsó megadott műfaj (kisbetűvel) és hányszor jött egymás után
-    int genreRun = 0;
+    genres::Run genreRun;                       // műfajonként: hányszor jött egymás után
 
     // Rotáló szám: a változatai közül egy áll a készletben; akkor választható, ha bármelyik változata szólhat.
     cartrot::Rotations rotations;
@@ -115,8 +114,8 @@ struct Picker {
     void restartFlow(int key)
     {
         prev = nullptr;
-        slowRun = vocalType = vocalRun = genreRun = 0;
-        genreType.clear();
+        slowRun = vocalType = vocalRun = 0;
+        genreRun.clear();
         auto it = flowRows.lowerBound(key);
         int back = 0;
         while (it != flowRows.begin() && back < 4) { --it; ++back; }
@@ -144,10 +143,7 @@ struct Picker {
             vocalType = it.vocal;
         }
         // A műfaj nélküli szám nem számít bele, és nem is szakítja meg a sorozatot.
-        if (const QString g = Scheduler::genreKey(it); !g.isEmpty()) {
-            genreRun = g == genreType ? genreRun + 1 : 1;
-            genreType = g;
-        }
+        genreRun.add(Scheduler::genreKeys(it));
     }
 
     // A jelöltek sorba állítása: elöl, ami az `at` időponttól a legtávolabb szól (rendszerint: a legrégebben szólt), az
@@ -186,7 +182,7 @@ struct Picker {
         if (it.kind != QLatin1String("music")) return true;
         if (slowMax > 0 && it.energy > 0 && it.energy <= 2 && slowRun >= slowMax) return false;
         if (vocalMax > 0 && vocal::counts(it.vocal) && it.vocal == vocalType && vocalRun >= vocalMax) return false;
-        if (genreMax > 0 && genreRun >= genreMax && Scheduler::genreKey(it) == genreType && !genreType.isEmpty()) return false;
+        if (genreMax > 0 && genreRun.with(Scheduler::genreKeys(it)) > genreMax) return false;
         if (!prev) return true;
         if (energyJump > 0 && it.energy > 0 && prev->energy > 0 && std::abs(it.energy - prev->energy) > energyJump) return false;
         if (bpmJumpPct > 0 && it.bpm > 0 && prev->bpm > 0) {
@@ -323,8 +319,8 @@ struct Picker {
             do {
                 int cost = 0, hard = 0;
                 const Item *last = prev;
-                int vType = vocalType, vRun = vocalRun, sRun = slowRun, gRun = genreRun;
-                QString gType = genreType;
+                int vType = vocalType, vRun = vocalRun, sRun = slowRun;
+                genres::Run gRun = genreRun;
                 for (int i : order) {
                     const Item &it = all[i];
                     if (slowMax > 0) {
@@ -336,13 +332,7 @@ struct Picker {
                         vType = it.vocal;
                         if (vRun > vocalMax) { cost += 2; ++hard; }
                     }
-                    if (genreMax > 0) {
-                        if (const QString g = Scheduler::genreKey(it); !g.isEmpty()) {
-                            gRun = g == gType ? gRun + 1 : 1;
-                            gType = g;
-                            if (gRun > genreMax) { cost += 2; ++hard; }
-                        }
-                    }
+                    if (genreMax > 0 && gRun.add(Scheduler::genreKeys(it)) > genreMax) { cost += 2; ++hard; }
                     if (last) {
                         const int jump = Scheduler::tempoJumpPct(last->bpm, it.bpm);
                         if (bpmJumpPct > 0 && jump > bpmJumpPct) { cost += 2; ++hard; }
@@ -409,8 +399,8 @@ FlowStats Scheduler::flowStats(const QVector<Entry> &entries, int bpmPct, int ke
 {
     FlowStats st;
     const Item *prev = nullptr;
-    int vType = 0, vRun = 0, gRun = 0;
-    QString gType;
+    int vType = 0, vRun = 0;
+    genres::Run gRun;
     for (const Entry &e : entries) {
         if (e.overlay) continue;
         if (e.item.kind != QLatin1String("music")) {
@@ -423,11 +413,9 @@ FlowStats Scheduler::flowStats(const QVector<Entry> &entries, int bpmPct, int ke
             ++st.vocalKnown;
             if (vocalMax <= 0 || vRun <= vocalMax) ++st.vocalOk;
         }
-        if (const QString g = genreKey(e.item); !g.isEmpty()) {
-            gRun = g == gType ? gRun + 1 : 1;
-            gType = g;
+        if (const int n = gRun.add(genreKeys(e.item)); n > 0) {
             ++st.genreKnown;
-            if (genreMax <= 0 || gRun <= genreMax) ++st.genreOk;
+            if (genreMax <= 0 || n <= genreMax) ++st.genreOk;
         }
         if (prev) {
             ++st.transitions;

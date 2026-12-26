@@ -15,6 +15,7 @@ It uses the following third-party components.
 | [miniaudio](https://miniaud.io/) | audio output and recording | MIT-0 or public domain | single header in `third_party/miniaudio.h` (licence text at the end of the file) |
 | [SoundTouch](https://www.surina.net/soundtouch/) 2.3.2 (the TDStretch part), © Olli Parviainen | time stretching before fixed points | LGPL-2.1-or-later | unmodified source files in `third_party/soundtouch/` (licence in `COPYING.TXT` there), compiled into the program |
 | [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (C++) | the QR code of the remote microphone | MIT, © Project Nayuki | unmodified source files in `third_party/qrcodegen/` (licence text at the top of each file), compiled into the program |
+| [EfficientSED](https://github.com/theMoro/EfficientSED) model *fmn04* | singing detection for the intro detection | MIT, Copyright (c) 2024 Florian Schmid; trained on Google's [AudioSet](https://research.google.com/audioset/) (labels CC BY 4.0) | `resources/models/vocal.bin`: weights of the published checkpoint, converted by `scripts/export_vocal_model.py` (licence text below) |
 | [SQLite](https://sqlite.org/) | database | public domain | through the Qt SQLite driver |
 | MySQL / MariaDB client library | connection to an external MySQL / MariaDB server (Settings → SQL server) | AppImage: [MySQL client library](https://dev.mysql.com/) (`libmysqlclient`), GPL-2.0 with the Universal FOSS Exception; Windows: [MariaDB Connector/C](https://mariadb.com/kb/en/mariadb-connector-c/) (`libmariadb`), LGPL-2.1-or-later | through Qt's MySQL driver (`qsqlmysql`), both loaded dynamically, unmodified: in the AppImage from Ubuntu (`libqt6sql6-mysql`, `libmysqlclient21`), in the Windows zip from MSYS2 (`mingw-w64-ucrt-x86_64-libmariadbclient`) |
 | [IBM Plex](https://github.com/IBM/plex) Sans and Mono | interface typeface | SIL Open Font License 1.1 | `resources/fonts/` (licence in `resources/fonts/OFL.txt`) |
@@ -53,6 +54,28 @@ rebuild the program against a modified FFmpeg by following the build instruction
 The same holds for LAME (libmp3lame 3.100), which is linked statically for the program logger: its source is the
 upstream LAME 3.100 release as packaged by Ubuntu and MSYS2, and the program can be relinked against a modified copy
 by rebuilding it from source.
+
+## EfficientSED model (MIT)
+
+Copyright (c) 2024 Florian Schmid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## libvorbis and libogg (BSD-3-Clause)
 

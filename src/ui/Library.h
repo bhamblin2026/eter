@@ -72,7 +72,7 @@ public:
     // Kikapcsolt elemek nézete: csak a kikapcsoltak látszanak (a normál nézetben csak a bekapcsoltak).
     void setDisabledView(bool on);
     bool disabledView() const { return disabledView_; }
-    // Beépített szűrők (LibraryTools.cpp): "" minden elem, nointro, introsuggest, old90, never, missing, nobpmkey,
+    // Beépített szűrők (LibraryTools.cpp): "" minden elem, nointro, introsuggest, introcheck, old90, never, missing, nobpmkey,
     // noartist, short, long, dup, recent7.
     static QStringList smartKeys();
     static QString smartName(const QString &key);

@@ -716,6 +716,7 @@ private:
     QWidget *buildSelectionBar();
     void updateSelectionBar(const QVector<int> &ids);
     QFrame *selBar_ = nullptr;
+    int selBarWidth_ = -1;
     QLabel *selCount_ = nullptr, *selTotal_ = nullptr, *selKept_ = nullptr;
     QPushButton *selNext_ = nullptr, *selEnd_ = nullptr, *selListen_ = nullptr, *selLib_ = nullptr, *selDel_ = nullptr,
                 *selMore_ = nullptr;
@@ -748,6 +749,18 @@ private:
     };
     QVector<UndoStep> undo_, redo_;
     QVector<UndoRow> hourClip_;
+    // A playlist sorainak vágólapja (Ctrl+C, X, V); a sorok közti mentett átmenettel együtt. entryId: a sor akkori azonosítója.
+    struct ClipRow {
+        UndoRow row;
+        Transition mix;                   // az előtte álló másolt sorból ide vezető mentett átmenet (toEntryId = 0: nincs)
+        int mixFrom = -1;                 // annak helye a vágólapon
+        bool block = false;               // a teljes blokk a vágólapon van: beillesztve is blokk marad
+    };
+    QVector<ClipRow> rowClip_;
+    bool rowClipCut_ = false;             // kivágás utáni első beillesztés: áthelyezés (a fix idő és az ütemezett jelleg marad)
+    void copyRows(bool cut);
+    void pasteRows(int rowId, bool after);  // rowId: ehhez a sorhoz képest (−1: a kijelölt sor, ennek híján a lista vége)
+    void addClipMenu(class QMenu &menu, int firstRowId, int lastRowId = -1);
     QHash<QString, QVector<UndoRow>> remoteClips_;   // a távoli szerkesztők másolt órája (mindenkinek külön)
     QString undoWho_;
     // HARD pontok be- és kikapcsolása időrend szerint
@@ -1576,6 +1589,20 @@ public:
     void closeOtherWindows();
     void openStartSpace();                                   // induláskor, a beállítás szerint
     void askStartSpace();
+    // Indulás az óra közepén: a playlist a becsült helyen folytatódik (nem az óra első, még le nem játszott elemével).
+    struct StartPoint {
+        int rowId = 0;               // ettől az elemtől; 0: nincs teendő (a következő elem jó helyen van)
+        QVector<int> skip;           // ami kimaradna
+        QVector<int> keep;           // előtte áll, de nem maradhat ki: az első elem (blokk) után szól
+        int ads = 0, keptAds = 0;    // ebből reklám
+        qint64 lateMs = 0;           // ennyivel volna későbbi a műsor ugrás nélkül
+    };
+    StartPoint startPoint() const;
+    void checkStartPoint();
+    void askStartPoint(const StartPoint &at);
+    void applyStartPoint();
+    bool startAsk_ = false;          // a kérdés alatt automata módban sem indul magától a lejátszás
+    QPointer<QDialog> startPointDialog_;
     void goToSpace(const QString &key, const QString &layout);
     void rememberStartSpace();
     QVector<std::pair<QString, QString>> startSpaces();      // választható munkaterek: kulcs, felirat

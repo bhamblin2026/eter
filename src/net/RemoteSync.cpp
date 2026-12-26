@@ -103,7 +103,7 @@ static const QSet<QString> &ownedColumns()
 }
 // Ezek eltérése nem ütközés (minden mentés átírja).
 // A háttérelemzés eredménye: ezt a playout számolja, a szerkesztőből csak új hanggal együtt jöhet (nullázva).
-static bool analysed(const QString &col) { return col == QLatin1String("auto_mix_out_ms") || col == QLatin1String("auto_intro_ms") || col == QLatin1String("analysis_ver"); }
+static bool analysed(const QString &col) { return col == QLatin1String("auto_mix_out_ms") || col == QLatin1String("auto_intro_ms") || col == QLatin1String("auto_intro_conf") || col == QLatin1String("analysis_ver"); }
 static QString sqlProblem(const QSqlQuery &q, const QString &tbl)
 {
     elog::warning(QStringLiteral("Távoli kapcsolat"), QStringLiteral("%1: %2 (%3)").arg(tbl, q.lastError().text(), q.lastQuery().left(200)));
@@ -1073,7 +1073,7 @@ QJsonObject Source::applyOne(const QJsonObject &c, const QStringList &perms, QHa
     }
 
     if (!audio && !fresh)
-        for (const char *x : {"auto_mix_out_ms", "auto_intro_ms", "analysis_ver"}) set.remove(QLatin1String(x));
+        for (const char *x : {"auto_mix_out_ms", "auto_intro_ms", "auto_intro_conf", "analysis_ver"}) set.remove(QLatin1String(x));
     QStringList cols = set.keys();
     if (fresh) {
         if (nowRows.isEmpty() && key > 0 && key < kLocalIds) {

@@ -327,7 +327,7 @@ void MiniMix::setPreviewing(bool on)
 
 void MiniMix::updateInfo(qint64 mix)
 {
-    const QString kind = kind_ == 2 ? TR("egyedi mix") : kind_ == 1 ? TR("a számok alapértelmezése") : TR("automatikus");
+    const QString kind = kind_ == 2 ? TR("egyedi mix") : kind_ == 3 ? TR("átmenet-beállítás") : kind_ == 1 ? TR("a számok alapértelmezése") : TR("automatikus");
     const qint64 overlap = std::max<qint64>(0, p_.outEndMs - mix);
     info_->setText(TR("mix pont %1 · átfedés %2 mp · %3")
                        .arg(clockMs(mix), i18n::locale().toString(overlap / 1000.0, 'f', 1), kind));

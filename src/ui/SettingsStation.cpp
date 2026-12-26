@@ -218,6 +218,27 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
         connect(layout, &QComboBox::activated, this, [layout] { QSettings().setValue(QStringLiteral("start/layout"), layout->currentData().toString()); });
     }
 
+    // --- A playlist indulás után
+    root->addSpacing(8);
+    cap(TR("A PLAYLIST AZ ÓRA KÖZEPÉN INDULVA"));
+    small(TR("Ha a program az óra közepén indul, hol folytatódjon a playlist. A becsült hely az utolsó lejátszott elem végétől (vagy az óra "
+             "elejétől) számított idő. Csak az ütemezett elemek maradnak ki; a kézzel betett, a zárolt és a „nem marad ki” elemek nem."));
+    {
+        auto *sf = new QFormLayout;
+        sf->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto *how = new QComboBox;
+        how->setObjectName("startPlaylist");
+        how->setMinimumWidth(260);
+        how->addItem(TR("Automata módban a becsült helyen, különben kérdez"), QStringLiteral("auto"));
+        how->addItem(TR("mindig a becsült helyen"), QStringLiteral("jump"));
+        how->addItem(TR("mindig kérdezzen"), QStringLiteral("ask"));
+        how->addItem(TR("mindig a következő, még le nem játszott elemmel"), QStringLiteral("first"));
+        how->setCurrentIndex(std::max(0, how->findData(QSettings().value(QStringLiteral("start/playlist"), QStringLiteral("auto")).toString())));
+        connect(how, &QComboBox::activated, this, [how] { QSettings().setValue(QStringLiteral("start/playlist"), how->currentData().toString()); });
+        sf->addRow(TR("Folytatás helye"), how);
+        root->addLayout(sf);
+    }
+
     // --- Indítás a rendszerrel
     root->addSpacing(8);
     cap(TR("INDÍTÁS A RENDSZERREL"));

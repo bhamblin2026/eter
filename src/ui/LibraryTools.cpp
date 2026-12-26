@@ -207,7 +207,7 @@ bool fixSplitArtist(QString &title, QString &artist)
 
 QStringList LibraryModel::smartKeys()
 {
-    return {QString(), QStringLiteral("nointro"), QStringLiteral("introsuggest"), QStringLiteral("old90"), QStringLiteral("never"),
+    return {QString(), QStringLiteral("nointro"), QStringLiteral("introsuggest"), QStringLiteral("introcheck"), QStringLiteral("old90"), QStringLiteral("never"),
             QStringLiteral("missing"), QStringLiteral("nobpmkey"), QStringLiteral("noartist"), QStringLiteral("short"),
             QStringLiteral("long"), QStringLiteral("dup"), QStringLiteral("recent7")};
 }
@@ -217,6 +217,7 @@ QString LibraryModel::smartName(const QString &key)
     if (key.isEmpty()) return TR("Minden elem");
     if (key == QLatin1String("nointro")) return TR("Intró nélkül (zene)");
     if (key == QLatin1String("introsuggest")) return TR("Intró-javaslattal (elfogadásra vár)");
+    if (key == QLatin1String("introcheck")) return TR("Intró-javaslattal, ellenőrizendő");
     if (key == QLatin1String("old90")) return TR("Régen nem szólt (90 nap)");
     if (key == QLatin1String("never")) return TR("Még soha nem szólt");
     if (key == QLatin1String("missing")) return TR("Hiányzó fájl");
@@ -250,6 +251,7 @@ bool LibraryModel::smartMatch(const QString &key, const Item &it) const
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (key == QLatin1String("nointro")) return music && it.introMs <= 0;
     if (key == QLatin1String("introsuggest")) return it.introMs <= 0 && it.autoIntroMs > 0;
+    if (key == QLatin1String("introcheck")) return it.introMs <= 0 && it.autoIntroUnsure();
     if (key == QLatin1String("old90")) return music && it.lastPlayedAt > 0 && it.lastPlayedAt < now - 90 * 86400;
     if (key == QLatin1String("never")) return it.lastPlayedAt <= 0;
     if (key == QLatin1String("missing")) return missing_.contains(it.id);
@@ -280,13 +282,14 @@ QHash<QString, int> LibraryModel::smartCounts() const
     // és csak akkor, ha a hangtár azóta változott. A feltételek ugyanazok, mint a smartMatch-ben.
     if (countsRev_ == rev_) return counts_;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    int nointro = 0, introsuggest = 0, old90 = 0, never = 0, missing = 0, nobpmkey = 0, noartist = 0, shortM = 0, longM = 0,
+    int nointro = 0, introsuggest = 0, introcheck = 0, old90 = 0, never = 0, missing = 0, nobpmkey = 0, noartist = 0, shortM = 0, longM = 0,
         dup = 0, recent7 = 0;
     for (const Item &it : all_) {
         if (it.enabled == disabledView_) continue;
         const bool music = it.kind == QLatin1String("music");
         if (music && it.introMs <= 0) ++nointro;
         if (it.introMs <= 0 && it.autoIntroMs > 0) ++introsuggest;
+        if (it.introMs <= 0 && it.autoIntroUnsure()) ++introcheck;
         if (music && it.lastPlayedAt > 0 && it.lastPlayedAt < now - 90 * 86400) ++old90;
         if (it.lastPlayedAt <= 0) ++never;
         if (missingKnown_ && missing_.contains(it.id)) ++missing;
@@ -297,7 +300,7 @@ QHash<QString, int> LibraryModel::smartCounts() const
         if (!dupDirty_ && dupIds_.contains(it.id)) ++dup;
         if (it.addedAt >= now - 7 * 86400) ++recent7;
     }
-    counts_ = {{QStringLiteral("nointro"), nointro}, {QStringLiteral("introsuggest"), introsuggest}, {QStringLiteral("old90"), old90},
+    counts_ = {{QStringLiteral("nointro"), nointro}, {QStringLiteral("introsuggest"), introsuggest}, {QStringLiteral("introcheck"), introcheck}, {QStringLiteral("old90"), old90},
                {QStringLiteral("never"), never}, {QStringLiteral("missing"), missingKnown_ ? missing : -1},
                {QStringLiteral("nobpmkey"), nobpmkey}, {QStringLiteral("noartist"), noartist}, {QStringLiteral("short"), shortM},
                {QStringLiteral("long"), longM}, {QStringLiteral("dup"), dupDirty_ ? -1 : dup}, {QStringLiteral("recent7"), recent7}};
@@ -355,7 +358,7 @@ void LibraryPanel::showFilterMenu()
     menu->clear();
     const QString cur = model_->smart();
     for (const QString &key : LibraryModel::smartKeys()) {
-        if (key == QLatin1String("introsuggest") && model_->smartCount(key) == 0 && cur != key) continue;
+        if ((key == QLatin1String("introsuggest") || key == QLatin1String("introcheck")) && model_->smartCount(key) == 0 && cur != key) continue;
         const int n = key.isEmpty() ? model_->totalCount() : model_->smartCount(key);
         QAction *a = menu->addAction(QStringLiteral("%1\t%2").arg(LibraryModel::smartName(key), countText(n)), this,
                                      [this, key] { applySmart(key); });

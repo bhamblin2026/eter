@@ -16,6 +16,7 @@ Start with the guide that matches what you want to do:
 - [Locks, log import and versions](locks-and-log-import.md) — protecting, importing and restoring parts of the playlist.
 - [Protected programmes](protected-programmes.md) — programmes of several hours that nothing breaks up.
 - [Emergency programme](emergency-programme.md) — what plays when the normal programme cannot.
+- [Intro detection](intro-detection.md) — where the singing starts: suggestions, accuracy check, limits.
 - [Versions and rotation](cart-rotation.md) — several versions of one number, and which of them plays.
 - [Cart numbers](cart-numbers.md) — ranges, automatic and bulk numbering, conflicts, loading by number.
 - [Voice tracking in the browser](browser-voice-tracking.md) — record speech between the songs on a phone or laptop; approval in the studio.

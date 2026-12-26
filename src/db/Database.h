@@ -131,6 +131,7 @@ struct Item {
     int dayparts = 0;               // napszakok bitmaszkja (lásd daypartOf); 0 = bármikor szólhat
     QString volumeEnv;              // hangerőgörbe (core/VolumeEnvelope.h: "ms:dB;…"); üres = változatlan hangerő
     qint64 autoIntroMs = -1;        // az intró-felismerés javaslata; −1 = nem nézte, 0 = nem talált
+    int autoIntroConf = -1;         // a javaslat bizonyossága 0–100; −1 = nem ismert (régi módszer, vagy újraszámolásra vár)
     qint64 addedAt = 0;             // mikor került a hangtárba (unix mp)
     int playCount = 0;
     qint64 fileSize = 0;
@@ -187,6 +188,8 @@ struct Item {
     // Az intró hossza a kezdőponttól (az introMs a fájl elejétől mért pozíció: az ének kezdete). Ha a kezdőpont az
     // intró vége után van, nincs intró.
     qint64 introLenMs() const { return introMs > cueInMs ? introMs - cueInMs : 0; }
+    // A javaslatot érdemes meghallgatni elfogadás előtt (eter::kIntroSure alatti, vagy a régi módszerrel készült).
+    bool autoIntroUnsure() const { return autoIntroMs > 0 && autoIntroConf < 60; }
     qint64 autoIntroLenMs() const { return autoIntroMs > cueInMs ? autoIntroMs - cueInMs : 0; }
 };
 
@@ -433,7 +436,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 41;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 42;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -576,7 +579,11 @@ public:
     void resetAnalysis();
     void resetAnalysis(const QVector<int> &ids);          // a kijelöltek újraelemzése (a hangtár tömeges műveletei)
     // Intró-javaslat (0 = nem talált); apply: be is írja intróként, ha ott még nincs semmi.
-    void setItemAutoIntro(int itemId, qint64 ms, bool apply);
+    // A felismerés eredménye. apply: az üres intró helyére is beírja. Ha az elem újraszámolásra várt, a régi automatikus
+    // jelölőt cseréli: biztos eredménynél (confidence ≥ 60) az újra, különben az intró üres lesz, és csak javaslat marad.
+    void setItemAutoIntro(int itemId, qint64 ms, bool apply, int confidence = 100);
+    int oldAutoIntroCount();                              // hány intró egyezik a régi módszer automatikus értékével
+    int redoOldAutoIntros();                              // ezek újraszámolásra jelölése (a jelölő addig megmarad); hány lett
     int acceptAutoIntros(const QVector<int> &ids);        // a javaslatok elfogadása, ahol még nincs intró; hány lett
     // introMs: 0 = nincs; outroMs (az outro kezdete, vagyis a mix pont): 0 = automatikus.
     void setItemMarkers(int id, qint64 cueInMs, qint64 introMs, qint64 outroMs);
@@ -832,6 +839,8 @@ public:
     int logStart(const Item &item, int entryId, int player, const QString &mode);   // kapcsolat nélkül: negatív, ideiglenes azonosító
     void logEnd(int logId, const QString &reason);
     int logMic(const QString &title, const QString &mode);
+    // Mikor ért véget (Unix idő) az adott óra legutóbb adásba ment sora; 0: abból az órából még semmi nem szólt.
+    qint64 lastAiredEnd(int hourKey);
     QVector<LogRow> log(int limit);
     QVector<LogRow> logBetween(qint64 fromSecs, qint64 toSecs);   // időrendben; toSecs már nem számít bele
     struct TopRow { int itemId = 0; QString title, artist; int plays = 0; };

@@ -96,6 +96,10 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Megállás ez után**: az átmenet jele melletti stop gomb (vagy jobb gomb) az elem után megállítja a lejátszást, automata módban is:
   a következő elem a Következő gombra vár. Piros vonal jelzi, egyszer érvényes, és újraindítás után is megmarad. A fix idejű elemek ettől
   még a saját idejükben indulnak.
+- **Másolás, kivágás, beillesztés a playlistben** (Ctrl+C, Ctrl+X, Ctrl+V vagy jobb klikk): egy vagy több sor, vagy egy egész blokk, az átmenetével, jegyzetével,
+  ráfektetésével együtt.
+- **Indulás az óra közepén**: újraindítás után a playlist ott folytatódik, ahol az idő szerint tartana, nem az óra első, még le nem játszott elemével.
+  Automata módban magától, különben kérdez; a Beállítások → Állomás oldalon állítható. A kézzel betett elem és a védett reklám megmarad.
 - **Ráfektetés**: egy elem az előtte és utána álló elem átmenetére fektethető, így mindhárom egyszerre szól
   (például egy szignál egy átúsztatás fölött). A saját csatornáján szól; várakozó elemen jobb gomb →
   „Ráfektetés az átmenetre”, vagy húzással a Mix editorban (lásd lent).
@@ -262,8 +266,9 @@ tartalék playout egyetlen asztali alkalmazásban.
   és a kategóriákat is megtartja.
 - **Csend levágása** (elemszerkesztő és tömegesen): a kezdőpont, a jingle-ek outrója és a kilépés oda kerül, ahol a hang végleg a küszöb alá
   esik; külön küszöb a zenének és a jingle-eknek.
-- **Automatikus intró-felismerés** (alapból kikapcsolva): a háttérelemzés javasolja, hol kezdődik az ének; a javaslat egyenként vagy
-  tömegesen elfogadható.
+- **Automatikus intró-felismerés** (alapból kikapcsolva): beépített énekfelismerő modell keresi meg, hol kezdődik az ének a jelöletlen zenéknél. A gépen
+  fut. A javaslat egyenként vagy tömegesen elfogadható, a bizonytalant külön jelzi, a pontossága a saját kézi jelölőidhez mérhető. Leírás:
+  [Intro detection](docs/intro-detection.md).
 - **Fájlcímkék (ID3, Vorbis, MP4), csak olvasva**: az import az albumot és az évet is átveszi, az elemszerkesztő minden címkét és a borítót
   is mutatja, és sok elem címkéje egyszerre újraolvasható. Az Éter a hangfájlokba sosem ír.
 - **Testreszabható gyorsbillentyűk** minden művelethez, ütközésvizsgálattal, exporttal és importtal; a felület nagy része billentyűzetről is

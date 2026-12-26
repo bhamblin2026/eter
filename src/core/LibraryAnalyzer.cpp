@@ -3,12 +3,14 @@
 
 #include "audio/Analysis.h"
 #include "audio/Decoder.h"
+#include "audio/VocalNet.h"
 #include "core/CueOut.h"
 #include "core/MusicKey.h"
 #include "db/Database.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QSettings>
 #include <QTimer>
@@ -66,7 +68,7 @@ LibraryAnalyzer::Config LibraryAnalyzer::loadConfig()
     c.toHour = std::clamp(s.value("analysis/to", 6).toInt(), 0, 23);
     c.camelot = s.value("analysis/notation", "camelot").toString() != QLatin1String("traditional");
     c.intro = s.value("analysis/intro", false).toBool();
-    c.introApply = s.value("analysis/introApply", false).toBool();
+    c.introApply = s.value("analysis/introApplySure", false).toBool();   // a régi módszerhez tartozó „introApply” nem öröklődik
     return c;
 }
 
@@ -79,7 +81,7 @@ void LibraryAnalyzer::saveConfig(const Config &c)
     s.setValue("analysis/to", c.toHour);
     s.setValue("analysis/notation", c.camelot ? "camelot" : "traditional");
     s.setValue("analysis/intro", c.intro);
-    s.setValue("analysis/introApply", c.introApply);
+    s.setValue("analysis/introApplySure", c.introApply);
 }
 
 bool LibraryAnalyzer::inWindow(int hour, int fromHour, int toHour)
@@ -89,8 +91,22 @@ bool LibraryAnalyzer::inWindow(int hour, int fromHour, int toHour)
     return hour >= fromHour || hour < toHour;   // éjfélen átnyúló ablak
 }
 
+void LibraryAnalyzer::lowerPriority() { lowerThreadPriority(); }
+
+void LibraryAnalyzer::loadVocalModel()
+{
+    if (eter::VocalNet::shared()) return;
+    QFile f(QStringLiteral(":/models/vocal.bin"));
+    if (f.open(QIODevice::ReadOnly)) {
+        const QByteArray d = f.readAll();
+        eter::VocalNet::setShared(eter::VocalNet::load(reinterpret_cast<const uint8_t *>(d.constData()), size_t(d.size())));
+    }
+    if (!eter::VocalNet::shared()) qWarning("Az énekfelismerő modell nem tölthető be, az intró-felismerés a régi módszerrel megy.");
+}
+
 LibraryAnalyzer::LibraryAnalyzer(Database *db, QObject *parent) : QObject(parent), db_(db), timer_(new QTimer(this))
 {
+    loadVocalModel();
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, &LibraryAnalyzer::tick);
     thread_ = std::thread([this] { worker(); });
@@ -236,8 +252,8 @@ void LibraryAnalyzer::worker()
         int key = 0;
         if (job.bpm && !cancel_.load()) bpm = eter::estimateBpm(job.path, cancel_);
         if (job.key && !cancel_.load()) key = eter::estimateKey(job.path, cancel_);
-        qint64 intro = 0;
-        if (job.intro && !cancel_.load()) intro = eter::estimateIntroMs(job.path, bpm > 0 ? bpm : job.knownBpm, cancel_);
+        eter::IntroEstimate intro;
+        if (job.intro && !cancel_.load()) intro = eter::estimateIntro(job.path, bpm > 0 ? bpm : job.knownBpm, cancel_);
         // Cue out: az utolsó, a küszöb fölötti pont (a lecsengést és a „van-e már cue out” döntést a főszál végzi).
         qint64 lastAbove = -1, durMs = 0;
         if (job.cueOutDb < 0 && !cancel_.load()) {
@@ -252,13 +268,13 @@ void LibraryAnalyzer::worker()
             }
         }
         const qint64 ms = clock.elapsed();
-        QMetaObject::invokeMethod(this, [this, id = job.id, bpm, key, ms, didIntro = job.intro, intro, lastAbove, durMs, tail = job.cueOutTailMs] {
-            finished(id, bpm, key, ms, didIntro, intro, lastAbove, durMs, tail);
+        QMetaObject::invokeMethod(this, [this, id = job.id, bpm, key, ms, didIntro = job.intro, introMs = qint64(intro.ms), introConf = intro.confidence, lastAbove, durMs, tail = job.cueOutTailMs] {
+            finished(id, bpm, key, ms, didIntro, introMs, introConf, lastAbove, durMs, tail);
         }, Qt::QueuedConnection);
     }
 }
 
-void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs, qint64 lastAboveMs, qint64 durMs, qint64 tailMs)
+void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs, int introConf, qint64 lastAboveMs, qint64 durMs, qint64 tailMs)
 {
     busy_ = false;
     if (cancel_.exchange(false)) {
@@ -268,7 +284,7 @@ void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didI
         return;
     }
     db_->setItemAnalysis(id, kVersion, bpm, key);
-    if (didIntro) db_->setItemAutoIntro(id, introMs, cfg_.introApply);
+    if (didIntro) db_->setItemAutoIntro(id, introMs, cfg_.introApply && introConf >= eter::kIntroSure, introConf);
     if (lastAboveMs > 0) {
         // A kézzel megadott cue outot nem írja felül; a kezdőpont, az intro és az outro után kell legyen.
         const Item it = db_->item(id);
@@ -287,7 +303,7 @@ void LibraryAnalyzer::finished(int id, double bpm, int key, qint64 ms, bool didI
     // a felületet); a végén egyszer minden nézet frissül.
     db_->notifyItemAnalyzed(id);
     if (pending_ == 0) db_->notifyItemsChanged();
-    timer_->start(2000);   // szünet két elem között
+    timer_->start(int(std::clamp<qint64>(ms, 500, 2000)));   // szünet két elem között: a gyors (csak intró) elemzés után rövidebb
     emit statusChanged();
 }
 

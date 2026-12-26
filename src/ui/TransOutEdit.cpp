@@ -51,7 +51,7 @@ TransOutEdit::TransOutEdit(const QString &autoText, QWidget *parent) : QWidget(p
     mode_->addItem(TR("A következő szám intrójára"), QStringLiteral("intro"));
     mode_->setToolTip(TR("Hogyan jön utána a következő elem. „A következő szám intrójára”: a következő szám az elem alatt "
                          "indul, és az elem a szám intróján szól (sweeper, jingle). Csak akkor, ha a számnak van jelölt intrója, "
-                         "és az elem belefér; különben átfedés nélkül követi. Az óraséma és a Mix editor beállítása ennél erősebb."));
+                         "és az elem belefér; különben átfedés nélkül követi. Az óraséma és a Mix editor beállítása ennél erősebb. Ha egy rövid elemnek (legfeljebb 30 mp) saját outro jelölője van, az érvényes."));
     align_ = new QComboBox;
     align_->addItem(TR("ott ér véget, ahol az intró"), 0);
     align_->addItem(TR("a számmal együtt indul"), 1);

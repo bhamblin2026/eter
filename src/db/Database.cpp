@@ -1,3 +1,4 @@
+#include "core/Genres.h"
 #include "core/Station.h"
 #include <QMutex>
 #include <atomic>
@@ -78,8 +79,8 @@ static QString writeError(const DbQuery &q, const QString &conflict)
     "COALESCE(i.mix_in_ms, 0), i.comment, i.ending, i.rest_h, COALESCE(i.modified_at, 0), " \
     "COALESCE(i.valid_from, ''), COALESCE(i.valid_until, ''), " \
     "i.cart_no, i.version, i.client, i.talent, i.out_cue, i.coop_name, i.coop_pct, i.valid_days, i.gain_db, COALESCE(i.lufs, 0), " \
-    "COALESCE(i.peak_db, 0), i.gain_manual, i.rot_weight"
-static const int kItemColumns = 53;
+    "COALESCE(i.peak_db, 0), i.gain_manual, i.rot_weight, COALESCE(i.auto_intro_conf, -1)"
+static const int kItemColumns = 54;
 static const char *kItemSelect = "SELECT " ETER_ITEM_COLS " FROM items i JOIN categories c ON c.id = i.category_id ";
 
 // Alkategóriák: az elem kategóriájának neve a teljes útvonal („THE MIX › 80s › Rock”); a Database tölti (ensureCatPaths).
@@ -159,6 +160,7 @@ static Item readItem(const DbQuery &q, int o = 0, const QHash<int, QString> *pat
     it.peakDb = q.value(o + 50).toDouble();
     it.gainManual = q.value(o + 51).toInt() != 0;
     it.rotWeight = std::max(1, q.value(o + 52).toInt());
+    it.autoIntroConf = q.value(o + 53).toInt();
     return it;
 }
 
@@ -881,6 +883,21 @@ bool Database::open(const QString &path, QString *err)
         }
         v = 41;
     }
+    if (v == 41) {
+        notifyMigrationVersion(v);
+        // 42. séma: az intró-javaslat bizonyossága.
+        bool ok = q.exec("BEGIN");
+        ok = ok && q.exec("ALTER TABLE items ADD COLUMN auto_intro_conf INTEGER");
+        ok = ok && q.exec("PRAGMA user_version = 42");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        v = 42;
+    }
     if (migration_.from) finishMigration(before, migStart);
     housekeeping();
     return true;
@@ -1225,6 +1242,14 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
                                      "state TEXT NOT NULL DEFAULT ('')) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"))
             && m.exec(QStringLiteral("UPDATE schema_info SET v = '41' WHERE k = 'version'")))
             version = 41;
+    }
+    if (version == 41) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        const bool have = m.exec(QStringLiteral("SHOW COLUMNS FROM items LIKE 'auto_intro_conf'")) && m.next();
+        if ((have || m.exec(QStringLiteral("ALTER TABLE items ADD COLUMN auto_intro_conf BIGINT")))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '42' WHERE k = 'version'")))
+            version = 42;
     }
     if (migration_.from && version == kSchemaVersion) finishMigration(before, migStart);
     if (version < kSchemaVersion) {
@@ -2492,7 +2517,7 @@ bool Database::refreshItemFile(int id, const QString &path, qint64 size, qint64 
     DbQuery q;
     q.prepare("UPDATE items SET file_path = ?, file_size = ?, file_mtime = ?, duration_ms = ?, "
               "cue_in_ms = ?, intro_ms = ?, mix_in_ms = ?, cue_out_ms = ?, mix_out_ms = ?, "
-              "auto_mix_out_ms = NULL, auto_intro_ms = NULL, analysis_ver = 0, lufs = NULL, peak_db = NULL, "
+              "auto_mix_out_ms = NULL, auto_intro_ms = NULL, auto_intro_conf = NULL, analysis_ver = 0, lufs = NULL, peak_db = NULL, "
               "gain_db = CASE WHEN gain_manual = 1 THEN gain_db ELSE 0 END WHERE id = ?");
     q.addBindValue(path);
     q.addBindValue(size);
@@ -2729,7 +2754,7 @@ int Database::duplicateItem(int id, const QString &newPath, int categoryId, QStr
 {
     const QFileInfo fi(newPath);
     const QString cols = QStringLiteral("title, artist, album, year, duration_ms, cue_in_ms, intro_ms, mix_out_ms, cue_out_ms, mix_in_ms, fade_out_ms, "
-                                        "fade_curve, auto_mix_out_ms, auto_intro_ms, volume_env, energy, bpm, music_key, analysis_ver, vocal, dayparts, "
+                                        "fade_curve, auto_mix_out_ms, auto_intro_ms, auto_intro_conf, volume_env, energy, bpm, music_key, analysis_ver, vocal, dayparts, "
                                         "gain_db, trans, genre, comment, ending, rest_h, valid_from, valid_until, client, talent, "
                                         "out_cue, coop_name, coop_pct, valid_days, lufs, peak_db, gain_manual");
     DbQuery q;
@@ -3841,9 +3866,16 @@ void Database::saveOrder(const QVector<QPair<int, int>> &rows)
             while (s.next()) cur.insert(s.value(0).toInt(), {s.value(1).toInt(), s.value(2).toInt()});
     }
     QVector<std::array<int, 3>> moved;         // azonosító, óra, új pozíció
+    // Ami nincs a listában (újraindítás előtt lejátszott vagy a memóriából már kikerült sor), annak a helye foglalt: azt átugorja.
+    QSet<int> listed;
+    for (const auto &r : rows) listed.insert(r.first);
+    QSet<QPair<int, int>> taken;
+    for (auto it = cur.cbegin(); it != cur.cend(); ++it)
+        if (!listed.contains(it.key())) taken.insert(*it);
     QHash<int, int> counter;
     for (const auto &r : rows) {
-        const int pos = ++counter[r.second];
+        int pos = ++counter[r.second];
+        while (taken.contains({r.second, pos})) pos = ++counter[r.second];
         const auto it = cur.constFind(r.first);
         if (it == cur.constEnd() || it->first != r.second || it->second != pos) moved.push_back({r.first, r.second, pos});
     }
@@ -4008,6 +4040,21 @@ void Database::logEnd(int logId, const QString &reason)
 }
 
 static QVector<LogRow> readLog(DbQuery &q);
+
+qint64 Database::lastAiredEnd(int hourKey)
+{
+    DbQuery q;
+    q.prepare(QStringLiteral("SELECT l.started_at, COALESCE(l.ended_at, 0), e.item_id FROM play_log l "
+                             "JOIN playlist_entries e ON e.id = l.entry_id JOIN playlists p ON p.id = e.playlist_id "
+                             "WHERE l.started_at >= ? AND e.status <> 'pending' AND (CAST(REPLACE(p.air_date, '-', '') AS INTEGER) * 100 + p.hour) = ? "
+                             "ORDER BY l.started_at DESC, l.id DESC LIMIT 1"));
+    q.addBindValue(QDateTime::currentSecsSinceEpoch() - 3 * 3600);
+    q.addBindValue(hourKey);
+    if (!run(q) || !q.next()) return 0;
+    const qint64 start = q.value(0).toLongLong(), end = q.value(1).toLongLong();
+    // Összeomlás vagy áramszünet után a vége nem ismert (a megnyitás a kezdéssel zárta le): az elem hossza számít.
+    return end > start ? end : start + item(q.value(2).toInt()).airMs() / 1000;
+}
 
 QVector<LogRow> Database::log(int limit)
 {
@@ -4934,9 +4981,10 @@ QStringList Database::genres()
     DbQuery q("SELECT genre, COUNT(*) FROM items WHERE genre <> '' GROUP BY genre");
     QHash<QString, QPair<QString, int>> best;
     while (q.next()) {
-        const QString g = q.value(0).toString();
-        auto &b = best[g.toLower()];
-        if (q.value(1).toInt() > b.second) b = {g, q.value(1).toInt()};
+        for (const QString &g : genres::split(q.value(0).toString())) {      // „Pop, Rock”: két műfaj
+            auto &b = best[g.toLower()];
+            if (q.value(1).toInt() > b.second) b = {g, q.value(1).toInt()};
+        }
     }
     QStringList out;
     for (const auto &b : best) out << b.first;
@@ -4975,11 +5023,13 @@ void Database::setItemKey(const QVector<int> &ids, int key)
 }
 
 // A teendő feltétele: a tempó vagy a hangnem hiányzik, és ez a verzió még nem nézte meg; vagy (ha be van kapcsolva)
-// az intró nincs megjelölve, és még nem kereste.
+// az intró nincs megjelölve, és még nem kereste
+// (vagy csak a régi módszerrel). A kézi intróhoz nem nyúl, a régi automatikushoz is csak külön kérésre (−1).
+static const char *kIntroNeed = "((i.auto_intro_conf IS NULL AND COALESCE(i.intro_ms, 0) = 0) OR COALESCE(i.auto_intro_conf, 0) = -1)";
 static QString analysisNeed(int version, bool intro)
 {
     QString s = QStringLiteral("(i.analysis_ver < %1 AND (i.bpm <= 0 OR i.music_key = 0))").arg(version);
-    if (intro) s = QStringLiteral("(%1 OR (i.auto_intro_ms IS NULL AND COALESCE(i.intro_ms, 0) = 0))").arg(s);
+    if (intro) s = QStringLiteral("(%1 OR %2)").arg(s, QLatin1String(kIntroNeed));
     return s;
 }
 
@@ -4990,9 +5040,9 @@ QVector<AnalysisJob> Database::analysisJobs(int version, int limit, bool intro, 
     QVector<AnalysisJob> out;
     DbQuery q;
     q.prepare(QStringLiteral("SELECT i.id, i.file_path, i.analysis_ver < ? AND i.bpm <= 0, i.analysis_ver < ? AND i.music_key = 0, "
-                             "i.auto_intro_ms IS NULL AND COALESCE(i.intro_ms, 0) = 0, i.bpm "
+                             "%2, i.bpm "
                              "FROM items i JOIN categories c ON c.id = i.category_id "
-                             "WHERE i.id > ? AND c.kind = 'music' AND %1 ORDER BY i.id LIMIT ?").arg(analysisNeed(version, intro)));
+                             "WHERE i.id > ? AND c.kind = 'music' AND %1 ORDER BY i.id LIMIT ?").arg(analysisNeed(version, intro), QLatin1String(kIntroNeed)));
     q.addBindValue(version);
     q.addBindValue(version);
     q.addBindValue(afterId);
@@ -5034,17 +5084,20 @@ void Database::setItemAnalysis(int itemId, int version, double bpm, int key)
     run(q);
 }
 
+// A meglévő intró automatikus értéke megmarad (abból látszik, hogy nem kézi jelölés), a többi javaslatot újra keresi.
+#define ETER_FORGET_INTRO "auto_intro_conf = CASE WHEN COALESCE(intro_ms, 0) = 0 THEN NULL ELSE auto_intro_conf END, " \
+                          "auto_intro_ms = CASE WHEN COALESCE(intro_ms, 0) = 0 THEN NULL ELSE auto_intro_ms END"
 void Database::resetAnalysis()
 {
     DbQuery q;
-    if (!q.exec("UPDATE items SET analysis_ver = 0, auto_intro_ms = NULL")) qWarning("SQL hiba: %s", qPrintable(q.lastError().text()));
+    if (!q.exec("UPDATE items SET analysis_ver = 0, " ETER_FORGET_INTRO)) qWarning("SQL hiba: %s", qPrintable(q.lastError().text()));
 }
 
 void Database::resetAnalysis(const QVector<int> &ids)
 {
     beginBatch();
     DbQuery q;
-    q.prepare("UPDATE items SET analysis_ver = 0, auto_intro_ms = NULL WHERE id = ?");
+    q.prepare("UPDATE items SET analysis_ver = 0, " ETER_FORGET_INTRO " WHERE id = ?");
     for (int id : ids) {
         q.addBindValue(id);
         run(q);
@@ -5052,12 +5105,32 @@ void Database::resetAnalysis(const QVector<int> &ids)
     endBatch();
 }
 
-void Database::setItemAutoIntro(int itemId, qint64 ms, bool apply)
+int Database::oldAutoIntroCount()
+{
+    DbQuery q;
+    q.prepare("SELECT COUNT(*) FROM items WHERE auto_intro_conf IS NULL AND auto_intro_ms > 0 AND intro_ms = auto_intro_ms");
+    return run(q) && q.next() ? q.value(0).toInt() : 0;
+}
+
+int Database::redoOldAutoIntros()
+{
+    DbQuery q;
+    q.prepare("UPDATE items SET auto_intro_conf = -1 WHERE auto_intro_conf IS NULL AND auto_intro_ms > 0 AND intro_ms = auto_intro_ms");
+    return run(q) ? q.numRowsAffected() : 0;
+}
+
+void Database::setItemAutoIntro(int itemId, qint64 ms, bool apply, int confidence)
 {
     // A javaslat mindig eltárolódik; apply: az intró helyére is beírja, de csak ha ott még nincs semmi.
     DbQuery q;
-    q.prepare("UPDATE items SET auto_intro_ms = ? WHERE id = ?");
+    // Újraszámolásra váró régi automatikus jelölő: csak akkor cseréli, ha azóta kézzel nem állították át.
+    q.prepare("UPDATE items SET intro_ms = ? WHERE id = ? AND auto_intro_conf = -1 AND intro_ms = auto_intro_ms");
+    q.addBindValue(ms > 0 && confidence >= 60 ? QVariant(ms) : QVariant(QMetaType(QMetaType::LongLong)));
+    q.addBindValue(itemId);
+    run(q);
+    q.prepare("UPDATE items SET auto_intro_ms = ?, auto_intro_conf = ? WHERE id = ?");
     q.addBindValue(std::max<qint64>(0, ms));
+    q.addBindValue(std::clamp(confidence, 0, 100));
     q.addBindValue(itemId);
     run(q);
     if (apply && ms > 0) {

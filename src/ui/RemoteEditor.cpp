@@ -1302,6 +1302,8 @@ void RemoteEditorWindow::rebuildPairs()
             p.fromOnAir = rows_[prev].state == QLatin1String("playing");
             p.toOnAir = rows_[i].state == QLatin1String("playing");
             p.startText = rows_[i].start;
+            p.fromTrans = rows_[prev].entry.trans;   // a lejátszó gép már az érvényes beállítást küldi
+            p.toTrans = rows_[i].entry.trans;
             if (ovl >= 0) {
                 p.ovlEntry = rows_[ovl].entry.id;
                 p.ovlItem = db_->item(rows_[ovl].entry.item.id);

@@ -28,9 +28,11 @@ public:
         int fromHour = 1, toHour = 6;
         bool camelot = true;      // a hangnem jelölése: Camelot (8A) vagy hagyományos (Am)
         bool intro = false;       // automatikus intró-felismerés (alapból ki): javaslat a jelöletlen zenékhez
-        bool introApply = false;  // a felismert intrót rögtön be is írja (különben csak javaslat)
+        bool introApply = false;  // a biztos felismerést rögtön be is írja (különben csak javaslat)
     };
     static Config loadConfig();
+    static void lowerPriority();    // a hívó szál a legkisebb prioritásra (elemző szálakhoz)
+    static void loadVocalModel();   // az intró-felismerés hálója az erőforrásból (egyszer)
     static void saveConfig(const Config &c);
 
     explicit LibraryAnalyzer(Database *db, QObject *parent = nullptr);
@@ -54,7 +56,7 @@ signals:
 private:
     void tick();
     void worker();
-    void finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs, qint64 lastAboveMs, qint64 durMs, qint64 tailMs);
+    void finished(int id, double bpm, int key, qint64 ms, bool didIntro, qint64 introMs, int introConf, qint64 lastAboveMs, qint64 durMs, qint64 tailMs);
     void refreshCounts();
 
     Database *db_;

@@ -468,7 +468,7 @@ void LibraryPanel::reloadTree()
     for (const QString &key : LibraryModel::smartKeys()) {
         if (key.isEmpty()) continue;
         const int n = counts.value(key, -1);
-        if (key == QLatin1String("introsuggest") && n <= 0 && cur != key) continue;
+        if ((key == QLatin1String("introsuggest") || key == QLatin1String("introcheck")) && n <= 0 && cur != key) continue;
         add(maint, LibraryTree::NodeSmart, key, LibraryModel::smartName(key), n < 0 ? QString() : loc.toString(n));
     }
     maint->setExpanded(maintOpen);

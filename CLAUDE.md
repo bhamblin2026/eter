@@ -127,6 +127,23 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Töltelék sor és védett műsor eleme nem rotál (rot = 0). A fix pont előtti kitöltés szabálya nem változott, csak a várható változat hosszával számol.
 - A tartalék szám eleme várakozás közben csak a képernyőn áll a sorban (`Row::rotOwn`); mentéshez `ownItem()`.
 
+## Intró-felismerés (0.147.0)
+- `eter::estimateIntro` (IntroDetect.cpp) dönt: énekfelismerő háló (`VocalNet`, saját futtatás, `resources/models/vocal.bin`), majd finomítás a hangindításhoz.
+  A régi `estimateIntroMs` csak tartalék és összehasonlítás; ne tűnjön el, amíg az ellenőrző ablak méri.
+- `auto_intro_conf`: NULL = régi módszer vagy nem nézte, −1 = újraszámolásra vár, 0–100 = bizonyosság (60-tól biztos). Kézi intrót soha nem ír felül.
+- A modell cseréje: `scripts/export_vocal_model.py`; az osztályok sorrendje = `VocalNet::Class`. Küszöböt csak több felvételen mérve szabad állítani.
+
+## Átmenetek terve és indulás az óra közepén (0.147.1, 0.148.0)
+- Az átmenet-beállítás (ClockTrans) hatását csak a `core/TransPlan.h` számolja, az adás és a Mix editor is ezt hívja: a szerkesztő azt mutassa, ami szól.
+  Erősorrend: mentett átmenet > sor/óraséma > rövid elem saját outro jelölője > elem > kategória.
+- `startPoint()` / `applyStartPoint()` (MainWindowStart.cpp): kézi, zárolt és „nem marad ki” sort soha nem hagy ki; a kérdés alatt `startAsk_` tartja vissza az őrszemet.
+- `Database::saveOrder` átugorja a memóriában nem lévő (már lejátszott) sorok helyét.
+
+## Műfajok és a playlist vágólapja (0.149.0)
+- A műfaj mező több műfajt is tartalmazhat: szétbontani csak a `core/Genres.h` bontja (`split`, `keys`), a sorozatot a `genres::Run` számolja.
+- Playlist-sorok vágólapja: `MainWindowClip.cpp`. Másolat = kézzel betett, fix idő nélkül; kivágás utáni első beillesztés = áthelyezés. Kampányreklám nem másolható.
+- Sáv vagy gombsor, amely a szélességéhez igazítja a tartalmát: a saját legkisebb mérete ne hasson vissza a szülőre (végtelen átméretezés).
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

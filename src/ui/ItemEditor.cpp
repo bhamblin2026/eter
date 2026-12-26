@@ -1,3 +1,4 @@
+#include "ui/GenreCompleter.h"
 #include "core/StationTime.h"
 #include "core/CartNumbers.h"
 #include "i18n.h"
@@ -624,10 +625,9 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     genre_ = new QLineEdit(item_.genre);
     genre_->setMaxLength(80);
     genre_->setPlaceholderText(TR("pl. Pop, Rock, Dance"));
-    genre_->setToolTip(TR("Szabad szöveg. Az ütemező szabálya (Ütemező → Azonos műfaj egymás után) ezt figyeli."));
+    genre_->setToolTip(TR("Szabad szöveg; több műfaj vesszővel, pontosvesszővel vagy perjellel elválasztva. Az ütemező szabálya (Ütemező → Azonos műfaj egymás után) ezt figyeli: egyetlen közös műfaj is számít."));
     {
-        auto *comp = new QCompleter(db_->genres(), genre_);
-        comp->setCaseSensitivity(Qt::CaseInsensitive);
+        auto *comp = new GenreCompleter(db_->genres(), genre_);
         genre_->setCompleter(comp);
     }
     form2->addRow(TR("Album"), album_);
@@ -1097,7 +1097,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         connect(clear, &QPushButton::clicked, this, [this, m] { spin_[m]->setValue(0); });
         if (m == MarkerWave::Intro && item_.autoIntroMs > 0) {
             // Az intró-felismerés javaslata (Beállítások → Elemzés): egy kattintással elfogadható.
-            auto *suggest = new QPushButton(TR("Javaslat: %1").arg(TimeSpin::format(item_.autoIntroMs / 1000.0)));
+            auto *suggest = new QPushButton((item_.autoIntroUnsure() ? TR("Javaslat: %1 (ellenőrizd)") : TR("Javaslat: %1")).arg(TimeSpin::format(item_.autoIntroMs / 1000.0)));
             suggest->setObjectName("introSuggest");
             suggest->setToolTip(TR("Az automatikus intró-felismerés becslése. Kattintás: ez lesz az intró vége "
                                    "(előtte érdemes meghallgatni a „▶ Innen” gombbal)."));

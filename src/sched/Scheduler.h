@@ -1,5 +1,6 @@
 // Ütemező: az órasémákból és a heti rácsból óránkénti playlisteket készít.
 #pragma once
+#include "core/Genres.h"
 #include "db/Database.h"
 
 #include <QSet>
@@ -82,7 +83,7 @@ public:
     static int tempoJumpPct(double fromBpm, double toBpm);
     static FlowStats flowStats(const QVector<Entry> &entries, int bpmPct, int keyRule, int vocalMax = 0, int genreMax = 0);
     // A műfaj összehasonlításhoz: kisbetűs, egyszerűsített szöveg; üres = nincs megadva (nem számít a szabályba).
-    static QString genreKey(const Item &it) { return it.genre.simplified().toLower(); }
+    static QStringList genreKeys(const Item &it) { return genres::keys(it.genre); }
 
     static int keyOf(const QDateTime &t) { return eter::keyOf(t); }
 

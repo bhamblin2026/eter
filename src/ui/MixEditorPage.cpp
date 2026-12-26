@@ -1,6 +1,7 @@
 #include "ui/Access.h"
 #include "core/Station.h"
 #include "core/StationTime.h"
+#include "core/TransPlan.h"
 #include "i18n.h"
 #include "Widgets.h"
 #include "FlowBox.h"
@@ -1447,6 +1448,15 @@ int MixEditorPage::currentIndex() const
 
 void MixEditorPage::setPairs(const QVector<MixPair> &pairs)
 {
+    // Ha a mutatott átmenet beállítása változott (kategória, elem, sor), újra kell számolni.
+    auto shownTrans = [this] {
+        const int i = currentIndex();
+        QString s;
+        for (int j = 0; i >= 0 && j < shown() && i + j < pairs_.size(); ++j)
+            s += pairs_[i + j].fromTrans.toString() + QLatin1Char('|') + pairs_[i + j].toTrans.toString() + QLatin1Char(pairs_[i + j].fromNatural ? '1' : '0');
+        return s;
+    };
+    const QString before = shownTrans();
     pairs_ = pairs;
     refreshTable();
     const int i = currentIndex();
@@ -1464,6 +1474,8 @@ void MixEditorPage::setPairs(const QVector<MixPair> &pairs)
             fromEntry_ = pairs_.isEmpty() ? 0 : pairs_.first().fromEntry;
             toEntry_ = pairs_.isEmpty() ? 0 : pairs_.first().toEntry;
         }
+        loadCurrent();
+    } else if (before != shownTrans() && !anyDirty() && !recordMode_ && !previewing()) {
         loadCurrent();
     }
 }
@@ -1498,7 +1510,58 @@ MixParams MixEditorPage::resolve(const MixPair &pair, int *kind) const
     return p;
 }
 
+// Ugyanaz, ami az adásban szól (MainWindow::planFor): az alapterv, rajta az óraséma, az elem vagy a kategória átmenete, végül a
+// bejövő elem Mix in pontja. A mentett átmenet mindegyiknél erősebb. kind: 0 automatikus, 1 a számok jelölői, 2 egyedi, 3 beállítás.
 MixParams MixEditorPage::resolveMix(const MixPair &pair, int *kind) const
+{
+    int k = 0;
+    MixParams p = resolveBase(pair, &k);
+    if (kind) *kind = k;
+    const Wave wo = waves_.value(pair.from.id), wi = waves_.value(pair.to.id);
+    const qint64 outDur = wo.ready ? wo.durMs : pair.from.durationMs, inDur = wi.ready ? wi.durMs : pair.to.durationMs;
+    if (outDur <= 0 || inDur <= 0) return p;                 // élő stream: a hossza nem ismert
+    if (pair.fromNatural) {
+        p.mixOutMs = p.outEndMs = outDur;
+        p.fadeOutMs = p.fadeInMs = 0;
+        p.startLevelDb = 0;
+        if (kind) *kind = 3;
+        return p;
+    }
+    if (k == 2) return p;
+    const Transition t = db_->transition(pair.toEntry);
+    if (t.toEntryId && t.fromEntryId == pair.fromEntry) return p;
+    auto music = [](const Item &it) { return it.kind.isEmpty() || it.kind == QLatin1String("music"); };
+    auto end = [](const Item &it, const Wave &w, qint64 dur) {
+        return transplan::audibleEndMs(w.ready ? w.profile : eter::MixProfile(), it.cueOutMs > 0 ? std::min(it.cueOutMs, dur) : dur);
+    };
+    transplan::Input x;
+    x.out = pair.fromTrans;
+    x.in = pair.toTrans;
+    x.outCue = pair.from.cueInMs;
+    x.outEnd = end(pair.from, wo, outDur);
+    x.inCue = p.cueInMs;
+    x.inEnd = end(pair.to, wi, inDur);
+    x.inIntro = music(pair.to) ? pair.to.introMs : 0;
+    x.mixOut = p.mixOutMs;
+    if (const transplan::Result r = transplan::apply(x); r.applies) {
+        p.mixOutMs = r.mixOut;
+        p.fadeOutMs = r.fadeOutMs;
+        p.outEndMs = r.outEnd >= 0 ? r.outEnd : std::min(outDur, r.mixOut + r.fadeOutMs);
+        if (!r.cut) {
+            p.curve = QStringLiteral("scurve");
+            p.fadeInMs = r.fadeInMs;
+            p.startLevelDb = r.startLevelDb;
+        }
+        if (kind) *kind = 3;
+    }
+    // Mix in pont: a bejövő elem ennyivel korábban indul, a kimenő a saját mix pontjától halkul.
+    const qint64 lead = pair.to.mixInMs > 0 ? pair.to.mixInMs - p.cueInMs : 0;
+    if (lead > 0 && p.mixOutMs > 0 && x.out.out != QLatin1String("after") && x.in.in != QLatin1String("after") && x.in.in != QLatin1String("cut"))
+        p.mixOutMs = std::min(p.mixOutMs, std::max(pair.from.cueInMs, p.mixOutMs - lead));
+    return p;
+}
+
+MixParams MixEditorPage::resolveBase(const MixPair &pair, int *kind) const
 {
     MixParams p;
     p.introMs = pair.to.introMs;
@@ -1716,7 +1779,7 @@ void MixEditorPage::waveReady(int itemId)
     }
     for (int j = 0; j < shown(); ++j) {
         // Ha még nincs saját beállítás, a most megtalált automatikus mix pont érvényes.
-        if ((pairs_[i + j].from.id == itemId || (autoActive_ && pairs_[i + j].to.id == itemId)) && !dirty_[j] && kind_[j] == 0) {
+        if ((pairs_[i + j].from.id == itemId || (autoActive_ && pairs_[i + j].to.id == itemId)) && !dirty_[j] && (kind_[j] == 0 || kind_[j] == 3)) {
             timeline_->setParams(j, resolve(pairs_[i + j], &kind_[j]), false);
             changed = true;
         }
@@ -1811,6 +1874,7 @@ void MixEditorPage::showParams()
     auto kindText = [this](int j) {
         return dirty_[j] ? TR("nem mentett módosítás")
                : kind_[j] == 2 ? TR("egyedi mix")
+               : kind_[j] == 3 ? TR("átmenet-beállítás")
                : kind_[j] == 1 ? TR("a számok alapértelmezése") : TR("automatikus");
     };
     if (recordMode_) state_->setText(TR("felvétel…"));
@@ -2020,7 +2084,8 @@ void MixEditorPage::refreshTable()
         const MixPair &pair = pairs_[r];
         const bool isCustom = custom.value(pair.toEntry, 0) == pair.fromEntry;
         const bool defaults = pair.from.userMixOutMs > 0 || pair.to.cueInMs > 0;
-        QString mix = isCustom ? TR("egyedi") : defaults ? TR("számok") : TR("auto");
+        const bool trans = pair.fromNatural || pair.fromTrans.out != QLatin1String("auto") || pair.toTrans.in != QLatin1String("auto");
+        QString mix = isCustom ? TR("egyedi") : trans ? TR("beállítás") : defaults ? TR("számok") : TR("auto");
         if (isCustom && db_->transition(pair.toEntry).vtItemId) mix += TR("\n+ VT");
         if (pair.ovlEntry) mix += TR("\n+ RÁF");
         // Ami éppen adásban van, azt jelöljük.
@@ -2803,9 +2868,12 @@ QString MixEditorPage::smartPlanText() const
     if (!smart_.enabled) return {};
     auto music = [](const Item &it) { return it.kind.isEmpty() || it.kind == QLatin1String("music"); };
     const bool bothMusic = music(pr.from) && music(pr.to);
+    const Transition t = db_->transition(pr.toEntry);
+    const bool saved = t.toEntryId && t.fromEntryId == pr.fromEntry;
+    if (pr.fromNatural || (!saved && (pr.fromTrans.out != QLatin1String("auto") || pr.toTrans.in != QLatin1String("auto"))))
+        return TR("Ennél az átmenetnél az óraséma, az elem vagy a kategória átmenet-beállítása szól; itt ez látszik.");
     if (!bothMusic) {
-        const Transition t = db_->transition(pr.toEntry);
-        const bool savedHere = (t.toEntryId && t.fromEntryId == pr.fromEntry) || pr.from.userMixOutMs > 0 || pr.to.cueInMs > 0;
+        const bool savedHere = saved || pr.from.userMixOutMs > 0 || pr.to.cueInMs > 0;
         if (!smart_.allItems) return {};
         if (smart_.savedWins && savedHere) return TR("Ennél az átmenetnél a mentett beállítás szól (automatikus mix módban is).");
     }

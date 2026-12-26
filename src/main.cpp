@@ -8721,14 +8721,10 @@ int main(int argc, char **argv)
                     qPrintable(db.setting("rule_vocal_max")), fs.vocalKnown - fs.vocalOk, fs.vocalKnown, longest, r.relaxedBy[1]);
         {
             const FlowStats gs = Scheduler::flowStats(entries, 0, 0, 0, qEnvironmentVariableIntValue("ETER_FLOW_GENRE") > 0 || !qEnvironmentVariableIsSet("ETER_FLOW_GENRE") ? 2 : 0);
-            int gLong = 0, gr = 0;
-            QString gt;
+            int gLong = 0;
+            genres::Run gr;
             for (const Entry &e : entries)
-                if (const QString g = Scheduler::genreKey(e.item); e.item.kind == QLatin1String("music") && !g.isEmpty()) {
-                    gr = g == gt ? gr + 1 : 1;
-                    gt = g;
-                    gLong = std::max(gLong, gr);
-                }
+                if (e.item.kind == QLatin1String("music")) gLong = std::max(gLong, gr.add(Scheduler::genreKeys(e.item)));
             std::printf("műfaj-szabály %s: 2-nél hosszabb azonos sorozatban %d / %d szám · leghosszabb sorozat %d\n",
                         qPrintable(db.setting("rule_genre_max")), gs.genreKnown - gs.genreOk, gs.genreKnown, gLong);
         }

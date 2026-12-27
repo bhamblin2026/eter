@@ -160,6 +160,14 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Az utolsó futás: `generate_last` („HH:mm|időpont”); a mód vagy az idő váltása újrakezdi. A munka 6 órás adagokban megy (`dailyQueue_`), elem vége és fix pont előtt vár.
 - Napi módban is mindig elkészül a folyó és a következő óra, hogy a lista ne fogyjon el.
 
+## Kihagyott sorok kifelé (0.151.1)
+- Ami a műsorból kifelé megy (weboldal, konzol, műsorvezetői nézet), csak `row.live()` sor lehet: a `parked` sor Pending állapotú, de nem szól.
+
+## Hangrendszerek (0.151.2)
+- Az automatikus sorrend egy helyen van: `kAutoBackends` (Engine.cpp). A `--selftest` hibát ad, ha a platform saját rendszere (WASAPI / Core Audio /
+  PulseAudio) nincs benne az élén; a CI ezt hangkártya nélkül is futtatja.
+- macOS: a bemenetekhez `NSMicrophoneUsageDescription` kell (`packaging/Info.plist.in`), enélkül a rendszer bezárja a programot.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

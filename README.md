@@ -421,7 +421,8 @@ refuses to open it: right-click `Eter.app` → Open → Open (or System Settings
 `Read me` file in the disk image has the details. The remote editor: File → Remote editor, or
 `/Applications/Eter.app/Contents/MacOS/eter --editor`. The library is stored in
 `~/Library/Application Support/eter/library.sqlite`, the log in `~/Library/Logs/Eter`. MIDI control is not available
-on macOS yet. The macOS build is new and the least tested of the three.
+on macOS yet. The first time a microphone or line input is used, macOS asks for
+permission. The macOS build is new and the least tested of the three.
 
 ### Both
 

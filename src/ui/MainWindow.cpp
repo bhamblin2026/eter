@@ -2240,6 +2240,8 @@ void MainWindow::startAudio()
         sayWarning(QStringLiteral("Hang"), TR("A beállított hangrendszer nem érhető el, automatikus választás történt."), 10000);
     }
     audioStatus_->setText(TR("Hang: %1 · 48 kHz").arg(QString::fromStdString(engine_.backendName())));
+    if (engine_.silent() && backend_ != QLatin1String("null"))
+        sayWarning(QStringLiteral("Hang"), TR("Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök."), 0);
     // A hangmotor (újra)indult: a stream bemenetei újra megnyílnak.
     streamInputs_.clear();
     syncStreamInputs();

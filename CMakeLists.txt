@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.151.0 LANGUAGES C CXX)
+project(eter VERSION 0.151.2 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -244,6 +244,8 @@ elseif(APPLE)
     # macOS (Apple Silicon és Intel): alkalmazáscsomag (Eter.app); a miniaudio a CoreAudio-t használja.
     set_target_properties(eter PROPERTIES
         MACOSX_BUNDLE ON
+        # Saját sablon: a mikrofon használatának indoklása nélkül a macOS a bemenet megnyitásakor bezárná a programot.
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/packaging/Info.plist.in"
         MACOSX_BUNDLE_BUNDLE_NAME "Éter"
         MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.laczfy001.eter"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"

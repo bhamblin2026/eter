@@ -12749,5 +12749,7 @@ const I18nPair kFrench[] = {
      "Planificateur : chaque jour %1"},
     {"Napi generálás kész: %1 órára %2 új elem került a playlistbe.",
      "Génération quotidienne terminée : %2 nouveaux éléments ajoutés à la playlist pour %1 heures."},
+    {"Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.",
+     "Aucun système audio fonctionnel trouvé : le programme tourne, mais sans son. Réglages → Périphériques audio."},
 };
-const int kFrenchCount = 6373;
+const int kFrenchCount = 6374;

@@ -43,6 +43,8 @@ public:
     void shutdown();
     bool ready() const;
     std::string backendName() const;
+    static std::vector<std::string> autoBackends();        // az automatikus választás valódi (nem néma) rendszerei ezen a platformon
+    bool silent() const;                                   // csak a néma kimenet jutott
 
     std::vector<DeviceInfo> devices();
 

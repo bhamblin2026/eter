@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.151.2
+
+### Fixed
+- **No sound on macOS**: CoreAudio was missing from the automatic list of audio systems, so the program fell back to the silent output and offered only
+  "NULL Playback Device". CoreAudio is now used by default, and can be chosen in *Settings → Audio devices* and with `--backend coreaudio`.
+- macOS: the app now states why it needs the microphone. Without this, macOS would close the program when an input is opened.
+
+### Added
+- A warning when no working audio system is found and the program runs silently.
+- The audio self-test fails if the platform's own audio system is missing from the automatic list.
+
+## 0.151.1
+
+### Fixed
+- **Skipped songs were sent to the website.** Songs removed by Auto timing, or skipped by hand, appeared in the *Up next* list without a time. They are no
+  longer sent, neither to the WordPress plugin nor to Éter Web (PHP). The website modules do not need an update.
+
 ## 0.151.0
 
 ### Added

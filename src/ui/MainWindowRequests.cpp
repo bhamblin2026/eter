@@ -103,7 +103,7 @@ void MainWindow::updateWeb()
     QVector<WebSync::Track> next;
     for (int i = std::max(0, from); i < rows_.size() && next.size() < c.nextCount; ++i) {
         const Row &row = rows_[i];
-        if (row.overlay || (row.state != Row::Pending && row.state != Row::Cued)) continue;
+        if (row.overlay || !row.live()) continue;          // a kihagyott (kézzel vagy az igazítással kivett) sor nem szól: ki sem megy
         if (c.musicOnly && !musicKind(row.item.kind)) continue;
         const QDateTime at = plannedStart_.value(row.id);
         next << track(row, at.isValid() ? at.toMSecsSinceEpoch() : 0);

@@ -200,6 +200,9 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
 #ifdef Q_OS_WIN
     backend_->addItem(QStringLiteral("WASAPI"), QStringLiteral("wasapi"));
     backend_->addItem(QStringLiteral("DirectSound"), QStringLiteral("dsound"));
+#elif defined(Q_OS_MACOS)
+    backend_->addItem(QStringLiteral("CoreAudio"), QStringLiteral("coreaudio"));
+    backend_->addItem(TR("JACK"), QStringLiteral("jack"));
 #else
     backend_->addItem(TR("PulseAudio / PipeWire"), QStringLiteral("pulseaudio"));
     backend_->addItem(TR("ALSA (közvetlen)"), QStringLiteral("alsa"));

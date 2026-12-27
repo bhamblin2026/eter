@@ -12749,5 +12749,7 @@ const I18nPair kDutch[] = {
      "Planner: dagelijks %1"},
     {"Napi generálás kész: %1 órára %2 új elem került a playlistbe.",
      "Dagelijks genereren klaar: %2 nieuwe items voor %1 uur aan de playlist toegevoegd."},
+    {"Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.",
+     "Geen werkend audiosysteem gevonden: het programma draait, maar is stil. Instellingen → Audioapparaten."},
 };
-const int kDutchCount = 6373;
+const int kDutchCount = 6374;

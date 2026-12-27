@@ -889,6 +889,21 @@ Engine::~Engine() { shutdown(); }
 
 bool Engine::ready() const { return impl_->ok; }
 
+// Automatikus sorrend. Linuxon: PulseAudio (PipeWire alatt is ez szól), ALSA, JACK. Windowson: WASAPI, ennek híján
+// DirectSound. macOS-en: CoreAudio. Amelyik rendszer az adott gépen nincs, azt a miniaudio átugorja; a néma (null) az utolsó.
+static const ma_backend kAutoBackends[] = {ma_backend_wasapi, ma_backend_dsound, ma_backend_coreaudio, ma_backend_pulseaudio,
+                                           ma_backend_alsa, ma_backend_jack, ma_backend_null};
+
+std::vector<std::string> Engine::autoBackends()
+{
+    std::vector<std::string> out;
+    for (ma_backend b : kAutoBackends)
+        if (b != ma_backend_null && ma_is_backend_enabled(b)) out.push_back(ma_get_backend_name(b));
+    return out;
+}
+
+bool Engine::silent() const { return impl_->ok && impl_->ctx.backend == ma_backend_null; }
+
 bool Engine::init(const std::string &backend, std::string *err)
 {
     shutdown();
@@ -899,19 +914,16 @@ bool Engine::init(const std::string &backend, std::string *err)
     ma_backend one;
     const ma_backend *list = nullptr;
     ma_uint32 count = 0;
-    // Automatikus sorrend: PulseAudio (PipeWire alatt is ez szól), ALSA, JACK.
-    // Windowson: WASAPI, ennek híján DirectSound. Amelyik rendszer az adott gépen nincs, azt a miniaudio átugorja.
-    static const ma_backend autoList[] = {ma_backend_wasapi, ma_backend_dsound, ma_backend_pulseaudio, ma_backend_alsa,
-                                          ma_backend_jack, ma_backend_null};
     if (backend == "pulseaudio") one = ma_backend_pulseaudio;
     else if (backend == "wasapi") one = ma_backend_wasapi;
     else if (backend == "dsound") one = ma_backend_dsound;
+    else if (backend == "coreaudio") one = ma_backend_coreaudio;
     else if (backend == "alsa") one = ma_backend_alsa;
     else if (backend == "jack") one = ma_backend_jack;
     else if (backend == "null") one = ma_backend_null;
     else {
-        list = autoList;
-        count = sizeof(autoList) / sizeof(autoList[0]);
+        list = kAutoBackends;
+        count = sizeof(kAutoBackends) / sizeof(kAutoBackends[0]);
     }
     if (!list) {
         list = &one;
@@ -963,6 +975,7 @@ std::string Engine::backendName() const
     case ma_backend_pulseaudio: return "PulseAudio / PipeWire";
     case ma_backend_alsa: return "ALSA";
     case ma_backend_jack: return "JACK";
+    case ma_backend_coreaudio: return "CoreAudio";
     case ma_backend_wasapi: return "WASAPI";
     case ma_backend_dsound: return "DirectSound";
     case ma_backend_null: return i18n::textStd("nincs hangeszköz (néma)");

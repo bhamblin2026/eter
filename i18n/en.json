@@ -6371,5 +6371,6 @@
  "Napok száma": "Number of days",
  "ennyi teljes napra, holnaptól számítva": "for this many full days, starting tomorrow",
  "Ütemező: naponta %1": "Scheduler: daily %1",
- "Napi generálás kész: %1 órára %2 új elem került a playlistbe.": "Daily generation done: %2 new items added to the playlist for %1 hours."
+ "Napi generálás kész: %1 órára %2 új elem került a playlistbe.": "Daily generation done: %2 new items added to the playlist for %1 hours.",
+ "Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.": "No working audio system was found: the program runs but is silent. Settings → Audio devices."
 }

@@ -12749,5 +12749,7 @@ const I18nPair kGerman[] = {
      "Planer: täglich %1"},
     {"Napi generálás kész: %1 órára %2 új elem került a playlistbe.",
      "Tägliche Generierung fertig: %2 neue Elemente für %1 Stunden in die Playlist eingefügt."},
+    {"Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.",
+     "Kein funktionierendes Audiosystem gefunden: das Programm läuft, bleibt aber stumm. Einstellungen → Audiogeräte."},
 };
-const int kGermanCount = 6373;
+const int kGermanCount = 6374;

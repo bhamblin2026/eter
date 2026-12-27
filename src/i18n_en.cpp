@@ -12749,5 +12749,7 @@ const I18nPair kEnglish[] = {
      "Scheduler: daily %1"},
     {"Napi generálás kész: %1 órára %2 új elem került a playlistbe.",
      "Daily generation done: %2 new items added to the playlist for %1 hours."},
+    {"Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.",
+     "No working audio system was found: the program runs but is silent. Settings → Audio devices."},
 };
-const int kEnglishCount = 6373;
+const int kEnglishCount = 6374;

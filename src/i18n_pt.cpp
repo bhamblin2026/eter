@@ -12749,5 +12749,7 @@ const I18nPair kPortuguese[] = {
      "Agendador: diário %1"},
     {"Napi generálás kész: %1 órára %2 új elem került a playlistbe.",
      "Geração diária concluída: %2 novos itens para %1 horas adicionados à playlist."},
+    {"Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.",
+     "Nenhum sistema de áudio funcional foi encontrado: o programa funciona, mas sem som. Configurações → Dispositivos de áudio."},
 };
-const int kPortugueseCount = 6373;
+const int kPortugueseCount = 6374;

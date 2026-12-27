@@ -178,6 +178,23 @@ static int selfTest(const QString &file, const QString &backend)
     std::string err;
     check(engine.init(backend.toStdString(), &err), "hangrendszer indul");
     std::printf("      háttérrendszer: %s\n", engine.backendName().c_str());
+    {   // a platform saját hangrendszere benne van-e az automatikus sorrendben (a CI hangkártya nélkül is ellenőrzi)
+        const std::vector<std::string> real = Engine::autoBackends();
+        std::string all;
+        for (const std::string &b : real) all += (all.empty() ? "" : ", ") + b;
+        std::printf("      automatikus sorrend: %s\n", all.c_str());
+#if defined(_WIN32)
+        const char *own = "WASAPI";
+#elif defined(__APPLE__)
+        const char *own = "Core Audio";
+#else
+        const char *own = "PulseAudio";
+#endif
+        if (real.empty() || real.front() != own) {
+            std::printf("HIBA: a platform hangrendszere (%s) hiányzik az automatikus sorrendből\n", own);
+            return 1;
+        }
+    }
     for (const auto &d : engine.devices())
         std::printf("      kimenet: %s%s\n", d.name.c_str(), d.isDefault ? " (alapértelmezett)" : "");
     for (int ch = 0; ch < Engine::ChannelCount; ++ch)
@@ -593,7 +610,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("Éter – rádiós adáslebonyolító"));
     parser.addHelpOption();
     parser.addVersionOption();
-    QCommandLineOption backendOpt("backend", QStringLiteral("Hangrendszer: pulseaudio, alsa, jack (Linux), wasapi, dsound (Windows) vagy null."), "név");
+    QCommandLineOption backendOpt("backend", QStringLiteral("Hangrendszer: pulseaudio, alsa, jack (Linux), wasapi, dsound (Windows), coreaudio (macOS) vagy null."), "név");
     QCommandLineOption selfTestOpt("selftest", QStringLiteral("Hangmotor önteszt a megadott hangfájllal."), "fájl");
     QCommandLineOption shotOpt("screenshot", QStringLiteral("Képernyőkép mentése és kilépés (fejlesztéshez)."), "png");
     QCommandLineOption iconOpt("write-icon", QStringLiteral("Az alkalmazásikon mentése PNG-be."), "png");

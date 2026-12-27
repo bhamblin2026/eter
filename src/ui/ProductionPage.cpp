@@ -288,7 +288,7 @@ ProductionPage::ProductionPage(Database *db, Engine *engine, std::function<QSet<
     view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     view_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     view_->setShowGrid(false);
-    view_->setAlternatingRowColors(false);
+    theme::stripeTable(view_);
     view_->setWordWrap(false);
     view_->verticalHeader()->hide();
     view_->verticalHeader()->setDefaultSectionSize(30);

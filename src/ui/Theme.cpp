@@ -17,6 +17,7 @@
 #include <QWidget>
 #include <algorithm>
 #include <QStyleFactory>
+#include <QTableView>
 
 namespace theme {
 
@@ -702,6 +703,27 @@ QList<QPair<QString, QString>> stateColorKeys()
             {"ad", TR("Reklám, reklámblokk")}, {"disabled", TR("Letiltott, kihagyott")}, {"warning", TR("Figyelmeztetés (hiányzó fájl)")}, {"emergency", TR("Vészhelyzet")}};
 }
 
+static ListStyle g_list;
+const ListStyle &listStyle() { return g_list; }
+
+void setListStyle(const ListStyle &l)
+{
+    QSettings s;
+    s.setValue(QStringLiteral("ui/list/stripes"), l.stripes);
+    s.setValue(QStringLiteral("ui/list/playlist"), l.playlist);
+    if (l.stripe.isValid()) s.setValue(QStringLiteral("ui/list/stripeColor"), l.stripe.name());
+    else s.remove(QStringLiteral("ui/list/stripeColor"));
+    if (l.text.isValid()) s.setValue(QStringLiteral("ui/list/textColor"), l.text.name());
+    else s.remove(QStringLiteral("ui/list/textColor"));
+    reapply();
+}
+
+void stripeTable(QTableView *view)
+{
+    view->setProperty("listTable", true);
+    view->setAlternatingRowColors(true);                    // kikapcsolva a két háttér egyforma (styleSheet)
+}
+
 bool compactControls()
 {
     return QSettings().value(QStringLiteral("ui/compactControls"), false).toBool();
@@ -760,6 +782,10 @@ void loadColors()
     if (g_stationAccent.isValid()) g_cur["accent"] = g_stationAccent;
     {
         QSettings s;
+        g_list.stripes = s.value(QStringLiteral("ui/list/stripes"), true).toBool();
+        g_list.playlist = s.value(QStringLiteral("ui/list/playlist"), false).toBool();
+        g_list.stripe = QColor(s.value(QStringLiteral("ui/list/stripeColor")).toString());
+        g_list.text = QColor(s.value(QStringLiteral("ui/list/textColor")).toString());
         g_progressPlayed = QColor(s.value(QStringLiteral("ui/progress/played")).toString());
         g_progressIdle = QColor(s.value(QStringLiteral("ui/progress/idle")).toString());
         g_endWarn.secs = std::clamp(s.value(QStringLiteral("ui/endWarn/secs"), 10).toInt(), 0, 60);
@@ -833,6 +859,12 @@ QString styleSheet()
     qss.replace(QLatin1String("@PA@"), players[0].name());
     qss.replace(QLatin1String("@PB@"), players[1].name());
     qss.replace(QLatin1String("@PC@"), players[2].name());
+    {
+        const QColor panelBg = c("#1b1e24");
+        const QColor stripe = !g_list.stripes ? panelBg : g_list.stripe.isValid() ? g_list.stripe : mix(panelBg, c("#e8eaed"), 0.055);
+        qss += QStringLiteral("QTableView[listTable=\"true\"] { alternate-background-color: %1; %2 }")
+                   .arg(stripe.name(), g_list.text.isValid() ? QStringLiteral("color: %1;").arg(g_list.text.name()) : QString());
+    }
     if (!checkImage().isEmpty()) qss += QStringLiteral("QCheckBox::indicator:checked { image: url(%1); }").arg(checkImage());
     if (compactControls()) {
         // Alacsony lejátszógombok (Beállítások → Megjelenés): kb. 40 %-kal alacsonyabbak, a szélességük marad.

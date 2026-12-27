@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.151.2",
- "name": "Éter 0.151.2",
+ "tag_name": "v0.153.0",
+ "name": "Éter 0.153.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-27T09:33:16Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.151.2",
- "body": "### Fixed\n- **No sound on macOS**: CoreAudio was missing from the automatic list of audio systems, so the program fell back to the silent output and offered only\n  \"NULL Playback Device\". CoreAudio is now used by default, and can be chosen in *Settings → Audio devices* and with `--backend coreaudio`.\n- macOS: the app now states why it needs the microphone. Without this, macOS would close the program when an input is opened.\n\n### Added\n- A warning when no working audio system is found and the program runs silently.\n- The audio self-test fails if the platform's own audio system is missing from the automatic list.",
+ "published_at": "2026-12-27T18:42:31Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.153.0",
+ "body": "### Added\n- **Third sweeper mode: “skip if the intro is too short”** (*Scheduler → Rules → Generation and sweepers → Sweeper*). A sweeper is placed only before music, and\n  only if its whole length fits within the song's intro; from the category one that fits is chosen. Otherwise it is left out and does not play on its own\n  either. It is checked again just before air, in case the playlist or the intro has changed.\n- **Timed events: random item from a category**. At every occurrence one item is chosen from the category and its subcategories, at random from those played\n  longest ago, following the repetition rules, validity and dayparts. New items in the category join in by themselves.\n\n### Changed\n- Database schema 43. The database is updated at the first start, after a backup copy; with a shared server database, update every computer.",
  "assets": []
 }

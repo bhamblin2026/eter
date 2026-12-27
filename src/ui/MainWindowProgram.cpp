@@ -828,7 +828,12 @@ void MainWindow::fireProgramEvent(const TimedEvent &e, const QDateTime &at)
     s.start = at;
     s.set = GuardSettings::fromJson(e.program);
     if (e.itemId) s.items << e.itemId;
-    else
+    else if (e.categoryId) {
+        const Item it = pickTimedItem(e, at);
+        if (!it.id) return;
+        s.items << it.id;
+        s.name += QStringLiteral(": ") + it.title;
+    } else
         for (const Item &it : db_->savedPlaylistItems(e.playlistId)) s.items << it.id;
     QString err;
     ++lockPass_;                                             // a beállított időzítés a zárolt órában is indul

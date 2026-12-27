@@ -607,7 +607,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const
         mono.setPixelSize(g_listMonoPx);
         return mono;
     }
-    if (role == Qt::ForegroundRole && (c == 2 || c == 4)) return theme::c("#c9ced6");
+    if (role == Qt::ForegroundRole && (c == 2 || c == 4) && !theme::listStyle().text.isValid()) return theme::c("#c9ced6");
     if (role == Qt::DecorationRole && c == 2 && !it->color.isEmpty()) return swatch(QColor(it->color));
     if (role == Qt::ForegroundRole && c == 5) return theme::c("#f5a524");
     if (role == Qt::DecorationRole && c == 7 && mkey::valid(it->musicKey))   // a Camelot-kerék színe
@@ -678,6 +678,7 @@ void LibraryPanel::reloadView()
         const QSignalBlocker b(view_->horizontalHeader());     // a betöltés ne írja vissza a beállítást
         applyColumnOrder();
     }
+    showColumns_();
     view_->viewport()->update();
     reloadTreeSettings();
 }
@@ -763,6 +764,7 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
 
     model_ = new LibraryModel(db_, this);
     view_ = new QTableView;
+    theme::stripeTable(view_);
     view_->setModel(model_);
     view_->verticalHeader()->hide();
     view_->verticalHeader()->setDefaultSectionSize(30);
@@ -804,25 +806,25 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     view_->setColumnWidth(10, 120);
     view_->setColumnWidth(11, 100);
     // A fejlécen jobb gombbal: melyik oszlop látszik. A Szám alapból nem.
-    auto showColumns = [this] {
+    showColumns_ = [this] {
         const QStringList hidden = QSettings().value(QStringLiteral("ui/columnHidden/library"), QStringList{QStringLiteral("11")}).toStringList();
         for (int c = 1; c < model_->columnCount(); ++c) view_->setColumnHidden(c, hidden.contains(QString::number(c)));
     };
-    showColumns();
+    showColumns_();
     view_->horizontalHeader()->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(view_->horizontalHeader(), &QHeaderView::customContextMenuRequested, this, [this, showColumns](const QPoint &p) {
+    connect(view_->horizontalHeader(), &QHeaderView::customContextMenuRequested, this, [this](const QPoint &p) {
         QMenu m;
         for (int c = 1; c < model_->columnCount(); ++c) {
             QAction *a = m.addAction(model_->headerData(c, Qt::Horizontal, Qt::DisplayRole).toString());
             Access::free(a);
             a->setCheckable(true);
             a->setChecked(!view_->isColumnHidden(c));
-            connect(a, &QAction::toggled, this, [showColumns, c](bool on) {
+            connect(a, &QAction::toggled, this, [this, c](bool on) {
                 QStringList h = QSettings().value(QStringLiteral("ui/columnHidden/library"), QStringList{QStringLiteral("11")}).toStringList();
                 h.removeAll(QString::number(c));
                 if (!on) h << QString::number(c);
                 QSettings().setValue(QStringLiteral("ui/columnHidden/library"), h);
-                showColumns();
+                showColumns_();
             });
         }
         m.exec(view_->horizontalHeader()->mapToGlobal(p));
@@ -863,6 +865,7 @@ LibraryPanel::LibraryPanel(Database *db, QWidget *parent) : QFrame(parent), db_(
     // Lejátszott elemek: az adásnapló, a legutóbb játszott felül.
     log_ = new QTableWidget(0, 5);
     log_->setObjectName("playLog");
+    theme::stripeTable(log_);
     log_->setHorizontalHeaderLabels({TR("Kezdés"), TR("Cím"), TR("Előadó"), TR("Típus"), TR("Hossz")});
     log_->verticalHeader()->hide();
     log_->verticalHeader()->setDefaultSectionSize(30);
@@ -2305,6 +2308,7 @@ LogDialog::LogDialog(Database *db, QWidget *parent) : QDialog(parent), db_(db)
     root->setContentsMargins(18, 16, 18, 14);
     root->setSpacing(10);
     table_ = new QTableWidget(0, 7);
+    theme::stripeTable(table_);
     table_->setHorizontalHeaderLabels({TR("Kezdés"), TR("Hossz"), TR("Cím"),
                                        TR("Előadó"), TR("Típus"), TR("Lejátszó"),
                                        TR("Befejezés")});

@@ -1676,11 +1676,15 @@ QWidget *SchedulerPage::buildClockPanel()
         auto *sweepIntro = new QComboBox;
         sweepIntro->setObjectName("sweeperIntroOnly");
         sweepIntro->addItem(TR("csak intróra fekszik rá"), "1");
+        sweepIntro->addItem(TR("kimarad, ha nem fér az intróra"), "2");
         sweepIntro->addItem(TR("mindig ráfekszik a szám elejére"), "0");
         sweepIntro->setToolTip(TR("Csak intróra: a sweeper csak akkor fekszik rá a szám elejére, ha a számnak van intrója (az "
                                   "elemszerkesztőben vagy a mix editorban megjelölve), és a sweeper belefér; különben önállóan, a szám "
                                   "előtt szól, így nem beszél bele az énekbe. A saját outro jelölővel rendelkező rövid elemre (legfeljebb 30 mp) is ez "
-                                  "érvényes: intró nélküli szám csak a végén indul. Mindig: intró nélküli számra is ráfekszik."));
+                                  "érvényes: intró nélküli szám csak a végén indul. Mindig: intró nélküli számra is ráfekszik.")
+                               + QLatin1Char('\n')
+                               + TR("Kimarad: csak zene elé kerül, és csak akkor, ha teljes hosszában elfér a szám intrója alatt; a kategóriából "
+                                    "olyat választ, amelyik belefér. Ha nincs ilyen, vagy jingle, reklám jön, a sweeper kimarad, önállóan sem szól."));
         sweepIntro->setCurrentIndex(std::max(0, sweepIntro->findData(db_->setting("sweeper_intro_only", "1"))));
         row(gGen, TR("Sweeper"), sweepIntro, TR("ne beszéljen bele az énekbe"));
         connect(sweepIntro, &QComboBox::activated, this, [this, sweepIntro] { db_->setSetting("sweeper_intro_only", sweepIntro->currentData().toString()); });
@@ -2486,6 +2490,7 @@ ItemPickerDialog::ItemPickerDialog(Database *db, QWidget *parent, const QString 
     root->addLayout(filters);
     model_ = new LibraryModel(db, this);
     view_ = new QTableView;
+    theme::stripeTable(view_);
     view_->setModel(model_);
     view_->verticalHeader()->hide();
     view_->verticalHeader()->setDefaultSectionSize(28);

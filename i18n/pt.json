@@ -6372,5 +6372,22 @@
  "ennyi teljes napra, holnaptól számítva": "para esta quantidade de dias completos, a partir de amanhã",
  "Ütemező: naponta %1": "Agendador: diário %1",
  "Napi generálás kész: %1 órára %2 új elem került a playlistbe.": "Geração diária concluída: %2 novos itens para %1 horas adicionados à playlist.",
- "Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.": "Nenhum sistema de áudio funcional foi encontrado: o programa funciona, mas sem som. Configurações → Dispositivos de áudio."
+ "Nem található működő hangrendszer: a program fut, de nem szól. Beállítások → Hangeszközök.": "Nenhum sistema de áudio funcional foi encontrado: o programa funciona, mas sem som. Configurações → Dispositivos de áudio.",
+ "LISTÁK": "LISTAS",
+ "A Hangtár, a Produkció, az adásnapló és a többi lista sorai. A sorok saját jelzőszínei (például a ma már játszott számok piros háttere) megmaradnak.": "As linhas da Biblioteca, da Produção, do histórico de reprodução e das outras listas. As cores de sinalização das linhas (por exemplo, o fundo vermelho das músicas já tocadas hoje) são mantidas.",
+ "Váltakozó sorháttér": "Fundo de linha alternado",
+ "A playlistben is": "Também na playlist",
+ "Minden második sor háttere": "Fundo de cada segunda linha",
+ "A listák betűszíne": "Cor do texto das listas",
+ "%1 sweeper kimaradt (nem fér az intróra)": "%1 sweepers omitidos (não cabem na intro)",
+ "kimarad, ha nem fér az intróra": "omitir se a intro for curta demais",
+ "Kimarad: csak zene elé kerül, és csak akkor, ha teljes hosszában elfér a szám intrója alatt; a kategóriából olyat választ, amelyik belefér. Ha nincs ilyen, vagy jingle, reklám jön, a sweeper kimarad, önállóan sem szól.": "Omitir: só entra antes de música, e só se a duração inteira couber na intro; da categoria é escolhido um que caiba. Se não houver, ou se vier um jingle ou comercial, o sweeper é omitido e também não toca sozinho.",
+ "Időzítés: a(z) „%1” kategóriában most nincs választható elem, kimaradt.": "Evento agendado: não há item disponível na categoria “%1” agora, omitido.",
+ "Véletlen elem kategóriából": "Item aleatório de uma categoria",
+ "Véletlen: %1": "Aleatório: %1",
+ "Minden alkalommal egy elem, az alkategóriákból is: a legrégebben szóltak közül véletlenszerűen, az ismétlési szabályok, az érvényesség és a napszak szerint. Ami új elem a kategóriába kerül, magától sorra kerül.": "Um item a cada vez, também das subcategorias: ao acaso entre os tocados há mais tempo, conforme as regras de repetição, a validade e os períodos do dia. Itens novos na categoria entram sozinhos.",
+ "A leghosszabb elemmel: %1 – %2": "Com o item mais longo: %1 – %2",
+ "Válassz kategóriát.": "Escolha uma categoria.",
+ "Elem, playlist vagy egy kategória véletlen eleme a megadott időben": "Um item, uma playlist ou um item aleatório de uma categoria no horário definido",
+ "Még nincs kategória": "Ainda não há categorias"
 }

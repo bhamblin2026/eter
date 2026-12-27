@@ -898,6 +898,32 @@ bool Database::open(const QString &path, QString *err)
         }
         v = 42;
     }
+    if (v == 42) {
+        notifyMigrationVersion(v);
+        // 43. séma: időzítés véletlen elemmel egy kategóriából (a CHECK feltétel miatt a tábla újraépül).
+        bool ok = q.exec("BEGIN");
+        ok = ok && q.exec("CREATE TABLE timed_events_new (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), "
+                          "item_id INTEGER REFERENCES items(id) ON DELETE CASCADE, "
+                          "saved_playlist_id INTEGER REFERENCES saved_playlists(id) ON DELETE CASCADE, "
+                          "action TEXT NOT NULL DEFAULT 'next' CHECK (action IN ('next','end','start')), "
+                          "time_s INTEGER NOT NULL CHECK (time_s BETWEEN 0 AND 86399), on_date TEXT, weekdays INTEGER NOT NULL DEFAULT 0, "
+                          "last_fired_at INTEGER, program TEXT NOT NULL DEFAULT '', "
+                          "category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE, "
+                          "CHECK ((item_id IS NOT NULL) + (saved_playlist_id IS NOT NULL) + (category_id IS NOT NULL) = 1)) STRICT");
+        ok = ok && q.exec("INSERT INTO timed_events_new (id, enabled, item_id, saved_playlist_id, action, time_s, on_date, weekdays, last_fired_at, program) "
+                          "SELECT id, enabled, item_id, saved_playlist_id, action, time_s, on_date, weekdays, last_fired_at, program FROM timed_events");
+        ok = ok && q.exec("DROP TABLE timed_events");
+        ok = ok && q.exec("ALTER TABLE timed_events_new RENAME TO timed_events");
+        ok = ok && q.exec("PRAGMA user_version = 43");
+        if (ok) ok = q.exec("COMMIT");
+        if (!ok) {
+            const QString text = q.lastError().text();
+            q.exec("ROLLBACK");
+            if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(text);
+            return false;
+        }
+        v = 43;
+    }
     if (migration_.from) finishMigration(before, migStart);
     housekeeping();
     return true;
@@ -1250,6 +1276,34 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
         if ((have || m.exec(QStringLiteral("ALTER TABLE items ADD COLUMN auto_intro_conf BIGINT")))
             && m.exec(QStringLiteral("UPDATE schema_info SET v = '42' WHERE k = 'version'")))
             version = 42;
+    }
+    if (version == 42) {
+        notifyMigrationVersion(version);
+        // A régi feltétel (elem vagy playlist) neve szerverenként más: a tábla leírásából derül ki.
+        QSqlQuery m;
+        bool ok = (m.exec(QStringLiteral("SHOW COLUMNS FROM timed_events LIKE 'category_id'")) && m.next())
+                  || m.exec(QStringLiteral("ALTER TABLE timed_events ADD COLUMN category_id BIGINT NULL, "
+                                           "ADD FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE"));
+        QString create;
+        if (ok && m.exec(QStringLiteral("SHOW CREATE TABLE timed_events")) && m.next()) create = m.value(1).toString();
+        ok = ok && !create.isEmpty();
+        bool have = false;
+        static const QRegularExpression named(QStringLiteral("CONSTRAINT `([^`]+)` CHECK"));
+        for (const QString &line : create.split(QLatin1Char('\n'))) {
+            if (!line.contains(QLatin1String("CHECK")) || !line.contains(QLatin1String("saved_playlist_id"))) continue;
+            if (line.contains(QLatin1String("category_id"))) {
+                have = true;
+                continue;
+            }
+            const QString name = named.match(line).captured(1);
+            ok = ok && !name.isEmpty()
+                 && (m.exec(QStringLiteral("ALTER TABLE timed_events DROP CONSTRAINT `%1`").arg(name))
+                     || m.exec(QStringLiteral("ALTER TABLE timed_events DROP CHECK `%1`").arg(name)));
+        }
+        if (ok && !have)
+            ok = m.exec(QStringLiteral("ALTER TABLE timed_events ADD CHECK ((item_id IS NOT NULL) + (saved_playlist_id IS NOT NULL) + (category_id IS NOT NULL) = 1)"));
+        if (ok && m.exec(QStringLiteral("UPDATE schema_info SET v = '43' WHERE k = 'version'"))) version = 43;
+        else elog::error(QStringLiteral("Adatbázis"), QStringLiteral("43. séma: %1").arg(m.lastError().text()));
     }
     if (migration_.from && version == kSchemaVersion) finishMigration(before, migStart);
     if (version < kSchemaVersion) {
@@ -1803,6 +1857,7 @@ bool Database::deleteCategory(int id, QString *err, bool toParent)
     if (toParent && parent) {
         for (const char *sql : {"UPDATE items SET category_id = :p WHERE category_id = :c",
                                 "UPDATE saved_playlists SET category_id = :p WHERE category_id = :c",
+                                "UPDATE timed_events SET category_id = :p WHERE category_id = :c",
                                 "INSERT OR IGNORE INTO item_categories (item_id, category_id) SELECT item_id, :p FROM item_categories WHERE category_id = :c",
                                 "DELETE FROM item_categories WHERE item_id IN (SELECT id FROM items WHERE category_id = :p) AND category_id = :p"}) {
             DbQuery m;
@@ -1847,6 +1902,7 @@ bool Database::deleteCategory(int id, QString *err, bool toParent)
     emit categoriesChanged();
     if (toParent && parent) emit itemsChanged();
     if (hadExtras) emit itemsChanged();
+    emit timedEventsChanged();                             // a kategória véletlen elemű időzítései vele törlődnek
     return true;
 }
 
@@ -3423,9 +3479,9 @@ QVector<TimedEvent> Database::timedEvents()
 {
     QVector<TimedEvent> out;
     DbQuery q("SELECT e.id, e.enabled, COALESCE(e.item_id, 0), COALESCE(e.saved_playlist_id, 0), e.action, e.time_s, "
-                "COALESCE(e.on_date, ''), e.weekdays, COALESCE(e.last_fired_at, 0), COALESCE(i.title, p.name, ''), e.program "
+                "COALESCE(e.on_date, ''), e.weekdays, COALESCE(e.last_fired_at, 0), COALESCE(i.title, p.name, c.name, ''), e.program, COALESCE(e.category_id, 0) "
                 "FROM timed_events e LEFT JOIN items i ON i.id = e.item_id "
-                "LEFT JOIN saved_playlists p ON p.id = e.saved_playlist_id ORDER BY e.time_s, e.id");
+                "LEFT JOIN saved_playlists p ON p.id = e.saved_playlist_id LEFT JOIN categories c ON c.id = e.category_id ORDER BY e.time_s, e.id");
     while (q.next()) {
         TimedEvent e;
         e.id = q.value(0).toInt();
@@ -3439,6 +3495,7 @@ QVector<TimedEvent> Database::timedEvents()
         e.lastFiredAt = q.value(8).toLongLong();
         e.label = q.value(9).toString();
         e.program = q.value(10).toString();
+        e.categoryId = q.value(11).toInt();
         if (!e.program.isEmpty()) e.action = QStringLiteral("program");   // a táblában „start”: egy régebbi program azonnal indítja
         out.push_back(e);
     }
@@ -3450,10 +3507,10 @@ int Database::saveTimedEvent(const TimedEvent &e)
     DbQuery q;
     if (e.id > 0)
         q.prepare("UPDATE timed_events SET enabled = ?, item_id = ?, saved_playlist_id = ?, action = ?, time_s = ?, "
-                  "on_date = ?, weekdays = ?, last_fired_at = ?, program = ? WHERE id = ?");
+                  "on_date = ?, weekdays = ?, last_fired_at = ?, program = ?, category_id = ? WHERE id = ?");
     else
-        q.prepare("INSERT INTO timed_events (enabled, item_id, saved_playlist_id, action, time_s, on_date, weekdays, last_fired_at, program) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        q.prepare("INSERT INTO timed_events (enabled, item_id, saved_playlist_id, action, time_s, on_date, weekdays, last_fired_at, program, category_id) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     q.addBindValue(e.enabled ? 1 : 0);
     q.addBindValue(e.itemId > 0 ? QVariant(e.itemId) : QVariant());
     q.addBindValue(e.itemId > 0 || e.playlistId <= 0 ? QVariant() : QVariant(e.playlistId));
@@ -3464,6 +3521,7 @@ int Database::saveTimedEvent(const TimedEvent &e)
     q.addBindValue(e.weekdays);
     q.addBindValue(e.lastFiredAt > 0 ? QVariant(e.lastFiredAt) : QVariant());
     q.addBindValue(program ? (e.program.isEmpty() ? GuardSettings().toJson() : e.program) : QStringLiteral(""));
+    q.addBindValue(e.itemId > 0 || e.playlistId > 0 || e.categoryId <= 0 ? QVariant() : QVariant(e.categoryId));
     if (e.id > 0) q.addBindValue(e.id);
     if (!run(q)) return 0;
     const int id = e.id > 0 ? e.id : q.lastInsertId().toInt();

@@ -339,7 +339,8 @@ CREATE TABLE timed_events (
     weekdays          INTEGER NOT NULL DEFAULT 0,
     last_fired_at     INTEGER,
     program           TEXT NOT NULL DEFAULT '', -- nem üres: védett műsorként indul (GuardSettings JSON)
-    CHECK ((item_id IS NULL) <> (saved_playlist_id IS NULL))
+    category_id       INTEGER REFERENCES categories(id) ON DELETE CASCADE, -- véletlen elem ebből a kategóriából
+    CHECK ((item_id IS NOT NULL) + (saved_playlist_id IS NOT NULL) + (category_id IS NOT NULL) = 1)
 ) STRICT;
 
 -- ---------------------------------------------------------------------
@@ -481,6 +482,6 @@ CREATE TABLE cart_rotation (
     state     TEXT NOT NULL DEFAULT ''          -- JSON: hol tart
 ) STRICT;
 
-PRAGMA user_version = 42;
+PRAGMA user_version = 43;
 
 COMMIT;

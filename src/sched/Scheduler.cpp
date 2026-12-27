@@ -212,6 +212,8 @@ struct Picker {
 
     bool inDaypart(const Item &it) const { return it.dayparts == 0 || rotations.cartOf(it) || daypart < 0 || (it.dayparts & (1 << daypart)); }
 
+    std::function<bool(const Item &)> only;     // kiegészítő feltétel, amelyből a pick() nem enged
+
     // Elem választása a kategóriából a tervezett `at` időpontra. bestFitMs > 0: a hátralévő időhöz
     // legjobban illő hosszúságút keresi (óra végi kitöltéshez). energyMin/Max: a hely energiasávja (0 = nincs).
     // Előbb minden szabály szerint; ha így nincs jelölt, sorban lazít: a folyam szabályai, az energiasáv, az ismétlés,
@@ -230,6 +232,7 @@ struct Picker {
             for (int i : pool) {
                 const Item &it = all[i];
                 if (!validAt(it, atTime, day, minute)) continue;        // lejárt vagy még nem érvényes: soha
+                if (only && !only(it)) continue;
                 if (level < 4 && !inDaypart(it)) continue;
                 if (level < 3 && !separated(it, at)) continue;
                 if (level < 2 && !inBand(it, energyMin, energyMax)) continue;
@@ -465,6 +468,13 @@ bool Scheduler::sweeperFits(const Item &sweeper, const Item &next)
     return next.introMs > 0 && sweeper.airMs() <= next.introMs + 500;
 }
 
+bool Scheduler::sweeperInside(const Item &sweeper, const Item &next)
+{
+    // A teljes hossza számít (a ráfektetett elem a saját outro jelölője után is végigszól), az intró pedig a kezdőponttól.
+    const qint64 whole = (sweeper.cueOutMs > 0 ? sweeper.cueOutMs : sweeper.durationMs) - sweeper.cueInMs;
+    return next.kind == QLatin1String("music") && next.introLenMs() > 0 && whole > 0 && whole <= next.introLenMs();
+}
+
 void Scheduler::noteLocks(const QVector<int> &keys, int fromKey)
 {
     int key = 0, cluster = 0;
@@ -615,6 +625,85 @@ GenerateResult Scheduler::generate(const QDateTime &from, int hours, bool replac
     return generateHours(list, from, false);
 }
 
+// A választó feltöltése: a hangtár, a szabályok, a kategóriák készletei, az eddigi és a már sorban álló lejátszások.
+static void setupPicker(Picker &picker, Database *db, const QSet<int> &unavailable)
+{
+    picker.all = db->items();
+    // Rotáló számok: a készletbe a következőnek várt változat kerül, a hossza szerint tervez.
+    picker.rotations = cartrot::Rotations(db, unavailable);
+    if (!picker.rotations.isEmpty()) {
+        picker.rotations.setWaiting(db->pendingEntries());
+        QHash<int, int> chosen;
+        for (int i = 0; i < picker.all.size(); ++i) {
+            const Item &it = picker.all[i];
+            const cartrot::Cart *c = picker.rotations.cartOf(it);
+            if (!c || !c->set.on()) continue;
+            if (!chosen.contains(c->no)) {
+                chosen.insert(c->no, it.id);
+                picker.current.insert(c->no, i);
+            }
+            picker.repOf.insert(it.id, chosen.value(c->no));
+            picker.versionIndex.insert(it.id, i);
+        }
+    }
+    picker.artistGap = db->setting("artist_separation_min", "90").toLongLong() * 60;
+    picker.titleGap = db->setting("title_separation_min", "240").toLongLong() * 60;
+    picker.artistSeparators = db->setting("artist_separators", artists::defaultSeparators());
+    picker.artistGroups = db->setting("artist_groups", "");
+    picker.slowMax = db->setting("rule_slow_max", "0").toInt();
+    picker.energyJump = db->setting("rule_energy_jump", "0").toInt();
+    picker.bpmJumpPct = db->setting("rule_bpm_jump_pct", "0").toInt();
+    picker.keyRule = std::clamp(db->setting("rule_key", "0").toInt(), 0, 2);
+    picker.vocalMax = std::clamp(db->setting("rule_vocal_max", "0").toInt(), 0, 20);
+    picker.genreMax = std::clamp(db->setting("rule_genre_max", "0").toInt(), 0, 20);
+    const QHash<int, int> catParents = db->categoryParents();
+    for (int i = 0; i < picker.all.size(); ++i) {
+        const Item &it = picker.all[i];
+        // Kikapcsolt elem, vagy aminek nincs lejátszható hossza (sérült fájl): nem kerül be. (Élő stream: a tervezett hossza.)
+        const bool playable = it.enabled && (it.durationMs > 0 || it.path.contains(QLatin1String("://")));
+        const bool rotating = picker.repOf.contains(it.id);
+        if (rotating ? picker.rep(it.id) == it.id : playable && !unavailable.contains(it.id)) {
+            // Alkategóriák: az elem a kategóriája minden ősének készletébe is bekerül (a szülő kategória az egész ágból
+            // válogat); a −azonosító kulcs a kategória saját elemei („csak a saját elemei” az óraséma elemén).
+            QSet<int> keys;
+            auto addWithAncestors = [&](int c) {
+                keys.insert(-c);
+                for (int guard = 0; c > 0 && guard < 64 && !keys.contains(c); ++guard) {
+                    keys.insert(c);
+                    c = catParents.value(c);
+                }
+            };
+            addWithAncestors(it.categoryId);
+            for (int c : it.extraCategories) addWithAncestors(c);   // további kategóriák (egy elem több kategóriában)
+            for (int k : std::as_const(keys)) picker.byCategory[k] << i;
+            if (rotating) picker.poolKeys.insert(it.cartNo, QVector<int>(keys.cbegin(), keys.cend()));
+        }
+        if (it.lastPlayedAt > 0) picker.note(it, it.lastPlayedAt);
+    }
+    // A már sorban álló elemek is számítanak az ismétlési szabálynál.
+    {
+        QHash<int, qint64> offset;               // óra → eddigi hossz
+        for (const Entry &e : db->pendingEntries()) {
+            const qint64 base = eter::keyStart(e.playlistKey).toSecsSinceEpoch();
+            picker.note(e.item, base + offset[e.playlistKey] / 1000);
+            if (!e.overlay) offset[e.playlistKey] += e.item.airMs();   // a ráfektetett elem nem foglal időt
+        }
+    }
+}
+
+Item Scheduler::pickFrom(int categoryId, const QDateTime &at, bool *relaxed)
+{
+    GenerateResult r;
+    Picker picker;
+    picker.result = &r;
+    setupPicker(picker, db_, unavailable_);
+    picker.expectAll(keyOf(at), at);
+    picker.daypart = daypartOf(at.time().hour(), daypartStarts(db_));
+    const Item *it = picker.pick(categoryId, at.toSecsSinceEpoch());
+    if (relaxed) *relaxed = r.relaxed > 0;
+    return it ? *it : Item();
+}
+
 GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTime &now, bool replace)
 {
     GenerateResult result;
@@ -666,69 +755,9 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
 
     Picker picker;
     picker.result = &result;
-    picker.all = db_->items();
-    // Rotáló számok: a készletbe a következőnek várt változat kerül, a hossza szerint tervez.
-    picker.rotations = cartrot::Rotations(db_, unavailable_);
-    if (!picker.rotations.isEmpty()) {
-        picker.rotations.setWaiting(db_->pendingEntries());
-        QHash<int, int> chosen;
-        for (int i = 0; i < picker.all.size(); ++i) {
-            const Item &it = picker.all[i];
-            const cartrot::Cart *c = picker.rotations.cartOf(it);
-            if (!c || !c->set.on()) continue;
-            if (!chosen.contains(c->no)) {
-                chosen.insert(c->no, it.id);
-                picker.current.insert(c->no, i);
-            }
-            picker.repOf.insert(it.id, chosen.value(c->no));
-            picker.versionIndex.insert(it.id, i);
-        }
-    }
-    picker.artistGap = db_->setting("artist_separation_min", "90").toLongLong() * 60;
-    picker.titleGap = db_->setting("title_separation_min", "240").toLongLong() * 60;
-    picker.artistSeparators = db_->setting("artist_separators", artists::defaultSeparators());
-    picker.artistGroups = db_->setting("artist_groups", "");
-    picker.slowMax = db_->setting("rule_slow_max", "0").toInt();
-    picker.energyJump = db_->setting("rule_energy_jump", "0").toInt();
-    picker.bpmJumpPct = db_->setting("rule_bpm_jump_pct", "0").toInt();
-    picker.keyRule = std::clamp(db_->setting("rule_key", "0").toInt(), 0, 2);
-    picker.vocalMax = std::clamp(db_->setting("rule_vocal_max", "0").toInt(), 0, 20);
-    picker.genreMax = std::clamp(db_->setting("rule_genre_max", "0").toInt(), 0, 20);
+    setupPicker(picker, db_, unavailable_);
     const qint64 tolMs = std::clamp(db_->setting("fill_tolerance_s", "15").toLongLong(), 0LL, 120LL) * 1000;
     const QVector<int> starts = daypartStarts(db_);
-    const QHash<int, int> catParents = db_->categoryParents();
-    for (int i = 0; i < picker.all.size(); ++i) {
-        const Item &it = picker.all[i];
-        // Kikapcsolt elem, vagy aminek nincs lejátszható hossza (sérült fájl): nem kerül be. (Élő stream: a tervezett hossza.)
-        const bool playable = it.enabled && (it.durationMs > 0 || it.path.contains(QLatin1String("://")));
-        const bool rotating = picker.repOf.contains(it.id);
-        if (rotating ? picker.rep(it.id) == it.id : playable && !unavailable_.contains(it.id)) {
-            // Alkategóriák: az elem a kategóriája minden ősének készletébe is bekerül (a szülő kategória az egész ágból
-            // válogat); a −azonosító kulcs a kategória saját elemei („csak a saját elemei” az óraséma elemén).
-            QSet<int> keys;
-            auto addWithAncestors = [&](int c) {
-                keys.insert(-c);
-                for (int guard = 0; c > 0 && guard < 64 && !keys.contains(c); ++guard) {
-                    keys.insert(c);
-                    c = catParents.value(c);
-                }
-            };
-            addWithAncestors(it.categoryId);
-            for (int c : it.extraCategories) addWithAncestors(c);   // további kategóriák (egy elem több kategóriában)
-            for (int k : std::as_const(keys)) picker.byCategory[k] << i;
-            if (rotating) picker.poolKeys.insert(it.cartNo, QVector<int>(keys.cbegin(), keys.cend()));
-        }
-        if (it.lastPlayedAt > 0) picker.note(it, it.lastPlayedAt);
-    }
-    // A már sorban álló elemek is számítanak az ismétlési szabálynál.
-    {
-        QHash<int, qint64> offset;               // óra → eddigi hossz
-        for (const Entry &e : db_->pendingEntries()) {
-            const qint64 base = eter::keyStart(e.playlistKey).toSecsSinceEpoch();
-            picker.note(e.item, base + offset[e.playlistKey] / 1000);
-            if (!e.overlay) offset[e.playlistKey] += e.item.airMs();   // a ráfektetett elem nem foglal időt
-        }
-    }
     // A folyam szabályai az óra előtti, már sorban álló zenei elemtől folytatódnak (lásd restartFlow).
     QHash<int, int> indexOf;
     for (int i = 0; i < picker.all.size(); ++i) indexOf.insert(picker.all[i].id, i);
@@ -869,7 +898,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
         int fillMin = 0, fillMax = 0;            // és annak energiasávja
         int pendingSweeper = 0;                  // a hely sweeper kategóriája: az első eleme előtti átmenetre
         double sweeperDuck = -6;
-        const bool sweeperIntroOnly = db_->setting("sweeper_intro_only", "1") == "1";
+        const QString sweeperMode = db_->setting("sweeper_intro_only", "1");     // 1: csak intróra, különben önállóan; 0: mindig; 2: csak intróra, különben kimarad
+        const bool sweeperIntroOnly = sweeperMode == "1";
         QVector<int> slotEntries;                // a folyó hely bekerült elemei (az átmenet beállításához)
         // mode: 0 = a Reklám oldal beállítása szerint (HARD, ha be van kapcsolva), 1 = hard, 2 = soft;
         // startSec: a blokk kezdete az órán belül (−1: a blokkhely perce).
@@ -928,7 +958,15 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             }
             if (pendingSweeper) {
                 // Sweeper: ráfektetve az előző elem és ez közti átmenetre (a mix pontnál indul), időt nem foglal.
-                if (const Item *sw = picker.pick(pendingSweeper, base + t / 1000)) {
+                // „Kimarad” mód: csak zene elé, és csak olyan sweeper, amely teljes hosszában elfér az intró alatt.
+                const Item *sw = nullptr;
+                const bool skipMode = sweeperMode == "2";
+                if (!skipMode || it.kind == QLatin1String("music")) {
+                    if (skipMode) picker.only = [&it](const Item &x) { return Scheduler::sweeperInside(x, it); };
+                    sw = picker.pick(pendingSweeper, base + t / 1000);
+                    picker.only = nullptr;
+                }
+                if (sw) {
                     const Entry se = db_->addEntry(playlist, sw->id, "scheduler", -1);
                     // Ráfektetve csak akkor, ha a következő számnak van intrója, és a sweeper belefér (a zene az
                     // intró alatt szól, ének nincs); különben a sweeper önállóan, a szám elé kerül (időt foglal).
@@ -945,6 +983,8 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                         picker.used(*sw, base + t / 1000);
                         ++result.entries;
                     }
+                } else if (skipMode) {
+                    ++result.sweepersSkipped;
                 } else {
                     ++result.empty;
                 }

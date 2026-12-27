@@ -309,7 +309,7 @@ tartalék playout egyetlen asztali alkalmazásban.
   napra: minden változás azonnal adásba kerül, és a hiányzó órák is elkészíthetők.
 
   ![Playlist szerkesztő → Generált napok: a nap órái, az élő playlist és a hangtár](docs/screenshots/generated-days.png)
-- **Időzítések**: egy hangtárelem vagy mentett playlist beküldése a playlistbe (következőként vagy a
+- **Időzítések**: egy hangtárelem, egy mentett playlist vagy egy kategória véletlen eleme (az ismétlési szabályokkal) a playlistbe (következőként vagy a
   végére), vagy azonnali indítása adásba; egyszer egy adott napon, vagy hetente a kiválasztott napokon.
 - **Időnyújtás** (alapból kikapcsolva; Ütemező → Szabályok → Fix időpontok): Automata módban a fix pont előtti utolsó néhány zene
   kicsit gyorsabban vagy lassabban szól, változatlan hangmagassággal (alapból legfeljebb ±3 %), így a pont időben jön, és egy számot

@@ -24,6 +24,7 @@ struct GenerateResult {
     int adBlocks = 0;       // ennyi reklámblokk készült
     int adUnplaced = 0;     // ennyi kért reklámadás nem fért el (nincs blokkhely, távolság, blokkhossz)
     int expired = 0;        // ennyi konkrét elem maradt ki, mert lejárt vagy még nem érvényes
+    int sweepersSkipped = 0;    // ennyi sweeper maradt ki, mert nem fért a szám intrójára
     int crowded = 0;        // ennyi jingle maradt ki a halmozódás elleni szabály miatt
     void noteRelaxed(int level)
     {
@@ -76,6 +77,11 @@ public:
     void setExternal(class ExternalPlaylists *ext) { ext_ = ext; }
     // A sweeper ráfektethető-e a következő szám elejére: van intrója, és a sweeper belefér (½ mp tűréssel).
     static bool sweeperFits(const Item &sweeper, const Item &next);
+    // Szigorúan: a következő elem zene, és a sweeper teljes hosszában elfér az intrója alatt („különben kimarad” mód).
+    static bool sweeperInside(const Item &sweeper, const Item &next);
+    // Egy elem a kategóriából (az alkategóriáival) a megadott időpontra, a generálás szabályai szerint: érvényes, elérhető, az
+    // ismétlési szabályokat tartja; a legrégebben szólt harmadból véletlenszerűen. id == 0: nincs választható elem.
+    Item pickFrom(int categoryId, const QDateTime &at, bool *relaxed = nullptr);
 
     // Napszakok: 0 éjjel, 1 reggel, 2 napközben, 3 délután, 4 este. A kezdő órák az adatbázis beállításában
     // (daypart_starts, alapból „0,6,10,15,19”).

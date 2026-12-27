@@ -1544,7 +1544,7 @@ MixParams MixEditorPage::resolveMix(const MixPair &pair, int *kind) const
     x.inIntro = music(pair.to) ? pair.to.introMs : 0;
     x.mixOut = p.mixOutMs;
     if (transplan::ownMarkerWins(pair.from) && music(pair.to) && p.mixOutMs == pair.from.userMixOutMs
-        && db_->setting("sweeper_intro_only", "1") == "1") {
+        && db_->setting("sweeper_intro_only", "1") != "0") {
         const bool fades = pair.from.cueOutMs <= 0 && (music(pair.from) || pair.from.fadeOutMs >= 0);
         x.markTail = std::max<qint64>(0, (fades ? std::min(x.outEnd, p.mixOutMs + p.fadeOutMs) : x.outEnd) - p.mixOutMs);
     }

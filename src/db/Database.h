@@ -381,14 +381,15 @@ struct TimedEvent {
     int id = 0;
     bool enabled = true;
     int itemId = 0;                 // hangtárelem, vagy …
-    int playlistId = 0;             // … mentett playlist (a kettő közül pontosan az egyik)
+    int playlistId = 0;             // … mentett playlist, vagy …
+    int categoryId = 0;             // … alkalmanként egy véletlen elem ebből a kategóriából (a három közül pontosan az egyik)
     QString action = "next";        // "next": következőként, "end": a playlist végére, "start": azonnal indul, "program": védett műsor
     QString program;                // "program": a beállításai (GuardSettings JSON)
     int timeS = 0;                  // a nap ennyiedik másodperce
     QDate date;                     // egyszeri esemény napja; érvénytelen: hetente ismétlődik
     int weekdays = 0;               // ismétlődő esemény napjai: 1. bit hétfő … 7. bit vasárnap
     qint64 lastFiredAt = 0;         // a legutóbbi teljesült alkalom (Unix idő), hogy ne fusson kétszer
-    QString label;                  // megjelenítéshez: az elem címe vagy a playlist neve
+    QString label;                  // megjelenítéshez: az elem címe, a playlist vagy a kategória neve
 };
 
 
@@ -443,7 +444,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 42;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 43;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.

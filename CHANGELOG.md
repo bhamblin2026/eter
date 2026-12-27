@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.153.0
+
+### Added
+- **Third sweeper mode: “skip if the intro is too short”** (*Scheduler → Rules → Generation and sweepers → Sweeper*). A sweeper is placed only before music, and
+  only if its whole length fits within the song's intro; from the category one that fits is chosen. Otherwise it is left out and does not play on its own
+  either. It is checked again just before air, in case the playlist or the intro has changed.
+- **Timed events: random item from a category**. At every occurrence one item is chosen from the category and its subcategories, at random from those played
+  longest ago, following the repetition rules, validity and dayparts. New items in the category join in by themselves.
+
+### Changed
+- Database schema 43. The database is updated at the first start, after a backup copy; with a shared server database, update every computer.
+
+## 0.152.0
+
+### Added
+- **Alternating row background** in the library, Production, the play log and the other lists (*Settings → Appearance → Lists*). The background of every second
+  row and the text colour of the lists can be chosen, and the stripes can also be switched on in the playlist.
+
+### Fixed
+- **Empty space in place of switched-off library columns** after a restart: the header kept the width of the hidden columns, and the last columns slid out of
+  view.
+- Switching a column off or on no longer counts as setting a width by hand; a column switched back on returns with its earlier width.
+- The set of visible library columns now belongs to the workspace, like their order and width.
+
 ## 0.151.2
 
 ### Fixed

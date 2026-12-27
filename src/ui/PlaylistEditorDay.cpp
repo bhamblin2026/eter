@@ -1135,6 +1135,7 @@ QString PlaylistEditorPage::generatedText(const GenerateResult &r)
     QStringList parts{TR("%1 órára %2 elem készült").arg(r.hours).arg(r.entries)};
     if (r.adBlocks) parts << TR("%1 reklámblokk").arg(r.adBlocks);
     if (r.expired) parts << TR("%1 lejárt elem kimaradt").arg(r.expired);
+    if (r.sweepersSkipped) parts << TR("%1 sweeper kimaradt (nem fér az intróra)").arg(r.sweepersSkipped);
     if (r.crowded) parts << TR("%1 jingle kimaradt (halmozódás)").arg(r.crowded);
     if (r.empty) parts << TR("%1 hely üresen maradt (üres kategória)").arg(r.empty);
     return parts.join(QStringLiteral(" · "));

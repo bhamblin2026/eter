@@ -2751,6 +2751,16 @@ void MainWindow::runOverlays()
         int ai = -1, ci = -1;
         if (!overlayTargets(i, &ai, &ci) || ci < 0) continue;
         const Row &c = rows_[ci];
+        // „Kimarad” mód: ha a sweeper (azóta) nem fér el teljesen a szám intrója alatt, vagy nem zene jön utána, kimarad. Akkor dől el,
+        // amikor a következő elem már betöltve van: addig a lista és az intró jelölője is változhat.
+        if (b.scheduled && db_->setting("sweeper_intro_only", "1") == "2" && !Scheduler::sweeperInside(b.item, c.item)) {
+            if (c.state == Row::Pending) continue;
+            elog::info(QStringLiteral("Lejátszás"), QStringLiteral("„%1” sweeper kimaradt a „%2” előtt (nem fér el az intrója alatt)").arg(b.item.title, c.item.title));
+            b.state = Row::Skipped;
+            db_->setEntryStatus(b.id, "skipped");
+            refreshTable();
+            return;
+        }
         // Az ütemező sweepere csak intróra fekszik rá: ha a következő számnak (azóta) nincs intrója, vagy a sweeper nem
         // fér bele, önálló elem lesz a szám előtt. Csak amíg van rá idő (a mix pont előtt legalább 5 mp-cel).
         if (b.scheduled && c.state != Row::Playing && db_->setting("sweeper_intro_only", "1") == "1"
@@ -3419,6 +3429,10 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
             statusColor = played.lighter(130);
         }
     }
+    // Váltakozó sorháttér a playlistben is (Megjelenés → Listák); a szóló és a betöltött sor színe marad.
+    if (theme::listStyle().stripes && theme::listStyle().playlist && v % 2 && row.state != Row::Playing && row.state != Row::Cued) {
+        bg = mixColor(bg, QColor(0, 0, 0), panel.lightness() < 128 ? 0.28 : 0.08);
+    }
     if (playlistView_ != 0) {
         // Tömör (egysoros) és kártya nézet: ugyanazok az állapotszínek és jelzések, más elrendezéssel.
         const QString startTxt = i < startText_.size() ? startText_[i] : QString();
@@ -4060,6 +4074,20 @@ void MainWindow::saveTimedEntries()
     db_->setSetting("timed_entries", QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
 }
 
+// Véletlen elem az időzítés kategóriájából, az ütemező ismétlési szabályaival. id == 0: nincs választható elem (az üzenet kiment).
+Item MainWindow::pickTimedItem(const TimedEvent &e, const QDateTime &at)
+{
+    bool relaxed = false;
+    const Item it = scheduler_.pickFrom(e.categoryId, at, &relaxed);
+    if (!it.id) {
+        sayWarning(QStringLiteral("Időzítés"), TR("Időzítés: a(z) „%1” kategóriában most nincs választható elem, kimaradt.").arg(e.label), 10000);
+        return {};
+    }
+    elog::info(QStringLiteral("Időzítés"), QStringLiteral("„%1” kategória, %2: „%3”%4").arg(e.label, at.toString(QStringLiteral("HH:mm:ss")), it.title,
+                   relaxed ? QStringLiteral(" (minden elem megsértette volna az ismétlési szabályt vagy a napszakot: a legrégebben szólt)") : QString()));
+    return it;
+}
+
 void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
 {
     QVector<int> ids;
@@ -4067,6 +4095,11 @@ void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
     int groupId = 0;
     if (e.itemId) {
         ids << e.itemId;
+    } else if (e.categoryId) {
+        const Item it = pickTimedItem(e, at);
+        if (!it.id) return;
+        ids << it.id;
+        name += QStringLiteral(": ") + it.title;
     } else {
         for (const Item &it : db_->savedPlaylistItems(e.playlistId)) ids << it.id;
         groupId = db_->nextGroupId();
@@ -4099,8 +4132,9 @@ void MainWindow::fireTimedEvent(const TimedEvent &e, const QDateTime &at)
     while (index > firstMovable() && index < rows_.size() && rows_[index].groupId && rows_[index - 1].groupId == rows_[index].groupId)
         --index;
     // Ugyanaz az esemény ugyanarra az időre már bent van (például kézzel visszahúzva): nem kerül be még egyszer.
+    // (Véletlen elemnél az esemény „lefutott” jele elég: ugyanabból a kategóriából két időzítés is kérhet egy-egy elemet.)
     for (const Row &r : std::as_const(rows_))
-        if (r.timed && r.fixedAt == at && (r.item.id == ids.first() || (r.rot && r.cartNo() == db_->item(ids.first()).cartNo)) && (r.state == Row::Pending || r.state == Row::Cued)) return;
+        if (!e.categoryId && r.timed && r.fixedAt == at && (r.item.id == ids.first() || (r.rot && r.cartNo() == db_->item(ids.first()).cartNo)) && (r.state == Row::Pending || r.state == Row::Cued)) return;
     // A tavaszi óraátállítás miatt eltolt események: az első fix az átállítás pillanatára, a többi sorban utána jön.
     bool follow = false;
     if (eter::inGap(at.date(), QTime(0, 0).addSecs(e.timeS)))
@@ -5100,7 +5134,7 @@ void MainWindow::applyClockTrans(MixPlan &plan, int outPlayer, int inPlayer)
     const qint64 mark = outRow->item.userMixOutMs * eter::kRate / 1000;
     qint64 markTail = 0;
     if (transplan::ownMarkerWins(outRow->item) && isMusicKind(inRow->item.kind) && plan.mixOutFrames == mark
-        && db_->setting("sweeper_intro_only", "1") == "1") {
+        && db_->setting("sweeper_intro_only", "1") != "0") {
         qint64 end = audibleEndFrame(outPlayer);
         if (!plan.nonMusic && plan.outEndFrames < 0) end = std::min(end, mark + qint64(plan.fadeOutMs >= 0 ? plan.fadeOutMs : fadeMs_) * eter::kRate / 1000);
         markTail = std::max<qint64>(0, end - mark);
@@ -7746,7 +7780,7 @@ qint64 MainWindow::transAdvanceMs(int r, qint64 baseMs) const
     if (rowT.out == QLatin1String("auto") && nextT.in == QLatin1String("auto")) {
         // Rövid elem saját jelölővel, intró nélküli szám előtt: a szám csak a végén indul (transplan::apply, markTail).
         if (!transplan::ownMarkerWins(row.item) || !isMusicKind(next.item.kind) || customFrom_.contains(row.id)
-            || db_->setting("sweeper_intro_only", "1") != "1")
+            || db_->setting("sweeper_intro_only", "1") == "0")
             return baseMs;
         const qint64 end = std::max<qint64>(0, (row.item.cueOutMs > 0 ? row.item.cueOutMs : row.item.durationMs) - row.item.cueInMs);
         const qint64 over = transplan::markOverlap(next.item.introMs > 0 ? next.item.introMs - next.item.cueInMs : 0, end - baseMs, 1);

@@ -884,6 +884,7 @@ private:
     QVector<TimedEvent> events_;
     void runTimedEvents();
     void fireTimedEvent(const TimedEvent &e, const QDateTime &at);
+    Item pickTimedItem(const TimedEvent &e, const QDateTime &at);
     QHash<int, int> timedEntries_;     // időzített eseményből bekerült bejegyzések: 1 = következőként, 2 = azonnal
     void saveTimedEntries();
     void dropTimedEntry(int entryId);

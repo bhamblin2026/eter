@@ -315,6 +315,11 @@ public:
         connect(&saveTimer_, &QTimer::timeout, this, [this] { save(); });
         connect(h, &QHeaderView::sectionResized, this, [this](int logical, int oldSize, int newSize) {
             if (fitting_) return;
+            if (!oldSize || !newSize) {              // oszlop ki- vagy bekapcsolása: nem kézi szélesség
+                if (oldSize) last_.insert(logical, oldSize);
+                QTimer::singleShot(0, this, [this] { fit(-1); });
+                return;
+            }
             if (flex_.contains(logical)) {           // set by hand: from now on it keeps exactly this width
                 pinned_.insert(logical);
                 want_.insert(logical, newSize);
@@ -359,6 +364,11 @@ private:
                 if (c.toInt() < h->count() && flex_.contains(c.toInt())) pinned_.insert(c.toInt());
         }
         keepWanted();
+        for (int c = 0; c < saved.size() && c < h->count(); ++c)
+            if (const int w = saved[c].toInt(); h->isSectionHidden(c) && w >= 20) {
+                last_.insert(c, w);
+                if (flex_.contains(c)) want_.insert(c, w);
+            }
         for (int c : std::as_const(pinned_)) want_.insert(c, std::max(20, saved.value(c).toInt()));
     }
 
@@ -392,7 +402,28 @@ private:
     {
         QHeaderView *h = view_->horizontalHeader();
         for (int c : std::as_const(flex_))
-            if (!pinned_.contains(c)) want_.insert(c, std::max(1, h->sectionSize(c)));
+            if (!pinned_.contains(c) && !h->isSectionHidden(c)) want_.insert(c, std::max(1, h->sectionSize(c)));
+    }
+
+    // A Qt fejléce a még ki nem számolt elrendezés közben elrejtett oszlop szélességét a teljes hosszban hagyhatja: üres hely
+    // marad, és a cellák elcsúsznak. A fejléc hossza ilyenkor nagyobb a látható oszlopok összegénél; az újbóli elrejtés rendezi.
+    void dropHiddenSpace()
+    {
+        QHeaderView *h = view_->horizontalHeader();
+        auto wrong = [h] {
+            int sum = 0;
+            for (int c = 0; c < h->count(); ++c) sum += h->sectionSize(c);
+            return h->length() != sum;
+        };
+        if (!h->hiddenSectionCount() || !wrong()) return;
+        const bool was = fitting_;
+        fitting_ = true;
+        for (int c = 0; c < h->count(); ++c)
+            if (h->isSectionHidden(c)) {
+                h->setSectionHidden(c, false);
+                h->setSectionHidden(c, true);
+            }
+        fitting_ = was;
     }
 
     // The stretching columns (apart from the one just dragged) share what is left of the visible width.
@@ -401,6 +432,7 @@ private:
         QHeaderView *h = view_->horizontalHeader();
         const int avail = view_->viewport()->width();
         if (avail <= 0 || fitting_) return;
+        dropHiddenSpace();
         QList<int> cols;
         int used = 0;
         for (int c = 0; c < h->count(); ++c) {
@@ -418,7 +450,7 @@ private:
                     if (const int c = h->logicalIndex(v); !h->isSectionHidden(c) && pinned_.contains(c)) last = c;
             fitting_ = true;
             for (int c : std::as_const(pinned_))
-                if (const int w = want_.value(c) + (c == last ? std::max(0, avail - used) : 0); h->sectionSize(c) != w) h->resizeSection(c, w);
+                if (const int w = want_.value(c) + (c == last ? std::max(0, avail - used) : 0); !h->isSectionHidden(c) && h->sectionSize(c) != w) h->resizeSection(c, w);
             fitting_ = false;
         }
         if (cols.isEmpty()) return;
@@ -477,7 +509,10 @@ private:
         QStringList pins;
         for (int c : std::as_const(pinned_)) pins << QString::number(c);
         QSettings().setValue(QStringLiteral("ui/columnsPinned/") + key_, pins);
-        for (int c = 0; c < h->count(); ++c) w << QString::number(flex_.contains(c) ? want_.value(c, h->sectionSize(c)) : h->sectionSize(c));
+        for (int c = 0; c < h->count(); ++c)
+            w << QString::number(flex_.contains(c)         ? want_.value(c, h->sectionSize(c))
+                                 : h->isSectionHidden(c) ? last_.value(c, factory_.value(c))      // bekapcsolva a régi szélességével jön vissza
+                                                         : h->sectionSize(c));
         QSettings().setValue(QStringLiteral("ui/columns/") + key_, w);
     }
 
@@ -486,6 +521,7 @@ private:
     QString key_;
     QSet<int> flex_, toContents_;
     QHash<int, int> want_;
+    QHash<int, int> last_;      // a kikapcsolt oszlopok szélessége
     QSet<int> pinned_;          // stretching columns whose width the user set
     QVector<int> factory_;      // the widths set in the code
     QTimer saveTimer_;

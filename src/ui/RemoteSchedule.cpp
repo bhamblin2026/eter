@@ -438,7 +438,7 @@ QString RemoteEditorWindow::conflictText(bool mine) const
             } else if (k.first == QLatin1String("saved_playlist_items")) {
                 p << QStringLiteral("%1. %2").arg(num("position")).arg(item);
             } else if (k.first == QLatin1String("timed_events")) {
-                p << time(num("time_s")) << (!item.isEmpty() ? item : lists.value(num("saved_playlist_id"))) << (txt("on_date").isEmpty() ? TR("hetente") : txt("on_date"))
+                p << time(num("time_s")) << (!item.isEmpty() ? item : !cat.isEmpty() ? TR("Véletlen: %1").arg(cat) : lists.value(num("saved_playlist_id"))) << (txt("on_date").isEmpty() ? TR("hetente") : txt("on_date"))
                   << TimedEventsPage::actionText(txt("action")) << (num("enabled") ? TR("bekapcsolva") : TR("kikapcsolva"));
             } else if (k.first == QLatin1String("ad_campaign_spots")) {
                 p << TR("reklám: %1").arg(item);

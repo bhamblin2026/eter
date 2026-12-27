@@ -110,7 +110,7 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     hh->setContentsMargins(10, 8, 10, 8);
     auto *title = new QLabel(TR("Időzítések"));
     title->setObjectName("panelTitle");
-    auto *sub = new QLabel(TR("Elem vagy playlist a megadott időben a playlistbe vagy adásba"));
+    auto *sub = new QLabel(TR("Elem, playlist vagy egy kategória véletlen eleme a megadott időben"));
     sub->setObjectName("small");
     new_ = new QPushButton(TR("Új időzítés"));
     hh->addWidget(title);
@@ -190,6 +190,9 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     auto *srcGroup = new QButtonGroup(this);
     srcGroup->addButton(srcItem_);
     srcGroup->addButton(srcPlaylist_);
+    srcCategory_ = new QRadioButton(TR("Véletlen elem kategóriából"));
+    srcCategory_->setObjectName("timedCategorySource");
+    srcGroup->addButton(srcCategory_);
     auto *itemRow = new QHBoxLayout;
     sourceLabel_ = new QLabel;
     sourceLabel_->setWordWrap(true);
@@ -205,6 +208,20 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     plRow->addWidget(srcPlaylist_);
     plRow->addWidget(playlist_, 1);
     rv->addLayout(plRow);
+    rv->addWidget(srcCategory_);
+    category_ = new QComboBox;
+    category_->setObjectName("timedCategory");
+    category_->setIconSize(QSize(12, 12));
+    category_->setAccessibleName(TR("Kategória"));
+    auto *catRow = new QHBoxLayout;
+    catRow->setContentsMargins(22, 0, 0, 0);
+    catRow->addWidget(category_, 1);
+    rv->addLayout(catRow);
+    categoryNote_ = new QLabel;
+    categoryNote_->setObjectName("small");
+    categoryNote_->setWordWrap(true);
+    categoryNote_->setContentsMargins(22, 0, 0, 0);
+    rv->addWidget(categoryNote_);
 
     auto *when = new QLabel(TR("MIKOR"));
     when->setObjectName("caption");
@@ -325,9 +342,10 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
         dlg->setModal(false);
         dlg->show();
     });
-    for (QRadioButton *b : {srcItem_, srcPlaylist_, once_, weekly_})
+    for (QRadioButton *b : {srcItem_, srcPlaylist_, srcCategory_, once_, weekly_})
         connect(b, &QRadioButton::toggled, this, [this] { updateSource(); markDirty(); });
     connect(playlist_, &QComboBox::activated, this, [this] { srcPlaylist_->setChecked(true); markDirty(); });
+    connect(category_, &QComboBox::activated, this, [this] { srcCategory_->setChecked(true); updateSource(); markDirty(); });
     connect(time_, &QTimeEdit::timeChanged, this, &TimedEventsPage::markDirty);
     connect(date_, &QDateEdit::dateChanged, this, [this] { once_->setChecked(true); markDirty(); });
     for (QCheckBox *c : days_)
@@ -341,9 +359,11 @@ TimedEventsPage::TimedEventsPage(Database *db, QWidget *parent) : QWidget(parent
     connect(delete_, &QPushButton::clicked, this, &TimedEventsPage::remove);
     connect(db_, &Database::timedEventsChanged, this, [this] { reload(editingId_); });
     connect(db_, &Database::savedPlaylistsChanged, this, [this] { reloadPlaylists(); reload(editingId_); });
-    connect(db_, &Database::itemsChanged, this, [this] { reload(editingId_); });
+    connect(db_, &Database::itemsChanged, this, [this] { reloadCategories(); reload(editingId_); });
+    connect(db_, &Database::categoriesChanged, this, [this] { reloadCategories(); reload(editingId_); });
 
     reloadPlaylists();
+    reloadCategories();
     reload();
     clearForm();
 }
@@ -374,6 +394,16 @@ void TimedEventsPage::reloadPlaylists()
     playlist_->setCurrentIndex(std::max(0, playlist_->findData(keep)));
 }
 
+void TimedEventsPage::reloadCategories()
+{
+    const int keep = category_->currentData().toInt();
+    category_->clear();
+    for (const Category &c : db_->itemCategories())
+        category_->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1  (%2)").arg(c.label(), i18n::locale().toString(c.branchCount)), c.id);
+    if (category_->count() == 0) category_->addItem(TR("Még nincs kategória"), 0);
+    category_->setCurrentIndex(std::max(0, category_->findData(keep)));
+}
+
 void TimedEventsPage::reload(int selectId)
 {
     events_ = db_->timedEvents();
@@ -386,7 +416,7 @@ void TimedEventsPage::reload(int selectId)
     for (int r = 0; r < events_.size(); ++r) {
         const TimedEvent &e = events_[r];
         const QDateTime next = e.enabled ? nextOccurrence(e, now) : QDateTime();
-        const QString what = (e.playlistId ? TR("Playlist: ") : QString()) + e.label;
+        const QString what = e.categoryId ? TR("Véletlen: %1").arg(e.label) : (e.playlistId ? TR("Playlist: ") : QString()) + e.label;
         const QString cells[6] = {e.enabled ? QStringLiteral("●") : QStringLiteral("○"),
                                   QTime(0, 0).addSecs(e.timeS).toString("HH:mm:ss"), daysText(e), what, actionText(e.action),
                                   next.isValid() ? occurrenceText(e, next, TR("MMM d. HH:mm")) : QStringLiteral("–")};
@@ -485,6 +515,9 @@ void TimedEventsPage::showCurrent()
         const Item it = db_->item(e.itemId);
         itemTitle_ = it.artist.isEmpty() ? it.title : QStringLiteral("%1 – %2").arg(it.artist, it.title);
         srcItem_->setChecked(true);
+    } else if (e.categoryId) {
+        srcCategory_->setChecked(true);
+        category_->setCurrentIndex(std::max(0, category_->findData(e.categoryId)));
     } else {
         srcPlaylist_->setChecked(true);
         playlist_->setCurrentIndex(std::max(0, playlist_->findData(e.playlistId)));
@@ -514,6 +547,10 @@ void TimedEventsPage::updateSource()
     sourceLabel_->setText(itemId_ ? itemTitle_ : TR("(nincs kiválasztva)"));
     sourceLabel_->setEnabled(srcItem_->isChecked());
     playlist_->setEnabled(srcPlaylist_->isChecked());
+    category_->setEnabled(srcCategory_->isChecked());
+    categoryNote_->setVisible(srcCategory_->isChecked());
+    categoryNote_->setText(TR("Minden alkalommal egy elem, az alkategóriákból is: a legrégebben szóltak közül véletlenszerűen, az ismétlési szabályok, az "
+                              "érvényesség és a napszak szerint. Ami új elem a kategóriába kerül, magától sorra kerül."));
     date_->setEnabled(once_->isChecked());
     for (QCheckBox *c : days_) c->setEnabled(weekly_->isChecked());
     updateProgram();
@@ -529,7 +566,11 @@ void TimedEventsPage::updateProgram()
     auto lengthOf = [this](const TimedEvent &e, const GuardSettings &s) {
         qint64 ms = 0;
         if (e.itemId) ms = MainWindow::programItemMs(db_->item(e.itemId), s.natural);
-        else
+        else if (e.categoryId) {                           // előre nem tudni, melyik elem lesz: a leghosszabbal számol
+            const QSet<int> branch = db_->categoryBranch(e.categoryId);
+            for (const Item &it : db_->items())
+                if (it.enabled && it.inAnyCategory(branch)) ms = std::max(ms, MainWindow::programItemMs(it, s.natural));
+        } else
             for (const Item &it : db_->savedPlaylistItems(e.playlistId)) ms += MainWindow::programItemMs(it, s.natural);
         return ms;
     };
@@ -539,13 +580,14 @@ void TimedEventsPage::updateProgram()
         const GuardSettings s = GuardSettings::fromJson(program_);
         TimedEvent e;
         e.itemId = srcItem_->isChecked() ? itemId_ : 0;
-        e.playlistId = srcItem_->isChecked() ? 0 : playlist_->currentData().toInt();
+        e.playlistId = srcPlaylist_->isChecked() ? playlist_->currentData().toInt() : 0;
+        e.categoryId = srcCategory_->isChecked() ? category_->currentData().toInt() : 0;
         const qint64 ms = lengthOf(e, s);
         QStringList t{s.protect ? TR("Védelem a teljes műsorra") : TR("Védelem nélkül")};
         if (s.natural) t << TR("természetes lejátszás");
         const QTime from = time_->time();
         programNote_->setText(t.join(QStringLiteral(", ")) + QLatin1Char('.')
-                              + (ms > 0 ? QLatin1Char('\n') + TR("Szól: %1 – %2").arg(from.toString(QStringLiteral("HH:mm:ss")), from.addMSecs(int(ms % 86400000)).toString(QStringLiteral("HH:mm:ss"))) : QString()));
+                              + (ms > 0 ? QLatin1Char('\n') + (e.categoryId ? TR("A leghosszabb elemmel: %1 – %2") : TR("Szól: %1 – %2")).arg(from.toString(QStringLiteral("HH:mm:ss")), from.addMSecs(int(ms % 86400000)).toString(QStringLiteral("HH:mm:ss"))) : QString()));
         if (s.protect && ms > 0)
             for (const TimedEvent &x : std::as_const(events_)) {
                 if (x.id == editingId_ || !x.enabled) continue;
@@ -601,13 +643,20 @@ void TimedEventsPage::save()
             return;
         }
         e.itemId = itemId_;
-        e.playlistId = 0;
+        e.playlistId = e.categoryId = 0;
+    } else if (srcCategory_->isChecked()) {
+        if (!category_->currentData().toInt()) {
+            emit message(TR("Válassz kategóriát."));
+            return;
+        }
+        e.itemId = e.playlistId = 0;
+        e.categoryId = category_->currentData().toInt();
     } else {
         if (!playlist_->currentData().toInt()) {
             emit message(TR("Nincs kiválasztható mentett playlist; a Playlist szerkesztőben készíthetsz egyet."));
             return;
         }
-        e.itemId = 0;
+        e.itemId = e.categoryId = 0;
         e.playlistId = playlist_->currentData().toInt();
     }
     const QTime t = time_->time();

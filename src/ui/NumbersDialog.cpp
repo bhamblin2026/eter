@@ -207,6 +207,7 @@ NumbersDialog::NumbersDialog(MainWindow *main) : QDialog(main), main_(main), db_
     v->addWidget(tabs_, 1);
     auto makeView = [this](int k) {
         views_[k] = new QTableView;
+        theme::stripeTable(views_[k]);
         views_[k]->setObjectName(QStringLiteral("numbersView%1").arg(k));
         models_[k] = new NumbersModel(this);
         views_[k]->setModel(models_[k]);

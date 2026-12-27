@@ -33,11 +33,11 @@ const QVector<Group> &table()
          {"ui/dock/", "ui/layouts/", "ui/clean", "ui/cleanPrevLocked", "ui/playerStrip", "production/split"}},
         {"profile", QT_TRANSLATE_NOOP("", "Felületprofil"), {"uiCustom/"}},
         {"view", QT_TRANSLATE_NOOP("", "Playlist-nézet és oszlopok"),
-         {kPlaylistView, "ui/playlistLength", "ui/columns/", "ui/columnsPinned/", "ui/columnOrder/", "ui/columnSort/", "library/treeSplit",
+         {kPlaylistView, "ui/playlistLength", "ui/columns/", "ui/columnsPinned/", "ui/columnHidden/", "ui/columnOrder/", "ui/columnSort/", "library/treeSplit",
           "library/treeVisible", "library/treeBranch", "library/treeClosed", "library/savedFilters"}},
         {"scheme", QT_TRANSLATE_NOOP("", "Színséma"),
          {"ui/scheme", "ui/schemes", "ui/color/", "ui/accent", "ui/player0", "ui/player1", "ui/player2", "ui/meter*", "ui/autoContrast", "ui/progress/", "ui/endWarn/", "ui/compactControls"}},
-        {"states", QT_TRANSLATE_NOOP("", "Üzemi (állapot-) színek"), {"ui/state/", "ui/playedColor"}},
+        {"states", QT_TRANSLATE_NOOP("", "Üzemi (állapot-) színek"), {"ui/state/", "ui/playedColor", "ui/list/"}},
         {"font", QT_TRANSLATE_NOOP("", "Betűméret"), {"ui/fontPx", "ui/libraryFontPx", "ui/cartFontPx", "playlist/fontFamily", "playlist/fontPx"}},
         {"keys", QT_TRANSLATE_NOOP("", "Gyorsbillentyűk"), {"shortcuts/", "mic/key", "remotectl/killKey"}},
     };

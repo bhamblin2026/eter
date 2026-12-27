@@ -1926,6 +1926,75 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             main_->applyLengthMode();
         });
 
+        cap(TR("LISTÁK"));
+        small(TR("A Hangtár, a Produkció, az adásnapló és a többi lista sorai. A sorok saját jelzőszínei (például a ma már játszott számok "
+                 "piros háttere) megmaradnak."));
+        {
+            auto *stripes = new QCheckBox(TR("Váltakozó sorháttér"));
+            stripes->setObjectName("listStripes");
+            stripes->setChecked(theme::listStyle().stripes);
+            auto *inPlaylist = new QCheckBox(TR("A playlistben is"));
+            inPlaylist->setObjectName("listStripesPlaylist");
+            inPlaylist->setChecked(theme::listStyle().playlist);
+            inPlaylist->setEnabled(stripes->isChecked());
+            auto *row = new QHBoxLayout;
+            row->addWidget(stripes);
+            row->addSpacing(20);
+            row->addWidget(inPlaylist);
+            row->addStretch(1);
+            root->addLayout(row);
+            auto *g = new QGridLayout;
+            g->setHorizontalSpacing(10);
+            g->setVerticalSpacing(6);
+            auto color = [this, g](int r, const QString &label, const char *name, QColor theme::ListStyle::*field) {
+                auto *b = new QPushButton;
+                b->setObjectName(QLatin1String(name));
+                auto *x = new QPushButton(QStringLiteral("×"));
+                x->setToolTip(TR("Vissza az alap színre"));
+                x->setAccessibleName(TR("%1: vissza az alap színre").arg(label));
+                x->setFixedWidth(30);
+                auto show = [b, x, field] {
+                    const QColor c = theme::listStyle().*field;
+                    QPixmap pm(14, 14);
+                    pm.fill(c.isValid() ? c : QColor(Qt::transparent));
+                    b->setIcon(c.isValid() ? QIcon(pm) : QIcon());
+                    b->setText(c.isValid() ? c.name() : TR("Alap"));
+                    x->setEnabled(c.isValid());
+                };
+                show();
+                auto set = [show, field](const QColor &c) {
+                    theme::ListStyle s = theme::listStyle();
+                    s.*field = c;
+                    theme::setListStyle(s);
+                    show();
+                };
+                connect(b, &QPushButton::clicked, this, [this, set, field, label] {
+                    const QColor cur = theme::listStyle().*field;
+                    if (const QColor c = QColorDialog::getColor(cur.isValid() ? cur : theme::text, this, label); c.isValid()) set(c);
+                });
+                connect(x, &QPushButton::clicked, this, [set] { set(QColor()); });
+                auto *lab = new QLabel(label);
+                lab->setBuddy(b);
+                g->addWidget(lab, r, 0);
+                g->addWidget(b, r, 1);
+                g->addWidget(x, r, 2);
+            };
+            color(0, TR("Minden második sor háttere"), "listStripeColor", &theme::ListStyle::stripe);
+            color(1, TR("A listák betűszíne"), "listTextColor", &theme::ListStyle::text);
+            g->setColumnStretch(3, 1);
+            root->addLayout(g);
+            auto apply = [this, stripes, inPlaylist] {
+                theme::ListStyle s = theme::listStyle();
+                s.stripes = stripes->isChecked();
+                s.playlist = inPlaylist->isChecked();
+                inPlaylist->setEnabled(s.stripes);
+                theme::setListStyle(s);
+                main_->refreshPlaylistView();
+            };
+            connect(stripes, &QCheckBox::toggled, this, apply);
+            connect(inPlaylist, &QCheckBox::toggled, this, apply);
+        }
+
         cap(TR("ÜZEMI SZÍNEK"));
         small(TR("A playlist sorainak és az állomásállapotnak a színe állapotonként. „Alap”: a szokásos szín (a szóló és a betöltött soroknál a "
                  "lejátszóé, a többinél a kategóriáé)."));

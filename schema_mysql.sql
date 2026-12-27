@@ -273,7 +273,9 @@ CREATE TABLE timed_events (
     weekdays BIGINT NOT NULL DEFAULT 0,
     last_fired_at BIGINT,
     program TEXT NOT NULL DEFAULT (''),
-    CHECK ((item_id IS NULL) <> (saved_playlist_id IS NULL)),
+    category_id BIGINT,
+    CHECK ((item_id IS NOT NULL) + (saved_playlist_id IS NOT NULL) + (category_id IS NOT NULL) = 1),
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
     FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
     FOREIGN KEY (saved_playlist_id) REFERENCES saved_playlists(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -434,4 +436,4 @@ CREATE TABLE cart_rotation (
     state TEXT NOT NULL DEFAULT ('')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '42');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '43');

@@ -343,7 +343,7 @@ for Icecast and a backup playout in one desktop application.
   every change goes on air at once, missing hours can be generated from their clocks, and played rows are hidden.
 
   ![Playlist editor → Generated days: the hours of the day, the on-air playlist and the library](docs/screenshots/generated-days.png)
-- **Timed events**: send a library item or a saved playlist into the playlist (as next or at the end),
+- **Timed events**: send a library item, a saved playlist or a random item of a category (by the repetition rules) into the playlist (as next or at the end),
   or start it on air, once on a date or weekly on chosen days.
 
 ### Remote editing

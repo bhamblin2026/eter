@@ -168,6 +168,17 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
   PulseAudio) nincs benne az élén; a CI ezt hangkártya nélkül is futtatja.
 - macOS: a bemenetekhez `NSMicrophoneUsageDescription` kell (`packaging/Info.plist.in`), enélkül a rendszer bezárja a programot.
 
+## Listák stílusa és rejtett oszlopok (0.152.0)
+- Új lista-táblázat: `theme::stripeTable(view)` (váltakozó háttér, saját betűszín: `ui/list/…`, `theme::ListStyle`). A modell csak jelentéssel bíró színt adjon.
+- Oszlop elrejthető a `makeColumnsResizable` előtt és után is: a `ColumnFitter::dropHiddenSpace()` eltünteti a Qt-fejlécben maradt üres helyet, és a
+  ki- és bekapcsolás nem számít kézi szélességnek.
+
+## Sweeper-mód és véletlen időzített elem (0.153.0)
+- `sweeper_intro_only`: 1 = csak intróra, különben önállóan; 0 = mindig ráfekszik; 2 = csak intróra, különben kimarad. A 2-es szabálya a
+  `Scheduler::sweeperInside` (zene jön, és a teljes hossz elfér az intróban); a saját outro jelölő szabálya (`markOverlap`) az 1-nél és a 2-nél is él (`!= "0"`).
+- Időzítés forrása pontosan egy: `itemId`, `playlistId` vagy `categoryId` (43. séma). A véletlen elemet a `Scheduler::pickFrom` választja, ugyanazzal a
+  `Picker`-rel (`setupPicker`), mint a generálás; a választás a bekerüléskor (5 perccel előbb) történik.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

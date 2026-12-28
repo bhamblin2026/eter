@@ -131,6 +131,11 @@ protected:
     void reject() override;
     void keyPressEvent(QKeyEvent *) override;     // Szóköz: előhallgatás; 1–3, nyilak, Enter, P, M: a jelölők
     bool eventFilter(QObject *obj, QEvent *ev) override;
+    void fitWidth();                              // a görgethető rész vízszintesen mindig elfér
+    void fitHeight(bool grow);                    // a fájl címkéinek nyitásakor nő az ablak (a képernyőig), csukásakor visszaáll
+    class QScrollArea *scroll_ = nullptr;         // a gombsor fölötti rész; a Mentés sora mindig látszik
+    int shutHeight_ = 0;                          // az ablak magassága a nyitás előtt
+    int openHeight_ = 0;                          // amekkorára a nyitás állította
 
 private:
     void seekTo(qint64 ms);                       // kattintás a hullámformán

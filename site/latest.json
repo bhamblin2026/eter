@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.154.0",
- "name": "Éter 0.154.0",
+ "tag_name": "v0.155.0",
+ "name": "Éter 0.155.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-28T08:24:21Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.154.0",
- "body": "### Added\n- **Analyse now** in the item editor: loudness, cue in, intro, cue out, tempo and key of the open item are measured right away, ahead of the background analysis.\n  The present and the new values are shown side by side, and only the ticked ones are taken.\n- **Find details** in the item editor: title, artist, album and year from **MusicBrainz** (no key) and **Discogs** (with your own free key). Only data that Discogs\n  releases as free to use is taken.\n- **Cover for each item**, from an image file, the tag of the audio file, or (off by default) the Cover Art Archive. Shown in the editor and the Info panel.\n\n### Fixed\n- An item whose editor was closed with the window's own close button could not be opened again until another item had been edited.",
+ "published_at": "2026-12-28T22:50:16Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.155.0",
+ "body": "### Added\n- **Jingle or sweeper before a requested song.** *Settings → Website → Before the requested song*: one item from the library, or a random item from a category\n  (chosen by the scheduler's repeat rules). It plays on its own before the song, or over the song's intro if it fits there. With several requests in a row it can be\n  limited to the first one. The jingle is moved, skipped and removed together with the song.",
  "assets": []
 }

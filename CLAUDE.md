@@ -198,6 +198,17 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Az űrlapra került mérés és borító csak a `save()`-ben íródik be.
 - `closeEvent`-ben a puszta `e->ignore()` + `reject()` nem törli a `WA_DeleteOnClose` ablakot: `e->setAccepted(!isVisible())` kell.
 
+## Az elemszerkesztő magassága (0.154.1)
+- A gombsor fölötti rész görgethető (`scroll_`), a Mentés sora mindig látszik. Új tartalom a görgethető részbe (`root`) kerüljön, ne az `outer`-be.
+- A fájl címkéinek nyitása a képernyőig növeli az ablakot, a csukás visszaállítja (`fitHeight`), hogy a hullámforma ne nyúljon meg.
+- A mezők fölött a kerék csak fókuszban állít értéket, különben a lapot görgeti.
+
+## Jingle, sweeper a kért szám előtt (0.155.0)
+- A `requestJingles_` (jingle sora → a kért szám sora) tartja össze a párt; a gépen marad meg (`web/beforeRows`). A `moveRows`, `moveRow`, `parkRows` és `removeRows` a
+  `withRequestJingles`-szel egészíti ki a sorokat, így egy visszavonás az egészet visszahozza. Új, sorokat mozgató műveletnél is ezt kell használni.
+- Ráfektetve csak akkor kerül be, ha a `Scheduler::sweeperFits` igaz; különben önállóan.
+- A kérés helyének számításakor az önálló jingle hossza is beleszámít a fix pontig hátralévő időbe.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

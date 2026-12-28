@@ -3450,7 +3450,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         if (rowLock(row) && !dim) { chips << TR("ZÁROLT"); chipColors << theme::blueSoft; }
         if (row.timed) { chips << TR("IDŐZÍTÉS"); chipColors << theme::c("#5cb0ff"); }
         if (row.fixedAt.isValid()) { chips << QStringLiteral("FIX"); chipColors << theme::amber; }
-        if (requestEntries_.contains(row.id)) { chips << TR("KÉRÉS"); chipColors << theme::c("#4cc38a"); }
+        if (requestEntries_.contains(row.id) || requestJingles_.contains(row.id)) { chips << TR("KÉRÉS"); chipColors << theme::c("#4cc38a"); }
         if (const QString rc = rotChip(row); !rc.isEmpty()) { chips << rc; chipColors << theme::c("#7a6bd8"); }
         if (eter::isLineUrl(row.item.path.toStdString())) { chips << TR("VONALBEMENET"); chipColors << theme::c("#3fd0b5"); }
         else if (eter::isLineUrl(row.item.path.toStdString())) { chips << TR("VONALBEMENET"); chipColors << theme::c("#3fd0b5"); }
@@ -3801,7 +3801,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     QVector<QColor> chipColors;
     if (row.timed) { chips << TR("IDŐZÍTÉS"); chipColors << theme::c("#5cb0ff"); }
     if (row.fixedAt.isValid()) { chips << QStringLiteral("FIX"); chipColors << theme::amber; }
-    if (requestEntries_.contains(row.id)) { chips << TR("KÉRÉS"); chipColors << theme::c("#4cc38a"); }
+    if (requestEntries_.contains(row.id) || requestJingles_.contains(row.id)) { chips << TR("KÉRÉS"); chipColors << theme::c("#4cc38a"); }
     if (const QString rc = rotChip(row); !rc.isEmpty()) { chips << rc; chipColors << theme::c("#7a6bd8"); }
     if (eter::isStreamUrl(row.item.path.toStdString())) { chips << TR("ÉLŐ STREAM"); chipColors << theme::c("#3fd0b5"); }
     for (const FixInfo &f : fixes_)
@@ -6103,8 +6103,9 @@ void MainWindow::updateSelectionInfo()
 }
 
 // Több sor áthelyezése együtt (a sorrendjük megmarad); a lement és a szóló sorok kimaradnak.
-void MainWindow::moveRows(const QVector<int> &ids, int to)
+void MainWindow::moveRows(const QVector<int> &movingIds, int to)
 {
+    const QVector<int> ids = withRequestJingles(movingIds);
     LockGate gate(this, ids, to, forcePlaylistId_, TR("%1 sor áthelyezése").arg(ids.size()), true);
     if (!gate) return;
     PlaylistUndo undo(this, TR("%1 sor áthelyezése").arg(ids.size()));
@@ -6928,6 +6929,10 @@ void MainWindow::appendItems(const QVector<int> &itemIds, int at, int groupId, c
 void MainWindow::moveRow(int from, int to, bool outsideBlock)
 {
     if (from < 0 || from >= rows_.size()) return;
+    if (const QVector<int> ids = withRequestJingles({rows_[from].id}); ids.size() > 1) {      // kérés a jingle-jével
+        if (to != from && to != from + 1) moveRows(ids, to);
+        return;
+    }
     LockGate gate(this, {rows_[from].id}, to, 0, TR("„%1” áthelyezése").arg(rows_[from].item.title), true);
     if (!gate) return;
     PlaylistUndo undo(this, TR("áthelyezés"));
@@ -7226,8 +7231,9 @@ void MainWindow::parkSelected(bool park)
     parkRows(ids, park);
 }
 
-void MainWindow::parkRows(const QVector<int> &ids, bool park)
+void MainWindow::parkRows(const QVector<int> &parking, bool park)
 {
+    const QVector<int> ids = withRequestJingles(parking);
     LockGate gate(this, ids, -1, 0, park ? TR("%1 sor kihagyása").arg(ids.size()) : TR("%1 sor visszaállítása").arg(ids.size()));
     if (!gate) return;
     PlaylistUndo undo(this, park ? TR("kihagyás") : TR("visszaállítás"));

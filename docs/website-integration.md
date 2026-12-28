@@ -32,3 +32,16 @@ security, widget options and iframe embeds.
 Requests can be configured in **Settings → Website** to enter the playlist automatically or wait for approval in the
 studio. You can also limit requests to selected library categories and clock hours. Review the WordPress or Éter Web
 guide for the controls available in each integration.
+
+### Jingle or sweeper before the requested song
+
+**Settings → Website → Before the requested song** adds an item in front of every request:
+
+- **What to play**: one item from the library, or a random item from a category. The category follows the scheduler's repeat rules, so the same jingle does not
+  come up again at once. To use a folder, link it to a category under **Settings → Watched folders**.
+- **How it plays**: on its own before the song, or over the song's intro (sweeper), with the music lowered by the set amount. If it does not fit within the
+  intro, or the song has no intro marker, it plays on its own, so it never talks over the vocals.
+- **With requests in a row, only before the first one**: the following requests go in without a jingle.
+
+The jingle is marked REQUEST like the song. Moving, skipping or deleting the song in the playlist takes the jingle with it; the jingle can also be removed alone.
+If the chosen item or its file is missing, the request goes in without it. Changes apply to requests that arrive afterwards.

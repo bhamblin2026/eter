@@ -3,6 +3,7 @@
 #include "Widgets.h"
 #include "SettingsDialog.h"
 #include "SongSearchDialog.h"
+#include "SchedulerPage.h"
 #include "Access.h"
 #include "SettingsProgram.h"
 #include "RemoteLogDialog.h"
@@ -2481,6 +2482,95 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         rg->addWidget(clocks, 2, 3);
         root->addLayout(rg);
 
+        // Jingle, sweeper a kért szám előtt
+        auto *beforeCap = new QLabel(TR("A KÉRT SZÁM ELŐTT"));
+        beforeCap->setObjectName("caption");
+        root->addWidget(beforeCap);
+        auto *before = new QComboBox;
+        before->setObjectName("webBefore");
+        before->addItem(TR("semmi"), WebSync::Config::Nothing);
+        before->addItem(TR("egy elem a hangtárból"), WebSync::Config::OneItem);
+        before->addItem(TR("véletlen elem kategóriából"), WebSync::Config::FromCategory);
+        before->setCurrentIndex(std::max(0, before->findData(cur.before)));
+        auto *beforeItem = new QLabel;
+        beforeItem->setObjectName("webBeforeItem");
+        beforeItem->setTextFormat(Qt::PlainText);
+        beforeItem->setWordWrap(true);
+        auto *beforePick = new QPushButton(TR("Választás…"));
+        beforePick->setObjectName("webBeforePick");
+        auto *beforeCat = new QComboBox;
+        beforeCat->setObjectName("webBeforeCategory");
+        for (const Category &c : db->itemCategories())
+            beforeCat->addItem(swatchIcon(QColor(c.color)), QStringLiteral("%1  (%2)").arg(c.label(), i18n::locale().toString(c.branchCount)), c.id);
+        if (beforeCat->count() == 0) beforeCat->addItem(TR("Még nincs kategória"), 0);
+        int startCat = beforeCat->findData(cur.beforeCategory);
+        if (startCat < 0)                                        // első alkalommal az első jingle-kategória
+            for (const Category &c : db->itemCategories())
+                if (startCat < 0 && c.kind == QLatin1String("jingle")) startCat = beforeCat->findData(c.id);
+        beforeCat->setCurrentIndex(std::max(0, startCat));
+        auto *beforeHow = new QComboBox;
+        beforeHow->setObjectName("webBeforeHow");
+        beforeHow->addItem(TR("önállóan, a szám előtt"), false);
+        beforeHow->addItem(TR("a szám intrójára fektetve (sweeper)"), true);
+        beforeHow->setCurrentIndex(cur.beforeOver ? 1 : 0);
+        beforeHow->setToolTip(TR("Ráfektetve csak akkor szól, ha teljesen elfér a szám intrója alatt; ha nem, önállóan, a szám előtt."));
+        auto *beforeDuckLabel = new QLabel(TR("alatta a zene"));
+        auto *beforeDuck = new QDoubleSpinBox;
+        beforeDuck->setObjectName("webBeforeDuck");
+        beforeDuck->setRange(-30, 0);
+        beforeDuck->setDecimals(0);
+        beforeDuck->setSuffix(TR(" dB"));
+        beforeDuck->setValue(cur.beforeDuckDb);
+        auto *beforeFirst = new QCheckBox(TR("Egymás utáni kéréseknél csak az első előtt"));
+        beforeFirst->setObjectName("webBeforeFirst");
+        beforeFirst->setChecked(cur.beforeFirstOnly);
+        auto *bg = new QGridLayout;
+        bg->setHorizontalSpacing(10);
+        bg->setVerticalSpacing(8);
+        bg->setColumnStretch(3, 1);
+        auto *beforeHowLabel = new QLabel(TR("Hogyan szóljon"));
+        bg->addWidget(new QLabel(TR("Mi szóljon")), 0, 0);
+        bg->addWidget(before, 0, 1);
+        bg->addWidget(beforeCat, 0, 2, 1, 2, Qt::AlignLeft);
+        bg->addWidget(beforePick, 0, 2);
+        bg->addWidget(beforeItem, 0, 3);
+        bg->addWidget(beforeHowLabel, 1, 0);
+        bg->addWidget(beforeHow, 1, 1);
+        bg->addWidget(beforeDuckLabel, 1, 2);
+        bg->addWidget(beforeDuck, 1, 3, Qt::AlignLeft);
+        bg->addWidget(beforeFirst, 2, 0, 1, 4);
+        root->addLayout(bg);
+        auto *beforeNote = new QLabel(TR("A kért számmal együtt kerül a playlistbe, vele együtt mozog és törlődik. Kategóriánál az ütemező ismétlési szabályai "
+                                         "szerint választ; egy mappa a Figyelt mappák oldalon köthető kategóriához."));
+        beforeNote->setObjectName("small");
+        beforeNote->setWordWrap(true);
+        root->addWidget(beforeNote);
+        auto beforeId = std::make_shared<int>(cur.beforeItem);
+        auto showBefore = [=] {
+            const Item it = *beforeId > 0 ? db->item(*beforeId) : Item();
+            beforeItem->setText(!it.id ? TR("nincs kiválasztva") : it.artist.isEmpty() ? it.title : QStringLiteral("%1 – %2").arg(it.artist, it.title));
+            const int kind = before->currentData().toInt();
+            beforeItem->setVisible(kind == WebSync::Config::OneItem);
+            beforePick->setVisible(kind == WebSync::Config::OneItem);
+            beforeCat->setVisible(kind == WebSync::Config::FromCategory);
+            const bool any = kind != WebSync::Config::Nothing, over = any && beforeHow->currentData().toBool();
+            for (QWidget *w : std::initializer_list<QWidget *>{beforeHowLabel, beforeHow, beforeFirst, beforeNote}) w->setVisible(any);
+            beforeDuckLabel->setVisible(over);
+            beforeDuck->setVisible(over);
+        };
+        showBefore();
+        connect(before, &QComboBox::currentIndexChanged, this, showBefore);
+        connect(beforeHow, &QComboBox::currentIndexChanged, this, showBefore);
+        connect(beforePick, &QPushButton::clicked, this, [=, this] {
+            auto *dlg = new ItemPickerDialog(db, this, QStringLiteral("picker_category_request"));
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            connect(dlg, &ItemPickerDialog::picked, this, [=](int id) {
+                *beforeId = id;
+                showBefore();
+            });
+            dlg->open();
+        });
+
         // Védelem a kérésáradat ellen (csak a magától a playlistbe kerülő kéréseknél hat).
         auto *guard = new QCheckBox(TR("Védelem a kérésáradat ellen"));
         guard->setObjectName("webThrottle");
@@ -2535,7 +2625,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             for (QWidget *w : std::initializer_list<QWidget *>{url, key, showKey, nextCount, musicOnly, reqOn})
                 w->setEnabled(on->isChecked());
             const bool r = on->isChecked() && reqOn->isChecked();
-            for (QWidget *w : std::initializer_list<QWidget *>{approve, what, when, guard}) w->setEnabled(r);
+            for (QWidget *w : std::initializer_list<QWidget *>{approve, what, when, guard, before, beforePick, beforeCat, beforeHow, beforeDuck, beforeFirst}) w->setEnabled(r);
             for (QWidget *w : std::initializer_list<QWidget *>{batch, holdSecs, alertCount}) w->setEnabled(r && guard->isChecked());
             cats->setEnabled(r && what->currentIndex() == 1);
             clocks->setEnabled(r && when->currentIndex() == 1);
@@ -2573,6 +2663,12 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             c.batch = batch->value();
             c.holdSecs = holdSecs->value();
             c.alertCount = alertCount->value();
+            c.before = before->currentData().toInt();
+            c.beforeItem = *beforeId;
+            c.beforeCategory = beforeCat->currentData().toInt();
+            c.beforeOver = beforeHow->currentData().toBool();
+            c.beforeDuckDb = beforeDuck->value();
+            c.beforeFirstOnly = beforeFirst->isChecked();
             WebSync::saveConfig(c);
             main_->configureWeb();
             showStatus();

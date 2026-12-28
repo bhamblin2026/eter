@@ -530,7 +530,7 @@ MainWindow::PlanResult MainWindow::applyDayPlan(const DayPlan &plan, const QSet<
                 if (r.fixedRaw.isValid()) t = std::max<qint64>(t, eter::keyStart(key).msecsTo(r.fixedRaw));
                 const bool ad = camps.contains(r.id) || (r.groupId && adGroups.contains(r.groupId));
                 if (ad && r.groupId && !blocks.isEmpty() && blocks.last().ad && blocks.last().rows.last().groupId == r.groupId) blocks.last().rows << r;
-                else if (ad || requestEntries_.contains(r.id)) {
+                else if (ad || requestEntries_.contains(r.id) || requestJingles_.contains(r.id)) {
                     Block b;
                     b.rows << r;
                     b.ad = ad;

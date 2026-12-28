@@ -71,6 +71,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mikrofon (ON AIR) gomb**: egyszerű talkover kapcsoló az adásvezérlésben (gomb, F8 billentyű, MIDI; kapcsoló vagy
   nyomva tartva): halkítja a lejátszókat, naplózza a mikrofon idejét, ON AIR feliratot mutat az óránál, és meghívja a
   mikrofon webhookjait.
+- **Jingle vagy sweeper a kért szám előtt**: egy kiválasztott elem vagy egy kategória véletlen eleme, önállóan vagy a szám intrójára fektetve.
 - **Védelem a kérésáradat ellen**: egy látogató percenként egy számot kérhet (IP-cím szerint), az Éter egyszerre csak néhány kérést
   enged be (alapból 3 percenként hármat, a többi várakozik), és riaszt, ha egy percen belül legalább 50 kérés érkezik, amíg a műsorvezető
   nem törli a riasztást.

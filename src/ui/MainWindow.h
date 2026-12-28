@@ -1396,7 +1396,13 @@ private:
     void updateWeb();
     void onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem);
     bool queueRequest(const WebRequest &r);
-    int requestInsertIndex(const Item &item, bool *moved = nullptr) const;
+    int requestInsertIndex(const Item &item, bool *moved = nullptr, qint64 extraMs = 0) const;
+    // A kérés elé tett jingle vagy sweeper (Beállítások → Weboldal): a sora → a kért szám sora. Együtt mozog, marad ki és törlődik vele.
+    QHash<int, int> requestJingles_;
+    Item pickRequestJingle();
+    QVector<int> withRequestJingles(const QVector<int> &ids) const;
+    void tidyRequestJingles();
+    void saveRequestJingles() const;
     void checkRequests();
     void updateRequestsButton();
     void refreshRequestsDialog();

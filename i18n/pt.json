@@ -6464,5 +6464,14 @@
  "a fájl eleje": "início do arquivo",
  "bizonytalan, hallgasd meg": "incerto, ouça",
  "nem talált intrót": "nenhuma introdução encontrada",
- "nem állapítható meg": "não foi possível determinar"
+ "nem állapítható meg": "não foi possível determinar",
+ "A KÉRT SZÁM ELŐTT": "ANTES DA MÚSICA PEDIDA",
+ "egy elem a hangtárból": "um item da biblioteca",
+ "véletlen elem kategóriából": "item aleatório de uma categoria",
+ "önállóan, a szám előtt": "sozinho, antes da música",
+ "a szám intrójára fektetve (sweeper)": "sobre a introdução da música (sweeper)",
+ "Ráfektetve csak akkor szól, ha teljesen elfér a szám intrója alatt; ha nem, önállóan, a szám előtt.": "Só toca sobre a música se couber inteiro na introdução; senão, sozinho, antes da música.",
+ "Egymás utáni kéréseknél csak az első előtt": "Em pedidos seguidos, só antes do primeiro",
+ "Hogyan szóljon": "Como toca",
+ "A kért számmal együtt kerül a playlistbe, vele együtt mozog és törlődik. Kategóriánál az ütemező ismétlési szabályai szerint választ; egy mappa a Figyelt mappák oldalon köthető kategóriához.": "Entra na playlist junto com a música pedida, e é movido e removido com ela. De uma categoria, a escolha segue as regras de repetição do programador; uma pasta pode ser ligada a uma categoria na página Pastas vigiadas."
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.155.0
+
+### Added
+- **Jingle or sweeper before a requested song.** *Settings → Website → Before the requested song*: one item from the library, or a random item from a category
+  (chosen by the scheduler's repeat rules). It plays on its own before the song, or over the song's intro if it fits there. With several requests in a row it can be
+  limited to the first one. The jingle is moved, skipped and removed together with the song.
+
+## 0.154.1
+
+### Fixed
+- **Item editor: Save can always be reached.** Opening *The file's tags* could make the window taller than the screen. The part above the buttons now scrolls, and
+  the row with *Save* stays visible, also on low screens.
+- **Item editor: the waveform is no longer stretched** after *The file's tags* is closed; the window returns to its earlier height.
+
 ## 0.154.0
 
 ### Added

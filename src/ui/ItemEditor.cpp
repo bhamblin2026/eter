@@ -62,6 +62,8 @@
 #include <QScreen>
 #include <QSettings>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QAbstractSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -554,9 +556,23 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     durMs_ = item_.durationMs;
     setWindowTitle(TR("Elem szerkesztése – %1").arg(item_.title));
     resize(920, 640);
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(18, 16, 18, 14);
+    // A gombsor fölötti rész görgethető: a Mentés alacsony képernyőn és nyitott címkéknél is elérhető.
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 14);
+    outer->setSpacing(10);
+    scroll_ = new QScrollArea;
+    scroll_->setObjectName("itemScroll");
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll_->setFocusPolicy(Qt::NoFocus);
+    auto *content = new QWidget;
+    content->setObjectName("itemPage");
+    content->installEventFilter(this);
+    auto *root = new QVBoxLayout(content);
+    root->setContentsMargins(18, 16, 18, 0);
     root->setSpacing(10);
+    outer->addWidget(scroll_, 1);
 
     // ---- adatok: három fül (a hullámforma és a jelölők alatta mindig látszanak)
     auto *tabs = new QTabWidget;
@@ -829,9 +845,11 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
                 table->setItem(row, 3, new QTableWidgetItem(field ? (form.isEmpty() ? QStringLiteral("–") : form) : QString()));
             }
         };
-        connect(box, &QGroupBox::toggled, this, [body, tags, load](bool on) {
+        connect(box, &QGroupBox::toggled, this, [this, body, tags, load](bool on) {
             body->setVisible(on);
             if (on && !tags->ok) load();
+            // Az elrendezés most változik: a kért magasság csak a frissítése után igaz.
+            QTimer::singleShot(0, this, [this, on] { fitHeight(on); });
         });
         connect(rereadBtn, &QPushButton::clicked, this, [load] { load(); });
         connect(takeBtn, &QPushButton::clicked, this, [this, tags, table] {
@@ -1243,13 +1261,28 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     saveClose_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
     saveClose_->setProperty("accent", true);
     bottom->addWidget(saveClose_);
-    root->addLayout(bottom);
+    bottom->setContentsMargins(18, 0, 18, 0);
+    outer->addLayout(bottom);
+    scroll_->setWidget(content);
+    content->setAutoFillBackground(false);              // a háttér az ablaké
+    scroll_->viewport()->setAutoFillBackground(false);
+    fitWidth();
+    scroll_->setMinimumHeight(260);
+    // Görgetés közben a kerék ne állítson át egy mezőt, amely éppen az egér alá kerül.
+    for (QWidget *w : content->findChildren<QWidget *>())
+        if (qobject_cast<QAbstractSpinBox *>(w) || qobject_cast<QComboBox *>(w)) {
+            w->setFocusPolicy(Qt::StrongFocus);
+            w->installEventFilter(this);
+        }
     // Kis képernyőn az ablak ne lógjon ki (a mentett vagy alapméret a képernyő szabad területéhez igazodik).
     QTimer::singleShot(0, this, [this] {
         const QScreen *sc = screen();
         if (!sc) return;
         const QRect avail = sc->availableGeometry();
-        const QSize want(qMin(width(), avail.width() - 16), qMin(height(), avail.height() - 16));
+        // Ha elfér, görgetősáv nélkül nyílik.
+        const int full = height() - scroll_->height() + scroll_->widget()->minimumSizeHint().height();
+        const int frame = frameGeometry().height() - height();
+        const QSize want(qMin(width(), avail.width() - 16), qMin(qMax(height(), full), avail.height() - frame - 8));
         if (want != size()) resize(want.expandedTo(minimumSizeHint().boundedTo(avail.size())));
         QRect g = frameGeometry();
         if (!avail.contains(g)) {
@@ -1480,8 +1513,40 @@ void ItemEditorDialog::setCurrentMarker(int m)
     }
 }
 
+void ItemEditorDialog::fitWidth()
+{
+    const int w = scroll_->widget()->minimumSizeHint().width() + scroll_->verticalScrollBar()->sizeHint().width();
+    if (scroll_->minimumWidth() != w) scroll_->setMinimumWidth(w);
+}
+
+void ItemEditorDialog::fitHeight(bool grow)
+{
+    if (!isVisible() || isMaximized() || isFullScreen()) return;
+    const QScreen *sc = screen();
+    if (!sc) return;
+    if (grow) {
+        const QRect avail = sc->availableGeometry();
+        const int frame = frameGeometry().height() - height();
+        const int full = height() - scroll_->height() + scroll_->widget()->minimumSizeHint().height();
+        shutHeight_ = height();
+        openHeight_ = qMax(height(), qMin(full, avail.height() - frame - 8));
+        resize(width(), openHeight_);
+        const QRect g = frameGeometry();
+        if (g.bottom() > avail.bottom()) move(g.left(), qMax(avail.top(), avail.bottom() - g.height()));
+    } else if (shutHeight_ > 0) {
+        if (height() == openHeight_) resize(width(), shutHeight_);      // ha közben kézzel méretezték, úgy marad
+        shutHeight_ = 0;
+    }
+}
+
 bool ItemEditorDialog::eventFilter(QObject *obj, QEvent *ev)
 {
+    if (scroll_ && obj == scroll_->widget() && ev->type() == QEvent::LayoutRequest) fitWidth();
+    if (ev->type() == QEvent::Wheel)
+        if (auto *w = qobject_cast<QWidget *>(obj); w && !w->hasFocus() && (qobject_cast<QAbstractSpinBox *>(w) || qobject_cast<QComboBox *>(w))) {
+            ev->ignore();                       // a görgethető rész kapja meg
+            return true;
+        }
     if (ev->type() == QEvent::FocusIn)
         for (int m = 0; m < MarkerWave::kMarkers; ++m)
             if (obj == spin_[m]) setCurrentMarker(m);

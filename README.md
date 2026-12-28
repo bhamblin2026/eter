@@ -79,6 +79,7 @@ for Icecast and a backup playout in one desktop application.
   for Discord bots, OBS scene switching or overlays, an ON AIR light. Settings → Webhooks.
 - **Mic (ON AIR) button**: a simple talkover switch on the on-air control (button, key F8, MIDI; toggle or
   push-to-talk): it ducks the players, logs the mic time, shows ON AIR at the clock and fires the mic webhooks.
+- **Jingle or sweeper before a requested song**: a chosen item, or a random one from a category, played on its own or over the song's intro.
 - **Request flood protection**: a visitor can request one song per minute (by IP address, in the plugin and in Éter Web), Éter itself lets in only a few requests at a time (3 per 3 minutes by default, the rest wait on hold) and raises an alert if 50+ requests arrive within a minute, until the presenter clears it.
 - **Website (WordPress)**: with the Éter Radio plugin (`eter-radio-<version>.zip`, attached to each release) the site gets
   *Now playing*, *Up next* and *Song request* blocks (and the shortcodes `[eter_now_playing]`, `[eter_up_next]`,

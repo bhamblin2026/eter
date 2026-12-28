@@ -13,6 +13,7 @@
 #include "audio/Engine.h"
 #include "i18n.h"
 #include "net/WebSync.h"
+#include "sched/Scheduler.h"
 #include "PlayerWidget.h"
 #include "Theme.h"
 
@@ -49,9 +50,12 @@ void MainWindow::initWeb()
     });
     for (const WebRequest &r : db_->webRequests({QStringLiteral("queued")}))
         if (r.entryId) requestEntries_.insert(r.entryId);
+    for (const QString &p : QSettings().value(QStringLiteral("web/beforeRows")).toStringList())
+        if (const int jingle = p.section(QLatin1Char(':'), 0, 0).toInt()) requestJingles_.insert(jingle, p.section(QLatin1Char(':'), 1, 1).toInt());
     requestTimer_ = new QTimer(this);
     requestTimer_->setInterval(1000);
     connect(requestTimer_, &QTimer::timeout, this, [this] {
+        tidyRequestJingles();
         checkRequests();
         releaseHeldRequests();
         updateWeb();
@@ -115,11 +119,12 @@ void MainWindow::updateWeb()
 // Hová kerül a következő kérés: a most szóló elem után (a megkezdett blokk és a ráfektetett elemek után), és a már
 // sorban álló kérések alá. A kérést elejétől végéig le kell játszani: ha onnan indulva nem ér véget a következő fix
 // idejű elem előtt, a fix elem (és blokkja) alá kerül; ha ott sem, még lejjebb.
-int MainWindow::requestInsertIndex(const Item &item, bool *moved) const
+int MainWindow::requestInsertIndex(const Item &item, bool *moved, qint64 extraMs) const
 {
     if (moved) *moved = false;
     auto skipRequests = [this](int i) {
-        while (i < rows_.size() && (requestEntries_.contains(rows_[i].id) || rows_[i].overlay)) {
+        while (i < rows_.size() && (requestEntries_.contains(rows_[i].id) || requestJingles_.contains(rows_[i].id) || rows_[i].overlay)) {
+            if (requestJingles_.contains(rows_[i].id)) { ++i; continue; }        // egy korábbi kérés jingle-je: a száma is jön utána
             if (rows_[i].overlay && !(i > 0 && requestEntries_.contains(rows_[i - 1].id))) break;
             ++i;
         }
@@ -148,7 +153,7 @@ int MainWindow::requestInsertIndex(const Item &item, bool *moved) const
     i = hopNonMusic(skipRequests(i));
 
     const QDateTime now = eter::now();
-    const qint64 need = item.airMs();
+    const qint64 need = item.airMs() + extraMs;              // az elé tett jingle-lel együtt
     // Mikor ér a j. sorhoz a lánc: az előtte lévő (nem kihagyott) sor kezdése + a kitöltött ideje.
     auto arriveAt = [&](int j) {
         for (int p = j - 1; p >= 0; --p) {
@@ -190,10 +195,33 @@ int MainWindow::requestInsertIndex(const Item &item, bool *moved) const
 bool MainWindow::queueRequest(const WebRequest &r)
 {
     bool moved = false;
-    const int at = requestInsertIndex(db_->item(r.itemId), &moved);
+    const WebSync::Config &cfg = web_->config();
+    const Item song = db_->item(r.itemId);
+    const Item jingle = pickRequestJingle();
+    // Ráfektetve csak akkor, ha a szám intrója alatt elfér: az énekbe nem beszél bele. Különben önállóan, a szám előtt.
+    const bool over = jingle.id && cfg.beforeOver && Scheduler::sweeperFits(jingle, song);
+    int at = requestInsertIndex(song, &moved, jingle.id && !over ? jingle.airMs() : 0);
+    bool withJingle = jingle.id != 0;
+    if (withJingle && cfg.beforeFirstOnly) {
+        int p = at - 1;
+        while (p >= 0 && (rows_[p].parked || rows_[p].overlay)) --p;
+        if (p >= 0 && requestEntries_.contains(rows_[p].id) && (rows_[p].live() || rows_[p].state == Row::Playing)) withJingle = false;
+    }
     const int before = rows_.size();
     ++lockPass_;                                             // a kérés helye már a zárolt részeken kívül van
-    appendItems({r.itemId}, at, 0, {}, QStringLiteral("manual"));
+    int jingleRow = 0;
+    if (withJingle) {
+        QSet<int> had;
+        for (const Row &x : std::as_const(rows_)) had.insert(x.id);
+        appendItems({jingle.id, r.itemId}, at, 0, {}, QStringLiteral("manual"));
+        for (int i = 0; i < rows_.size() && !jingleRow; ++i)
+            if (!had.contains(rows_[i].id) && rows_[i].item.id == jingle.id) {
+                jingleRow = rows_[i].id;
+                at = i + 1;
+            }
+    } else {
+        appendItems({r.itemId}, at, 0, {}, QStringLiteral("manual"));
+    }
     --lockPass_;
     if (rows_.size() == before) return false;
     int idx = std::clamp(at, firstMovable(), int(rows_.size()) - 1);
@@ -205,13 +233,85 @@ bool MainWindow::queueRequest(const WebRequest &r)
         if (idx < 0) return false;
     }
     const int entry = rows_[idx].id;
+    const QString title = rows_[idx].item.title;
     requestEntries_.insert(entry);
+    if (jingleRow) {
+        requestJingles_.insert(jingleRow, entry);
+        saveRequestJingles();
+        if (over) setRowOverlay(jingleRow, true, 0, cfg.beforeDuckDb);
+    }
     db_->setWebRequestStatus(r.id, QStringLiteral("queued"), entry);
     web_->ack(r.remoteId, QStringLiteral("queued"));
     refreshTable();
     updateWeb();
-    if (moved) say(TR("A kérés nem fér el a következő fix idejű elem előtt, ezért az alá került: %1").arg(rows_[idx].item.title), 9000);
+    if (moved) say(TR("A kérés nem fér el a következő fix idejű elem előtt, ezért az alá került: %1").arg(title), 9000);
     return true;
+}
+
+// A kérés elé kerülő elem a beállítás szerint. id == 0: nincs beállítva, vagy most nincs használható (a kérés anélkül megy be).
+Item MainWindow::pickRequestJingle()
+{
+    const WebSync::Config &c = web_->config();
+    Item it;
+    if (c.before == WebSync::Config::OneItem) it = db_->item(c.beforeItem);
+    else if (c.before == WebSync::Config::FromCategory) it = scheduler_.pickFrom(c.beforeCategory, eter::now());
+    else return {};
+    if (!it.id || missingItems_.contains(it.id)) {
+        elog::warning(QStringLiteral("Számkérés"), QStringLiteral("A kérés elé beállított jingle most nem használható (törölt elem, hiányzó fájl vagy üres kategória): a kért szám nélküle kerül be."));
+        return {};
+    }
+    return it;
+}
+
+void MainWindow::saveRequestJingles() const
+{
+    QStringList l;
+    for (auto it = requestJingles_.cbegin(); it != requestJingles_.cend(); ++it) l << QStringLiteral("%1:%2").arg(it.key()).arg(it.value());
+    QSettings().setValue(QStringLiteral("web/beforeRows"), l);
+}
+
+// A kért számmal együtt a jingle-je is mozog, marad ki és törlődik (fordítva nem: a jingle egyedül is kivehető).
+QVector<int> MainWindow::withRequestJingles(const QVector<int> &ids) const
+{
+    if (requestJingles_.isEmpty()) return ids;
+    QVector<int> out;
+    for (int id : ids) {
+        for (auto it = requestJingles_.cbegin(); it != requestJingles_.cend(); ++it)
+            if (it.value() == id && !ids.contains(it.key())) {
+                const int i = indexOfRow(it.key());
+                if (i >= 0 && (rows_[i].state == Row::Pending || rows_[i].state == Row::Cued)) out << it.key();
+            }
+        out << id;
+    }
+    return out;
+}
+
+// Más úton eltűnt vagy kimaradt kérés (óra törlése, hiányzó fájl): a jingle-je se szóljon magában.
+void MainWindow::tidyRequestJingles()
+{
+    if (requestJingles_.isEmpty()) return;
+    QVector<int> orphans;
+    bool changed = false;
+    for (auto it = requestJingles_.begin(); it != requestJingles_.end();) {
+        const Row *j = rowById(it.key());
+        const Row *s = rowById(it.value());
+        const bool waits = j && (j->state == Row::Pending || j->state == Row::Cued);
+        const bool gone = !s || s->state == Row::Skipped || s->state == Row::Failed;
+        if (waits && !gone) { ++it; continue; }
+        // Az elhangzott jingle párja addig marad meg, amíg a száma le nem ment.
+        if (j && !waits && s && !gone && s->state != Row::Played) { ++it; continue; }
+        if (waits && gone) orphans << it.key();
+        it = requestJingles_.erase(it);
+        changed = true;
+    }
+    if (!orphans.isEmpty()) {
+        ++lockPass_;
+        autoRemoving_ = true;
+        removeRows(orphans);
+        autoRemoving_ = false;
+        --lockPass_;
+    }
+    if (changed) saveRequestJingles();
 }
 
 void MainWindow::onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem)

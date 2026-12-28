@@ -179,6 +179,25 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Időzítés forrása pontosan egy: `itemId`, `playlistId` vagy `categoryId` (43. séma). A véletlen elemet a `Scheduler::pickFrom` választja, ugyanazzal a
   `Picker`-rel (`setupPicker`), mint a generálás; a választás a bekerüléskor (5 perccel előbb) történik.
 
+## Kiesett hangkimenet és a telefonos lista helye (0.153.1)
+- A kimenet őre az `audioGuardTick` (`MainWindowAudio.cpp`): előbb csak a kiesett eszközt nyitja újra (`Engine::reopenOutput`), aztán az egész hangrendszert
+  (`restartDevices`). A `Source`-ok és a slotok maradnak, így a szóló elem onnan folytatódik. Kiesett kimenetnél (`programOutputDead`) sem a csendvédelem, sem
+  a vészhelyzeti műsor nem indulhat. A pótolt útvonalak a `lostRoutes_`-ban vannak; a beállításokban a kért eszköz marad.
+- A `third_party/miniaudio.h` egy helyen módosított (`ma_device_uninit`, „Eter:” megjegyzés): enélkül kiesett PulseAudio-eszköz lezárása örökre lefagy.
+  Frissítéskor a javítást át kell vinni.
+- Böngészős playlist: a lista újrarajzolása csak a `keepPlace`-en át, a `.pl` `overflow-anchor: none`. Az „Áthelyezés” minden sort újraépít, és a böngésző
+  saját horgonyzása ilyenkor elugrik.
+
+## Adatok keresése, borító, Elemzés most (0.154.0)
+- A felhasználó kérése: **a Discogsból csak a szabadon felhasználható (CC0) adat vehető át.** A `SongSearch` csak a címet, előadót, dátumot, hordozót, számlistát és
+  kiadót olvassa ki; képet, műfajt, országot, piactéri adatot nem. A találat mellett kötelező a „Data provided by Discogs.” link és a nyilatkozat (angolul,
+  fordítás nélkül), és a találatok nem tárolhatók. A MusicBrainz címkéi (műfaj) sem CC0-k.
+- A Cover Art Archive képei a jogtulajdonosokéi: a letöltésük alapból ki van kapcsolva (`songsearch/covers`).
+- A borító az `online_meta` táblában van (`cover:<elem>`, base64 JPEG, legfeljebb 45 kB, mert a MySQL TEXT 64 kB). Az elem törlésekor törölni kell, mert az
+  azonosítót új elem kaphatja. A `clearOnlineMeta` meghagyja.
+- Az űrlapra került mérés és borító csak a `save()`-ben íródik be.
+- `closeEvent`-ben a puszta `e->ignore()` + `reject()` nem törli a `WA_DeleteOnClose` ablakot: `e->setAccepted(!isVisible())` kell.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

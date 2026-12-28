@@ -140,6 +140,7 @@ int MainWindow::emergencyCause()
 {
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     if (playoutHeld_ || nowMs - emgStartedMs_ < 12000) return -1;
+    if (programOutputDead(500)) return -1;                                      // a vészhelyzeti műsor sem szólna: előbb a kimenet kell (audioGuardTick)
     int on = 0;
     if (streams_)
         for (stream::Encoder *e : streams_->encoders()) on += e->active() || e->state() == stream::State::Error;
@@ -373,6 +374,7 @@ void MainWindow::fillEmergencyMenu(QMenu *m)
             a->setEnabled(!emergencyPlaying() || emg_->listId() != l.id);
         }
     }
+    m->addAction(TR("Hangeszközök újraindítása"), this, [this] { restartAudioNow(); });
     Access::free(m->addAction(TR("Vészhelyzetek előzménye…"), this, &MainWindow::openEmergencyHistory));
 }
 

@@ -115,6 +115,9 @@ for Icecast and a backup playout in one desktop application.
   country, years, genre and biography in the player; empty album and year filled in. The **Info panel**
   (library header *Info* button, *Windows → Info*, Ctrl+I) shows everything known about the selected or the
   on-air item.
+- **Find details** in the item editor: title, artist, album and year from MusicBrainz (no key) and Discogs (with your own free key), taken field by field;
+  an own cover for each item. **Analyse now** measures loudness, markers, tempo and key of the open item right away. See
+  [Details, covers and analysis of a song](docs/song-details.md).
 - **Notes panel** (*Windows → Notes*): a notepad in the main window that saves itself as you type.
 - **Spot scheduler** (*Commercial* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
   slots at any minutes of each hour, ad blocks built into the generated playlist as collapsible rows, and delivery
@@ -173,6 +176,8 @@ for Icecast and a backup playout in one desktop application.
   recordings wait for approval in the studio, or go straight into the playlist. See [Voice tracking in the browser](docs/browser-voice-tracking.md).
 - **Audio buses** (optional): PGM, AUD, AUX and CUE with a source matrix, bus buttons and meters in the mixer, a live microphone and line input, and
   audition on a player without going on air. See [Audio buses](docs/audio-buses.md).
+- **Lost audio output**: when the sound card, mixer or sound system stops or restarts, the device is reopened by itself and the item on air continues
+  from where it stopped; if it does not come back, the default output takes over.
 - **Emergency programme**: a saved playlist, with local copies of its files, starts when there is silence, nothing left to play, or a lost network
   drive or SQL server; the normal programme returns by itself. See [Emergency programme](docs/emergency-programme.md).
 - **Protected programmes**: recordings and blocks over several hours that no fixed point, timed event or adjustment breaks up, with natural

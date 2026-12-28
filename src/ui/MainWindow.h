@@ -69,6 +69,7 @@ public:
 
     // A Beállítások ablak is ezeket használja.
     eter::Engine *engine() { return &engine_; }
+    bool restartAudioNow();                                // a hangeszközök újraindítása kézzel
     QStringList deviceNames();
     // ch: az Engine csatornái (Player1, Player2, Player3, Pfl), illetve kCartRoute a cartwall.
     // A cartwallnál a "@player1" azt jelenti, hogy az A lejátszó kimenetét követi.
@@ -519,6 +520,16 @@ private:
     QWidget *buildPflBar();
 
     void startAudio();
+    // A hangkimenet őre (MainWindowAudio.cpp)
+    void audioGuardTick();
+    void routeToDefault();
+    void restoreLostRoutes();
+    void reapplyAudioExtras();
+    bool programOutputDead(qint64 ms) const;               // az adás egyik kimenete sem él, vagy ennyi ideje nem hívta a rendszer
+    QMap<int, QString> lostRoutes_;                        // kiesett kimenetek, amelyek helyett az alapértelmezett szól
+    QSet<QString> lostSeen_;
+    qint64 audioCheckMs_ = 0, audioDeadSince_ = 0, audioAliveSince_ = 0, audioNextTry_ = 0, audioLostMs_ = 0;
+    int audioTries_ = 0;
     void tick();
 public:
     void updateClock();

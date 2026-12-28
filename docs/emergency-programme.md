@@ -56,3 +56,14 @@ The next emergency continues with the next item of the list. Past emergencies ar
 
 Rows whose files cannot be reached stay in the playlist and wait, even with the emergency programme turned off. Éter checks every five seconds and goes
 on when the files are back. A single missing file is still skipped, as before.
+
+## Lost audio output
+
+The emergency programme cannot be heard either when the audio output itself has stopped (a mixer switched off, a USB card unplugged, the driver or
+PipeWire/PulseAudio restarted). Éter therefore restarts the output instead of starting the emergency programme:
+
+- The lost device is reopened, then, if needed, the whole sound system. The item on air waits and continues from where it stopped; no items are skipped.
+- **Settings → Emergency programme → Lost audio output**: switch it on or off, the number of tries (10) and the time between them (3 s). After the tries
+  Éter keeps trying every 30 seconds.
+- If the chosen device does not come back, the default output plays instead (can be switched off), and the chosen one is used again once it returns.
+- By hand: **Emergency… → Restart audio devices**, or the button in the settings.

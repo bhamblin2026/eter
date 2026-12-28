@@ -110,6 +110,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   adatok*, mind kikapcsolható): fotó, ország, évek, műfaj és életrajz a lejátszóban; az üres album és év kitöltése.
   Az **Infó panel** (a hangtár fejlécének *Infó* gombja, *Ablakok → Infó*, Ctrl+I) a kijelölt vagy az
   adásban lévő elem minden ismert adatát mutatja.
+- **Adatok keresése** az elemszerkesztőben: cím, előadó, album és év a MusicBrainzből (kulcs nélkül) és a Discogsból (saját, ingyenes kulccsal),
+  mezőnként átvéve; saját borító minden elemhez. Az **Elemzés most** rögtön újraméri a megnyitott elem hangerejét, jelölőit, tempóját és hangnemét.
 - **Jegyzetek panel** (*Ablakok → Jegyzetek*): jegyzetfüzet a főablakban, gépelés közben magától ment.
 - **Reklámütemező** (*Reklám* lap): kampányok dátummal, forgó spotokkal és heti nap × óra ráccsal; blokkhelyek az óra
   bármelyik percére, a generált playlistbe kinyitható sorként bekerülő reklámblokkok, teljesülés, és két CSV-be menthető riport.
@@ -161,6 +163,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   jóváhagyása után vagy egyből a playlistbe kerül. Leírás: [Voice tracking in the browser](docs/browser-voice-tracking.md) (angolul).
 - **Hangbuszok** (nem kötelező): PGM, AUD, AUX és CUE forrásmátrixszal, buszgombokkal és szintmérőkkel a keverőben, élő mikrofonnal és vonalbemenettel;
   lejátszón is lehet próbálni adás nélkül. Leírás: [Audio buses](docs/audio-buses.md) (angolul).
+- **Kiesett hangkimenet**: ha a hangkártya, a keverő vagy a hangrendszer leáll vagy újraindul, a program magától újranyitja az eszközt, és a szóló
+  elem onnan folytatódik, ahol megállt; ha nem jön vissza, az alapértelmezett kimenet szól helyette.
 - **Vészhelyzeti műsor**: csendnél, elfogyott műsornál, kiesett hálózati meghajtónál vagy SQL szervernél egy mentett playlist indul, a fájljai helyi
   másolatából; a normál műsor magától visszatér. Leírás: [Emergency programme](docs/emergency-programme.md) (angolul).
 - **Védett műsor**: több órás felvétel vagy blokk, amelyet fix pont, időzítés és igazítás nem bont meg; természetes lejátszással, az eredeti

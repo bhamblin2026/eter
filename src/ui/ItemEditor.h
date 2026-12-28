@@ -115,12 +115,16 @@ public:
     void clearFields();                        // a mezők és a jelölők kiürítése (mentésig semmi nem változik)
     void addAnother(const QStringList &paths); // a fájlok felvétele ugyanebbe a kategóriába, és a szerkesztésük
     void setEnvelopeEditing(bool on);          // fejlesztői ellenőrzéshez is
+    void analyzeNow();                         // az elem újramérése soron kívül
+    void searchData();                         // adatok keresése (MusicBrainz, Discogs)
+    void setCover(const QByteArray &jpeg);     // üres: nincs saját borító; a Mentés írja be
 
 signals:
     void saved(int itemId);
     void nextRequested(const QVector<int> &itemIds);   // „Mentés és új elem…”: ezek szerkesztése jön sorban
     void previewStarting();
     void message(const QString &text);
+    void analysisRunning(bool on);             // „Elemzés most”: közben a háttérelemzés szünetel
 
 protected:
     void closeEvent(QCloseEvent *) override;
@@ -174,6 +178,11 @@ private:
     qint64 durMs_ = 0;
     bool playing_ = false, dirty_ = false, ready_ = false, loading_ = true;
     class QPushButton *envBtn_ = nullptr, *envClear_ = nullptr;
+    class QToolButton *coverBtn_ = nullptr;
+    QByteArray cover_;                           // a borító az űrlapon
+    bool coverChanged_ = false;
+    std::unique_ptr<struct AnalyzeResult> analyzed_;      // az „Elemzés most” eredménye mentésig
+    bool loudTaken_ = false;
     std::shared_ptr<std::atomic<bool>> cancel_;
     std::thread thread_;
 };

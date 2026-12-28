@@ -2902,6 +2902,7 @@ bool Database::deleteItem(int id, QString *err)
         if (err) *err = writeError(q, TR("Az elem a playlistben szerepel, előbb onnan vedd ki."));
         return false;
     }
+    setItemCover(id, {});                      // az azonosítót később új elem kaphatja
     return true;
 }
 
@@ -2969,6 +2970,10 @@ int Database::mergeItems(int keepId, const QVector<int> &removeIds, QString *err
             db.rollback();
             if (err) *err = q.lastError().text();
             return 0;
+        }
+        if (const QByteArray c = itemCover(id); !c.isEmpty()) {
+            if (itemCover(keepId).isEmpty()) setItemCover(keepId, c);
+            setItemCover(id, {});
         }
         merged.insert(id, keepId);
         ++done;
@@ -5377,7 +5382,25 @@ QHash<QString, qint64> Database::onlineMetaTimes(const QString &prefix, bool fou
 void Database::clearOnlineMeta()
 {
     DbQuery q;
-    q.exec("DELETE FROM online_meta");
+    q.exec("DELETE FROM online_meta WHERE substr(key, 1, 6) <> 'cover:'");      // a borítót a felhasználó választotta: az marad
+}
+
+QByteArray Database::itemCover(int itemId)
+{
+    return QByteArray::fromBase64(onlineMeta(QStringLiteral("cover:%1").arg(itemId)).data.toLatin1());
+}
+
+void Database::setItemCover(int itemId, const QByteArray &jpeg)
+{
+    const QString key = QStringLiteral("cover:%1").arg(itemId);
+    if (!jpeg.isEmpty()) {
+        setOnlineMeta(key, true, QString::fromLatin1(jpeg.toBase64()));
+        return;
+    }
+    DbQuery q;
+    q.prepare("DELETE FROM online_meta WHERE key = ?");
+    q.addBindValue(key);
+    run(q);
 }
 
 void Database::fillAlbumYear(int itemId, const QString &album, int year)

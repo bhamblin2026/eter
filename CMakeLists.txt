@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.153.0 LANGUAGES C CXX)
+project(eter VERSION 0.154.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -110,6 +110,8 @@ add_executable(eter
     src/ui/PlaylistEditorDay.cpp
     src/ui/CartwallPanel.cpp
     src/ui/ItemEditor.cpp
+    src/ui/AnalyzeNowDialog.cpp
+    src/ui/SongSearchDialog.cpp
     src/ui/TimedEventsPage.cpp
     src/ui/MiniMix.cpp
     src/sched/Scheduler.cpp
@@ -120,6 +122,7 @@ add_executable(eter
     src/net/Webhooks.cpp
     src/net/UpdateCheck.cpp
     src/net/ArtistInfo.cpp
+    src/net/SongSearch.cpp
     src/net/StreamFetcher.cpp
     src/ui/RemoteEditor.cpp
     src/core/FileCheck.cpp
@@ -141,6 +144,7 @@ add_executable(eter
     src/ui/MainWindowFiles.cpp
     src/ui/MainWindowTiming.cpp
     src/ui/MainWindowStretch.cpp
+    src/ui/MainWindowAudio.cpp
     src/ui/MainWindowClip.cpp
     src/ui/MainWindowMic.cpp
     src/ui/QuickVtDialog.cpp

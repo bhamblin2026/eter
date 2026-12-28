@@ -43,10 +43,25 @@ public:
     void shutdown();
     bool ready() const;
     std::string backendName() const;
+    const std::string &backendKey() const { return backendKey_; }   // a legutóbb használt (nem néma) rendszer, az init() nevével
     static std::vector<std::string> autoBackends();        // az automatikus választás valódi (nem néma) rendszerei ezen a platformon
     bool silent() const;                                   // csak a néma kimenet jutott
 
     std::vector<DeviceInfo> devices();
+
+    // A nyitott kimenetek életjele. Az eszköz akkor él, ha nyitva van, a rendszer nem jelezte a leállását, és hívja a kimenetet.
+    struct OutputState {
+        std::string name;                                  // "" = alapértelmezett
+        bool program = false;                              // adás szól rajta (nem csak előhallgatás vagy monitor)
+        bool alive = false;
+        int64_t quietMs = 0;                               // ennyi ideje nem hívta a rendszer
+    };
+    std::vector<OutputState> outputStates() const;
+    // Kiesett kimenet újranyitása a helyén: a rajta szóló csatornák megmaradnak, és onnan folytatódnak, ahol megálltak.
+    bool reopenOutput(const std::string &deviceName, std::string *err = nullptr);
+    // A teljes hangrendszer újraindítása ugyanígy, a kimenetekkel és a stream- és vonalbemenetekkel együtt. A monitor és az élő
+    // bemenetek beállítását utána újra ki kell adni. Igaz: minden kimenet, amelyen az adás szól, megnyílt.
+    bool restartDevices(const std::string &backend, std::string *err = nullptr);
 
     // deviceName: "" = a rendszer alapértelmezett kimenete
     bool setRoute(Channel ch, const std::string &deviceName, std::string *err = nullptr);
@@ -153,6 +168,10 @@ private:
     void releaseDevice(const std::string &key, Channel ch);
     OutDev *openDevice(const std::string &deviceName, std::string *err);   // már nyitva: az; különben megnyitja
     void closeIfUnused(const std::string &key);
+    bool startOutput(OutDev *dev, const std::string &deviceName, std::string *err);
+    void stopOutput(OutDev *dev);
+    bool startInput(InputDev *in, const std::string &deviceName, std::string *err);
+    bool initContext(const std::string &backend, std::string *err);
     bool setRouteOne(Channel ch, const std::string &deviceName, std::string *err);
 
     std::unique_ptr<Impl> impl_;
@@ -165,6 +184,7 @@ private:
     std::unique_ptr<Recorder> rec_;
     std::map<std::string, std::unique_ptr<InputDev>> inputs_;
     bool auxOpen_ = false;
+    std::string backendKey_;
     std::string busDev_[BusCount];
     bool busOpen_[BusCount] = {};
     std::string auxDevice_;

@@ -3,6 +3,11 @@
 #include "core/CartNumbers.h"
 #include "i18n.h"
 #include "ItemEditor.h"
+#include "AnalyzeNowDialog.h"
+#include "SongSearchDialog.h"
+#include "core/CoverArt.h"
+#include "core/LibraryAnalyzer.h"
+#include "core/LoudnessScanner.h"
 #include "DateText.h"
 #include <QDateEdit>
 #include "Widgets.h"
@@ -675,6 +680,38 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     form2->addRow(TR("Év"), yearRow);
     top->addLayout(form1, 1);
     top->addLayout(form2, 1);
+    if (!db_->remoteHook) {                     // a távoli szerkesztő másolatából a borító nem jutna el a playoutra
+        coverBtn_ = new QToolButton;
+        coverBtn_->setObjectName("itemCover");
+        coverBtn_->setFixedSize(104, 104);
+        coverBtn_->setIconSize(QSize(96, 96));
+        coverBtn_->setPopupMode(QToolButton::InstantPopup);
+        coverBtn_->setToolTip(TR("Az elem borítója az Éterben (a hangfájl nem változik)"));
+        coverBtn_->setAccessibleName(TR("Borító"));
+        auto *menu = new QMenu(coverBtn_);
+        menu->addAction(TR("Képfájl…"), this, [this] {
+            const QString f = QFileDialog::getOpenFileName(this, TR("Borító"), QFileInfo(item_.path).absolutePath(), TR("Képek") + QStringLiteral(" (*.jpg *.jpeg *.png *.webp *.bmp)"));
+            if (f.isEmpty()) return;
+            const QByteArray jpg = cover::toJpeg(QImage(f));
+            if (jpg.isEmpty()) status_->setText(TR("A kép nem olvasható: %1").arg(QFileInfo(f).fileName()));
+            else setCover(jpg);
+        });
+        QAction *fromTag = menu->addAction(TR("A hangfájl címkéjéből"), this, [this] {
+            eter::FileTags tags;
+            QImage img;
+            if (eter::readFileTags(item_.path.toStdString(), tags, true) && !tags.cover.empty()) img.loadFromData(tags.cover.data(), int(tags.cover.size()));
+            const QByteArray jpg = cover::toJpeg(img);
+            if (jpg.isEmpty()) status_->setText(TR("A hangfájlban nincs borító."));
+            else setCover(jpg);
+        });
+        fromTag->setEnabled(item_.hasAudioFile());
+        QAction *drop = menu->addAction(TR("Borító törlése"), this, [this] { setCover({}); });
+        connect(menu, &QMenu::aboutToShow, drop, [this, drop] { drop->setEnabled(!cover_.isEmpty()); });
+        coverBtn_->setMenu(menu);
+        top->addWidget(coverBtn_, 0, Qt::AlignTop);
+        setCover(db_->itemCover(itemId));
+        coverChanged_ = false;
+    }
     pageData->addLayout(top);
     {
         auto *cf = new QFormLayout;
@@ -683,7 +720,16 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         comment_->setObjectName("itemComment");
         comment_->setMaxLength(1000);
         comment_->setPlaceholderText(TR("szabad szöveg, például: csak élő műsorban"));
-        cf->addRow(TR("Megjegyzés"), comment_);
+        auto *find = new QPushButton(TR("Adatok keresése…"));
+        find->setObjectName("itemSearchData");
+        find->setAutoDefault(false);
+        find->setToolTip(TR("Cím, előadó, album és év keresése a MusicBrainzben és (kulccsal) a Discogsban"));
+        connect(find, &QPushButton::clicked, this, &ItemEditorDialog::searchData);
+        auto *cr = new QHBoxLayout;
+        cr->setSpacing(12);
+        cr->addWidget(comment_, 1);
+        cr->addWidget(find);
+        cf->addRow(TR("Megjegyzés"), cr);
         pageData->addLayout(cf);
     }
     {
@@ -969,7 +1015,18 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     auto *markCaption = new QLabel(TR("JELÖLŐPONTOK"));
     markCaption->setObjectName("caption");
     root->addSpacing(4);
-    root->addWidget(markCaption);
+    {
+        auto *an = new QPushButton(TR("Elemzés most…"));
+        an->setObjectName("itemAnalyzeNow");
+        an->setAutoDefault(false);
+        an->setToolTip(TR("Ennek az elemnek a hangerejét, jelölőpontjait, tempóját és hangnemét rögtön újraméri, a háttérelemzés előtt"));
+        an->setEnabled(item_.hasAudioFile());
+        connect(an, &QPushButton::clicked, this, &ItemEditorDialog::analyzeNow);
+        auto *cr = new QHBoxLayout;
+        cr->addWidget(markCaption, 1);
+        cr->addWidget(an);
+        root->addLayout(cr);
+    }
     wave_ = new MarkerWave;
     wave_->setFocusPolicy(Qt::ClickFocus);   // Enter a jelölő idejéből ide tér vissza: a nyilak újra léptetnek
     wave_->setDuration(durMs_);
@@ -1657,6 +1714,17 @@ bool ItemEditorDialog::save()
     ClockTrans trans = transOut_->trans();
     trans.noStretch = noStretch_->isChecked();
     if (trans.toString() != item_.trans.toString()) db_->setItemTrans({item_.id}, trans);
+    if (coverChanged_) db_->setItemCover(item_.id, cover_);
+    coverChanged_ = false;
+    if (analyzed_) {
+        if (loudTaken_) {
+            db_->setItemLoudness(item_.id, analyzed_->loud.lufs, analyzed_->loud.peakDb);
+            db_->setItemGain(item_.id, LoudnessScanner::gainFor(analyzed_->loud.lufs, analyzed_->loud.peakDb, LoudnessScanner::loadConfig()), false);
+        }
+        db_->setItemAnalysis(item_.id, LibraryAnalyzer::kVersion, 0, 0);       // a háttérelemzésnek már nincs dolga vele
+        analyzed_.reset();
+        loudTaken_ = false;
+    }
     item_ = db_->item(item_.id);
     dirty_ = false;
     save_->setEnabled(false);
@@ -1669,6 +1737,67 @@ bool ItemEditorDialog::save()
     db_->notifyItemsChanged();
     emit saved(item_.id);
     return true;
+}
+
+void ItemEditorDialog::setCover(const QByteArray &jpeg)
+{
+    if (!coverBtn_) return;
+    QPixmap pm;
+    if (!jpeg.isEmpty()) pm.loadFromData(jpeg);
+    cover_ = pm.isNull() ? QByteArray() : jpeg;
+    coverBtn_->setIcon(pm.isNull() ? QIcon() : QIcon(pm.scaled(192, 192, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    coverBtn_->setText(TR("+ borító"));
+    coverBtn_->setToolButtonStyle(pm.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    if (loading_) return;
+    coverChanged_ = true;
+    markDirty();
+}
+
+void ItemEditorDialog::searchData()
+{
+    SongData now;
+    now.title = title_->text();
+    now.artist = artist_->text();
+    now.album = album_->text();
+    now.year = year_->value();
+    now.cover = cover_;
+    SongSearchDialog d(now, durMs_, coverBtn_ != nullptr, this);
+    if (d.exec() != QDialog::Accepted) return;
+    const SongData p = d.picked();
+    if (p.haveTitle) title_->setText(p.title.left(title_->maxLength()));
+    if (p.haveArtist) artist_->setText(p.artist.left(artist_->maxLength()));
+    if (p.haveAlbum) album_->setText(p.album.left(album_->maxLength()));
+    if (p.haveYear) year_->setValue(p.year);
+    if (p.haveCover) setCover(p.cover);
+    markDirty();
+}
+
+void ItemEditorDialog::analyzeNow()
+{
+    Item now = item_;
+    now.title = title_->text();
+    now.artist = artist_->text();
+    now.cueInMs = markerMs(MarkerWave::CueIn);
+    now.introMs = markerMs(MarkerWave::Intro);
+    now.cueOutMs = markerMs(MarkerWave::CueOut);
+    now.bpm = bpm_->value();
+    now.musicKey = key_->currentData().toInt();
+    emit analysisRunning(true);
+    AnalyzeNowDialog d(db_, now, this);
+    const bool ok = d.exec() == QDialog::Accepted;
+    emit analysisRunning(false);
+    if (!ok) return;
+    using R = AnalyzeResult;
+    const R &r = d.result();
+    if (r.take[R::CueIn]) spin_[MarkerWave::CueIn]->setValue(r.cueInMs / 1000.0);
+    if (r.take[R::Intro]) spin_[MarkerWave::Intro]->setValue(r.intro.ms / 1000.0);
+    if (r.take[R::CueOut]) spin_[MarkerWave::CueOut]->setValue(r.cueOutMs / 1000.0);
+    if (r.take[R::Bpm]) bpm_->setValue(r.bpm);
+    if (r.take[R::Key]) key_->setCurrentIndex(std::max(0, key_->findData(r.key)));
+    analyzed_ = std::make_unique<R>(r);
+    loudTaken_ = r.take[R::Loud] && r.loud.ok;
+    markDirty();
+    status_->setText(TR("Az új mérések az űrlapon vannak. A Mentés gomb írja be őket."));
 }
 
 void ItemEditorDialog::clearFields()
@@ -1750,6 +1879,6 @@ void ItemEditorDialog::reject()
 
 void ItemEditorDialog::closeEvent(QCloseEvent *e)
 {
-    e->ignore();
     reject();                                  // a bezárás gomb is megkérdezi a nem mentett módosításokat
+    e->setAccepted(!isVisible());              // elfogadva törlődik is az ablak: elutasítva rejtve maradna, és ez az elem nem nyílna meg újra
 }

@@ -78,6 +78,7 @@ public:
     QString mbStatusText() const;              // MusicBrainz (és Wikipédia)
     int pending() const { return int(queue_.size()) + (busy_ ? 1 : 0); }
     int mbPending() const { return int(mbQueue_.size()) + (mbBusy_ ? 1 : 0); }
+    void holdMusicBrainz(int ms);              // kézi keresés: a háttérsor addig nem kérdez (másodpercenként egy kérés mehet)
     bool anyEnabled() const { return settings_.enabled || settings_.mbEnabled; }
     // A hangtár automatikus, háttérbeli feltöltése (az összes elem sorban). Szerver módban csak az író gép végzi:
     // a csak olvasó gép az eredményt nem is tudná elmenteni, és a közös címről a szolgáltató hamar korlátozna.

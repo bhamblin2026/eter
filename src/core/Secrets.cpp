@@ -45,7 +45,7 @@ const QHash<QString, ListSecret> &lists()
 const QStringList &singles()
 {
     static const QStringList t{QStringLiteral("sql/password"), QStringLiteral("nowplaying/icecastPassword"), QStringLiteral("web/key"),
-                               QStringLiteral("backup/key"), QStringLiteral("remote/key")};
+                               QStringLiteral("backup/key"), QStringLiteral("remote/key"), QStringLiteral("discogs/token")};
     return t;
 }
 

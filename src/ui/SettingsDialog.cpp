@@ -2,6 +2,7 @@
 #include "i18n.h"
 #include "Widgets.h"
 #include "SettingsDialog.h"
+#include "SongSearchDialog.h"
 #include "Access.h"
 #include "SettingsProgram.h"
 #include "RemoteLogDialog.h"
@@ -3015,6 +3016,22 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         small(TR("A MusicBrainz kulcs nélkül használható, másodpercenként legfeljebb egy lekéréssel (ezt a program betartja). "
                  "A MusicBrainz adatai szabadon felhasználhatók; a szolgáltatás nem kereskedelmi célra ingyenes. A Wikipédia "
                  "szövegei a CC BY-SA licenc alatt állnak."));
+        cap(TR("DISCOGS"));
+        auto *dgRow = new QHBoxLayout;
+        auto *dgState = new QLabel;
+        auto *dgKey = new QPushButton(TR("Discogs-kulcs…"));
+        dgKey->setObjectName("discogsKey");
+        dgRow->addWidget(dgState);
+        dgRow->addWidget(dgKey);
+        dgRow->addStretch(1);
+        root->addLayout(dgRow);
+        auto dgShow = [dgState] { dgState->setText(SongSearch::token().isEmpty() ? TR("Nincs kulcs megadva.") : TR("A kulcs meg van adva.")); };
+        dgShow();
+        connect(dgKey, &QPushButton::clicked, this, [this, dgShow] {
+            if (SongSearchDialog::editDiscogsToken(this)) dgShow();
+        });
+        small(TR("Az elemszerkesztő „Adatok keresése…” ablaka használja, csak kézi keresésre. A Discogsból a program csak a szabadon felhasználható "
+                 "adatokat veszi át: cím, előadó, album, év, kiadó. Képet, műfajt és piactéri adatot nem."));
         cap(TR("THEAUDIODB"));
         auto *on = new QCheckBox(TR("Előadói adatok a TheAudioDB-ből"));
         on->setObjectName("adbEnabled");

@@ -284,7 +284,8 @@ struct Engine::OutDev {
     ma_device dev;
     Engine::Impl *impl = nullptr;
     bool open = false;
-    int64_t lastCbNs = 0;               // a diagnosztikának: az előző kimeneti ciklus ideje (csak a hangszál írja)
+    std::atomic<int64_t> lastCbNs{0};   // az előző kimeneti ciklus ideje (a diagnosztikának és az életjelhez; a hangszál írja)
+    std::atomic<bool> stopped{false};   // a rendszer leállította
     std::atomic<bool> closing{false};   // a program maga zárja be (a leállás ilyenkor nem hiba)
     std::atomic<Source *> slots[Engine::ChannelCount];
     std::atomic<int> toneLeft{0};
@@ -332,7 +333,13 @@ static void deviceNotification(const ma_device_notification *n)
     auto *o = n->pDevice ? static_cast<Engine::OutDev *>(n->pDevice->pUserData) : nullptr;
     if (o && o->closing.load()) return;
     switch (n->type) {
-    case ma_device_notification_type_stopped: diag::audioDeviceEvent(0); break;
+    case ma_device_notification_type_started:
+        if (o) o->stopped.store(false);
+        break;
+    case ma_device_notification_type_stopped:
+        if (o) o->stopped.store(true);
+        diag::audioDeviceEvent(0);
+        break;
     case ma_device_notification_type_rerouted: diag::audioDeviceEvent(1); break;
     case ma_device_notification_type_interruption_began: diag::audioDeviceEvent(2); break;
     case ma_device_notification_type_interruption_ended: diag::audioDeviceEvent(3); break;
@@ -348,9 +355,9 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
         // Késő kimeneti ciklus: a rendszer a szokásos időköz többszöröse után hívta a kimenetet (hallható akadás lehet).
         const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const int64_t periodNs = int64_t(frames) * 1000000000LL / kRate;
-        if (o->lastCbNs && nowNs - o->lastCbNs > std::max<int64_t>(4 * periodNs, 40000000LL) && nowNs - o->lastCbNs < 5000000000LL)
-            diag::audioLateCycle();
-        o->lastCbNs = nowNs;
+        const int64_t prev = o->lastCbNs.load(std::memory_order_relaxed);
+        if (prev && nowNs - prev > std::max<int64_t>(4 * periodNs, 40000000LL) && nowNs - prev < 5000000000LL) diag::audioLateCycle();
+        o->lastCbNs.store(nowNs, std::memory_order_relaxed);
     }
     // Előbb az adás csatornái, hogy a rögzítés ne tartalmazza az előhallgatást (ha ugyanazon a kimeneten szól).
     bool any = false;
@@ -656,29 +663,15 @@ std::vector<DeviceInfo> Engine::captureDevices()
     return out;
 }
 
-bool Engine::openInput(const std::string &deviceName, std::string *err)
+bool Engine::startInput(InputDev *in, const std::string &deviceName, std::string *err)
 {
-    if (!impl_->ok) {
-        if (err) *err = i18n::textStd("A hangrendszer nem fut");
-        return false;
-    }
-    auto it = inputs_.find(deviceName);
-    if (it != inputs_.end()) {
-        if (it->second->exclusive) {
-            if (err) *err = i18n::textStd("A bemenetet egy vonalbemenet-elem használja: ") + deviceName;
-            return false;
-        }
-        ++it->second->refs;
-        return true;
-    }
-    auto in = std::make_unique<InputDev>();
     ma_device_config cfg = ma_device_config_init(ma_device_type_capture);
     cfg.capture.format = ma_format_f32;
     cfg.capture.channels = 2;           // a mono eszközt a miniaudio kettőzi
     cfg.sampleRate = kRate;
     cfg.periodSizeInMilliseconds = 20;
     cfg.dataCallback = inputCallback;
-    cfg.pUserData = in.get();
+    cfg.pUserData = in;
     ma_device_id id;
     bool found = deviceName.empty();
     if (!found) {
@@ -704,9 +697,30 @@ bool Engine::openInput(const std::string &deviceName, std::string *err)
     }
     if (r != MA_SUCCESS) {
         if (in->open) ma_device_uninit(&in->dev);
+        in->open = false;
         if (err) *err = i18n::textStd("A bemenet nem nyitható meg: ") + ma_result_description(r);
         return false;
     }
+    return true;
+}
+
+bool Engine::openInput(const std::string &deviceName, std::string *err)
+{
+    if (!impl_->ok) {
+        if (err) *err = i18n::textStd("A hangrendszer nem fut");
+        return false;
+    }
+    auto it = inputs_.find(deviceName);
+    if (it != inputs_.end()) {
+        if (it->second->exclusive) {
+            if (err) *err = i18n::textStd("A bemenetet egy vonalbemenet-elem használja: ") + deviceName;
+            return false;
+        }
+        ++it->second->refs;
+        return true;
+    }
+    auto in = std::make_unique<InputDev>();
+    if (!startInput(in.get(), deviceName, err)) return false;
     in->refs = 1;
     inputs_[deviceName] = std::move(in);
     return true;
@@ -907,6 +921,11 @@ bool Engine::silent() const { return impl_->ok && impl_->ctx.backend == ma_backe
 bool Engine::init(const std::string &backend, std::string *err)
 {
     shutdown();
+    return initContext(backend, err);
+}
+
+bool Engine::initContext(const std::string &backend, std::string *err)
+{
     ma_context_config cfg = ma_context_config_init();
     cfg.pulse.pApplicationName = "Éter";
     cfg.jack.pClientName = "Eter";
@@ -935,6 +954,15 @@ bool Engine::init(const std::string &backend, std::string *err)
         return false;
     }
     impl_->ok = true;
+    switch (impl_->ctx.backend) {
+    case ma_backend_pulseaudio: backendKey_ = "pulseaudio"; break;
+    case ma_backend_alsa: backendKey_ = "alsa"; break;
+    case ma_backend_jack: backendKey_ = "jack"; break;
+    case ma_backend_coreaudio: backendKey_ = "coreaudio"; break;
+    case ma_backend_wasapi: backendKey_ = "wasapi"; break;
+    case ma_backend_dsound: backendKey_ = "dsound"; break;
+    default: if (backend == "null") backendKey_ = "null"; break;
+    }
     return true;
 }
 
@@ -1054,41 +1082,137 @@ bool Engine::setRouteOne(Channel ch, const std::string &deviceName, std::string 
         if (err) *err = i18n::textStd("A hangrendszer nem fut");
         return false;
     }
-    if (routed_[ch] && routes_[ch] == deviceName && outs_.count(deviceName)) return true;
+    if (routed_[ch] && routes_[ch] == deviceName && outs_.count(deviceName) && outs_[deviceName]->open) return true;
 
+    // Előbb az új eszköz nyílik meg, így szóló csatornánál is alig van szünet; ha a régi miatt foglalt, akkor utána.
+    OutDev *o = openDevice(deviceName, nullptr);
     if (routed_[ch]) releaseDevice(routes_[ch], ch);
     routed_[ch] = false;
     routes_[ch] = deviceName;
-
-    OutDev *o = openDevice(deviceName, err);
+    if (o && !outs_.count(deviceName)) o = nullptr;        // ugyanaz az eszköz volt, és az elengedéskor bezárult
+    if (!o) o = openDevice(deviceName, err);
     if (!o) return false;
     o->slots[ch].store(&sources_[ch], std::memory_order_release);
     routed_[ch] = true;
     return true;
 }
 
+bool Engine::startOutput(OutDev *dev, const std::string &deviceName, std::string *err)
+{
+    ma_device_id id;
+    const ma_device_id *idPtr = nullptr;
+    if (!deviceName.empty()) {
+        ma_device_info *infos = nullptr;
+        ma_uint32 n = 0;
+        ma_context_get_devices(&impl_->ctx, &infos, &n, nullptr, nullptr);
+        for (ma_uint32 i = 0; i < n; ++i) {
+            if (deviceName == infos[i].name) {
+                id = infos[i].id;
+                idPtr = &id;
+                break;
+            }
+        }
+        if (!idPtr) {
+            if (err) *err = i18n::textStd("A kimenet nem található: ") + deviceName;
+            return false;
+        }
+    }
+    ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+    cfg.playback.pDeviceID = idPtr;
+    cfg.playback.format = ma_format_f32;
+    cfg.playback.channels = kChannels;
+    cfg.sampleRate = kRate;
+    cfg.periodSizeInMilliseconds = 10;
+    cfg.dataCallback = dataCallback;
+    cfg.notificationCallback = deviceNotification;
+    cfg.pUserData = dev;
+    dev->closing.store(false);
+    dev->stopped.store(false);
+    dev->lastCbNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    ma_result r = ma_device_init(&impl_->ctx, &cfg, &dev->dev);
+    if (r == MA_SUCCESS) {
+        dev->open = true;
+        r = ma_device_start(&dev->dev);
+    }
+    if (r != MA_SUCCESS) {
+        stopOutput(dev);
+        if (err) *err = i18n::textStd("A kimenet nem nyitható meg: ") + ma_result_description(r);
+        return false;
+    }
+    return true;
+}
+
+void Engine::stopOutput(OutDev *dev)
+{
+    dev->closing.store(true);
+    if (dev->open) ma_device_uninit(&dev->dev);            // megvárja a futó visszahívást
+    dev->open = false;
+}
+
+std::vector<Engine::OutputState> Engine::outputStates() const
+{
+    std::vector<OutputState> out;
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    for (const auto &kv : outs_) {
+        OutputState st;
+        st.name = kv.first;
+        for (int c = 0; c < ChannelCount && !st.program; ++c) st.program = isProgramChannel(c) && kv.second->slots[c].load() != nullptr;
+        st.quietMs = std::max<int64_t>(0, (now - kv.second->lastCbNs.load(std::memory_order_relaxed)) / 1000000);
+        st.alive = kv.second->open && !kv.second->stopped.load() && st.quietMs < 2500;
+        out.push_back(st);
+    }
+    return out;
+}
+
+bool Engine::reopenOutput(const std::string &deviceName, std::string *err)
+{
+    auto it = outs_.find(deviceName);
+    if (it == outs_.end() || !impl_->ok) {
+        if (err) *err = i18n::textStd("A hangrendszer nem fut");
+        return false;
+    }
+    stopOutput(it->second.get());
+    return startOutput(it->second.get(), deviceName, err);
+}
+
+bool Engine::restartDevices(const std::string &backend, std::string *err)
+{
+    for (auto &kv : outs_) stopOutput(kv.second.get());
+    for (auto &kv : inputs_) {
+        if (kv.second->open) ma_device_uninit(&kv.second->dev);
+        kv.second->open = false;
+    }
+    if (rec_ && rec_->open) {                              // a felvétel megáll; az eddigi anyag megmarad
+        ma_device_uninit(&rec_->dev);
+        rec_->open = false;
+    }
+    impl_->aux[0].on.store(false);
+    if (impl_->auxInOpen) ma_device_uninit(&impl_->auxIn);
+    impl_->auxInOpen = false;
+    for (auto &l : impl_->live) {
+        l.on.store(false);
+        if (l.open) ma_device_uninit(&l.dev);
+        l.open = false;
+    }
+    if (impl_->ok) ma_context_uninit(&impl_->ctx);
+    impl_->ok = false;
+    if (!initContext(backend, err)) return false;
+    bool ok = true;
+    const std::vector<OutputState> before = outputStates();
+    for (const OutputState &o : before) {
+        std::string e;
+        if (startOutput(outs_[o.name].get(), o.name, &e) || !o.program) continue;
+        ok = false;
+        if (err) *err = e;
+    }
+    for (auto &kv : inputs_) startInput(kv.second.get(), kv.first, nullptr);
+    return ok;
+}
+
 Engine::OutDev *Engine::openDevice(const std::string &deviceName, std::string *err)
 {
     auto it = outs_.find(deviceName);
     if (it == outs_.end()) {
-        ma_device_id id;
-        const ma_device_id *idPtr = nullptr;
-        if (!deviceName.empty()) {
-            ma_device_info *infos = nullptr;
-            ma_uint32 n = 0;
-            ma_context_get_devices(&impl_->ctx, &infos, &n, nullptr, nullptr);
-            for (ma_uint32 i = 0; i < n; ++i) {
-                if (deviceName == infos[i].name) {
-                    id = infos[i].id;
-                    idPtr = &id;
-                    break;
-                }
-            }
-            if (!idPtr) {
-                if (err) *err = i18n::textStd("A kimenet nem található: ") + deviceName;
-                return nullptr;
-            }
-        }
         auto dev = std::make_unique<OutDev>();
         dev->impl = impl_.get();
         for (int s = 0; s < Impl::kFeedSlots && dev->feedSlot < 0; ++s) {
@@ -1096,26 +1220,7 @@ Engine::OutDev *Engine::openDevice(const std::string &deviceName, std::string *e
             for (auto &kv : outs_) taken = taken || kv.second->feedSlot == s;
             if (!taken) dev->feedSlot = s;
         }
-        ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
-        cfg.playback.pDeviceID = idPtr;
-        cfg.playback.format = ma_format_f32;
-        cfg.playback.channels = kChannels;
-        cfg.sampleRate = kRate;
-        cfg.periodSizeInMilliseconds = 10;
-        cfg.dataCallback = dataCallback;
-        cfg.notificationCallback = deviceNotification;
-        cfg.pUserData = dev.get();
-        ma_result r = ma_device_init(&impl_->ctx, &cfg, &dev->dev);
-        if (r == MA_SUCCESS) {
-            dev->open = true;
-            r = ma_device_start(&dev->dev);
-        }
-        if (r != MA_SUCCESS) {
-            dev->closing.store(true);
-            if (dev->open) ma_device_uninit(&dev->dev);
-            if (err) *err = i18n::textStd("A kimenet nem nyitható meg: ") + ma_result_description(r);
-            return nullptr;
-        }
+        if (!startOutput(dev.get(), deviceName, err)) return nullptr;
         dev->tapRing.assign(static_cast<size_t>(OutDev::kTapFrames) * 2, 0.f);
         dev->tap.store(tapOn_);
         if (auto pc = outProc_.find(deviceName); pc != outProc_.end()) {
@@ -1124,6 +1229,8 @@ Engine::OutDev *Engine::openDevice(const std::string &deviceName, std::string *e
             dev->procPreview.store(outProcPreview_.count(deviceName) > 0);
         }
         it = outs_.emplace(deviceName, std::move(dev)).first;
+    } else if (!it->second->open && !startOutput(it->second.get(), deviceName, err)) {
+        return nullptr;                                    // korábban kiesett, és most sem nyitható meg
     }
     return it->second.get();
 }

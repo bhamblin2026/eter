@@ -40,6 +40,7 @@ QString MainWindow::emergencyReason() const
 {
     if (emergencyPlaying()) return TR("vészhelyzeti műsor szól: „%1” (%2)").arg(emg_->listName(), emergencyCauseText());
     if (emergencyManual_) return TR("kézi jelzés");
+    if (audioDeadSince_ && programOutputDead(500)) return TR("a hangkimenet nem működik, a program újraindítja");
     if (emgOffer_ >= 0) return emergencyCauseText();
     QSettings s;
     const int secs = s.value(QStringLiteral("emergency/silenceS"), 10).toInt();

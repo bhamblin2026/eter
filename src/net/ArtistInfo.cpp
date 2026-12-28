@@ -1116,6 +1116,8 @@ void ArtistInfoService::mbRecording(const MbJob &job, const QJsonObject &root)
     db_->notifyItemAnalyzed(job.itemId);   // csak ez a sor frissül (nem a teljes hangtár)
 }
 
+void ArtistInfoService::holdMusicBrainz(int ms) { mbPauseUntil_ = std::max(mbPauseUntil_, QDateTime::currentMSecsSinceEpoch() + ms); }
+
 QString ArtistInfoService::mbStatusText() const
 {
     if (!settings_.mbEnabled) return TR("kikapcsolva");

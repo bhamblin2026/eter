@@ -576,6 +576,8 @@ public:
     };
     OnlineMeta onlineMeta(const QString &key);
     void setOnlineMeta(const QString &key, bool found, const QString &data);
+    QByteArray itemCover(int itemId);                          // az elemhez tárolt borító (JPEG); üres: nincs
+    void setItemCover(int itemId, const QByteArray &jpeg);     // üres: törlés
     QHash<QString, qint64> onlineMetaTimes(const QString &prefix, bool found);   // kulcs → mikor kérdeztük
     void clearOnlineMeta();
     // Az album és az év, csak ha még üres (a kézzel vagy a címkéből kapott adatot nem írja felül).

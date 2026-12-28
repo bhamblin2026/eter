@@ -451,11 +451,13 @@ QWidget *InfoWindow::buildContent(const Item &it)
         coverLbl->setVisible(false);
         coverLbl->setAccessibleName(TR("Borító"));
         v->addWidget(coverLbl, 0, Qt::AlignLeft);
-        QThread *t = QThread::create([path = it.path, ptr = QPointer<QLabel>(coverLbl)] {
-            eter::FileTags tags;
-            if (!eter::readFileTags(path.toStdString(), tags, true) || tags.cover.empty()) return;
+        QThread *t = QThread::create([path = it.path, own = db_->itemCover(it.id), ptr = QPointer<QLabel>(coverLbl)] {
             QImage img;
-            if (!img.loadFromData(tags.cover.data(), static_cast<uint>(tags.cover.size()))) return;
+            if (own.isEmpty() || !img.loadFromData(own)) {         // az elemhez tárolt borító az első
+                eter::FileTags tags;
+                if (!eter::readFileTags(path.toStdString(), tags, true) || tags.cover.empty()) return;
+                if (!img.loadFromData(tags.cover.data(), static_cast<uint>(tags.cover.size()))) return;
+            }
             img = img.scaled(264, 264, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             QMetaObject::invokeMethod(qApp, [ptr, img] {
                 if (!ptr) return;

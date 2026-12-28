@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.154.0
+
+### Added
+- **Analyse now** in the item editor: loudness, cue in, intro, cue out, tempo and key of the open item are measured right away, ahead of the background analysis.
+  The present and the new values are shown side by side, and only the ticked ones are taken.
+- **Find details** in the item editor: title, artist, album and year from **MusicBrainz** (no key) and **Discogs** (with your own free key). Only data that Discogs
+  releases as free to use is taken.
+- **Cover for each item**, from an image file, the tag of the audio file, or (off by default) the Cover Art Archive. Shown in the editor and the Info panel.
+
+### Fixed
+- An item whose editor was closed with the window's own close button could not be opened again until another item had been edited.
+
+## 0.153.1
+
+### Fixed
+- **Audio output lost while playing.** When something changes in the audio chain outside Éter (mixer or sound card switched off, driver or sound system
+  restarted), Éter now restarts the output by itself, and the item on air continues from where it stopped. Until now it stayed silent, with only the alarm
+  sounding on the preview output. Closing a lost PulseAudio/PipeWire device can no longer freeze the program.
+- **Phone remote: the playlist no longer jumps** when *Move* is chosen, when the target row is tapped, or when rows above change.
+
+### Added
+- **Settings → Emergency programme → Lost audio output**: number of tries, time between tries, and whether the default output takes over if the chosen device
+  does not come back. The chosen device is used again once it returns.
+- **Restart audio devices** in the *Emergency…* menu and in the settings.
+
 ## 0.153.0
 
 ### Added

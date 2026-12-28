@@ -2255,13 +2255,13 @@ void MainWindow::openRoutes()
     QStringList missing;
     for (int ch : {int(Engine::Player1), int(Engine::Player2), int(Engine::Player3), int(Engine::Pfl)}) {
         if (!engine_.setRoute(static_cast<Engine::Channel>(ch), routes_[ch].toStdString(), &err)) {
-            if (!routes_[ch].isEmpty()) missing << routes_[ch];
+            if (!routes_[ch].isEmpty()) missing << routes_[ch], lostRoutes_.insert(ch, routes_[ch]);   // ha később bekapcsolják, visszakerül
             routes_[ch].clear();
             engine_.setRoute(static_cast<Engine::Channel>(ch), {}, &err);
         }
     }
     if (!applyCartRoute(&err)) {
-        if (cartRoute_ != QLatin1String("@player1") && !cartRoute_.isEmpty()) missing << cartRoute_;
+        if (cartRoute_ != QLatin1String("@player1") && !cartRoute_.isEmpty()) missing << cartRoute_, lostRoutes_.insert(kCartRoute, cartRoute_);
         cartRoute_ = QStringLiteral("@player1");
         applyCartRoute(&err);
     }
@@ -2400,6 +2400,7 @@ bool MainWindow::changeRoute(int ch, const QString &deviceName)
             say(TR("Cartwall kimenete: %1")
                     .arg(deviceName == QLatin1String("@player1") ? TR("az A lejátszóé")
                          : deviceName.isEmpty() ? TR("alapértelmezett") : deviceName), 4000);
+            lostRoutes_.remove(kCartRoute);
         } else {
             sayError(QStringLiteral("Hang"), QString::fromStdString(err), 10000);
             cartRoute_ = previous;
@@ -2430,6 +2431,7 @@ bool MainWindow::changeRoute(int ch, const QString &deviceName)
     std::string err;
     const bool ok = engine_.setRoute(static_cast<Engine::Channel>(ch), deviceName.toStdString(), &err);
     if (ok) {
+        lostRoutes_.remove(ch);
         routes_[ch] = deviceName;
         updateProductionOutput();
         QSettings().setValue(key, deviceName);
@@ -2556,6 +2558,7 @@ void MainWindow::tick()
         }
     }
     if (std::max({playerPeak[0], playerPeak[1], playerPeak[2], otherPeak}) > 0.0018f) lastSoundMs_ = QDateTime::currentMSecsSinceEpoch();   // −55 dBFS
+    audioGuardTick();
     guardDeadAir(playerPeak, otherPeak);
     guardStall(otherPeak);
     emergencyPlayoutTick();
@@ -4875,7 +4878,7 @@ void MainWindow::guardDeadAir(const float *playerPeak, float otherPeak)
         quiet = gain > 0.001f && othersSilent && p->isPlaying() && p->playEnd() > 0 && p->position() > p->playEnd() / 2
                 && playerPeak[onAir] / gain < 0.00316f;        // −50 dBFS
     }
-    if (!quiet) {
+    if (!quiet || programOutputDead(500)) {                // kiesett hangkimenetnél nem az elem néma
         deadSince_ = 0;
         return;
     }
@@ -8049,6 +8052,9 @@ ItemEditorDialog *MainWindow::openItemEditor(int itemId)
         QTimer::singleShot(0, this, [this] {
             if (!editQueue_.isEmpty()) openItemEditor(editQueue_.takeFirst());
         });
+    });
+    connect(dlg, &ItemEditorDialog::analysisRunning, this, [this](bool on) {
+        if (analyzer_) analyzer_->setPaused(on || qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0"));
     });
     connect(dlg, &ItemEditorDialog::previewStarting, this, [this] {
         stopOtherPreviews(itemEditor_);        // egyszerre csak egy előhallgatás szólhat

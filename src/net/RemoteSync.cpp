@@ -64,7 +64,10 @@ QString reference(const QString &column)
 {
     static const QHash<QString, QString> h{
         {QStringLiteral("category_id"), QStringLiteral("categories")}, {QStringLiteral("parent_id"), QStringLiteral("categories")},
-        {QStringLiteral("sweeper_category_id"), QStringLiteral("categories")}, {QStringLiteral("item_id"), QStringLiteral("items")},
+        {QStringLiteral("sweeper_category_id"), QStringLiteral("categories")},
+        {QStringLiteral("hook_intro_category_id"), QStringLiteral("categories")}, {QStringLiteral("hook_intro_item"), QStringLiteral("items")},
+        {QStringLiteral("hook_sfx_category_id"), QStringLiteral("categories")}, {QStringLiteral("hook_sfx_item"), QStringLiteral("items")},
+        {QStringLiteral("hook_outro_category_id"), QStringLiteral("categories")}, {QStringLiteral("hook_outro_item"), QStringLiteral("items")}, {QStringLiteral("item_id"), QStringLiteral("items")},
         {QStringLiteral("clock_id"), QStringLiteral("clocks")}, {QStringLiteral("slot_id"), QStringLiteral("clock_slots")},
         {QStringLiteral("grid_id"), QStringLiteral("week_grids")}, {QStringLiteral("playlist_id"), QStringLiteral("saved_playlists")},
         {QStringLiteral("saved_playlist_id"), QStringLiteral("saved_playlists")}, {QStringLiteral("campaign_id"), QStringLiteral("ad_campaigns")}};
@@ -90,7 +93,7 @@ const QSet<QString> &mixColumns()
                                  QStringLiteral("mix_in_ms"), QStringLiteral("fade_out_ms"), QStringLiteral("fade_curve"), QStringLiteral("volume_env"),
                                  QStringLiteral("music_key"), QStringLiteral("vocal"), QStringLiteral("genre"), QStringLiteral("trans"), QStringLiteral("comment"),
                                  QStringLiteral("ending"), QStringLiteral("rest_h"), QStringLiteral("valid_from"), QStringLiteral("valid_until"),
-                                 QStringLiteral("modified_at")};
+                                 QStringLiteral("modified_at"), QStringLiteral("hook_in_ms"), QStringLiteral("hook_out_ms")};
     return s;
 }
 

@@ -194,6 +194,9 @@ struct Item {
     }
     // Az intró hossza a kezdőponttól (az introMs a fájl elejétől mért pozíció: az ének kezdete). Ha a kezdőpont az
     // intró vége után van, nincs intró.
+    // Hook: a szám ajánlójába kerülő részlet (a fájl elejétől); hookOutMs 0: nincs megjelölve. 45. séma.
+    qint64 hookInMs = 0, hookOutMs = 0;
+    bool hasHook() const { return hookOutMs > hookInMs && hookOutMs > 0; }
     qint64 introLenMs() const { return introMs > cueInMs ? introMs - cueInMs : 0; }
     // A javaslatot érdemes meghallgatni elfogadás előtt (eter::kIntroSure alatti, vagy a régi módszerrel készült).
     bool autoIntroUnsure() const { return autoIntroMs > 0 && autoIntroConf < 60; }
@@ -311,6 +314,20 @@ struct ClockSlot {
     QString kind, color;
     // Súlyozott kategóriaválasztás: (kategória, százalék) párok; üres = csak a categoryId kategóriából választ.
     QVector<QPair<int, int>> weights;
+    // „hooks”: hook-ajánló (az adatbázisban „note” típusú sor, hook_count > 0). A források: elem azonosítója, vagy −kategória; 0 = nincs.
+    int hookCount = 3, hookLenS = 8;
+    bool hookMarkedOnly = false;
+    int hookIntro = 0, hookSfx = 0, hookOutro = 0;
+};
+
+// Hook-ajánló egy sora a playlistben (hook_promos): amiből a hangja készül. A számok a sor után következők (MainWindowHooks.cpp).
+struct HookPromo {
+    int itemId = 0;                 // a hangtárelem, amelyet a playlist lejátszik
+    int count = 3;                  // ennyi szám
+    int lenS = 8;                   // a részlet hossza, ha a számnak nincs megjelölt hookja
+    bool markedOnly = false;        // csak a megjelölt hookú számok
+    int introItem = 0, sfxItem = 0, outroItem = 0;
+    QString sig;                    // amiből a mostani hang készült; üres: még nem készült el
 };
 
 // Beszórás az óraséma szintjén: a zenei nyílások elemét `percent` százalék eséllyel a kategória egy eleme váltja.
@@ -334,6 +351,7 @@ struct AdCampaign {
     QByteArray grid;                // 7 × 24 adásszám (0–9), hétfő 0 órától
     int rot = 0;                    // a spotok forgatásának állása
     QVector<int> spots;             // hangtárelemek, sorrendben
+    int categoryId = 0;             // ha meg van adva: adásonként egy véletlen elem ebből a kategóriából (a spots ilyenkor nem számít; 44. séma)
     int at(int weekday0, int hour) const       // weekday0: 0 hétfő … 6 vasárnap
     {
         const int i = weekday0 * 24 + hour;
@@ -444,7 +462,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 43;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 45;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -599,6 +617,11 @@ public:
     int acceptAutoIntros(const QVector<int> &ids);        // a javaslatok elfogadása, ahol még nincs intró; hány lett
     // introMs: 0 = nincs; outroMs (az outro kezdete, vagyis a mix pont): 0 = automatikus.
     void setItemMarkers(int id, qint64 cueInMs, qint64 introMs, qint64 outroMs);
+    void setItemHook(int id, qint64 inMs, qint64 outMs);              // outMs 0: nincs
+    int hookCategory(bool create);                                    // a hook-ajánlók kategóriája; 0: még nincs
+    int newHookPromo(const HookPromo &h, qint64 estimateMs);          // a playlistbe tehető elem azonosítója (egy régit újra felhasznál)
+    QHash<int, HookPromo> hookPromos();
+    bool setHookRender(int itemId, const QString &path, qint64 durationMs, const QString &title, const QString &artist, const QString &sig);
     void setItemEnds(int id, qint64 cueOutMs, qint64 mixInMs);   // 0 = nincs megadva
     void setItemLastPlayed(int id, qint64 unixSecs);      // csak előre viszi (átköltözéskor a régi rendszer adata)
     bool deleteItem(int id, QString *err = nullptr);
@@ -753,6 +776,7 @@ public:
     void setSlotWeights(int slotId, const QVector<QPair<int, int>> &weights);
     // Reklám (lásd AdCampaign, sched/AdPlanner): kampányok, blokkhelyek, a playlist reklámsorai és az adásigazolás.
     QVector<AdCampaign> adCampaigns();
+    QVector<Item> branchItems(int categoryId);     // a kategória és az alkategóriái elemei, a további kategóriák szerint is
     int saveAdCampaign(const AdCampaign &c);             // új (id 0) vagy módosítás; az azonosító (0: hiba)
     void deleteAdCampaign(int id);
     void setAdCampaignRot(int id, int rot);

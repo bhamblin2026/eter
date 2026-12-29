@@ -209,6 +209,22 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Ráfektetve csak akkor kerül be, ha a `Scheduler::sweeperFits` igaz; különben önállóan.
 - A kérés helyének számításakor az önálló jingle hossza is beleszámít a fix pontig hátralévő időbe.
 
+## Kampány kategóriából, becsült órahossz (0.156.0, 44. séma)
+- `AdCampaign::categoryId`: adásonként egy elem a kategória ágából (`Database::branchItems`: fő és további kategóriák, alkategóriák). Ilyenkor a `spots` megmarad, de
+  nem számít. Az `AdPlanner::poolOrder` a legrégebben szólt harmadból sorsol; a lejátszás és a már betervezett sorok is számítanak. Kategória törlésekor a kampány
+  marad, forrás nélkül (a szerver kaszkádja nem naplóz, ezért a `deleteCategory` maga írja).
+- Az óraséma becsült hossza ugyanabból a készletből számol, mint az ütemező (`SchedulerPage::slotAvgMs`): további kategóriák, alkategóriák, súlyok, `airMs`, a letiltott
+  elemek nélkül. Ha az ütemező készlete változik, ezt is igazítani kell.
+
+## Hook-ajánló (0.157.0, 45. séma)
+- Jelölők: `items.hook_in_ms`, `hook_out_ms` (`Item::hasHook`), csak zenénél látszanak a szerkesztőben. Elemet másoló, átvivő kód vigye őket.
+- Óraséma: az adatbázisban `slot_type = 'note'` és `hook_count > 0`, a kódban `ClockSlot::type == "hooks"`. Ez szóló elem: ami a „note” sorokat kihagyja, ezt ne hagyja ki.
+  A források (`hookIntro`, `hookSfx`, `hookOutro`): elem azonosítója, vagy −kategória.
+- Az ütemező csak helyet és jingle-öket választ (`Database::newHookPromo`, `hook_promos` tábla); az elem a „Hook-ajánlók” kategóriába kerül, és ha tegnap óta egy
+  playlistben sincs, újra felhasználja. A hangot a `MainWindow::hookTick` készíti (MainWindowHooks.cpp) a sor után ténylegesen következő számokból; új sorrend = új fájl,
+  a készenlétben álló lejátszó újratölt, a szóló és az 5 mp-en belül induló sorhoz nem nyúl. Üres `sig`: még csak helyőrző csend, nem mehet adásba.
+- A hook nem lejátszás: a számok statisztikája és ismétlési szabálya nem változhat tőle.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

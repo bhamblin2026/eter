@@ -22,7 +22,9 @@
 #include <QHash>
 #include <QSet>
 #include <QVector>
+#include <atomic>
 #include <memory>
+#include <thread>
 
 class QAction;
 class QComboBox;
@@ -1397,6 +1399,21 @@ private:
     void onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem);
     bool queueRequest(const WebRequest &r);
     int requestInsertIndex(const Item &item, bool *moved = nullptr, qint64 extraMs = 0) const;
+    // Hook-ajánló (MainWindowHooks.cpp)
+    struct HookWork;
+    QString hookDir() const;
+    QVector<const Row *> hookSongs(int row, const HookPromo &h) const;
+    void hookTick();
+    void renderHook(const HookWork &work);
+    void hookRendered(const HookWork &w, bool ok, qint64 ms, const QString &err);
+    void cleanHookFiles();
+    qint64 hookNextMs_ = 0;
+    bool hookBusy_ = false;                              // egyszerre egy készül
+    QHash<int, QString> hookWant_;                       // elem → a legutóbb látott sorrend
+    QHash<int, QPair<QString, qint64>> hookFailed_;      // elem → (sorrend, mikor próbálja újra)
+    QSet<int> hookParked_;                               // sorok, amelyeket ajánlható szám híján tett félre
+    std::shared_ptr<std::atomic<bool>> hookStop_ = std::make_shared<std::atomic<bool>>(false);
+    std::thread hookThread_;
     // A kérés elé tett jingle vagy sweeper (Beállítások → Weboldal): a sora → a kért szám sora. Együtt mozog, marad ki és törlődik vele.
     QHash<int, int> requestJingles_;
     Item pickRequestJingle();

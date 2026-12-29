@@ -1,4 +1,7 @@
 #include "AdPlanner.h"
+#include "Scheduler.h"
+
+#include <QRandomGenerator>
 
 #include <algorithm>
 #include <cmath>
@@ -39,20 +42,77 @@ AdPlanner::AdPlanner(Database *db) : db_(db), set_(AdSettings::load(db))
         for (int id : c.spots)
             if (!items_.contains(id)) items_.insert(id, db->item(id));
     }
+    // Kategóriából válogató kampány: a kategória és az alkategóriái elemei (a további kategóriák szerint is), minden generáláskor frissen,
+    // így az új epizód magától sorra kerül.
+    for (const AdCampaign &c : std::as_const(camps_)) {
+        if (!c.categoryId || !c.enabled || pools_.contains(c.categoryId)) continue;
+        QVector<int> &pool = pools_[c.categoryId];
+        for (const Item &it : db->branchItems(c.categoryId)) {
+            if (!it.enabled || (it.durationMs <= 0 && !it.path.contains(QLatin1String("://")))) continue;
+            pool << it.id;
+            items_.insert(it.id, it);
+        }
+    }
+    if (!pools_.isEmpty()) {
+        dayparts_ = Scheduler::daypartStarts(db);
+        for (auto it = items_.cbegin(); it != items_.cend(); ++it)
+            if (it->lastPlayedAt > 0) uses_[it.key()] << it->lastPlayedAt;
+        QHash<int, qint64> offset;
+        for (const Entry &e : db->pendingEntries()) {
+            if (items_.contains(e.item.id)) uses_[e.item.id] << eter::keyStart(e.playlistKey).toSecsSinceEpoch() + offset[e.playlistKey] / 1000;
+            if (!e.overlay) offset[e.playlistKey] += e.item.airMs();
+        }
+    }
     // Rotáló szám több változata egy kampányban: egy spot; hogy melyik változat szól, azt a rotáció dönti el.
     rotations_ = cartrot::Rotations(db);
     if (rotations_.isEmpty()) return;
     rotations_.setWaiting(db->pendingEntries());
-    for (AdCampaign &c : camps_) {
+    auto oneOfEach = [this](QVector<int> &ids) {
         QSet<int> seen;
-        c.spots.removeIf([&](int id) {
+        ids.removeIf([&](int id) {
             const cartrot::Cart *r = rotations_.cartOf(items_.value(id));
             if (!r || !r->set.on()) return false;
             if (seen.contains(r->no)) return true;
             seen.insert(r->no);
             return false;
         });
+    };
+    for (AdCampaign &c : camps_) oneOfEach(c.spots);
+    for (QVector<int> &pool : pools_) oneOfEach(pool);
+}
+
+// Az ütemező elvével: a legrégebben szólt harmadból véletlenül (ami még nem szólt, az elöl); előbb a napszaknak és a saját pihenőidejének
+// megfelelők. Ha a választott most nem használható (lejárt, hiányzó fájl), a sorban következő jön.
+QVector<int> AdPlanner::poolOrder(const AdCampaign &c, const QDateTime &at) const
+{
+    struct Key { int level; qint64 away; quint32 r; int id; };
+    QVector<Key> keys;
+    const qint64 t = at.toSecsSinceEpoch();
+    const int day = Item::dayKey(at.date()), minute = at.time().hour() * 60 + at.time().minute(), part = Scheduler::daypartOf(at.time().hour(), dayparts_);
+    auto *rng = QRandomGenerator::global();
+    for (int id : pools_.value(c.categoryId)) {
+        const Item it = items_.value(id);
+        const bool rotating = rotations_.cartOf(it) && rotations_.cartOf(it)->set.on();
+        qint64 away = std::numeric_limits<qint64>::max();
+        for (qint64 u : uses_.value(id)) away = std::min(away, std::llabs(u - t));
+        int level = 0;
+        if (!rotating && it.dayparts && !(it.dayparts & (1 << part))) level = 2;
+        else if (away < qint64(it.restHours) * 3600) level = 1;
+        if (!rotating && !it.validAt(day, minute)) level = 3;            // a blokk percében még érvényes lehet: a sor végén marad
+        keys << Key{level, away, rng->generate(), id};
     }
+    std::sort(keys.begin(), keys.end(), [](const Key &a, const Key &b) {
+        if (a.level != b.level) return a.level < b.level;
+        return a.away != b.away ? a.away > b.away : a.r < b.r;
+    });
+    QVector<int> out;
+    if (keys.isEmpty()) return out;
+    const int best = int(std::count_if(keys.cbegin(), keys.cend(), [&](const Key &k) { return k.level == keys.first().level; }));
+    const int pick = rng->bounded(std::max(1, (best + 2) / 3));
+    out << keys[pick].id;
+    for (int k = 0; k < keys.size(); ++k)
+        if (k != pick) out << keys[k].id;
+    return out;
 }
 
 void AdPlanner::commitRotation()
@@ -126,10 +186,18 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
     for (const Want &w : std::as_const(wants)) {
         const AdCampaign &c = *w.c;
         int spot = 0;
-        for (int tries = 0; tries < c.spots.size() && !spot; ++tries) {
-            const int r = rot_.value(c.id);
-            const int id = c.spots[r % c.spots.size()];
-            rot_[c.id] = r + 1;
+        int drawn = 0;                      // a kategóriából választott elem (a rotáló számnál a képviselője)
+        const QVector<int> pool = c.categoryId ? poolOrder(c, hour.addSecs(blocks[w.block].minute * 60)) : QVector<int>();
+        const int choices = int(c.categoryId ? pool.size() : c.spots.size());
+        for (int tries = 0; tries < choices && !spot; ++tries) {
+            int id = 0;
+            if (c.categoryId) {
+                id = drawn = pool[tries];
+            } else {
+                const int r = rot_.value(c.id);
+                id = c.spots[r % c.spots.size()];
+                rot_[c.id] = r + 1;
+            }
             if (const cartrot::Cart *cart = rotations_.cartOf(items_.value(id)); cart && cart->set.on()) {
                 // Bármelyik változata szólhat; a blokkba a várható változat kerül, a hossza szerint.
                 for (const AdBlockPlan &b : std::as_const(blocks))
@@ -188,6 +256,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             if (!client.isEmpty()) clients[k].insert(client);
             if (!sector.isEmpty()) sectors[k].insert(sector);
             ++slotUse_[b.minute];
+            if (drawn) uses_[drawn] << hour.addSecs(b.minute * 60).toSecsSinceEpoch();
             done = true;
         }
         if (!done) ++unplaced_;

@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.155.0",
- "name": "Éter 0.155.0",
+ "tag_name": "v0.157.0",
+ "name": "Éter 0.157.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-28T22:50:16Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.155.0",
- "body": "### Added\n- **Jingle or sweeper before a requested song.** *Settings → Website → Before the requested song*: one item from the library, or a random item from a category\n  (chosen by the scheduler's repeat rules). It plays on its own before the song, or over the song's intro if it fits there. With several requests in a row it can be\n  limited to the first one. The jingle is moved, skipped and removed together with the song.",
+ "published_at": "2026-12-29T09:48:43Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.157.0",
+ "body": "### Added\n- **Hook promos in the clock.** A new clock element, *Hook promo*: intro jingle, hook 1, SFX, hook 2, SFX, hook 3, outro jingle. The number of songs (1–5) can be set;\n  each jingle and the SFX can be a specific item, a random one from a category, or left out.\n  - The hooks come from the songs that really follow it in the playlist. If the order changes, the promo is mixed again until shortly before it airs.\n  - It is a single playlist row named after the songs. Hooks do not count as plays and do not affect the repeat rules.\n  - If no song follows, the promo is skipped.\n- **Hook in and Hook out markers** in the item editor (keys 6 and 7), with *▶ Hook* to listen and *Find hook* to get a suggestion. For songs without markers the\n  program picks an excerpt from the loudest part, or skips them if *only songs with a marked hook* is on.\n\nDatabase schema 45 (updated by itself at the first start).",
  "assets": []
 }

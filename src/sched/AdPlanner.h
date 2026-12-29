@@ -44,6 +44,11 @@ private:
     QHash<int, int> rot_;
     QHash<int, Item> items_;
     cartrot::Rotations rotations_;
+    // Kategóriából válogató kampányok: a kategória elemei, és hogy mikor szóltak, illetve mikorra vannak már betervezve.
+    QHash<int, QVector<int>> pools_;     // kategória → elemek
+    QHash<int, QVector<qint64>> uses_;   // elem → időpontok (unix mp)
+    QVector<int> dayparts_;
+    QVector<int> poolOrder(const AdCampaign &c, const QDateTime &at) const;      // előbb a véletlenül választott, utána a tartalékok
     QHash<int, int> slotUse_;            // blokkhely (perc) → eddig kapott adások (a helyek váltakozó használatához)
     int unplaced_ = 0;
 };

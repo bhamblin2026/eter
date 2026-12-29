@@ -429,7 +429,7 @@ QString RemoteEditorWindow::conflictText(bool mine) const
             if (k.first == QLatin1String("clock_slots")) {
                 p << QStringLiteral("%1.").arg(num("position"));
                 if (!r.value(QStringLiteral("fixed_offset_s")).isNull()) p << TR("fix %1").arg(QTime(0, 0).addSecs(num("fixed_offset_s")).toString(QStringLiteral("mm:ss")));
-                p << (!item.isEmpty() ? item : !cat.isEmpty() ? cat : txt("slot_type") == QLatin1String("note") ? txt("note_text") : txt("slot_type") == QLatin1String("ads") ? TR("Reklámblokk") : TR("Kitöltés"));
+                p << (!item.isEmpty() ? item : !cat.isEmpty() ? cat : num("hook_count") > 0 ? TR("Hook-ajánló") : txt("slot_type") == QLatin1String("note") ? txt("note_text") : txt("slot_type") == QLatin1String("ads") ? TR("Reklámblokk") : TR("Kitöltés"));
                 if (num("item_count") > 1) p << QStringLiteral("×%1").arg(num("item_count"));
             } else if (k.first == QLatin1String("clock_slot_weights")) {
                 p << QStringLiteral("   ") + TR("arány: %1 %2%").arg(cat).arg(num("percent"));
@@ -445,6 +445,7 @@ QString RemoteEditorWindow::conflictText(bool mine) const
             } else if (k.first == QLatin1String("ad_campaigns")) {
                 int week = 0;
                 for (const QChar &x : txt("grid")) week += x.digitValue();
+                if (!cat.isEmpty()) out << TR("Véletlen: %1").arg(cat);
                 out << TR("név: %1").arg(txt("name")) << TR("megrendelő: %1").arg(txt("client")) << QStringLiteral("%1 – %2").arg(txt("start_date"), txt("end_date"))
                     << TR("hetente %1 adás").arg(week) << (num("enabled") ? TR("bekapcsolva") : TR("szünetel"));
                 continue;

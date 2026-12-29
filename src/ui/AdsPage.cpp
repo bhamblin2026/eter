@@ -409,8 +409,16 @@ QWidget *AdsPage::buildCampaigns()
     }
     rv->addLayout(form);
     auto *sh = new QHBoxLayout;
-    sh->addWidget(caption(TR("SPOTOK (FORGATVA)")), 1);
-    auto *addSpot = new QPushButton(TR("+ Spot a hangtárból"));
+    sourceCaption_ = caption(TR("SPOTOK (FORGATVA)"));
+    sh->addWidget(sourceCaption_, 1);
+    source_ = new QComboBox;
+    source_->setObjectName("adsSource");
+    source_->addItem(TR("Kiválasztott spotok, sorban"));
+    source_->addItem(TR("Véletlen elem kategóriából"));
+    source_->setToolTip(TR("Véletlen elem: minden adáshoz egy elem a kategóriából, például egy több epizódos rövid műsorhoz"));
+    source_->setAccessibleName(TR("Mit adjon a kampány"));
+    sh->addWidget(source_);
+    auto *addSpot = addSpot_ = new QPushButton(TR("+ Spot a hangtárból"));
     addSpot->setObjectName("adsAddSpot");
     sh->addWidget(addSpot);
     rv->addLayout(sh);
@@ -423,7 +431,28 @@ QWidget *AdsPage::buildCampaigns()
     spots_->setContextMenuPolicy(Qt::CustomContextMenu);
     spots_->setDragDropMode(QAbstractItemView::InternalMove);
     spots_->setToolTip(TR("A spotok sorban váltják egymást. Húzással rendezhetők; jobb gomb vagy Delete: eltávolítás."));
-    rv->addWidget(spots_);
+    sourceStack_ = new QStackedWidget;
+    sourceStack_->setFixedHeight(72);
+    sourceStack_->addWidget(spots_);
+    {
+        auto *page = new QWidget;
+        auto *pv = new QVBoxLayout(page);
+        pv->setContentsMargins(0, 2, 0, 0);
+        pv->setSpacing(6);
+        category_ = new QComboBox;
+        category_->setObjectName("adsCategory");
+        category_->setIconSize(QSize(12, 12));
+        category_->setMinimumWidth(280);
+        category_->setAccessibleName(TR("Kategória"));
+        pv->addWidget(category_, 0, Qt::AlignLeft);
+        categoryNote_ = new QLabel;
+        categoryNote_->setObjectName("small");
+        categoryNote_->setWordWrap(true);
+        pv->addWidget(categoryNote_);
+        pv->addStretch(1);
+        sourceStack_->addWidget(page);
+    }
+    rv->addWidget(sourceStack_);
     auto *gh = new QHBoxLayout;
     gh->addWidget(caption(TR("HETI RÁCS – ADÁSOK SZÁMA ÓRÁNKÉNT")), 1);
     gh->addWidget(new QLabel(TR("Kattintás: +1 · jobb gomb: −1 · húzás: több cella")));
@@ -464,6 +493,17 @@ QWidget *AdsPage::buildCampaigns()
         changed();
     });
     connect(spots_->model(), &QAbstractItemModel::rowsMoved, this, changed);
+    for (QComboBox *b : {source_, category_})
+        connect(b, &QComboBox::activated, this, [this, changed] {
+            showSource();
+            updateSummary();
+            changed();
+        });
+    connect(db_, &Database::categoriesChanged, this, &AdsPage::reloadCategories);
+    connect(db_, &Database::itemsChanged, this, [this] {
+        if (formCategory()) updateSummary();
+    });
+    reloadCategories();
     connect(pause_, &QPushButton::toggled, this, [this, changed](bool on) {
         pause_->setText(on ? TR("Folytatás") : TR("Szüneteltetés"));
         changed();
@@ -558,7 +598,7 @@ void AdsPage::changedElsewhere()
     for (const AdCampaign &c : std::as_const(camps_))
         if (c.id == was.id)
             same = c.name == was.name && c.client == was.client && c.color == was.color && c.sector == was.sector && c.startDate == was.startDate && c.endDate == was.endDate
-                   && c.position == was.position && c.enabled == was.enabled && c.grid == was.grid && c.spots == was.spots && c.minGapMin == was.minGapMin;
+                   && c.position == was.position && c.enabled == was.enabled && c.grid == was.grid && c.spots == was.spots && c.categoryId == was.categoryId && c.minGapMin == was.minGapMin;
     keepEditor_ = same;
     fillList();
     keepEditor_ = false;
@@ -604,7 +644,9 @@ void AdsPage::fillList()
         line2 += QStringLiteral("\n") + TR("%1 / %2 adás").arg(aired.value(c.id)).arg(c.totalOrdered());
         if (!c.enabled) line2 += QStringLiteral(" · ") + TR("szünetel");
         int bad = 0;
-        if (running || future)
+        if ((running || future) && c.categoryId) {
+            if (!poolInfo(c.categoryId, std::max(today, c.startDate)).usable) line2 += QStringLiteral(" · ⚠ ") + TR("nincs választható elem");
+        } else if (running || future)
             for (int sid : c.spots) bad += !spotProblem(sid, std::max(today, c.startDate)).isEmpty();
         if (bad) line2 += QStringLiteral(" · ⚠ ") + TR("%1 hiányzó hang").arg(bad);
         auto *it = new QListWidgetItem(dot(QColor(c.color)), c.name + QStringLiteral("\n") + line2);
@@ -670,8 +712,47 @@ void AdsPage::showCampaign(int id)
         }
         spots_->addItem(li);
     }
+    source_->setCurrentIndex(cur_.categoryId ? 1 : 0);
+    if (cur_.categoryId) category_->setCurrentIndex(std::max(0, category_->findData(cur_.categoryId)));
+    showSource();
     loading_ = false;
     updateSummary();
+}
+
+int AdsPage::formCategory() const { return source_->currentIndex() == 1 ? category_->currentData().toInt() : 0; }
+
+void AdsPage::showSource()
+{
+    const bool cat = source_->currentIndex() == 1;
+    sourceStack_->setCurrentIndex(cat ? 1 : 0);
+    addSpot_->setVisible(!cat);
+    sourceCaption_->setText(cat ? TR("VÉLETLEN ELEM KATEGÓRIÁBÓL") : TR("SPOTOK (FORGATVA)"));
+}
+
+void AdsPage::reloadCategories()
+{
+    const int keep = category_->currentData().toInt();
+    const QSignalBlocker b(category_);
+    category_->clear();
+    for (const Category &c : db_->itemCategories())
+        category_->addItem(dot(QColor(c.color)), QStringLiteral("%1  (%2)").arg(c.label(), i18n::locale().toString(c.branchCount)), c.id);
+    if (category_->count() == 0) category_->addItem(TR("Még nincs kategória"), 0);
+    category_->setCurrentIndex(std::max(0, category_->findData(keep)));
+}
+
+AdsPage::PoolInfo AdsPage::poolInfo(int categoryId, const QDate &day) const
+{
+    PoolInfo p;
+    const int key = Item::dayKey(day);
+    for (const Item &it : db_->branchItems(categoryId)) {
+        ++p.all;
+        if (!it.enabled || !it.validOn(key) || it.airMs() <= 0) continue;
+        const qint64 ms = it.airMs();
+        p.minMs = p.usable ? std::min(p.minMs, ms) : ms;
+        p.maxMs = std::max(p.maxMs, ms);
+        ++p.usable;
+    }
+    return p;
 }
 
 QStringList AdsPage::sectorList() const
@@ -728,6 +809,7 @@ void AdsPage::saveCurrent()
     cur_.grid = grid_->grid();
     cur_.spots.clear();
     for (int i = 0; i < spots_->count(); ++i) cur_.spots << spots_->item(i)->data(Qt::UserRole).toInt();
+    cur_.categoryId = formCategory();
     db_->saveAdCampaign(cur_);
     for (AdCampaign &c : camps_)
         if (c.id == cur_.id) {
@@ -767,8 +849,19 @@ void AdsPage::updateSummary()
         for (int h = 0; h < 24; ++h) todayPlan += c.at(today.dayOfWeek() - 1, h);
     QString text = TR("Hetente <b>%1</b> adás · a kampány alatt összesen <b>%2</b> · eddig lement <b>%3</b> · ma: <b>%4</b> / %5")
                        .arg(c.weekTotal()).arg(c.totalOrdered()).arg(airedAll).arg(airedToday).arg(todayPlan);
-    if (spots_->count() == 0) text += QStringLiteral("<br><span style=\"color:#ff8f85\">") + TR("Még nincs spot: adj hozzá egyet a hangtárból.") + QStringLiteral("</span>");
-    {
+    if (const int cat = formCategory()) {
+        const PoolInfo p = poolInfo(cat, std::max(today, c.startDate));
+        const qint64 maxMs = std::max(15, db_->setting("ad_block_max_s", "180").toInt()) * 1000LL;
+        categoryNote_->setText(p.usable ? TR("Választható: %1 elem a(z) %2 közül · hossz: %3 – %4. Minden adáshoz egy, a legrégebben szóltak közül; az új elem magától sorra kerül.")
+                                              .arg(p.usable).arg(p.all).arg(mmss(p.minMs), mmss(p.maxMs))
+                                        : QString());
+        if (!p.usable)
+            text += QStringLiteral("<br><span style=\"color:#ff8f85\">") + TR("A kategóriában nincs választható elem, a kampány nem kerül adásba.") + QStringLiteral("</span>");
+        else if (p.maxMs > maxMs)
+            text += QStringLiteral("<br><span style=\"color:#ffd58a\">")
+                    + TR("Van a blokk leghosszabb idejénél (%1) hosszabb elem: az csak olyan blokkba kerül, amelyben még nincs más.").arg(mmss(maxMs)) + QStringLiteral("</span>");
+    } else if (spots_->count() == 0) text += QStringLiteral("<br><span style=\"color:#ff8f85\">") + TR("Még nincs spot: adj hozzá egyet a hangtárból.") + QStringLiteral("</span>");
+    if (!formCategory()) {
         QStringList bad;
         for (int i = 0; i < spots_->count(); ++i) {
             const int sid = spots_->item(i)->data(Qt::UserRole).toInt();

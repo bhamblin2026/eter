@@ -114,6 +114,8 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Adatok keresése** az elemszerkesztőben: cím, előadó, album és év a MusicBrainzből (kulcs nélkül) és a Discogsból (saját, ingyenes kulccsal),
   mezőnként átvéve; saját borító minden elemhez. Az **Elemzés most** rögtön újraméri a megnyitott elem hangerejét, jelölőit, tempóját és hangnemét.
 - **Jegyzetek panel** (*Ablakok → Jegyzetek*): jegyzetfüzet a főablakban, gépelés közben magától ment.
+- **Kampány kategóriából**: kiválasztott spotok helyett a kampány adásonként egy véletlen elemet is adhat egy kategóriából (például egy több epizódos rövid
+  műsorhoz); az új elem magától sorra kerül, és a hossza beleszámít az órák generálásába.
 - **Reklámütemező** (*Reklám* lap): kampányok dátummal, forgó spotokkal és heti nap × óra ráccsal; blokkhelyek az óra
   bármelyik percére, a generált playlistbe kinyitható sorként bekerülő reklámblokkok, teljesülés, és két CSV-be menthető riport.
 
@@ -130,6 +132,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   a hangtár, a cartwall és a számkérések panelek: egymás mellé, alá vagy fülként dokkolhatók, átméretezhetők, vagy
   önálló ablakká emelhetők (akár a második monitorra). Az elrendezés név szerint menthető, az alaphelyzet a megszokott
   főablak, és adás alatt zárolható. Kikapcsolva minden panel fixen az eredeti elrendezésben marad.
+- **Hook-ajánló az órasémában**: nyitó jingle, a következő 1–5 szám hookja, köztük effekt, a végén záró jingle, egyetlen elemként. A tényleg utána következő
+  számokból készül, és a sorrend változásakor újrakeveri a program. A hook az elemszerkesztőben jelölhető (*Hook eleje*, *Hook vége*), vagy a program keresi meg.
 - **Súlyozott kategóriák és beszórás az órasémában**: egy hely több kategóriából is válogathat megadott százalékban, és az órasémának
   lehetnek beszórási szabályai: egy másodlagos kategória (például karácsonyi) adott valószínűséggel kerül az órába, akár évente
   ismétlődő időszakban.

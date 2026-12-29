@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.157.0
+
+### Added
+- **Hook promos in the clock.** A new clock element, *Hook promo*: intro jingle, hook 1, SFX, hook 2, SFX, hook 3, outro jingle. The number of songs (1–5) can be set;
+  each jingle and the SFX can be a specific item, a random one from a category, or left out.
+  - The hooks come from the songs that really follow it in the playlist. If the order changes, the promo is mixed again until shortly before it airs.
+  - It is a single playlist row named after the songs. Hooks do not count as plays and do not affect the repeat rules.
+  - If no song follows, the promo is skipped.
+- **Hook in and Hook out markers** in the item editor (keys 6 and 7), with *▶ Hook* to listen and *Find hook* to get a suggestion. For songs without markers the
+  program picks an excerpt from the loudest part, or skips them if *only songs with a marked hook* is on.
+
+Database schema 45 (updated by itself at the first start).
+
+## 0.156.0
+
+### Added
+- **Campaign from a category.** In *Commercial → Campaigns*, a campaign can take **a random item from a category** for each scheduled broadcast instead of chosen
+  spots. Items played longest ago come first, new items join by themselves, expired or missing ones are left out, and the real lengths count when the hours are generated.
+
+### Fixed
+- **Scheduler: the estimated clock length** left out tracks that belong to a category only as an additional category, as well as tracks in subcategories. Weighted
+  slots now count all their categories, and disabled items no longer distort the average.
+
+Database schema 44 (updated by itself at the first start).
+
 ## 0.155.0
 
 ### Added

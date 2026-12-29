@@ -25,7 +25,7 @@ public:
     void generateNow();             // mostantól a beállított óraszámra (újra) generál
     void generateDialog();          // a „Playlistek generálása” gomb: melyik napok, melyik órák
     QString generateInfo() const;   // a legutóbbi generálás összegzése (fejlesztéshez)
-    void refreshAll() { categoryAvgMs_.clear(); reloadGrid(); reloadClocks(); }   // kívülről változott adatok után
+    void refreshAll() { avgReady_ = false; reloadGrid(); reloadClocks(); }   // kívülről változott adatok után
     void reloadRules();             // a szabályok ablakának minden értéke (a beállításokat máshol írták át)
     // Távoli szerkesztő: a generálás a playouton fut. Üres hours: mostantól a beállított óraszámra. Hamis: nem sikerült (már jelezte).
     using Generator = std::function<bool(const QVector<QDateTime> &hours, bool replace, GenerateResult *result, FlowStats *flow)>;
@@ -98,7 +98,9 @@ private:
     void editInjects();
     void fixOverflow();
     QVector<ClockSlot> slots_;
-    QHash<int, qint64> categoryAvgMs_;
+    QHash<int, qint64> categoryAvgMs_;             // mint az ütemező készlete: kategória az egész ágával; −azonosító: csak a saját elemei
+    bool avgReady_ = false;
+    qint64 slotAvgMs(const ClockSlot &s) const;    // a sor egy elemének becsült hossza
 
     QWidget *slotForm_;
     QComboBox *slotType_, *slotCategory_;
@@ -117,6 +119,12 @@ private:
     QSpinBox *slotAdBlock_ = nullptr;
     QCheckBox *slotBack_ = nullptr;
     class QLineEdit *slotNote_ = nullptr;           // „Jegyzet”: a felirat
+    // „Hook-ajánló”: számok, a részlet hossza, csak a megjelöltek; nyitó jingle, effekt, záró jingle (elem vagy kategória).
+    QWidget *slotHookBox_ = nullptr;
+    QSpinBox *slotHookCount_ = nullptr, *slotHookLen_ = nullptr;
+    QCheckBox *slotHookMarked_ = nullptr;
+    QComboBox *slotHookSrc_[3] = {};
+    void pickHookItem(int which);
     QComboBox *slotSweeper_ = nullptr;              // sweeper az ide vezető átmenetre
     class QDoubleSpinBox *slotSweeperDuck_ = nullptr;
     QLabel *slotSweeperLabel_ = nullptr, *slotSweeperDuckLabel_ = nullptr;

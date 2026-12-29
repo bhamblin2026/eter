@@ -67,11 +67,12 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-static QColor kMarkerColorAt(int i) { const QColor m[5] = {theme::green, theme::blue, theme::amber, theme::red, QColor("#2dd4bf")}; return m[i]; }
+static QColor kMarkerColorAt(int i) { const QColor m[7] = {theme::green, theme::blue, theme::amber, theme::red, QColor("#2dd4bf"), QColor("#f472b6"), QColor("#f472b6")}; return m[i]; }
 // A fogantyúk sora a hullámforma fölött: időrendben, hogy a közeli jelölők címkéi ne takarják egymást.
-static int kMarkerRow(int m) { static const int r[5] = {0, 2, 4, 3, 1}; return r[m]; }
-static constexpr double kWaveTop = 80;
-static const char *kMarkerShort[5] = {"KEZDŐPONT", "INTRO VÉGE", "OUTRO", "CUE OUT", "MIX IN"};
+static int kMarkerRow(int m) { static const int r[7] = {0, 2, 4, 3, 1, 5, 5}; return r[m]; }
+static constexpr double kWaveTop = 94;
+static const char *kMarkerShort[7] = {"KEZDŐPONT", "INTRO VÉGE", "OUTRO", "CUE OUT", "MIX IN", "HOOK ELEJE", "HOOK VÉGE"};
+static constexpr qint64 kHookMs = 8000;      // ekkora hookot ajánl fel a szerkesztő
 
 // Idő megadása perc:másodpercben is („1:23.45”), vagy csak másodpercben („83.45”); kijelzés: 1:23.45.
 class TimeSpin : public QDoubleSpinBox {
@@ -111,7 +112,7 @@ static QString clock(qint64 ms)
 
 MarkerWave::MarkerWave(QWidget *parent) : QWidget(parent)
 {
-    setMinimumHeight(215);
+    setMinimumHeight(229);
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
@@ -269,7 +270,7 @@ MarkerWave::Marker MarkerWave::hit(const QPointF &pos) const
         if (!shown(m)) continue;
         const QPointF p = markerPos(Marker(m));
         // A fogantyú címkéje a vonaltól jobbra (az outróé és a cue outé balra) nyúlik.
-        const QRectF label = (m == Outro || m == CueOut) ? QRectF(p.x() - 78, p.y() - 8, 80, 16) : QRectF(p.x() - 2, p.y() - 8, 80, 16);
+        const QRectF label = (m == Outro || m == CueOut || m == HookIn) ? QRectF(p.x() - 78, p.y() - 8, 80, 16) : QRectF(p.x() - 2, p.y() - 8, 80, 16);
         if (label.contains(pos)) return Marker(m);
         const double d = std::abs(pos.x() - p.x());
         if (d < bestDist && pos.y() > kWaveTop - 2) { bestDist = d; best = Marker(m); }
@@ -293,6 +294,8 @@ void MarkerWave::paintEvent(QPaintEvent *)
         if (intro > cue) p.fillRect(QRectF(xOf(cue), top, xOf(intro) - xOf(cue), bottom - top), QColor(92, 176, 255, 34));
         if (ms_[CueOut] > 0 && ms_[CueOut] < durMs_) p.fillRect(QRectF(xOf(ms_[CueOut]), top, r.width() - xOf(ms_[CueOut]), bottom - top), QColor(0, 0, 0, 110));
         if (ms_[MixIn] > cue) p.fillRect(QRectF(xOf(cue), top, xOf(ms_[MixIn]) - xOf(cue), bottom - top), QColor(45, 212, 191, 26));
+        if (shown(HookIn) && ms_[HookOut] > ms_[HookIn])
+            p.fillRect(QRectF(xOf(ms_[HookIn]), top, xOf(ms_[HookOut]) - xOf(ms_[HookIn]), bottom - top), QColor(244, 114, 182, 46));
         if (outro > 0 && outro < durMs_)
             p.fillRect(QRectF(xOf(outro), top, r.width() - xOf(outro), bottom - top), QColor(245, 165, 36, ms_[Outro] > 0 ? 40 : 18));
     }
@@ -356,7 +359,7 @@ void MarkerWave::paintEvent(QPaintEvent *)
     p.setFont(label);
     for (int m = 0; m < kMarkers; ++m) {
         if (!shown(m)) continue;
-        const bool unset = m != CueIn && ms_[m] <= 0;
+        const bool unset = m != CueIn && m != HookIn && ms_[m] <= 0;
         if ((m == Intro || m == MixIn) && unset) continue;       // nincs megadva: nincs mit rajzolni
         const QPointF pos = markerPos(Marker(m));
         QColor c = kMarkerColorAt(m);
@@ -366,7 +369,7 @@ void MarkerWave::paintEvent(QPaintEvent *)
         const QString text = unset ? (m == CueOut ? TR("CUE OUT (a fájl vége)") : TR("OUTRO (auto)")) : i18n::text(kMarkerShort[m]);
         const double tw = QFontMetrics(label).horizontalAdvance(text) + 10;
         // A címke a vonaltól jobbra áll; az outróé (és ami a jobb szélen kilógna) balra.
-        const bool leftSide = m == Outro || m == CueOut || pos.x() + tw > r.width();
+        const bool leftSide = m == Outro || m == CueOut || (m == HookIn && pos.x() > tw) || pos.x() + tw > r.width();
         const QRectF box(leftSide ? pos.x() - tw : pos.x(), pos.y() - 7, tw, 14);
         p.setPen(Qt::NoPen);
         p.setBrush(c);
@@ -1073,8 +1076,8 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     clickPlays_->setChecked(QSettings().value("editor/clickPlays", false).toBool());
     connect(clickPlays_, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("editor/clickPlays", on); });
     // Keskeny ablakban „…”-ra rövidül (különben a hosszabb fordításoknál az ablak szélesebb lenne a képernyőnél).
-    auto *hint = new ElideLabel(TR("A jelölők a címkéjüknél vagy a vonaluknál fogva húzhatók · kattintás a hullámformán: a pont kijelölése · Szóköz: lejátszás · 1–5, ← →: jelölők"));
-    hint->setToolTip(TR("Billentyűk a jelölőkhöz:\n1–5: cue in, intró vége, outro, cue out, mix in kiválasztása\n← →: ±0,1 mp · Shift: ±1 mp · Alt: ±10 ms\nHúzás: ezredmásodpercre · Shift + húzás: tizedannyit mozdul\nGörgő: nagyítás a mutató körül · Shift + görgő: görgetés · + / − / 0: nagyítás, kicsinyítés, teljes\nEnter: pontos idő begépelése (1:23.456 vagy 83.456)\nP: meghallgatás a jelölő előtt 3 mp-cel\nM: a jelölő a lejátszási pozícióhoz (vagy a kijelölt ponthoz)\nSzóköz: előhallgatás indítása / leállítása"));
+    auto *hint = new ElideLabel(TR("A jelölők a címkéjüknél vagy a vonaluknál fogva húzhatók · kattintás a hullámformán: a pont kijelölése · Szóköz: lejátszás · 1–7, ← →: jelölők"));
+    hint->setToolTip(TR("Billentyűk a jelölőkhöz:\n1–7: cue in, intró vége, outro, cue out, mix in, hook eleje, hook vége kiválasztása\n← →: ±0,1 mp · Shift: ±1 mp · Alt: ±10 ms\nHúzás: ezredmásodpercre · Shift + húzás: tizedannyit mozdul\nGörgő: nagyítás a mutató körül · Shift + görgő: görgetés · + / − / 0: nagyítás, kicsinyítés, teljes\nEnter: pontos idő begépelése (1:23.456 vagy 83.456)\nP: meghallgatás a jelölő előtt 3 mp-cel\nM: a jelölő a lejátszási pozícióhoz (vagy a kijelölt ponthoz)\nSzóköz: előhallgatás indítása / leállítása"));
     hint->setObjectName("small");
     envBtn_ = new QPushButton(TR("Hangerőgörbe"));
     envBtn_->setCheckable(true);
@@ -1135,17 +1138,21 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     auto *grid = new QGridLayout;
     grid->setHorizontalSpacing(8);
     grid->setVerticalSpacing(8);
-    const QString names[5] = {TR("Kezdőpont"), TR("Intro vége"), TR("Outro kezdete"), TR("Cue out"), TR("Mix in")};
-    const QString tips[5] = {
+    hooks_ = item_.kind.isEmpty() || item_.kind == QLatin1String("music");
+    wave_->setHooks(hooks_);
+    const QString names[7] = {TR("Kezdőpont"), TR("Intro vége"), TR("Outro kezdete"), TR("Cue out"), TR("Mix in"), TR("Hook eleje"), TR("Hook vége")};
+    const QString tips[7] = {
         TR("Innen indul az elem lejátszása (az eleji csend vagy felvezetés átugrása)"),
         TR("Az intro vége, vagyis az ének kezdete; a lejátszó eddig visszaszámlál"),
         TR("Az outro kezdete: itt indul a következő elem (mix pont). Üresen hagyva a program találja meg. Rövid elemnél (jingle, "
            "voice track) korai outro kezdet: az elem a következő szám intrója fölé ér, és az elejét nem kell végigvárni."),
         TR("Itt hallgat el az elem: ami utána van, nem szól (a fájl vége helyett). Üresen a fájl vége."),
         TR("Ez a pont illeszkedik az előző elem outro kezdetéhez; az elem a kezdőpontjától ennyivel korábban indul, így a halk vagy "
-           "felúszó kezdetű számok mélyebben, az előző szám vége alatt szólnak be. Üresen a kezdőpont.")};
-    const QString specials[5] = {QString(), TR("nincs"), TR("automatikus"), TR("a fájl vége"), TR("a kezdőpont")};
-    const qint64 values[5] = {item_.cueInMs, item_.introMs, item_.userMixOutMs, item_.cueOutMs, item_.mixInMs};
+           "felúszó kezdetű számok mélyebben, az előző szám vége alatt szólnak be. Üresen a kezdőpont."),
+        TR("A szám legjellemzőbb részlete (hook): innen szól a hook-ajánlóban (Ütemező → Óraséma → Hook-ajánló). A szám lejátszását nem érinti."),
+        TR("A hook-ajánlóban eddig szól a részlet, rövid kiúszással. Üresen a számnak nincs megjelölt hookja.")};
+    const QString specials[7] = {QString(), TR("nincs"), TR("automatikus"), TR("a fájl vége"), TR("a kezdőpont"), QString(), TR("nincs")};
+    const qint64 values[7] = {item_.cueInMs, item_.introMs, item_.userMixOutMs, item_.cueOutMs, item_.mixInMs, item_.hookInMs, item_.hookOutMs};
     // Az intró hossza a kezdőponttól (az „Intro vége” mező pozíció a fájl elejétől).
     auto *introExtra = new QHBoxLayout;
     introExtra->setSpacing(8);
@@ -1155,6 +1162,29 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     introExtra->addWidget(introLen_);
     introExtra->addStretch(1);
     grid->addLayout(introExtra, 2, 6);
+    if (hooks_) {
+        auto *hookExtra = new QHBoxLayout;
+        hookExtra->setSpacing(8);
+        hookSuggest_ = new QPushButton(TR("Hook keresése"));
+        hookSuggest_->setObjectName("hookSuggest");
+        hookSuggest_->setToolTip(TR("Megkeresi a szám leghangosabb, jellemzően a refrénre eső részét, és oda teszi a hook elejét és végét. Csak javaslat: érdemes meghallgatni."));
+        connect(hookSuggest_, &QPushButton::clicked, this, &ItemEditorDialog::suggestHook);
+        auto *hookPlay = new QPushButton(TR("▶ Hook"));
+        hookPlay->setObjectName("hookPlay");
+        hookPlay->setToolTip(TR("A hook meghallgatása az elejétől a végéig"));
+        connect(hookPlay, &QPushButton::clicked, this, [this] {
+            const qint64 in = markerMs(MarkerWave::HookIn), out = markerMs(MarkerWave::HookOut);
+            if (out > in) playFrom(in, out);
+            else status_->setText(TR("Még nincs megjelölt hook."));
+        });
+        hookLen_ = new QLabel;
+        hookLen_->setObjectName("small");
+        hookExtra->addWidget(hookSuggest_);
+        hookExtra->addWidget(hookPlay);
+        hookExtra->addStretch(1);
+        grid->addLayout(hookExtra, 5, 6);
+        grid->addWidget(hookLen_, 6, 6);
+    }
     for (int m = 0; m < MarkerWave::kMarkers; ++m) {
         auto *dot = new QLabel;
         dot->setFixedSize(12, 12);
@@ -1176,10 +1206,10 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         spin_[m]->installEventFilter(this);       // fókuszba kerülve ez lesz a billentyűvel léptetett jelölő
         auto *here = new QPushButton(TR("Ide: lejátszási pozíció"));
         here->setToolTip(TR("A jelölő arra a pontra kerül, ahol az előhallgatás most tart"));
-        auto *listen = new QPushButton(m == MarkerWave::Outro || m == MarkerWave::CueOut ? TR("▶ 3 mp-cel előtte") : TR("▶ Innen"));
+        auto *listen = new QPushButton(m == MarkerWave::Outro || m == MarkerWave::CueOut || m == MarkerWave::HookOut ? TR("▶ 3 mp-cel előtte") : TR("▶ Innen"));
         listen->setToolTip(TR("Előhallgatás a jelölőtől"));
-        auto *clear = new QPushButton(m == MarkerWave::CueIn ? TR("Az elejére") : m == MarkerWave::Outro ? TR("Automatikus") : TR("Törlés"));
-        static const int kGridRow[5] = {0, 2, 3, 4, 1};      // időrendben: kezdőpont, mix in, intro, outro, cue out
+        auto *clear = new QPushButton(m == MarkerWave::CueIn || m == MarkerWave::HookIn ? TR("Az elejére") : m == MarkerWave::Outro ? TR("Automatikus") : TR("Törlés"));
+        static const int kGridRow[7] = {0, 2, 3, 4, 1, 5, 6};      // időrendben: kezdőpont, mix in, intro, outro, cue out
         const int gr = kGridRow[m];
         grid->addWidget(dot, gr, 0);
         grid->addWidget(name, gr, 1);
@@ -1188,9 +1218,12 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
         grid->addWidget(listen, gr, 4);
         grid->addWidget(clear, gr, 5);
         wave_->setMarker(MarkerWave::Marker(m), values[m]);
+        if (m >= MarkerWave::HookIn && !hooks_)
+            for (QWidget *w : std::initializer_list<QWidget *>{dot, name, spin_[m], here, listen, clear}) w->hide();
 
         connect(spin_[m], &QDoubleSpinBox::valueChanged, this, [this, m](double v) {
             if (m == MarkerWave::CueIn || m == MarkerWave::Intro) updateIntroLen();
+            if (m == MarkerWave::HookIn || m == MarkerWave::HookOut) updateHookLen();
             if (loading_) return;
             wave_->setMarker(MarkerWave::Marker(m), qint64(std::llround(v * 1000)));
             markDirty();
@@ -1203,11 +1236,15 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
             }
             const qint64 ms = playing_ ? engine_->source(eter::Engine::Pfl).position() * 1000 / eter::kRate : cursorMs_;
             spin_[m]->setValue(ms / 1000.0);
+            // A hook eleje után a vége még nincs meg: egy szokásos hosszú részlet, amely már csak igazítást kér.
+            if (m == MarkerWave::HookIn && markerMs(MarkerWave::HookOut) <= ms)
+                spin_[MarkerWave::HookOut]->setValue(std::min(durMs_, ms + kHookMs) / 1000.0);
         });
         connect(listen, &QPushButton::clicked, this, [this, m] {
             qint64 from = markerMs(m);
             if (m == MarkerWave::Outro) from = std::max<qint64>(0, (from > 0 ? from : item_.mixOutMs) - 3000);
             else if (m == MarkerWave::CueOut) from = std::max<qint64>(0, (from > 0 ? from : durMs_) - 3000);
+            else if (m == MarkerWave::HookOut && from > 0) return playFrom(std::max<qint64>(0, from - 3000), from);
             playFrom(from);
         });
         connect(clear, &QPushButton::clicked, this, [this, m] { spin_[m]->setValue(0); });
@@ -1377,6 +1414,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     });
     setCurrentMarker(MarkerWave::CueIn);
     updateIntroLen();
+    updateHookLen();
 
     timer_ = new QTimer(this);
     timer_->setInterval(30);
@@ -1426,6 +1464,7 @@ ItemEditorDialog::~ItemEditorDialog()
     if (thread_.joinable()) thread_.join();
     if (bpmThread_.joinable()) bpmThread_.join();
     if (keyThread_.joinable()) keyThread_.join();
+    if (hookThread_.joinable()) hookThread_.join();
     if (playing_) stopPreview();
 }
 
@@ -1436,6 +1475,45 @@ void ItemEditorDialog::updateIntroLen()
     if (intro <= 0) introLen_->clear();
     else if (intro <= cue) introLen_->setText(TR("a kezdőpont után van: nincs intró"));
     else introLen_->setText(TR("intró: %1 a kezdőponttól").arg(TimeSpin::format((intro - cue) / 1000.0)));
+}
+
+void ItemEditorDialog::updateHookLen()
+{
+    if (!hookLen_ || !spin_[MarkerWave::HookOut]) return;
+    const qint64 in = markerMs(MarkerWave::HookIn), out = markerMs(MarkerWave::HookOut);
+    if (out <= 0) hookLen_->clear();
+    else if (out <= in) hookLen_->setText(TR("a hook eleje után kell legyen"));
+    else hookLen_->setText(TR("hook: %1 mp").arg(i18n::locale().toString((out - in) / 1000.0, 'f', 1)));
+}
+
+void ItemEditorDialog::suggestHook()
+{
+    if (hookThread_.joinable() || !hookSuggest_) return;
+    hookSuggest_->setEnabled(false);
+    status_->setText(TR("Hook keresése…"));
+    const qint64 cueOut = markerMs(MarkerWave::CueOut), end = cueOut > 0 ? cueOut : durMs_;
+    const qint64 from = std::max({markerMs(MarkerWave::CueIn), markerMs(MarkerWave::Intro), qint64(end * 0.15)});
+    const qint64 to = std::max(from + kHookMs, qint64(end * 0.9));
+    QPointer<ItemEditorDialog> self(this);
+    const std::string path = item_.path.toStdString();
+    auto flag = cancel_;
+    hookThread_ = std::thread([self, path, flag, from, to] {
+        const qint64 in = eter::suggestHookMs(path, from, to, kHookMs, *flag);
+        if (flag->load()) return;
+        QMetaObject::invokeMethod(qApp, [self, in] {
+            if (!self) return;
+            if (self->hookThread_.joinable()) self->hookThread_.join();
+            self->hookSuggest_->setEnabled(true);
+            if (in < 0) {
+                self->status_->setText(TR("A hangfájl nem olvasható."));
+                return;
+            }
+            self->spin_[MarkerWave::HookIn]->setValue(in / 1000.0);
+            self->spin_[MarkerWave::HookOut]->setValue(std::min(self->durMs_, in + kHookMs) / 1000.0);
+            self->setCurrentMarker(MarkerWave::HookIn);
+            self->status_->setText(TR("Javasolt hook: %1. Hallgasd meg a „▶ Hook” gombbal, és igazítsd, ha kell.").arg(TimeSpin::format(in / 1000.0)));
+        }, Qt::QueuedConnection);
+    });
 }
 
 qint64 ItemEditorDialog::markerMs(int m) const { return qint64(std::llround(spin_[m]->value() * 1000)); }
@@ -1563,7 +1641,7 @@ void ItemEditorDialog::keyPressEvent(QKeyEvent *e)
     // Jelölők billentyűvel: 1–3 választ (kezdőpont, intro vége, outro kezdete), a nyilak léptetik
     // (0,1 mp; Shift: 1 mp; Alt: 10 ms), Enter: a pontos idő begépelése, P: meghallgatás, M: a lejátszófejhez.
     const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
-    if (mods == Qt::NoModifier && e->key() >= Qt::Key_1 && e->key() <= Qt::Key_5) {
+    if (mods == Qt::NoModifier && e->key() >= Qt::Key_1 && e->key() <= (hooks_ ? Qt::Key_7 : Qt::Key_5)) {
         setCurrentMarker(e->key() - Qt::Key_1);
         return;
     }
@@ -1658,8 +1736,9 @@ void ItemEditorDialog::trimSilence()
     status_->setText(msg);
 }
 
-void ItemEditorDialog::playFrom(qint64 ms)
+void ItemEditorDialog::playFrom(qint64 ms, qint64 untilMs)
 {
+    previewEnd_ = untilMs;
     emit previewStarting();                    // a főablak és a Mix editor előhallgatása leáll
     auto &pfl = engine_->source(eter::Engine::Pfl);
     std::string err;
@@ -1699,7 +1778,7 @@ void ItemEditorDialog::tick()
 {
     if (!playing_) return;
     auto &pfl = engine_->source(eter::Engine::Pfl);
-    if (pfl.takeFinished() || !pfl.playing()) {
+    if (pfl.takeFinished() || !pfl.playing() || (previewEnd_ > 0 && pfl.position() * 1000 / eter::kRate >= previewEnd_)) {
         stopPreview();
         return;
     }
@@ -1732,6 +1811,15 @@ bool ItemEditorDialog::save()
     }
     if (cueOut > 0 && cueOut <= std::max({cue, intro, outro, mixIn})) {
         status_->setText(TR("A cue out a kezdőpont, az intro vége, az outro kezdete és a mix in után kell legyen."));
+        return false;
+    }
+    qint64 hookIn = markerMs(MarkerWave::HookIn), hookOut = markerMs(MarkerWave::HookOut);
+    if (hookIn > 0 && hookOut <= 0) {                    // csak az eleje van meg: a szokásos hosszal
+        hookOut = std::min(durMs_, hookIn + kHookMs);
+        spin_[MarkerWave::HookOut]->setValue(hookOut / 1000.0);
+    }
+    if (hookOut > 0 && hookOut <= hookIn) {
+        status_->setText(TR("A hook vége a hook eleje után kell legyen."));
         return false;
     }
     const int no = number_->value(), ver = no > 0 ? version_->value() : 0;
@@ -1767,6 +1855,7 @@ bool ItemEditorDialog::save()
     if (genre_->text().simplified() != item_.genre) db_->setItemGenre({item_.id}, genre_->text());
     db_->setItemMarkers(item_.id, cue, intro, outro);
     if (cueOut != item_.cueOutMs || mixIn != item_.mixInMs) db_->setItemEnds(item_.id, cueOut, mixIn);
+    if (hookIn != item_.hookInMs || hookOut != item_.hookOutMs) db_->setItemHook(item_.id, hookIn, hookOut);
     const QString envText = env::toString(wave_->envelope());
     if (envText != item_.volumeEnv) db_->setItemVolumeEnvelope(item_.id, envText);
     int mask = 0;

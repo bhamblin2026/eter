@@ -120,6 +120,8 @@ for Icecast and a backup playout in one desktop application.
   an own cover for each item. **Analyse now** measures loudness, markers, tempo and key of the open item right away. See
   [Details, covers and analysis of a song](docs/song-details.md).
 - **Notes panel** (*Windows → Notes*): a notepad in the main window that saves itself as you type.
+- **Campaign from a category**: instead of chosen spots, a campaign can take one random item from a library category for each broadcast (for example a short
+  programme with several episodes); new items join by themselves, and their lengths count when the hours are generated.
 - **Spot scheduler** (*Commercial* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
   slots at any minutes of each hour, ad blocks built into the generated playlist as collapsible rows, and delivery
   figures, and two reports (*Reports…*): a scheduled report (which hours each campaign is booked for, flags campaigns
@@ -146,6 +148,8 @@ for Icecast and a backup playout in one desktop application.
   cartwall and song requests are panels that can be docked side by side, stacked, tabbed, resized, or popped out into
   windows of their own (also onto a second monitor). Layouts are saved by name, the default is the usual main window,
   and the layout can be locked during a show. Switched off, every panel stays fixed in the original layout.
+- **Hook promos in the clock**: a clock element with an intro jingle, hooks of the next 1–5 songs with an SFX between them, and an outro jingle. It is mixed
+  from the songs that really follow and is redone when the order changes. Mark the hooks in the item editor (*Hook in*, *Hook out*), or let the program find them.
 - **Weighted categories and injection in the clock**: a slot can draw from several categories in given percentages
   (*Ratios…*), and the clock can have injection rules (*Injection…*): a secondary category, for example Christmas, gets into
   the hour with a probability, optionally within a yearly date window.

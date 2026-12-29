@@ -61,6 +61,8 @@ CREATE TABLE items (
     mix_in_ms     INTEGER,                      -- a következő elem ide illeszkedik az előző outro kezdetéhez; NULL = a kezdőpont
     fade_out_ms   INTEGER,                      -- NULL = globális alapérték
     fade_curve    TEXT CHECK (fade_curve IN ('linear','log','scurve')),
+    hook_in_ms    INTEGER,                      -- hook: a hook-ajánlóba kerülő részlet eleje és vége; NULL = nincs megjelölve
+    hook_out_ms   INTEGER,
     auto_mix_out_ms INTEGER,                    -- a program által megtalált mix pont (a hullámformából)
     auto_intro_ms INTEGER,                      -- a háttérelemzés intró-javaslata; NULL = nem nézte, 0 = nem talált
     auto_intro_conf INTEGER,                    -- az intró-javaslat bizonyossága 0..100; NULL = régi módszer vagy nem nézte, -1 = újraszámolásra vár
@@ -128,6 +130,18 @@ CREATE TABLE clocks (
     color TEXT
 ) STRICT;
 
+-- Hook-ajánlók a playlistben: miből készül a hangjuk (a számok a soruk után következők)
+CREATE TABLE hook_promos (
+    item_id    INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    hook_count INTEGER NOT NULL DEFAULT 3,
+    len_s      INTEGER NOT NULL DEFAULT 8,
+    marked     INTEGER NOT NULL DEFAULT 0,
+    intro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    sfx_item   INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    outro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    sig        TEXT NOT NULL DEFAULT ''
+) STRICT;
+
 CREATE TABLE clock_slots (
     id             INTEGER PRIMARY KEY,
     clock_id       INTEGER NOT NULL REFERENCES clocks(id) ON DELETE CASCADE,
@@ -147,6 +161,15 @@ CREATE TABLE clock_slots (
     trans          TEXT NOT NULL DEFAULT '',    -- az elem átmenete: „be:ki:igazítás:halkítás” (üres = automatikus)
     backtime       INTEGER NOT NULL DEFAULT 0 CHECK (backtime IN (0,1)),  -- 'ads': a blokk a következő fix pontnál ér véget
     own_only       INTEGER NOT NULL DEFAULT 0 CHECK (own_only IN (0,1)),  -- 'category'/'fill': csak a saját elemei (az alkategóriák nélkül)
+    hook_count     INTEGER NOT NULL DEFAULT 0,  -- > 0: hook-ajánló ennyi számmal (a slot_type ilyenkor 'note')
+    hook_len_s     INTEGER NOT NULL DEFAULT 8,  -- a részlet hossza, ha a számnak nincs megjelölt hookja
+    hook_marked    INTEGER NOT NULL DEFAULT 0,  -- 1: csak a megjelölt hookú számok
+    hook_intro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,          -- nyitó jingle: elem vagy kategória
+    hook_intro_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    hook_sfx_item  INTEGER REFERENCES items(id) ON DELETE SET NULL,           -- effekt a hookok között
+    hook_sfx_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    hook_outro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,          -- záró jingle
+    hook_outro_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
     UNIQUE (clock_id, position),
     CHECK ( (slot_type = 'item' AND item_id IS NOT NULL)
          OR (slot_type IN ('category','fill') AND category_id IS NOT NULL)
@@ -441,7 +464,7 @@ CREATE TABLE clock_injects (
 -- spotjaik (forgatva), a blokkhelyek (weekday 0 = minden nap, 1–7 = hétfő–vasárnap saját beállítása), a playlist
 -- reklámsorai és ami adásba ment (teljesülés, adásigazolás).
 -- ---------------------------------------------------------------------
-CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0, sector TEXT NOT NULL DEFAULT '') STRICT;
+CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0, sector TEXT NOT NULL DEFAULT '', category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL) STRICT;
 CREATE TABLE ad_campaign_spots (campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, position INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (campaign_id, item_id)) STRICT;
 CREATE TABLE ad_places (weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 7), hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23), minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59), PRIMARY KEY (weekday, hour, minute)) STRICT;
 CREATE TABLE ad_entries (entry_id INTEGER PRIMARY KEY REFERENCES playlist_entries(id) ON DELETE CASCADE, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, due_at INTEGER, expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0,1))) STRICT;
@@ -482,6 +505,6 @@ CREATE TABLE cart_rotation (
     state     TEXT NOT NULL DEFAULT ''          -- JSON: hol tart
 ) STRICT;
 
-PRAGMA user_version = 43;
+PRAGMA user_version = 45;
 
 COMMIT;

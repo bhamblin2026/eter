@@ -33,6 +33,8 @@ CREATE TABLE items (
     mix_in_ms BIGINT,
     fade_out_ms BIGINT,
     fade_curve VARCHAR(32) CHECK (fade_curve IN ('linear','log','scurve')),
+    hook_in_ms BIGINT,
+    hook_out_ms BIGINT,
     auto_mix_out_ms BIGINT,
     auto_intro_ms BIGINT,
     auto_intro_conf BIGINT,
@@ -88,6 +90,20 @@ CREATE TABLE clocks (
     name VARCHAR(255) NOT NULL UNIQUE,
     color TEXT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE hook_promos (
+    item_id BIGINT NOT NULL PRIMARY KEY,
+    hook_count BIGINT NOT NULL DEFAULT 3,
+    len_s BIGINT NOT NULL DEFAULT 8,
+    marked BIGINT NOT NULL DEFAULT 0,
+    intro_item BIGINT,
+    sfx_item BIGINT,
+    outro_item BIGINT,
+    sig TEXT NOT NULL DEFAULT (''),
+    FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
+    FOREIGN KEY (intro_item) REFERENCES items(id) ON DELETE SET NULL,
+    FOREIGN KEY (sfx_item) REFERENCES items(id) ON DELETE SET NULL,
+    FOREIGN KEY (outro_item) REFERENCES items(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE clock_slots (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     clock_id BIGINT NOT NULL,
@@ -107,6 +123,15 @@ CREATE TABLE clock_slots (
     trans TEXT NOT NULL DEFAULT (''),
     backtime BIGINT NOT NULL DEFAULT 0 CHECK (backtime IN (0,1)),
     own_only BIGINT NOT NULL DEFAULT 0 CHECK (own_only IN (0,1)),
+    hook_count BIGINT NOT NULL DEFAULT 0,
+    hook_len_s BIGINT NOT NULL DEFAULT 8,
+    hook_marked BIGINT NOT NULL DEFAULT 0,
+    hook_intro_item BIGINT,
+    hook_intro_category_id BIGINT,
+    hook_sfx_item BIGINT,
+    hook_sfx_category_id BIGINT,
+    hook_outro_item BIGINT,
+    hook_outro_category_id BIGINT,
     UNIQUE (clock_id, position),
     CHECK ( (slot_type = 'item' AND item_id IS NOT NULL)
          OR (slot_type IN ('category','fill') AND category_id IS NOT NULL)
@@ -114,7 +139,13 @@ CREATE TABLE clock_slots (
     FOREIGN KEY (clock_id) REFERENCES clocks(id) ON DELETE CASCADE,
     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
     FOREIGN KEY (item_id) REFERENCES items(id)      ON DELETE CASCADE,
-    FOREIGN KEY (sweeper_category_id) REFERENCES categories(id) ON DELETE SET NULL
+    FOREIGN KEY (sweeper_category_id) REFERENCES categories(id) ON DELETE SET NULL,
+    FOREIGN KEY (hook_intro_item) REFERENCES items(id) ON DELETE SET NULL,
+    FOREIGN KEY (hook_intro_category_id) REFERENCES categories(id) ON DELETE SET NULL,
+    FOREIGN KEY (hook_sfx_item) REFERENCES items(id) ON DELETE SET NULL,
+    FOREIGN KEY (hook_sfx_category_id) REFERENCES categories(id) ON DELETE SET NULL,
+    FOREIGN KEY (hook_outro_item) REFERENCES items(id) ON DELETE SET NULL,
+    FOREIGN KEY (hook_outro_category_id) REFERENCES categories(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE week_grids (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -275,9 +306,9 @@ CREATE TABLE timed_events (
     program TEXT NOT NULL DEFAULT (''),
     category_id BIGINT,
     CHECK ((item_id IS NOT NULL) + (saved_playlist_id IS NOT NULL) + (category_id IS NOT NULL) = 1),
-    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
     FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
-    FOREIGN KEY (saved_playlist_id) REFERENCES saved_playlists(id) ON DELETE CASCADE
+    FOREIGN KEY (saved_playlist_id) REFERENCES saved_playlists(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE play_log (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -364,7 +395,9 @@ CREATE TABLE ad_campaigns (
     enabled BIGINT NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
     grid TEXT NOT NULL DEFAULT (''),
     rot BIGINT NOT NULL DEFAULT 0,
-    sector TEXT NOT NULL DEFAULT ('')
+    sector TEXT NOT NULL DEFAULT (''),
+    category_id BIGINT,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE ad_campaign_spots (
     campaign_id BIGINT NOT NULL,
@@ -436,4 +469,4 @@ CREATE TABLE cart_rotation (
     state TEXT NOT NULL DEFAULT ('')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '43');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '45');

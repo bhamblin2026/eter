@@ -103,6 +103,15 @@ private:
     QDateEdit *from_ = nullptr, *to_ = nullptr;
     QComboBox *pos_ = nullptr;
     QListWidget *spots_ = nullptr;
+    QLabel *sourceCaption_ = nullptr, *categoryNote_ = nullptr;
+    QComboBox *source_ = nullptr, *category_ = nullptr;      // kiválasztott spotok vagy véletlen elem kategóriából
+    QStackedWidget *sourceStack_ = nullptr;
+    QPushButton *addSpot_ = nullptr;
+    void reloadCategories();
+    void showSource();
+    int formCategory() const;              // a kategória az űrlapon; 0: kiválasztott spotok
+    struct PoolInfo { int all = 0, usable = 0; qint64 minMs = 0, maxMs = 0; };
+    PoolInfo poolInfo(int categoryId, const QDate &day) const;
     AdGrid *grid_ = nullptr;
     QLabel *summary_ = nullptr, *state_ = nullptr;
     QWidget *editor_ = nullptr, *empty_ = nullptr;

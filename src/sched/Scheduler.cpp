@@ -1134,7 +1134,33 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
             pendingSweeper = slot.sweeperCategoryId;  // a hely első eleme előtti átmenetre
             sweeperDuck = slot.sweeperDuckDb;
             slotEntries.clear();
-            if (slot.type == "item") {
+            if (slot.type == "hooks") {
+                // Hook-ajánló: a jingle-jei most dőlnek el; a hangja az adás előtt készül el, a tényleg utána jövő számokból.
+                const qint64 when = base + t / 1000;
+                auto source = [&](int src) -> Item {
+                    if (src > 0) {
+                        const Item it = db_->item(src);
+                        return it.validAt(hour.addSecs(std::clamp<qint64>(t / 1000, 0, 3599))) ? it : Item();
+                    }
+                    const Item *it = src < 0 ? picker.pick(-src, when) : nullptr;
+                    if (!it) return {};
+                    picker.used(*it, when);
+                    return *it;
+                };
+                if (when + 30 > nowSecs) {
+                    HookPromo h;
+                    h.count = slot.hookCount;
+                    h.lenS = slot.hookLenS;
+                    h.markedOnly = slot.hookMarkedOnly;
+                    const Item in = source(slot.hookIntro), fx = slot.hookCount > 1 ? source(slot.hookSfx) : Item(), out = source(slot.hookOutro);
+                    h.introItem = in.id;
+                    h.sfxItem = fx.id;
+                    h.outroItem = out.id;
+                    const Item promo = db_->item(db_->newHookPromo(h, hookEstimateMs(h.count, h.lenS, in, fx, out)));
+                    if (promo.id) add(promo, fixed);
+                    else ++result.empty;
+                }
+            } else if (slot.type == "item") {
                 const Item it = db_->item(slot.itemId);
                 const QDateTime slotAt = hour.addSecs(fixed >= 0 ? fixed : std::clamp<qint64>(t / 1000, 0, 3599));
                 if (it.id && !(picker.repOf.contains(it.id) ? picker.rotations.anyUsable(it.cartNo, slotAt) : it.validAt(slotAt))) {
@@ -1223,6 +1249,12 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     for (const QDateTime &hour : std::as_const(hours)) settleLocks(keyOf(hour));
     db_->endBatch();
     return result;
+}
+
+qint64 Scheduler::hookEstimateMs(int count, int lenS, const Item &intro, const Item &sfx, const Item &outro)
+{
+    auto len = [](const Item &it) { return it.id ? it.airMs() : 0; };
+    return len(intro) + len(outro) + qint64(count) * (lenS * 1000 - 300) + qint64(std::max(0, count - 1)) * len(sfx);
 }
 
 QVector<int> Scheduler::daypartStarts(Database *db)

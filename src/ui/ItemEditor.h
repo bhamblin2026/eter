@@ -23,12 +23,13 @@ class QTimer;
 class MarkerWave : public QWidget {
     Q_OBJECT
 public:
-    enum Marker { CueIn = 0, Intro = 1, Outro = 2, CueOut = 3, MixIn = 4, None = -1 };
-    static constexpr int kMarkers = 5;
+    enum Marker { CueIn = 0, Intro = 1, Outro = 2, CueOut = 3, MixIn = 4, HookIn = 5, HookOut = 6, None = -1 };
+    static constexpr int kMarkers = 7;
     explicit MarkerWave(QWidget *parent = nullptr);
     void setWave(const QVector<float> &peaks, qint64 durMs);
     void setDuration(qint64 durMs);
     void setSimple(bool on) { simple_ = on; update(); }   // csak a kezdőpont és a cue out látszik (Reklámszerkesztő)
+    void setHooks(bool on) { hooks_ = on; update(); }     // a hook jelölői (csak zenénél)
     void setMarker(Marker m, qint64 ms);       // 0: nincs megadva (Intro, Outro)
     void setAutoOutro(qint64 ms);              // a program által talált mix pont, tájékoztatásul
     void setPlayhead(qint64 ms);               // −1: nem látszik
@@ -79,7 +80,12 @@ private:
     double dbAtY(double y) const;
     int envPointAt(const QPointF &pos) const;
     bool simple_ = false;
-    bool shown(int m) const { return !simple_ || m == CueIn || m == CueOut; }
+    bool hooks_ = false;
+    bool shown(int m) const
+    {
+        if (m == HookIn || m == HookOut) return hooks_ && !simple_ && ms_[HookOut] > 0;
+        return !simple_ || m == CueIn || m == CueOut;
+    }
     env::Envelope env_;
     bool envMode_ = false;
     int envDrag_ = -1;
@@ -89,7 +95,7 @@ private:
     Marker hit(const QPointF &pos) const;
     QVector<float> peaks_;
     qint64 durMs_ = 0, autoOutro_ = 0, playhead_ = -1;
-    qint64 ms_[kMarkers] = {0, 0, 0, 0, 0};
+    qint64 ms_[kMarkers] = {};
     Marker drag_ = None;
 };
 
@@ -103,13 +109,14 @@ public:
     void renumbered(int before, int now) { if (item_.id == before) item_.id = now; }   // távoli szerkesztő: a playout más azonosítót adott
     bool dirty() const { return dirty_; }
     void releasePreview();                     // más kezdett előhallgatást a közös csatornán
+    void suggestHook();                        // a hook helyének keresése a háttérben
     void trimSilence();                        // kezdőpont az első hangra (nem zenénél az outro a hallható végére)
     // Fejlesztői ellenőrzéshez
     MarkerWave *wave() { return wave_; }
     bool waveReady() const { return ready_; }
     void setMarkerSeconds(int marker, double seconds);
     void setTitleText(const QString &title);
-    void playFrom(qint64 ms);
+    void playFrom(qint64 ms, qint64 untilMs = -1);
     bool previewing() const { return playing_; }
     bool save();
     void clearFields();                        // a mezők és a jelölők kiürítése (mentésig semmi nem változik)
@@ -174,7 +181,12 @@ private:
     QCheckBox *dayparts_[5];
     QPushButton *bpmEstimate_, *bpmTap_, *keyEstimate_;
     QVector<qint64> taps_;
-    std::thread bpmThread_, keyThread_;
+    std::thread bpmThread_, keyThread_, hookThread_;
+    bool hooks_ = false;                         // a hook jelölőinek sora látszik (zene)
+    QPushButton *hookSuggest_ = nullptr;
+    QLabel *hookLen_ = nullptr;                  // a hook hossza
+    void updateHookLen();
+    qint64 previewEnd_ = -1;                     // az előhallgatás itt áll meg (a hook vége); −1: végig
     MarkerWave *wave_;
     QDoubleSpinBox *spin_[MarkerWave::kMarkers] = {};
     QPushButton *play_, *save_, *saveClose_;

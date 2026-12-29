@@ -101,6 +101,7 @@ static void applyAudio(Database *db, int id, const Item &s)
     db->setItemMarkers(id, s.cueInMs, s.introMs, s.userMixOutMs);
     if (s.fadeOutMs >= 0 || !s.fadeCurve.isEmpty()) db->setItemMixDefaults(id, s.userMixOutMs, s.fadeOutMs, s.fadeCurve, s.cueOutMs);
     db->setItemEnds(id, s.cueOutMs, s.mixInMs);
+    db->setItemHook(id, s.hookInMs, s.hookOutMs);
     db->setItemVolumeEnvelope(id, s.volumeEnv);
     if (s.measured()) db->setItemLoudness(id, s.lufs, s.peakDb);
     db->setItemGain(id, s.gainDb, s.gainManual);

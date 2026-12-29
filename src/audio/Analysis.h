@@ -33,4 +33,8 @@ inline constexpr int kIntroSure = 60;
 // A szám elejét 10 mp-es darabokban nézi, és megáll, amint tartós éneket talált; legfeljebb három percig (és legfeljebb a
 // szám háromnegyedéig) keres. Tartós ének kell: egy-egy bekiáltás, vokál-effekt nem számít; a suttogást sem jelzi biztosan.
 IntroEstimate estimateIntro(const std::string &path, double bpm, const std::atomic<bool> &cancel, std::string *debug = nullptr);
+
+// Hook-javaslat: a [minMs, maxMs) tartomány leghangosabb lenMs hosszú része (jellemzően a refrén), az elejét egy közeli hangindításhoz
+// igazítva. A kezdete ezredmásodpercben; −1: nem olvasható vagy megszakítva.
+int64_t suggestHookMs(const std::string &path, int64_t minMs, int64_t maxMs, int64_t lenMs, const std::atomic<bool> &cancel);
 } // namespace eter

@@ -34,7 +34,8 @@ QJsonObject itemToJson(const Item &it)
                        {"validFrom", it.validFrom}, {"validUntil", it.validUntil},
                        {"validFromMin", it.validFromMin}, {"validUntilMin", it.validUntilMin}, {"validDays", it.validDays},
                        {"cart", it.cartNo}, {"ver", it.version}, {"client", it.client}, {"talent", it.talent}, {"outCue", it.outCue},
-                       {"coop", it.coopName}, {"coopPct", it.coopPct}, {"gain", it.gainDb}, {"lufs", it.lufs}, {"peak", it.peakDb}, {"gainM", it.gainManual}};
+                       {"coop", it.coopName}, {"coopPct", it.coopPct}, {"gain", it.gainDb}, {"lufs", it.lufs}, {"peak", it.peakDb}, {"gainM", it.gainManual},
+                       {"hookIn", it.hookInMs}, {"hookOut", it.hookOutMs}};
 }
 
 Item itemFromJson(const QJsonObject &o)
@@ -55,6 +56,8 @@ Item itemFromJson(const QJsonObject &o)
     it.introMs = o.value("intro").toInteger();
     it.cueOutMs = o.value("cueOut").toInteger();
     it.mixInMs = o.value("mixIn").toInteger();
+    it.hookInMs = o.value("hookIn").toInteger();
+    it.hookOutMs = o.value("hookOut").toInteger();
     it.energy = std::clamp(o.value("energy").toInt(), 0, 5);
     it.bpm = o.value("bpm").toDouble();
     it.dayparts = o.value("parts").toInt();

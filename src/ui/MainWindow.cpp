@@ -424,6 +424,8 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
 MainWindow::~MainWindow()
 {
     timer_->stop();
+    hookStop_->store(true);
+    if (hookThread_.joinable()) hookThread_.join();
     // Az elrendezés mentése (akkor is, ha a program nem az ablak bezárásával lép ki).
     if (docksReady_ && docking_) {
         QSettings().setValue("ui/dock/state", liveLayoutState());
@@ -2559,6 +2561,7 @@ void MainWindow::tick()
     }
     if (std::max({playerPeak[0], playerPeak[1], playerPeak[2], otherPeak}) > 0.0018f) lastSoundMs_ = QDateTime::currentMSecsSinceEpoch();   // −55 dBFS
     audioGuardTick();
+    hookTick();
     guardDeadAir(playerPeak, otherPeak);
     guardStall(otherPeak);
     emergencyPlayoutTick();

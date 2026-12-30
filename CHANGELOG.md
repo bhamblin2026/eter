@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.160.0
+
+### Changed
+- **Cartwall: the length of each button is shown under its label**, all the time, not only while it plays. While a button plays, its remaining time is shown in
+  the top corner as before. On a button too low for an extra line, the length stays in the top corner.
+
+## 0.159.5
+
+### Fixed
+- **False emergency “silence on air” while audio was playing.** After a hook promo was created or rendered, the whole library was reloaded on the main thread.
+  On a server with a large library (about 60,000 items on MariaDB) this took several seconds, twice, and the interface froze. The silence watchdog then counted
+  the freeze as silence and raised the emergency, although the audio played on in the background. The library now takes only the changed item, and the silence
+  watchdog counts only the time up to its last level reading, so a frozen interface is no longer taken for silence. Real silence still raises the emergency.
+
+## 0.159.4
+
+### Fixed
+- **The sweeper of a fixed-time song was skipped.** When a song was fixed to a time, for example the top of the hour, the items before it were skipped when its time
+  came, and its own sweeper was skipped with them, even when the song had enough intro. The sweeper now stays with the fixed song and plays over its intro. The same
+  applies to *Skip to the fixed point* and to Auto timing.
+
+## 0.159.3
+
+### Fixed
+- **A sweeper could play over the wrong song after Auto timing.** When Auto timing inserted music before a fixed-time song, the new song could land between the
+  fixed song and its sweeper, so the sweeper played over a song from another category. Inserted songs now go before the sweeper, which stays with its own song.
+- **A skipped song's sweeper went onto the next song.** When Auto timing (or the user) takes a song out, its sweeper is taken out with it, and comes back with it when
+  the song returns. A sweeper never moves on to another song.
+
+## 0.159.2
+
+### Fixed
+- **Hooks sounded cut off before the SFX.** The SFX started while the hook was still fading out, so a loud SFX hid the fade. Now each hook fades out completely,
+  and the SFX or the outro jingle starts right after.
+  - The fade length can be set: *Hook fade-out* on the hook promo element (default 0.2 s, 0.05–2 s). It applies to all hook promos; those already made are mixed again.
+
+## 0.159.1
+
+### Fixed
+- **Hour only half filled when “own items only” was ticked** for a category whose songs are all in its subcategories. The element found nothing, so the hour
+  ended about halfway and the playlist ran out. The scheduler now picks from the whole branch in this case and writes a warning to the log.
+  - The clock shows it: the element is marked *no items of its own: picks from the whole branch*, and the option shows how many items are directly in the category,
+    for example *own items only (0)*. The list of categories shows the count of the whole branch.
+
+## 0.159.0
+
+### Added
+- **Sweeper at the end of the intro.** *Scheduler → Rules → Sweeper position*: *ends at the end of the intro* starts the sweeper just late enough to end exactly
+  when the vocals begin. With a 15 s intro and a 4 s sweeper it starts 11 s into the song. It is worked out for every song and sweeper from the intro marker,
+  when the song is about to start, so a changed marker or order is followed.
+  - The existing setting still decides first: if the sweeper is longer than the intro, it plays on its own, is skipped, or starts at the beginning of the song, as before.
+  - It also applies to the jingle or sweeper laid over the intro of a requested song.
+  - A sweeper dragged by hand in the Mix editor stays where it was put. The default is unchanged (starts at the beginning).
+
+## 0.158.0
+
+### Added
+- **Block groups in Commercial.** Breaks can be sorted into named, coloured groups on *Commercial → Block slots and delivery*, for example commercials at :10 and :40 and
+  short programs at :25. Each campaign selects the group it uses.
+  - A campaign never goes into a break of another group, even if its own breaks are full, empty or missing.
+  - Each group has its own block length, number of spots, block intro and outro, and HARD timing.
+  - The *Ad block* clock element can select the group. Its number counts within the group, so existing clocks do not shift.
+  - The block has the name of its group in the playlist. The campaign list and the reports can be filtered by group.
+  - Existing breaks and campaigns stay together in the default group.
+- **F2 opens the item editor** for the item selected in the library or the playlist, next to Ctrl+E. Both can be changed under *Shortcuts*; if F2 is already used for
+  something else, that stays. It also works in the library of the remote editor.
+- **Full-screen item editor**: the *Full screen* button or F11, with a larger waveform. The program remembers it.
+- **More in the Info panel**: genre, tempo, key, energy, all categories, loudness, number, client, talent, comment, number of plays (all, 7 and 30 days), last airing, number of
+  requests, date added, validity.
+
+### Changed
+- With *Selected*, the Info panel also shows the item selected in the playlist, not only in the library.
+
+Database schema 46 (updated by itself at the first start).
+
 ## 0.157.0
 
 ### Added

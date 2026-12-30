@@ -197,11 +197,25 @@ void CartButton::paintEvent(QPaintEvent *)
         text(QRectF(r.left() + x, r.top() + 6, std::max(0.0, room), 16), Qt::AlignLeft | Qt::AlignTop, QFontMetrics(small).elidedText(cart_.rotating > 1 ? cartno::format(cart_.cartNo, 0) + QStringLiteral(" · ") + TR("%1 v.").arg(cart_.rotating) : cartno::format(cart_.cartNo, cart_.version), Qt::ElideRight, int(room)));
         p.setFont(mono);
     }
-    p.setPen(playing_ ? fg : dim);
-    const qint64 shown = playing_ ? std::max<qint64>(0, cart_.durationMs - posMs_) : cart_.durationMs;
-    QString time = QStringLiteral("%1:%2").arg(shown / 60000).arg(shown / 1000 % 60, 2, 10, QLatin1Char('0'));
-    if (playing_) time = QStringLiteral("−%1.%2").arg(time).arg(shown / 100 % 10);
-    text(r.adjusted(8, 5, -8, -6), Qt::AlignRight | Qt::AlignTop, time);
+    // Fent jobbra lejátszás közben a hátralévő idő; a teljes hossz a felirat alatt mindig látszik.
+    auto mmss = [](qint64 ms) { return QStringLiteral("%1:%2").arg(ms / 60000).arg(ms / 1000 % 60, 2, 10, QLatin1Char('0')); };
+    if (playing_) {
+        p.setPen(fg);
+        const qint64 left = std::max<qint64>(0, cart_.durationMs - posMs_);
+        text(r.adjusted(8, 5, -8, -6), Qt::AlignRight | Qt::AlignTop, QStringLiteral("−%1.%2").arg(mmss(left)).arg(left / 100 % 10));
+    }
+    const bool showLen = cart_.durationMs > 0 && !missing_ && r.height() >= 52;
+    if (showLen) {
+        QFont lf = mono;
+        lf.setPixelSize(11);
+        p.setFont(lf);
+        p.setPen(dim);
+        text(QRectF(r.left() + 8, r.bottom() - 17, r.width() - 16, 14), Qt::AlignHCenter | Qt::AlignVCenter, mmss(cart_.durationMs));
+        p.setFont(mono);
+    } else if (!playing_ && cart_.durationMs > 0) {           // alacsony gomb vagy hiányzó fájl: a hossz fent jobbra
+        p.setPen(dim);
+        text(r.adjusted(8, 5, -8, -6), Qt::AlignRight | Qt::AlignTop, mmss(cart_.durationMs));
+    }
 
     // Hiányzó hangfájl: piros sáv alul, felirattal.
     if (missing_) {
@@ -222,7 +236,7 @@ void CartButton::paintEvent(QPaintEvent *)
     label.setWeight(QFont::DemiBold);
     p.setFont(label);
     p.setPen(fg);
-    const QRectF textRect = r.adjusted(8, 24, -8, -14);
+    const QRectF textRect = r.adjusted(8, 24, -8, showLen ? -19 : -14);
     const QFontMetrics fm(label);
     const int lines = std::max(1, int(textRect.height()) / fm.lineSpacing());
     QStringList out;

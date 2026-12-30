@@ -891,6 +891,7 @@ private:
     int emergencyTick_ = 0;
     QString emergencyWhy_;
     qint64 lastSoundMs_ = 0;
+    qint64 soundCheckedMs_ = 0;           // a hangszint utolsó mérése: a csend eddig ítélhető meg (a fő szál elakadása nem csend)
     QElapsedTimer upTime_ = [] { QElapsedTimer t; t.start(); return t; }();
     QToolButton *tabLive_ = nullptr, *tabSched_ = nullptr, *tabMix_ = nullptr, *tabEvents_ = nullptr, *tabMixdown_ = nullptr;
     TimedEventsPage *eventsPage_ = nullptr;
@@ -1043,6 +1044,13 @@ private:
     // Ráfektetett elemek
     struct OverlayVoice { int rowId = -1; int logId = 0; double duckGain = 1.0; };
     OverlayVoice ovl_[eter::Engine::kOverlayVoices];
+    // A ráfektetett elem kezdete a bejövő elem kezdetéhez képest. Az ütemező sweepere „az intró végére” beállításnál úgy indul, hogy az intró végén
+    // (az ének kezdetén) érjen véget; kézzel megadott eltolásnál az marad.
+    qint64 overlayStartMs(const Row &ovl, const Row *next) const;
+    // A ráfektetett elem (sweeper) a közvetlenül utána álló számhoz tartozik. Beszúrásnál a hely a hozzá tartozó ráfektetések elé kerül,
+    // hogy ne kerüljön közéjük más szám; kivételnél a ráfektetés is kimarad.
+    int beforeOverlays(int index) const;
+    QVector<int> overlaysOf(int index) const;
     bool overlayTargets(int index, int *a, int *c) const;   // aktív ráfektetés: az előtte (a) és utána (c) álló elem
     bool overlayActive(int index) const { return overlayTargets(index, nullptr, nullptr); }
     void runOverlays();
@@ -1399,6 +1407,8 @@ private:
     void onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem);
     bool queueRequest(const WebRequest &r);
     int requestInsertIndex(const Item &item, bool *moved = nullptr, qint64 extraMs = 0) const;
+    bool infoFromList_ = false;                          // az Infó panel „Kijelölt” módja: a playlist vagy a hangtár kijelölése az utolsó
+    int infoRow_ = -1;
     // Hook-ajánló (MainWindowHooks.cpp)
     struct HookWork;
     QString hookDir() const;

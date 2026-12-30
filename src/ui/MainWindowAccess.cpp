@@ -66,7 +66,7 @@ void MainWindow::setupAccess()
     ids(A::Mode, {QStringLiteral("mode")});
     ids(A::Playlist, {QStringLiteral("fix_auto"), QStringLiteral("hard_time"), QStringLiteral("quick_vt"), QStringLiteral("undo"), QStringLiteral("redo")});
     ids(A::Emergency, {QStringLiteral("emergency_play")});
-    ids(A::LibEdit, {QStringLiteral("import_files"), QStringLiteral("import_folder"), QStringLiteral("item_edit"), QStringLiteral("categories"), QStringLiteral("missing_library")});
+    ids(A::LibEdit, {QStringLiteral("import_files"), QStringLiteral("import_folder"), QStringLiteral("item_edit"), QStringLiteral("item_edit_2"), QStringLiteral("categories"), QStringLiteral("missing_library")});
     ids(A::System, {QStringLiteral("streams_start"), QStringLiteral("streams_stop"), QStringLiteral("settings_export"), QStringLiteral("settings_import"),
                     QStringLiteral("settings_restore"), QStringLiteral("wizard"), QStringLiteral("backup_restart")});
     A::tag(offAirAction_, A::Mode);

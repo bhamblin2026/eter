@@ -105,7 +105,8 @@ CREATE TABLE items (
     -- statisztika, az ismétlési szabályokhoz
     added_at       INTEGER NOT NULL DEFAULT (unixepoch()),
     last_played_at INTEGER,
-    play_count     INTEGER NOT NULL DEFAULT 0
+    play_count     INTEGER NOT NULL DEFAULT 0,
+    request_count  INTEGER NOT NULL DEFAULT 0    -- ennyiszer kérték (a web_requests lezárt sorai egy hét után törlődnek)
 ) STRICT;
 
 CREATE INDEX idx_items_category    ON items(category_id, enabled);
@@ -128,6 +129,18 @@ CREATE TABLE clocks (
     id    INTEGER PRIMARY KEY,
     name  TEXT NOT NULL UNIQUE,
     color TEXT
+) STRICT;
+
+-- Blokkcsoportok: a kampány csak a saját csoportja blokkhelyeire kerülhet; ad_group_id NULL = az alapcsoport (beállításai: settings, ad_block_…)
+CREATE TABLE ad_groups (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    color         TEXT NOT NULL DEFAULT '#5cb0ff',
+    max_s         INTEGER NOT NULL DEFAULT 180,
+    max_n         INTEGER NOT NULL DEFAULT 6,
+    ad_intro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    ad_outro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    hard          INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 -- Hook-ajánlók a playlistben: miből készül a hangjuk (a számok a soruk után következők)
@@ -170,6 +183,7 @@ CREATE TABLE clock_slots (
     hook_sfx_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
     hook_outro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,          -- záró jingle
     hook_outro_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    ad_group_id    INTEGER REFERENCES ad_groups(id) ON DELETE CASCADE,        -- ads: ennek a blokkcsoportnak az item_count-odik helye
     UNIQUE (clock_id, position),
     CHECK ( (slot_type = 'item' AND item_id IS NOT NULL)
          OR (slot_type IN ('category','fill') AND category_id IS NOT NULL)
@@ -464,9 +478,9 @@ CREATE TABLE clock_injects (
 -- spotjaik (forgatva), a blokkhelyek (weekday 0 = minden nap, 1–7 = hétfő–vasárnap saját beállítása), a playlist
 -- reklámsorai és ami adásba ment (teljesülés, adásigazolás).
 -- ---------------------------------------------------------------------
-CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0, sector TEXT NOT NULL DEFAULT '', category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL) STRICT;
+CREATE TABLE ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#f5a524', start_date TEXT NOT NULL, end_date TEXT NOT NULL, min_gap_min INTEGER NOT NULL DEFAULT 20, position INTEGER NOT NULL DEFAULT 0 CHECK (position IN (0,1,2)), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), grid TEXT NOT NULL DEFAULT '', rot INTEGER NOT NULL DEFAULT 0, sector TEXT NOT NULL DEFAULT '', category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL, ad_group_id INTEGER REFERENCES ad_groups(id) ON DELETE RESTRICT) STRICT;
 CREATE TABLE ad_campaign_spots (campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, position INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (campaign_id, item_id)) STRICT;
-CREATE TABLE ad_places (weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 7), hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23), minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59), PRIMARY KEY (weekday, hour, minute)) STRICT;
+CREATE TABLE ad_places (weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 7), hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23), minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59), ad_group_id INTEGER REFERENCES ad_groups(id) ON DELETE CASCADE, PRIMARY KEY (weekday, hour, minute)) STRICT;
 CREATE TABLE ad_entries (entry_id INTEGER PRIMARY KEY REFERENCES playlist_entries(id) ON DELETE CASCADE, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, due_at INTEGER, expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0,1))) STRICT;
 CREATE TABLE ad_plays (id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE, item_id INTEGER, aired_at INTEGER NOT NULL) STRICT;
 CREATE INDEX idx_ad_plays ON ad_plays (campaign_id, aired_at);
@@ -505,6 +519,6 @@ CREATE TABLE cart_rotation (
     state     TEXT NOT NULL DEFAULT ''          -- JSON: hol tart
 ) STRICT;
 
-PRAGMA user_version = 45;
+PRAGMA user_version = 46;
 
 COMMIT;

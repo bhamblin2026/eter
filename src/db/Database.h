@@ -303,6 +303,7 @@ struct ClockSlot {
     int count = 1;
     int fixedOffsetS = -1;          // −1 = folytatólagos
     int energyMin = 0, energyMax = 0;   // a választható elemek energiája; 0 = nincs korlát
+    int adGroupId = 0;              // „ads”: melyik blokkcsoport helyei között sorszám a count
     bool backtime = false;          // „ads”: a blokk a következő fix pontnál (vagy az óra végén) ér véget (visszaidőzítés)
     bool ownOnly = false;           // „category”/„fill”: csak a kategória saját elemei (különben az egész ága, az alkategóriákkal)
     bool upToFit = false;           // „category”: legfeljebb count darab, de csak amennyi a következő fix pontig elfér
@@ -340,6 +341,20 @@ struct ClockInject {
 };
 
 // Reklámkampány: érvényesség, heti rács (nap × óra adásszám), a spotjai (forgatva) és a blokkon belüli helye.
+// Blokkcsoport: a blokkhelyek és a kampányok egy-egy csoporthoz tartoznak, és a kampány csak a saját csoportja blokkjaiba kerülhet
+// (például reklám :10 és :40, rövid műsorok :25). A 0-s az alapcsoport: a beállításai a settings táblában vannak (ad_block_…). 46. séma.
+struct AdGroup {
+    int id = 0;
+    QString name, color = QStringLiteral("#f5a524");
+    int maxBlockS = 180, maxSpots = 6;
+    int introItem = 0, outroItem = 0;
+    bool hardFixed = false;
+    bool named = true;              // az alapcsoportnál: kapott-e saját nevet
+    QString blockTitle(int hour, int minute) const;      // a blokk neve a playlistben („REKLÁMBLOKK 10:40”, „RÖVID MŰSOROK 10:25”)
+};
+
+struct AdPlace { int minute = 0, group = 0; };
+
 struct AdCampaign {
     int id = 0;
     QString name, client, color = QStringLiteral("#f5a524");
@@ -351,6 +366,7 @@ struct AdCampaign {
     QByteArray grid;                // 7 × 24 adásszám (0–9), hétfő 0 órától
     int rot = 0;                    // a spotok forgatásának állása
     QVector<int> spots;             // hangtárelemek, sorrendben
+    int groupId = 0;                // blokkcsoport; 0 = az alapcsoport (46. séma)
     int categoryId = 0;             // ha meg van adva: adásonként egy véletlen elem ebből a kategóriából (a spots ilyenkor nem számít; 44. séma)
     int at(int weekday0, int hour) const       // weekday0: 0 hétfő … 6 vasárnap
     {
@@ -462,7 +478,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 45;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 46;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -553,6 +569,8 @@ public:
     QHash<int, int> extraCategoryCounts();          // kategória → hány elem van benne további kategóriaként
     // Az elem szerkesztőjéhez: album és év (ezek nincsenek az Item-ben), az adatok és a jelölőpontok mentése.
     void itemExtra(int id, QString *album, int *year);
+    struct ItemStats { int plays7 = 0, plays30 = 0, requests = 0; qint64 lastRequestAt = 0; };
+    ItemStats itemStats(int id);         // az Infó panelhez
     void updateItemDetails(int id, int categoryId, const QString &title, const QString &artist, const QString &album, int year);
     // Figyelt mappák (core/FolderWatch): az elemek ezekben a mappákban (id, útvonal, méret, módosítási idő, hossz).
     QVector<struct WatchedFile> filesUnder(const QStringList &folders);
@@ -783,7 +801,15 @@ public:
     // Blokkhelyek: weekday 0 = minden nap, 1–7 = hétfő–vasárnap saját beállítása; óránként a percek.
     QHash<int, QVector<int>> adPlaces(int weekday);      // óra → percek (rendezve)
     bool adPlacesOwn(int weekday);                       // van-e saját beállítása a napnak
-    void setAdPlaces(int weekday, const QHash<int, QVector<int>> &places, bool own = true);
+    // groups: óra × 60 + perc → csoport (ami nincs benne: az alapcsoporté)
+    void setAdPlaces(int weekday, const QHash<int, QVector<int>> &places, bool own = true, const QHash<int, int> &groups = {});
+    QHash<int, int> adPlaceGroups(int weekday);          // óra × 60 + perc → csoport, csak ahol nem az alapcsoport
+    QVector<AdPlace> adPlaceListAt(const QDate &day, int hour);      // az adott napra érvényes helyek, a csoportjukkal
+    QVector<AdGroup> adGroups();                         // elöl az alapcsoport (id 0)
+    AdGroup adGroup(int id);
+    int addAdGroup(const AdGroup &g);
+    void updateAdGroup(const AdGroup &g);
+    bool deleteAdGroup(int id, QString *err = nullptr);  // csak kampány nélkül; a blokkhelyei és az órasémák rá mutató elemei törlődnek
     QVector<int> adPlacesAt(const QDate &day, int hour); // az adott napra érvényes percek
     void markAdEntry(int entryId, int campaignId, qint64 dueAt = 0);
     QHash<int, int> adEntryCampaigns(const QVector<int> &entryIds);   // sor → kampány

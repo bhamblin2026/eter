@@ -109,6 +109,8 @@ public:
     void renumbered(int before, int now) { if (item_.id == before) item_.id = now; }   // távoli szerkesztő: a playout más azonosítót adott
     bool dirty() const { return dirty_; }
     void releasePreview();                     // más kezdett előhallgatást a közös csatornán
+    void toggleFull();                         // teljes képernyő be / ki; megjegyzi
+    QPushButton *full_ = nullptr;
     void suggestHook();                        // a hook helyének keresése a háttérben
     void trimSilence();                        // kezdőpont az első hangra (nem zenénél az outro a hallható végére)
     // Fejlesztői ellenőrzéshez

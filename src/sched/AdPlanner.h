@@ -11,6 +11,7 @@
 
 struct AdBlockPlan {
     int minute = 0;                         // a blokkhely az órán belül
+    int group = 0;                          // blokkcsoport (AdGroup): csak a saját csoportja kampányai kerülhetnek bele
     struct Spot { int itemId = 0, campaignId = 0; qint64 ms = 0; };
     QVector<Spot> spots;
     qint64 lengthMs() const { qint64 s = 0; for (const Spot &x : spots) s += x.ms; return s; }
@@ -36,10 +37,13 @@ public:
     int unplaced() const { return unplaced_; }   // ennyi kért adás nem fért el (nincs blokkhely, távolság, hossz)
     void commitRotation();                       // a spotok forgatásának állása az adatbázisba
     const AdSettings &settings() const { return set_; }
+    const AdGroup &group(int id) const;          // a csoport beállításai (ismeretlen: az alapcsoporté)
+    static int nthOf(const QVector<AdBlockPlan> &blocks, int group, int n);      // a csoport n. (1…) blokkjának indexe; −1: nincs
 
 private:
     Database *db_;
     AdSettings set_;
+    QVector<AdGroup> groups_;
     QVector<AdCampaign> camps_;
     QHash<int, int> rot_;
     QHash<int, Item> items_;

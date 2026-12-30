@@ -98,6 +98,7 @@ private:
     void editInjects();
     void fixOverflow();
     QVector<ClockSlot> slots_;
+    QHash<int, int> categoryCount_;                // ugyanígy: bekapcsolt elemek száma (−azonosító: a saját elemeié)
     QHash<int, qint64> categoryAvgMs_;             // mint az ütemező készlete: kategória az egész ágával; −azonosító: csak a saját elemei
     bool avgReady_ = false;
     qint64 slotAvgMs(const ClockSlot &s) const;    // a sor egy elemének becsült hossza
@@ -117,12 +118,14 @@ private:
     QLabel *slotHint_;
     QLabel *slotAdLabel_ = nullptr;                 // „Reklámblokk” elem: a blokkhely sorszáma és a visszaidőzítés
     QSpinBox *slotAdBlock_ = nullptr;
+    QComboBox *slotAdGroup_ = nullptr;               // melyik blokkcsoport helye (csak ha van több csoport)
     QCheckBox *slotBack_ = nullptr;
     class QLineEdit *slotNote_ = nullptr;           // „Jegyzet”: a felirat
     // „Hook-ajánló”: számok, a részlet hossza, csak a megjelöltek; nyitó jingle, effekt, záró jingle (elem vagy kategória).
     QWidget *slotHookBox_ = nullptr;
     QSpinBox *slotHookCount_ = nullptr, *slotHookLen_ = nullptr;
     QCheckBox *slotHookMarked_ = nullptr;
+    class QDoubleSpinBox *slotHookFade_ = nullptr;      // a hookok kiúszása (minden hook-ajánlóra: settings hook_fade_ms)
     QComboBox *slotHookSrc_[3] = {};
     void pickHookItem(int which);
     QComboBox *slotSweeper_ = nullptr;              // sweeper az ide vezető átmenetre

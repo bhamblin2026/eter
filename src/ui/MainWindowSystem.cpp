@@ -45,7 +45,9 @@ QString MainWindow::emergencyReason() const
     QSettings s;
     const int secs = s.value(QStringLiteral("emergency/silenceS"), 10).toInt();
     if (secs > 0 && mode_ == Auto && !playoutHeld_ && hadPlayback_ && !stoppedByUser_ && !micOn_ && lastSoundMs_ > 0) {
-        const qint64 quiet = QDateTime::currentMSecsSinceEpoch() - lastSoundMs_;
+        // A csend a hangszint utolsó méréséig számít. Ha a fő szál közben elakadt (például egy lassú adatbázis-lekérdezés miatt),
+        // az elakadás ideje nem csend: a hang a háttérben szólt, a csúcsértékét a következő mérés hozza.
+        const qint64 quiet = std::max(soundCheckedMs_, lastSoundMs_) - lastSoundMs_;
         // Természetes lejátszásnál a felvétel csendje szándékos: legalább egy percig nem riaszt.
         const Row *air = onAirPlayer() >= 0 ? const_cast<MainWindow *>(this)->rowById(players_[onAirPlayer()]->rowId) : nullptr;
         if (quiet >= (air && air->natural ? std::max(60, secs) : secs) * 1000LL) return TR("csend az adásban %1 mp óta").arg(quiet / 1000);

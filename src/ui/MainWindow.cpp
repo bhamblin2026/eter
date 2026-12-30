@@ -822,6 +822,8 @@ void MainWindow::buildUi()
     });
     connect(library_, &LibraryPanel::selectionTouched, this, [this] {
         lastSelectionInLibrary_ = true;
+        infoFromList_ = false;
+        infoRow_ = -1;
         if (info_) info_->selectionChanged();
     });
     connect(library_, &LibraryPanel::infoRequested, this, &MainWindow::toggleInfoWindow);
@@ -1726,8 +1728,20 @@ QWidget *MainWindow::buildPlaylistPanel()
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] {
         lastSelectionInLibrary_ = false;
         updateSelectionInfo();
+        // A lista újraépítése ugyanazt a sort jelöli ki: az nem új kijelölés.
+        if (const int id = selectedRowId(); id >= 0 && id != infoRow_) {
+            infoRow_ = id;
+            infoFromList_ = true;
+            if (info_) info_->selectionChanged();
+        }
     });
-    connect(table_, &QTableWidget::cellPressed, this, [this] { lastSelectionInLibrary_ = false; });
+    connect(table_, &QTableWidget::cellPressed, this, [this](int v, int) {
+        lastSelectionInLibrary_ = false;
+        if (v < 0 || v >= view_.size() || view_[v].kind != ViewRow::Item) return;      // a már kijelölt sorra kattintva is
+        infoRow_ = rows_[view_[v].row].id;
+        infoFromList_ = true;
+        if (info_) info_->selectionChanged();
+    });
     // Blokkfejléc: kattintásra kinyílik vagy becsukódik (a dupla kattintás egynek számít).
     connect(table_, &QTableWidget::cellClicked, this, [this](int v, int) {
         if (v < 0 || v >= view_.size()) return;
@@ -2559,7 +2573,8 @@ void MainWindow::tick()
             }
         }
     }
-    if (std::max({playerPeak[0], playerPeak[1], playerPeak[2], otherPeak}) > 0.0018f) lastSoundMs_ = QDateTime::currentMSecsSinceEpoch();   // −55 dBFS
+    soundCheckedMs_ = QDateTime::currentMSecsSinceEpoch();
+    if (std::max({playerPeak[0], playerPeak[1], playerPeak[2], otherPeak}) > 0.0018f) lastSoundMs_ = soundCheckedMs_;   // −55 dBFS
     audioGuardTick();
     hookTick();
     guardDeadAir(playerPeak, otherPeak);
@@ -2650,6 +2665,28 @@ int MainWindow::nextPlayableAfter(int index) const
 
 // ------------------------------------------------------- ráfektetett elemek
 
+qint64 MainWindow::overlayStartMs(const Row &b, const Row *c) const
+{
+    // Az ütemező sweepere és a kért szám elé tett jingle vagy sweeper (a kézzel ráfektetett elem nem).
+    if (!(b.scheduled || requestJingles_.contains(b.id)) || b.overlayOffsetMs != 0 || !c || !(c->item.kind.isEmpty() || c->item.kind == QLatin1String("music"))) return b.overlayOffsetMs;
+    if (db_->setting("sweeper_align", "start") != QLatin1String("intro_end")) return 0;
+    return Scheduler::sweeperIntroEndMs(b.item, c->item);
+}
+
+int MainWindow::beforeOverlays(int index) const
+{
+    while (index > 0 && index <= rows_.size() && rows_[index - 1].overlay) --index;
+    return index;
+}
+
+QVector<int> MainWindow::overlaysOf(int index) const
+{
+    QVector<int> out;
+    for (int j = index - 1; j >= 0 && rows_[j].overlay; --j)
+        if (rows_[j].live()) out << rows_[j].id;
+    return out;
+}
+
 bool MainWindow::overlayTargets(int index, int *a, int *c) const
 {
     if (index < 0 || index >= rows_.size()) return false;
@@ -2661,8 +2698,10 @@ bool MainWindow::overlayTargets(int index, int *a, int *c) const
     // A kihagyott sorokat átlépi: azok nem szólnak.
     for (int j = index - 1; j >= 0; --j)
         if (!rows_[j].overlay && !rows_[j].parked) { ai = j; break; }
+    // A célja a közvetlenül utána álló szám; ha az kimaradt (parkol, kihagyva), a ráfektetés sem szól – egy másik számra sem.
     for (int j = index + 1; j < rows_.size(); ++j) {
-        if (rows_[j].overlay || rows_[j].parked) continue;
+        if (rows_[j].overlay) continue;
+        if (rows_[j].parked) break;
         const Row::State st = rows_[j].state;
         if (st == Row::Pending || st == Row::Cued || st == Row::Playing) ci = j;
         break;
@@ -2783,7 +2822,8 @@ void MainWindow::runOverlays()
                 return;
             }
         }
-        const qint64 offsetFrames = b.overlayOffsetMs * eter::kRate / 1000;
+        const qint64 startMs = overlayStartMs(b, &c);
+        const qint64 offsetFrames = startMs * eter::kRate / 1000;
         bool go = false;
         if (c.state == Row::Playing && c.player >= 0) {
             // A bejövő elem már szól: a mix ponthoz (az ő kezdetéhez) képest indul.
@@ -2797,8 +2837,8 @@ void MainWindow::runOverlays()
                 refreshTable();
                 return;
             }
-            go = b.overlayOffsetMs <= 0 || elapsed >= offsetFrames;
-        } else if (b.overlayOffsetMs < 0 && ai >= 0 && rows_[ai].state == Row::Playing && rows_[ai].player >= 0
+            go = startMs <= 0 || elapsed >= offsetFrames;
+        } else if (startMs < 0 && ai >= 0 && rows_[ai].state == Row::Playing && rows_[ai].player >= 0
                    && c.state == Row::Cued && c.player >= 0) {
             // A mix pont előtt induló elem: a kimenő elem tervezett mix pontjához képest.
             const qint64 mix = planFor(rows_[ai].player, c.player).mixOutFrames;
@@ -3713,9 +3753,13 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
     p->setFont(monoSmall);
     p->setPen(sub);
     QString note = row.item.introLenMs() > 0 ? TR("intro %1").arg(mmss(row.item.introLenMs())) : row.item.categoryName;
-    if (row.overlay)
-        note = TR("mix %1 mp").arg((row.overlayOffsetMs > 0 ? QStringLiteral("+") : row.overlayOffsetMs < 0 ? QStringLiteral("−") : QString())
-                                   + i18n::locale().toString(std::llabs(row.overlayOffsetMs) / 1000.0, 'f', 1));
+    if (row.overlay) {
+        int ci = -1;
+        overlayTargets(i, nullptr, &ci);
+        const qint64 off = overlayStartMs(row, ci >= 0 ? &rows_[ci] : nullptr);
+        note = TR("mix %1 mp").arg((off > 0 ? QStringLiteral("+") : off < 0 ? QStringLiteral("−") : QString()) + i18n::locale().toString(std::llabs(off) / 1000.0, 'f', 1));
+        if (off != row.overlayOffsetMs) note += QStringLiteral(" · ") + TR("az ének előtt");
+    }
     const ClockTrans rowTrans = effTrans(row);
     if (!row.overlay && !rowTrans.isAuto()) {
         // Az óraséma (vagy az elem, a kategória) szerinti átmenet (rövid felirat; a teljes leírás a sor súgójában).
@@ -5302,7 +5346,7 @@ void MainWindow::updateMixPairs()
             if (ovl >= 0) {
                 p.ovlEntry = rows_[ovl].id;
                 p.ovlItem = rows_[ovl].item;
-                p.ovlOffsetMs = rows_[ovl].overlayOffsetMs;
+                p.ovlOffsetMs = overlayStartMs(rows_[ovl], &r);
                 p.ovlDuckDb = rows_[ovl].overlayDuckDb;
             }
             p.fromEntry = rows_[prev].id;
@@ -5647,7 +5691,7 @@ bool MainWindow::dropShortBeforeFixed()
     moveAds();
     trimHistory();
     persistOrder();
-    const int at = indexOfRow(fixedId);
+    const int at = beforeOverlays(indexOfRow(fixedId));          // a fix elem sweepere elé: az a fix elemen marad
     appendItems({filler.id}, at, 0, {}, QStringLiteral("scheduler"));
     if (at >= 0 && at < rows_.size() && rows_[at].item.id == filler.id) {
         overrunKept_.insert(rows_[at].id);
@@ -7999,7 +8043,7 @@ void MainWindow::updateStartTimes()
         overlayTargets(r, &ai, &ci);
         QDateTime base;
         if (ci >= 0) base = rows_[ci].state == Row::Playing ? rows_[ci].startedAt : at[ci];
-        startText_[r] = base.isValid() ? base.addMSecs(rows_[r].overlayOffsetMs).toString("HH:mm:ss") : QStringLiteral("–");
+        startText_[r] = base.isValid() ? base.addMSecs(overlayStartMs(rows_[r], ci >= 0 ? &rows_[ci] : nullptr)).toString("HH:mm:ss") : QStringLiteral("–");
     }
     // A fejléc a blokk első, még le nem játszott elemének kezdését mutatja.
     for (int v = 0; v < view_.size() && v < table_->rowCount(); ++v) {
@@ -8162,7 +8206,9 @@ void MainWindow::focusPane(int pane)
 void MainWindow::runControl(const QString &id)
 {
     auto playerOf = [](const QString &id) { return int(id.back().toLatin1() - 'a'); };
-    if (id == QLatin1String("next")) {
+    if (id == QLatin1String("item_edit_2")) {
+        openItemEditor();
+    } else if (id == QLatin1String("next")) {
         nextNow();
     } else if (id == QLatin1String("stop_all")) {
         stopAll();
@@ -8274,7 +8320,12 @@ InfoWindow *MainWindow::infoWindow(bool create)
 {
     if (!info_ && create) {
         info_ = new InfoWindow(db_, artistInfo_, this, true);   // panel (Ablakok → Infó)
-        info_->setProviders([this] { return library_ ? library_->currentItem() : Item{}; },
+        info_->setProviders([this]() -> Item {
+                                // Ahol utoljára kijelöltek: a playlist sora vagy a hangtár eleme.
+                                if (infoFromList_)
+                                    if (const Row *r = rowById(infoRow_)) return r->item;
+                                return infoFromList_ || !library_ ? Item{} : library_->currentItem();
+                            },
                             [this]() -> Item {
                                 // Az adásban lévő elem; ha épp semmi nem szól, a készenlétben lévő.
                                 int p = onAirPlayer();
@@ -8608,18 +8659,23 @@ void MainWindow::applySchedule()
         changed = true;
     };
     // A [first, end) szakaszból a megadott sorok kihagyva előre kerülnek, `lead` (ha van) közvetlenül utánuk.
+    // A `lead` sweepere (közvetlenül előtte álló ráfektetése) vele marad, és vele szól.
     auto regroup = [&](int end, int leadId, auto shouldSkip) {
-        QVector<Row> skipped, kept;
+        QVector<Row> skipped, kept, leadOverlays;
         Row lead;
         bool hasLead = false;
+        const int li = leadId >= 0 ? indexOfRow(leadId) : -1;
+        const QVector<int> own = li >= 0 ? overlaysOf(li) : QVector<int>();
         for (int i = first; i < end; ++i) {
             Row row = rows_[i];
             if (row.id == leadId) { lead = row; hasLead = true; }
+            else if (own.contains(row.id)) leadOverlays.push_back(row);
             else if (shouldSkip(row)) { skip(row); skipped.push_back(row); }
             else kept.push_back(row);
         }
         int at = first;
         for (const Row &r : skipped) rows_[at++] = r;
+        for (const Row &r : leadOverlays) rows_[at++] = r;
         if (hasLead) rows_[at++] = lead;
         for (const Row &r : kept) rows_[at++] = r;
     };
@@ -8641,6 +8697,7 @@ void MainWindow::applySchedule()
             for (int i = first; i < fixedIndex; ++i)
                 if (!out(rows_[i])) kept << rows_[i].id;
             regroup(fixedIndex + 1, fixedId, out);
+            for (int o : overlaysOf(fixedIndex)) kept.removeAll(o);          // a fix elem sweepere előtte marad
             if (rows_[indexOfRow(fixedId)].groupId || (indexOfRow(fixedId) + kept.size() + 1 < rows_.size() && rows_[indexOfRow(fixedId) + kept.size() + 1].overlay))
                 moveRowsAfterFix(kept, fixedId);
             changed = true;

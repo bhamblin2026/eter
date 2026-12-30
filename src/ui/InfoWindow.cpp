@@ -9,7 +9,9 @@
 
 #include "Theme.h"
 #include "i18n.h"
+#include "core/MusicKey.h"
 #include "core/Vocal.h"
+#include "sched/Scheduler.h"
 #include "net/ArtistInfo.h"
 
 #include <QCheckBox>
@@ -215,7 +217,7 @@ InfoWindow::InfoWindow(Database *db, ArtistInfoService *info, QWidget *parent, b
         sl->addWidget(b);
         return b;
     };
-    srcSel_ = mk(TR("Kijelölt"), TR("A hangtárban kijelölt elem adatai"), "infoSelected");
+    srcSel_ = mk(TR("Kijelölt"), TR("A hangtárban vagy a playlistben utoljára kijelölt elem adatai"), "infoSelected");
     srcAir_ = mk(TR("Adásban"), TR("Mindig az éppen szóló elem adatai"), "infoOnAir");
     h->addWidget(sw);
     root->addWidget(head);
@@ -371,6 +373,10 @@ void InfoWindow::poll()
         rebuild();
         return;
     }
+    if (itemId_ > 0 && db_->item(itemId_).playCount != shownPlays_) {
+        rebuild();
+        return;
+    }
     // Lekérés közben: ha a sor kiürült (nem található, hiba), az állapot frissül.
     if (state_ == QLatin1String("loading") && info_) {
         const Item cur = db_->item(itemId_);
@@ -382,6 +388,7 @@ void InfoWindow::rebuild()
 {
     const Item it = itemId_ > 0 ? db_->item(itemId_) : Item{};
     if (itemId_ > 0 && !it.id) itemId_ = 0;
+    shownPlays_ = it.playCount;
     if (it.id && !requested_ && info_ && info_->anyEnabled()) {
         // A megjelenített elemhez a hiányzó adatok lekérése (a meglévőt nem kéri újra).
         info_->requestForInfo(it.id, false);
@@ -437,7 +444,7 @@ QWidget *InfoWindow::buildContent(const Item &it)
         state_ = QStringLiteral("empty");
         footer_->clear();
         if (source_ == OnAir) centered(TR("Most nem szól semmi"), TR("Amint egy elem adásba kerül, itt látszanak az adatai."), nullptr);
-        else centered(TR("Nincs kijelölt elem"), TR("Jelölj ki egy elemet a hangtárban, vagy válts az „Adásban” nézetre."), nullptr);
+        else centered(TR("Nincs kijelölt elem"), TR("Jelölj ki egy elemet a hangtárban vagy a playlistben, vagy válts az „Adásban” nézetre."), nullptr);
         return w;
     }
 
@@ -494,9 +501,45 @@ QWidget *InfoWindow::buildContent(const Item &it)
         r.add(TR("Előadó"), it.artist);
         r.add(TR("Album"), album, albumFrom);
         r.add(TR("Megjelent"), year > 0 ? QString::number(year) : QString(), yearFrom);
-        r.add(TR("Hossz"), it.durationMs > 0 ? mmss(it.durationMs) : QString());
-        r.add(TR("Kategória"), it.categoryName);
+        r.add(TR("Műfaj"), it.genre);
+        r.add(TR("Hossz"), it.durationMs > 0 ? mmss(it.durationMs) + (it.introLenMs() > 0 ? QStringLiteral(" · ") + TR("intró %1").arg(mmss(it.introLenMs())) : QString()) : QString());
+        // Minden kategória, a teljes útvonalával; elöl a fő.
+        QStringList cats;
+        for (int c : QVector<int>{it.categoryId} + it.extraCategories) {
+            const QString path = db_->categoryPath(c);
+            cats << (path.isEmpty() && c == it.categoryId ? it.categoryName : path);
+        }
+        cats.removeAll(QString());
+        cats.removeDuplicates();
+        r.add(cats.size() > 1 ? TR("Kategóriák") : TR("Kategória"), cats.join(QLatin1Char('\n')));
+        r.add(TR("Tempó"), it.bpm > 0 ? QStringLiteral("%1 BPM").arg(i18n::locale().toString(it.bpm, 'f', std::abs(it.bpm - std::round(it.bpm)) < 0.05 ? 0 : 1)) : QString());
+        r.add(TR("Hangnem"), mkey::both(it.musicKey));
+        r.add(TR("Energia"), it.energy > 0 ? Scheduler::energyName(it.energy) : QString());
         if (vocal::counts(it.vocal) || it.vocal == vocal::Instrumental) r.add(TR("Ének"), vocal::name(it.vocal));
+        r.add(TR("Hangosság"), it.lufs < 0 && it.lufs > -99 ? QStringLiteral("%1 LUFS").arg(i18n::locale().toString(it.lufs, 'f', 1)) : QString());
+        r.add(TR("Szám"), it.number());
+        r.add(TR("Ügyfél"), it.client);
+        r.add(TR("Bemondó"), it.talent);
+        r.add(TR("Megjegyzés"), it.comment);
+    }
+
+    // ---- Lejátszás és kérések ----
+    {
+        v->addWidget(separator());
+        v->addWidget(caption(TR("LEJÁTSZÁS ÉS KÉRÉSEK")));
+        const Database::ItemStats st = db_->itemStats(it.id);
+        auto when = [](qint64 t) { return i18n::locale().toString(eter::local(t), QLocale::ShortFormat); };
+        Rows r(v);
+        r.add(TR("Lejátszva"), it.playCount > 0 ? TR("%1 alkalommal").arg(it.playCount) : TR("még nem szólt"));
+        if (st.plays30 > 0) r.add(TR("Legutóbb"), TR("7 nap: %1 · 30 nap: %2").arg(st.plays7).arg(st.plays30));
+        r.add(TR("Utolsó adás"), it.lastPlayedAt > 0 ? when(it.lastPlayedAt) : QString());
+        r.add(TR("Kérve"), st.requests > 0 ? TR("%1 alkalommal").arg(st.requests) + (st.lastRequestAt > 0 ? QStringLiteral(" · ") + when(st.lastRequestAt) : QString()) : TR("még nem kérték"));
+        r.add(TR("Hozzáadva"), it.addedAt > 0 ? i18n::locale().toString(eter::local(it.addedAt).date(), QLocale::ShortFormat) : QString());
+        if (it.validFrom || it.validUntil) {
+            auto day = [](int d) { return d ? i18n::locale().toString(QDate(d / 10000, d / 100 % 100, d % 100), QLocale::ShortFormat) : QStringLiteral("…"); };
+            r.add(TR("Érvényes"), QStringLiteral("%1 – %2").arg(day(it.validFrom), day(it.validUntil)));
+        }
+        if (!it.enabled) r.add(TR("Állapot"), it.disabledReason.isEmpty() ? TR("kikapcsolva") : TR("kikapcsolva") + QStringLiteral(": ") + it.disabledReason);
     }
 
     // ---- Az előadó ----

@@ -61,6 +61,7 @@
 #include <QWheelEvent>
 #include <QScreen>
 #include <QSettings>
+#include <QShortcut>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QAbstractSpinBox>
@@ -551,6 +552,13 @@ void MarkerWave::mouseReleaseEvent(QMouseEvent *)
 }
 
 // ================================================================ ablak
+
+// A macOS-en a párbeszédablak teljes képernyője külön íróasztalt nyitna: ott a képernyőt kitöltő ablak.
+#ifdef Q_OS_MACOS
+static constexpr Qt::WindowState kFullState = Qt::WindowMaximized;
+#else
+static constexpr Qt::WindowState kFullState = Qt::WindowFullScreen;
+#endif
 
 ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemId, QWidget *parent)
     : QDialog(parent), db_(db), engine_(engine), cancel_(std::make_shared<std::atomic<bool>>(false))
@@ -1290,8 +1298,16 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     bottom->addWidget(clear);
     bottom->addWidget(another_);
     another_->setVisible(!db_->remoteHook);              // a távoli szerkesztő nem vesz fel fájlt a stúdió gépén
+    full_ = new QPushButton;
+    full_->setObjectName("itemFull");
+    connect(new QShortcut(QKeySequence(Qt::Key_F11), this), &QShortcut::activated, this, &ItemEditorDialog::toggleFull);
+    connect(full_, &QPushButton::clicked, this, &ItemEditorDialog::toggleFull);
+    bottom->addWidget(full_);
     bottom->addWidget(status_, 1);
     bottom->addWidget(cancel);
+    if (QSettings().value(QStringLiteral("ui/itemEditorFull"), false).toBool()) setWindowState(kFullState);
+    full_->setText(windowState() & kFullState ? TR("Kisebb ablak") : TR("Teljes képernyő"));
+    full_->setToolTip(TR("Az ablak a teljes képernyőn, nagyobb hullámformával (F11). A program megjegyzi."));
     bottom->addWidget(save_);
     saveClose_ = new QPushButton(TR("Mentés és bezárás"));
     saveClose_->setToolTip(TR("Elmenti a módosításokat, és bezárja az ablakot (Ctrl+Enter)"));
@@ -1314,7 +1330,7 @@ ItemEditorDialog::ItemEditorDialog(Database *db, eter::Engine *engine, int itemI
     // Kis képernyőn az ablak ne lógjon ki (a mentett vagy alapméret a képernyő szabad területéhez igazodik).
     QTimer::singleShot(0, this, [this] {
         const QScreen *sc = screen();
-        if (!sc) return;
+        if (!sc || windowState() & kFullState) return;
         const QRect avail = sc->availableGeometry();
         // Ha elfér, görgetősáv nélkül nyílik.
         const int full = height() - scroll_->height() + scroll_->widget()->minimumSizeHint().height();
@@ -1589,6 +1605,21 @@ void ItemEditorDialog::setCurrentMarker(int m)
         markerName_[i]->setFont(f);
         markerName_[i]->setText((i == m ? QStringLiteral("▸ ") : QString()) + markerName_[i]->text().remove(QStringLiteral("▸ ")));
     }
+}
+
+void ItemEditorDialog::toggleFull()
+{
+    const bool on = !(windowState() & kFullState);
+    setWindowState(on ? windowState() | kFullState : windowState() & ~kFullState);
+    QSettings().setValue(QStringLiteral("ui/itemEditorFull"), on);
+    full_->setText(on ? TR("Kisebb ablak") : TR("Teljes képernyő"));
+    if (!on) QTimer::singleShot(0, this, [this] {          // ha így nyílt, a normál méret kilóghat a képernyőről
+        const QScreen *sc = screen();
+        if (!sc || windowState() & kFullState) return;
+        const QRect a = sc->availableGeometry();
+        resize(std::min(width(), a.width() - 16), std::min(height(), a.height() - 48));
+        if (!a.contains(frameGeometry())) move(a.center() - QPoint(width() / 2, height() / 2));
+    });
 }
 
 void ItemEditorDialog::fitWidth()

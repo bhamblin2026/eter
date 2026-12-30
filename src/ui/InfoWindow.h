@@ -56,6 +56,7 @@ private:
     Provider selected_, onAir_;
     Source source_ = Selected;
     int itemId_ = 0;
+    int shownPlays_ = -1;               // ennyi lejátszással készült a kép: ha közben szólt, frissül
     QString artistKey_, state_ = QStringLiteral("empty");
     QCheckBox *onTop_;
     QToolButton *srcSel_, *srcAir_;

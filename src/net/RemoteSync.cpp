@@ -32,6 +32,7 @@ const QVector<Table> &tables()
         {QStringLiteral("categories"), QStringLiteral("id"), true, QStringLiteral("library")},
         {QStringLiteral("items"), QStringLiteral("id"), true, QStringLiteral("library")},
         {QStringLiteral("item_categories"), QStringLiteral("item_id"), false, QStringLiteral("library")},
+        {QStringLiteral("ad_groups"), QStringLiteral("id"), true, QStringLiteral("ads"), true},
         {QStringLiteral("ad_campaigns"), QStringLiteral("id"), true, QStringLiteral("ads"), true},
         {QStringLiteral("ad_campaign_spots"), QStringLiteral("campaign_id"), false, QStringLiteral("library")},
         // Napló: órasémák, heti rácsok, mentett playlistek, időzítések
@@ -70,14 +71,15 @@ QString reference(const QString &column)
         {QStringLiteral("hook_outro_category_id"), QStringLiteral("categories")}, {QStringLiteral("hook_outro_item"), QStringLiteral("items")}, {QStringLiteral("item_id"), QStringLiteral("items")},
         {QStringLiteral("clock_id"), QStringLiteral("clocks")}, {QStringLiteral("slot_id"), QStringLiteral("clock_slots")},
         {QStringLiteral("grid_id"), QStringLiteral("week_grids")}, {QStringLiteral("playlist_id"), QStringLiteral("saved_playlists")},
-        {QStringLiteral("saved_playlist_id"), QStringLiteral("saved_playlists")}, {QStringLiteral("campaign_id"), QStringLiteral("ad_campaigns")}};
+        {QStringLiteral("saved_playlist_id"), QStringLiteral("saved_playlists")}, {QStringLiteral("campaign_id"), QStringLiteral("ad_campaigns")},
+        {QStringLiteral("ad_group_id"), QStringLiteral("ad_groups")}, {QStringLiteral("ad_intro_item"), QStringLiteral("items")}, {QStringLiteral("ad_outro_item"), QStringLiteral("items")}};
     return h.value(column);
 }
 // Az ütemezés táblái (a hangtárén kívüliek): itt a szerkesztőben új sor ideiglenes azonosítót kap.
 static const QStringList &localIdTables()
 {
     static const QStringList l{QStringLiteral("clocks"), QStringLiteral("clock_slots"), QStringLiteral("clock_injects"), QStringLiteral("week_grids"),
-                               QStringLiteral("week_grid_periods"), QStringLiteral("saved_playlists"), QStringLiteral("timed_events"), QStringLiteral("ad_campaigns")};
+                               QStringLiteral("week_grid_periods"), QStringLiteral("saved_playlists"), QStringLiteral("timed_events"), QStringLiteral("ad_campaigns"), QStringLiteral("ad_groups")};
     return l;
 }
 const Table *table(const QString &name)
@@ -100,7 +102,7 @@ const QSet<QString> &mixColumns()
 // Ezeket a playout vezeti: a szerkesztőből nem jöhetnek.
 static const QSet<QString> &ownedColumns()
 {
-    static const QSet<QString> s{QStringLiteral("id"), QStringLiteral("play_count"), QStringLiteral("last_played_at"), QStringLiteral("added_at"),
+    static const QSet<QString> s{QStringLiteral("id"), QStringLiteral("play_count"), QStringLiteral("request_count"), QStringLiteral("last_played_at"), QStringLiteral("added_at"),
                                  QStringLiteral("file_size"), QStringLiteral("file_mtime"), QStringLiteral("rot")};
     return s;
 }
@@ -125,7 +127,7 @@ static const QStringList &scheduleKeys()
         for (const char *x : {"artist_separation_min", "title_separation_min", "artist_separators", "artist_groups", "rule_slow_max", "rule_jingle_max", "rule_energy_jump",
                               "rule_bpm_jump_pct", "rule_key", "rule_vocal_max", "rule_genre_max", "fixed_time_policy", "fix_adjust", "fix_fill_category", "fill_tolerance_s",
                               "fix_gap_fill", "fix_gap_over_s", "fix_auto_enabled", "fix_auto_follow", "stretch_on", "stretch_pct", "stretch_songs", "stretch_use", "hard_overrun", "hard_keep_pct", "hard_filler_category", "hard_early_s",
-                              "ads_never_drop", "soft_window_min", "soft_early_min", "soft_late_min", "soft_adjust", "auto_generate", "generate_ahead_hours", "generate_mode", "generate_at", "generate_days", "sweeper_intro_only",
+                              "ads_never_drop", "soft_window_min", "soft_early_min", "soft_late_min", "soft_adjust", "auto_generate", "generate_ahead_hours", "generate_mode", "generate_at", "generate_days", "sweeper_intro_only", "sweeper_align", "hook_fade_ms",
                               "daypart_starts", "active_week_grid"})
             k << QLatin1String(x);
         return k;
@@ -137,7 +139,7 @@ static const QStringList &adKeys()
     static const QStringList l = [] {
         QStringList k;
         for (const char *x : {"ad_block_max_s", "ad_block_max_n", "ad_block_intro", "ad_block_outro", "ad_one_per_client", "ad_one_per_sector", "ad_carry", "ad_block_hard",
-                              "ad_max_delay_min", "ad_sectors"})
+                              "ad_max_delay_min", "ad_sectors", "ad_group0_name"})
             k << QLatin1String(x);
         for (int d = 1; d <= 7; ++d) k << QStringLiteral("ad_places_own_%1").arg(d);
         return k;
@@ -316,7 +318,7 @@ static void refreshAfter(Database *db, const QSet<QString> &tbls, const QSet<int
     if (grids || has({"clocks", "clock_slots", "clock_slot_weights", "clock_injects", "ad_places"})) emit db->clocksChanged();
     if (has({"saved_playlists", "saved_playlist_items"})) emit db->savedPlaylistsChanged();
     if (has({"timed_events"})) emit db->timedEventsChanged();
-    if (has({"ad_campaigns", "ad_campaign_spots", "ad_places"})) emit db->adsChanged();
+    if (has({"ad_campaigns", "ad_campaign_spots", "ad_places", "ad_groups"})) emit db->adsChanged();
 }
 
 QString titleFor(Database *db, const QString &tbl, qint64 key, const QJsonArray &rows, const QStringList &c)
@@ -334,6 +336,7 @@ QString titleFor(Database *db, const QString &tbl, qint64 key, const QJsonArray 
     }
     if (tbl == QLatin1String("ad_places")) return TR("Blokkhelyek: %1").arg(key ? i18n::locale().dayName(int(std::clamp<qint64>(key, 1, 7))) : TR("Minden nap"));
     const QString name = rows.isEmpty() ? QString() : rowObject(c, rows[0].toArray()).value("name").toString();
+    if (tbl == QLatin1String("ad_groups")) return TR("Blokkcsoport: %1").arg(name);
     if (tbl == QLatin1String("ad_campaigns")) return TR("Kampány: %1").arg(name);
     if (tbl == QLatin1String("categories")) return TR("Kategória: %1").arg(name);
     if (tbl == QLatin1String("clocks")) return TR("Óraséma: %1").arg(name);

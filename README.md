@@ -79,6 +79,8 @@ for Icecast and a backup playout in one desktop application.
   for Discord bots, OBS scene switching or overlays, an ON AIR light. Settings → Webhooks.
 - **Mic (ON AIR) button**: a simple talkover switch on the on-air control (button, key F8, MIDI; toggle or
   push-to-talk): it ducks the players, logs the mic time, shows ON AIR at the clock and fires the mic webhooks.
+- **Sweeper at the end of the intro** (*Scheduler → Rules*): instead of the start of the song, a sweeper can be placed so that it ends exactly when the vocals begin,
+  worked out for every song and sweeper from the intro marker.
 - **Jingle or sweeper before a requested song**: a chosen item, or a random one from a category, played on its own or over the song's intro.
 - **Request flood protection**: a visitor can request one song per minute (by IP address, in the plugin and in Éter Web), Éter itself lets in only a few requests at a time (3 per 3 minutes by default, the rest wait on hold) and raises an alert if 50+ requests arrive within a minute, until the presenter clears it.
 - **Website (WordPress)**: with the Éter Radio plugin (`eter-radio-<version>.zip`, attached to each release) the site gets
@@ -111,7 +113,8 @@ for Icecast and a backup playout in one desktop application.
   item → "Overlay on the transition", or drag in the Mix editor (see below).
 - **Cartwall** in place of the library (the three tabs above the library: Library, Cartwall, Played items): coloured walls of instant-start buttons, filled from the library or
   from files, with its own output (by default it follows player A). Each wall has its own grid (up to 8 × 8), and each
-  button can have its own colour and size (normal, wide, tall or large).
+  button can have its own colour and size (normal, wide, tall or large). Each button shows its length under the label, and
+  its remaining time in the top corner while it plays.
 - **Artist info** from MusicBrainz (free), Wikipedia and TheAudioDB (*Settings → Artist info*, each optional): photo,
   country, years, genre and biography in the player; empty album and year filled in. The **Info panel**
   (library header *Info* button, *Windows → Info*, Ctrl+I) shows everything known about the selected or the
@@ -148,6 +151,8 @@ for Icecast and a backup playout in one desktop application.
   cartwall and song requests are panels that can be docked side by side, stacked, tabbed, resized, or popped out into
   windows of their own (also onto a second monitor). Layouts are saved by name, the default is the usual main window,
   and the layout can be locked during a show. Switched off, every panel stays fixed in the original layout.
+- **Block groups in Commercial**: named, coloured groups of breaks, for example commercials at :10 and :40 and short programs at :25. A campaign only uses the
+  breaks of its own group, and every group has its own limits, intro and outro.
 - **Hook promos in the clock**: a clock element with an intro jingle, hooks of the next 1–5 songs with an SFX between them, and an outro jingle. It is mixed
   from the songs that really follow and is redone when the order changes. Mark the hooks in the item editor (*Hook in*, *Hook out*), or let the program find them.
 - **Weighted categories and injection in the clock**: a slot can draw from several categories in given percentages

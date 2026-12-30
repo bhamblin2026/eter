@@ -225,6 +225,25 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
   a készenlétben álló lejátszó újratölt, a szóló és az 5 mp-en belül induló sorhoz nem nyúl. Üres `sig`: még csak helyőrző csend, nem mehet adásba.
 - A hook nem lejátszás: a számok statisztikája és ismétlési szabálya nem változhat tőle.
 
+## Blokkcsoportok (0.158.0, 46. séma)
+- `ad_groups`; `ad_group_id` a kampányokon, a blokkhelyeken és az óraséma „ads” sorain. NULL / 0 = az alapcsoport, amelynek a beállításai a `settings` táblában vannak (`ad_block_…`, `ad_group0_name`).
+- A kampány SOHA nem kerülhet másik csoport blokkjába (tele, üres vagy hiányzó blokknál sem): `AdPlanner::planHour` csak az `own` helyekkel dolgozik.
+- Az óraséma sorszáma a csoporton belül értendő (`AdPlanner::nthOf`), blokkot index szerint ne keress. A blokk neve: `AdGroup::blockTitle`.
+- Hossz, spotszám, intró, zárás, HARD: a csoporté (`Database::adGroup`), nem az `AdSettings`-é. Csoport csak kampány nélkül törölhető.
+- `items.request_count`: a kérések száma (a `web_requests` lezárt sorai egy hét után törlődnek).
+
+## Sweeper az intró végén (0.159.0)
+- `sweeper_align`: `start` (alap) vagy `intro_end`. A ráfektetett elem tényleges kezdete: `MainWindow::overlayStartMs` (lejátszás, kezdési idő, mini mix) – ne a nyers `overlayOffsetMs`-t használd.
+- Csak az ütemező sorára és a kért szám elé tett elemre vonatkozik, és csak 0 eltolásnál; a kézi eltolás marad. Hossz: `Scheduler::sweeperIntroEndMs` (a sweeper teljes hossza).
+- A „csak intróra” / „kimarad” beállítás változatlanul előbb dönt arról, hogy ráfekszik-e.
+
+## Ráfektetett elem és a száma (0.159.3)
+- A sweeper (ráfektetés) a közvetlenül utána álló számé. Ha az parkol vagy kimaradt, a sweeper sem szól (`overlayTargets`), másik számra sem.
+- Fix pont elé beszúrás: `beforeOverlays(index)`, hogy a fix szám sweepere a fix számon maradjon. Kivételnél `overlaysOf(index)` is kimarad (és vele jön vissza).
+- A fix elem sweepere a fix elemmel szól: a fix pont előtti kihagyások (`applySchedule` regroup, `rowsPastFix`, `dropOrphanJingles`) nem veszik ki.
+- `dropItemsCache()`-t írás után ne hívd: szerveren nagy hangtárnál a teljes újratöltés másodpercekig fogja a fő szálat. Az `items()` a saját írásokat (`itemWriteCount`) elemenként veszi át.
+- A vészhelyzeti csendfigyelő csak a hangszint utolsó méréséig (`soundCheckedMs_`) számol: a fő szál elakadása nem csend.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

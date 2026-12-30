@@ -565,7 +565,13 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan, bool automati
     // Egy tranzakció: a csere vagy egészben megtörténik, vagy sehogy (és egy lemezírás a sok kis módosítás helyett).
     Database::Batch batch(db_);
     bool skippedAny = false;
-    for (int id : plan.remove) {
+    // A kivett szám sweepere (ráfektetése) vele együtt marad ki, és vele jön vissza: másik számra nem kerülhet.
+    QVector<int> remove = plan.remove;
+    for (int id : plan.remove)
+        if (const int i = indexOfRow(id); i >= 0 && !rows_[i].overlay)
+            for (int o : overlaysOf(i))
+                if (!remove.contains(o)) remove << o;
+    for (int id : std::as_const(remove)) {
         Row *r = nullptr;
         for (Row &x : rows_)
             if (x.id == id) { r = &x; break; }
@@ -585,10 +591,10 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan, bool automati
         skippedAny = true;
     }
     if (skippedAny) {
-        dropOrphanJingles(fixRowId, QSet<int>(plan.remove.begin(), plan.remove.end()), automatic);
+        dropOrphanJingles(fixRowId, QSet<int>(remove.begin(), remove.end()), automatic);
         // Amit maga az igazítás tett be, és most kivesz, annak nincs hová visszajönnie: törlődik.
         if (automatic)
-            for (int id : plan.remove)
+            for (int id : std::as_const(remove))
                 if (const int i = indexOfRow(id); i >= 0 && rows_[i].parked && rows_[i].trans.adjust == ClockTrans::In) {
                     db_->deleteEntry(id);
                     rows_.remove(i);
@@ -603,9 +609,10 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan, bool automati
     for (const Item &it : plan.add) ids << it.id;
     const int at = indexOfRow(fixRowId);
     if (!ids.isEmpty() && at >= 0) {
-        appendItems(ids, at, 0, {}, QStringLiteral("scheduler"));
+        // A fix ponthoz tartozó sweeper elé: a sweeper a fix elemen marad.
+        appendItems(ids, beforeOverlays(at), 0, {}, QStringLiteral("scheduler"));
         // Ha az utolsó túllógna a fix ponton: töltelék, csak a hiányt tölti ki.
-        const int fix = indexOfRow(fixRowId);
+        const int fix = beforeOverlays(indexOfRow(fixRowId));
         if (automatic)
             for (int i = std::max(0, fix - int(ids.size())); i < fix; ++i)
                 if (ids.contains(rows_[i].item.id) && rows_[i].live() && rows_[i].scheduled) setRowAdjust(rows_[i], ClockTrans::In);
@@ -645,12 +652,14 @@ void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed, bool 
     // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
     // kihagyottak átugorva).
     QSet<int> cand;
+    const QVector<int> fixOwn = overlaysOf(fixIdx);     // a fix elem sweepere a fix elemmel szól, akármi maradt ki előtte
     for (int i = 0; i < fixIdx; ++i) {
         if (!removed.contains(rows_[i].id)) continue;
         for (int dir : {-1, 1})
             for (int k = i + dir; k >= 0 && k < fixIdx; k += dir) {
                 const Row &r = rows_[k];
                 if (removed.contains(r.id) || r.state == Row::Skipped || r.parked) continue;
+                if (fixOwn.contains(r.id)) continue;
                 if (droppable(r)) { cand.insert(k); continue; }
                 break;              // zene, védett elem, vagy ami már szól / lement
             }
@@ -1011,13 +1020,13 @@ bool MainWindow::gapFillOne(int fixRowId, qint64 gapMs, qint64 *left, const QSet
     over = int(it.airMs() - gapMs);
     const int at = indexOfRow(fixRowId);
     if (at < 0) return false;
-    appendItems({it.id}, at, 0, {}, QStringLiteral("scheduler"));
-    if (const int fix = indexOfRow(fixRowId); fix > 0 && rows_[fix - 1].item.id == it.id) setRowAdjust(rows_[fix - 1], ClockTrans::In);
+    appendItems({it.id}, beforeOverlays(at), 0, {}, QStringLiteral("scheduler"));         // a fix elem sweepere elé
+    if (const int fix = beforeOverlays(indexOfRow(fixRowId)); fix > 0 && rows_[fix - 1].item.id == it.id) setRowAdjust(rows_[fix - 1], ClockTrans::In);
     if (left) *left = std::max<qint64>(0, gapMs - it.airMs());
     if (picked) *picked = it.id;
     // Csak a hiányt tölti ki: a fix pontnál kiúszik, és az időszámításban sem számít többet.
     if (over > 0)
-        if (const int fix = indexOfRow(fixRowId); fix > 0 && rows_[fix - 1].item.id == it.id) markFiller(rows_[fix - 1].id);
+        if (const int fix = beforeOverlays(indexOfRow(fixRowId)); fix > 0 && rows_[fix - 1].item.id == it.id) markFiller(rows_[fix - 1].id);
     say(over >= 0 ? TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); csak a hiányt tölti ki, a fix időpontban kiúszik.")
                         .arg(mmssText(gapMs), it.title, mmssText(it.airMs()))
                   : TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); még %4 hiányzik.")
@@ -1061,8 +1070,10 @@ QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) con
     if (at < 0 || !fixedAt.isValid()) return out;
     const QDateTime limit = fixedAt.addSecs(-30);
     const QSet<int> adGroups = adGroupIds();          // „Reklám nem marad ki”: a reklámot nem hagyja ki
+    const QVector<int> own = overlaysOf(at);            // a fix elem sweepere vele szól
     for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
+        if (own.contains(r.id)) continue;
         if (r.state == Row::Playing || r.state == Row::Played || r.guarded) break;
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
         const QDateTime start = plannedStart_.value(r.id);

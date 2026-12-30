@@ -78,6 +78,13 @@ AdReportDialog::AdReportDialog(Database *db, const QDate &day, QWidget *parent) 
     camp_->addItem(TR("Minden kampány"), 0);
     for (const AdCampaign &c : std::as_const(camps_))
         camp_->addItem(c.client.isEmpty() ? c.name : QStringLiteral("%1 · %2").arg(c.client, c.name), c.id);
+    // Blokkcsoport szerint is: a reklámok és például a rövid műsorok külön riportban.
+    group_ = new QComboBox;
+    group_->setObjectName("adReportGroup");
+    group_->addItem(TR("Minden blokkcsoport"), -1);
+    groups_ = db_->adGroups();
+    for (const AdGroup &g : std::as_const(groups_)) group_->addItem(g.name, g.id);
+    group_->setVisible(groups_.size() > 1);
     own_ = new QCheckBox(TR("A kampány teljes ideje"));
     own_->setObjectName("adReportOwn");
     own_->setToolTip(TR("Minden kampányra a saját kezdő és záró napja közötti időszak."));
@@ -97,7 +104,9 @@ AdReportDialog::AdReportDialog(Database *db, const QDate &day, QWidget *parent) 
         }
         top->addWidget(fields[i], 1, i);
     }
+    top->addWidget(group_, 1, 5);
     top->setColumnStretch(1, 1);
+    connect(group_, &QComboBox::currentIndexChanged, this, &AdReportDialog::refresh);
     root->addLayout(top);
     info_ = new QLabel;
     info_->setObjectName("small");
@@ -174,7 +183,7 @@ void AdReportDialog::refresh()
     to_->setEnabled(!own);
     QVector<const AdCampaign *> sel;
     for (const AdCampaign &c : std::as_const(camps_))
-        if (!only || c.id == only) sel << &c;
+        if ((!only || c.id == only) && (group_->currentData().toInt() < 0 || c.groupId == group_->currentData().toInt())) sel << &c;
     auto rangeOf = [&](const AdCampaign &c) { return own ? qMakePair(c.startDate, c.endDate) : qMakePair(from_->date(), to_->date()); };
     QDate lo, hi;
     for (const AdCampaign *c : sel) {
@@ -186,6 +195,7 @@ void AdReportDialog::refresh()
     rangeFrom_ = lo;
     rangeTo_ = hi;
     summaryHeader_ = {TR("Kampány"), TR("Megrendelő"), TR("Időszak"), TR("Rács szerint"), TR("Betervezve"), TR("Adásba ment"), TR("Állapot")};
+    if (groups_.size() > 1) summaryHeader_ << TR("Blokkcsoport");
     summaryRows_.clear();
     detailRows_.clear();
     if (sel.isEmpty() || !lo.isValid()) {
@@ -231,6 +241,9 @@ void AdReportDialog::refresh()
         kinds.push_back(kind);
         summaryRows_.push_back({c->name, c->client, QStringLiteral("%1 – %2").arg(r.first.toString(Qt::ISODate), r.second.toString(Qt::ISODate)),
                                 QString::number(expected), QString::number(sc), QString::number(pl), state});
+        if (groups_.size() > 1)
+            for (const AdGroup &g : std::as_const(groups_))
+                if (g.id == c->groupId) summaryRows_.last() << g.name;
     }
     fill(summary_, summaryHeader_, summaryRows_, kShownRows, 3);
     for (int r = 0; r < summary_->rowCount(); ++r) {

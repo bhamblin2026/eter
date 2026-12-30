@@ -25,7 +25,7 @@ void MainWindow::setupControlShortcuts()
                     QStringLiteral("fade_a"), QStringLiteral("fade_b"), QStringLiteral("fade_c"), QStringLiteral("cart_stop"),
                     QStringLiteral("view_library"), QStringLiteral("view_cart"), QStringLiteral("view_played"),
                     QStringLiteral("focus_search"), QStringLiteral("focus_playlist"),
-                    QStringLiteral("focus_next_pane"), QStringLiteral("focus_prev_pane")};
+                    QStringLiteral("focus_next_pane"), QStringLiteral("focus_prev_pane"), QStringLiteral("item_edit_2")};
     for (int i = 1; i <= 16; ++i) ids << QStringLiteral("cart_%1").arg(i);
     for (const QString &id : ids) {
         auto *a = new QAction(Shortcuts::def(id).label, this);
@@ -42,7 +42,9 @@ void MainWindow::applyShortcuts()
     for (auto it = scActions_.cbegin(); it != scActions_.cend(); ++it) {
         QAction *a = it.value();
         if (!a) continue;
-        const QString key = sc.key(it.key());
+        QString key = sc.key(it.key());
+        // Az F2 0.158.0-tól az elem szerkesztéséé is: ha valaki korábban másra állította, az marad érvényben.
+        if (it.key() == QLatin1String("item_edit_2") && sc.isDefault(it.key()) && !sc.conflict(it.key(), key).isEmpty()) key.clear();
         const QString base = a->text().section(QLatin1Char('\t'), 0, 0);   // a felirat (egy korábbi „\tJobb Ctrl” nélkül)
         if (Shortcuts::isSolo(key)) {
             // Egyedülálló módosító (jobb Ctrl…): az eventFilter kezeli, a menüben a felirat mutatja.

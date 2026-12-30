@@ -49,6 +49,7 @@ struct MainWindow::HookWork {
     int itemId = 0;
     QString sig, title, path;
     std::vector<Piece> pieces;
+    qint64 fadeMs = 200;            // a hook kiúszása; a következő darab a végén indul
 };
 
 QString MainWindow::hookDir() const { return station::dataDir() + QStringLiteral("/hooks"); }
@@ -125,7 +126,9 @@ void MainWindow::hookTick()
         }
         HookWork w;
         w.itemId = r.item.id;
-        QStringList titles, key{QStringLiteral("3")};
+        // A hook vége: ennyi idő alatt teljesen kiúszik, és csak utána jön az effekt vagy a jingle (különben egy hangos effekt alatt vágásnak hallatszik).
+        w.fadeMs = std::clamp(db_->setting("hook_fade_ms", "200").toInt(), 50, 2000);
+        QStringList titles, key{QStringLiteral("4"), QString::number(w.fadeMs)};
         auto jingle = [&](int item) {
             const Item it = item ? db_->item(item) : Item();
             if (!it.id || !it.hasAudioFile() || missingItems_.contains(it.id)) return;
@@ -233,13 +236,13 @@ void MainWindow::renderHook(const HookWork &work)
             // A darab úsztatása: a hook finoman indul, a végén kiúszik, és a következő darab a kiúszása alatt jön.
             if (p.hook) {
                 c.fadeIn = std::min<int64_t>(fr(60), c.length() / 4);
-                c.fadeOut = std::min<int64_t>(fr(500), c.length() / 3);
+                c.fadeOut = std::min<int64_t>(fr(w.fadeMs), c.length() / 3);
                 ++hooks;
             }
             if (std::abs(p.gainDb) > 0.01) c.env = {{0, float(std::pow(10.0, p.gainDb / 20))}};
             c.start = at;
             int64_t step = c.length();
-            if (p.hook) step -= c.fadeOut * 3 / 5;
+            if (p.hook) step = c.length();                 // a kiúszás végén
             else if (p.nextMs > 0) step = std::clamp<int64_t>(fr(p.nextMs) - c.in, eter::kRate / 20, c.length());
             at += step;
             job.clips.push_back(c);

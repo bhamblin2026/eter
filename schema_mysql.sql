@@ -72,6 +72,7 @@ CREATE TABLE items (
     added_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP()),
     last_played_at BIGINT,
     play_count BIGINT NOT NULL DEFAULT 0,
+    request_count BIGINT NOT NULL DEFAULT 0,
     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE INDEX idx_items_category ON items (category_id, enabled);
@@ -89,6 +90,18 @@ CREATE TABLE clocks (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE,
     color TEXT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE ad_groups (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT ('#5cb0ff'),
+    max_s BIGINT NOT NULL DEFAULT 180,
+    max_n BIGINT NOT NULL DEFAULT 6,
+    ad_intro_item BIGINT,
+    ad_outro_item BIGINT,
+    hard BIGINT NOT NULL DEFAULT 0,
+    FOREIGN KEY (ad_intro_item) REFERENCES items(id) ON DELETE SET NULL,
+    FOREIGN KEY (ad_outro_item) REFERENCES items(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE hook_promos (
     item_id BIGINT NOT NULL PRIMARY KEY,
@@ -132,6 +145,7 @@ CREATE TABLE clock_slots (
     hook_sfx_category_id BIGINT,
     hook_outro_item BIGINT,
     hook_outro_category_id BIGINT,
+    ad_group_id BIGINT,
     UNIQUE (clock_id, position),
     CHECK ( (slot_type = 'item' AND item_id IS NOT NULL)
          OR (slot_type IN ('category','fill') AND category_id IS NOT NULL)
@@ -145,7 +159,8 @@ CREATE TABLE clock_slots (
     FOREIGN KEY (hook_sfx_item) REFERENCES items(id) ON DELETE SET NULL,
     FOREIGN KEY (hook_sfx_category_id) REFERENCES categories(id) ON DELETE SET NULL,
     FOREIGN KEY (hook_outro_item) REFERENCES items(id) ON DELETE SET NULL,
-    FOREIGN KEY (hook_outro_category_id) REFERENCES categories(id) ON DELETE SET NULL
+    FOREIGN KEY (hook_outro_category_id) REFERENCES categories(id) ON DELETE SET NULL,
+    FOREIGN KEY (ad_group_id) REFERENCES ad_groups(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE week_grids (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -397,7 +412,9 @@ CREATE TABLE ad_campaigns (
     rot BIGINT NOT NULL DEFAULT 0,
     sector TEXT NOT NULL DEFAULT (''),
     category_id BIGINT,
-    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+    ad_group_id BIGINT,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
+    FOREIGN KEY (ad_group_id) REFERENCES ad_groups(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE ad_campaign_spots (
     campaign_id BIGINT NOT NULL,
@@ -411,7 +428,9 @@ CREATE TABLE ad_places (
     weekday BIGINT NOT NULL CHECK (weekday BETWEEN 0 AND 7),
     hour BIGINT NOT NULL CHECK (hour BETWEEN 0 AND 23),
     minute BIGINT NOT NULL CHECK (minute BETWEEN 0 AND 59),
-    PRIMARY KEY (weekday, hour, minute)
+    ad_group_id BIGINT,
+    PRIMARY KEY (weekday, hour, minute),
+    FOREIGN KEY (ad_group_id) REFERENCES ad_groups(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE ad_entries (
     entry_id BIGINT NOT NULL PRIMARY KEY,
@@ -469,4 +488,4 @@ CREATE TABLE cart_rotation (
     state TEXT NOT NULL DEFAULT ('')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE schema_info (`k` VARCHAR(32) NOT NULL PRIMARY KEY, `v` VARCHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-INSERT INTO schema_info (`k`, `v`) VALUES ('version', '45');
+INSERT INTO schema_info (`k`, `v`) VALUES ('version', '46');

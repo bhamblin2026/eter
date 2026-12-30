@@ -71,6 +71,8 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mikrofon (ON AIR) gomb**: egyszerű talkover kapcsoló az adásvezérlésben (gomb, F8 billentyű, MIDI; kapcsoló vagy
   nyomva tartva): halkítja a lejátszókat, naplózza a mikrofon idejét, ON AIR feliratot mutat az óránál, és meghívja a
   mikrofon webhookjait.
+- **Sweeper az intró végén** (*Ütemező → Szabályok*): a szám eleje helyett a sweeper úgy is szólhat, hogy pontosan az ének kezdetén érjen véget; számonként és
+  sweeperenként az intró jelölőből számolja a program.
 - **Jingle vagy sweeper a kért szám előtt**: egy kiválasztott elem vagy egy kategória véletlen eleme, önállóan vagy a szám intrójára fektetve.
 - **Védelem a kérésáradat ellen**: egy látogató percenként egy számot kérhet (IP-cím szerint), az Éter egyszerre csak néhány kérést
   enged be (alapból 3 percenként hármat, a többi várakozik), és riaszt, ha egy percen belül legalább 50 kérés érkezik, amíg a műsorvezető
@@ -106,7 +108,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   „Ráfektetés az átmenetre”, vagy húzással a Mix editorban (lásd lent).
 - **Cartwall** a hangtár helyén (a hangtár fölötti nézetváltóval): színes gombfalak azonnal induló hangokkal, a hangtárból vagy fájlból
   feltöltve, saját kimenettel (alapból az A lejátszóét követi). Falanként állítható rács (legfeljebb 8 × 8), gombonként
-  saját szín és méret (normál, széles, magas vagy nagy).
+  saját szín és méret (normál, széles, magas vagy nagy). A gomb hossza a felirat alatt mindig látszik, lejátszás közben
+  a hátralévő idő a felső sarokban.
 - **Előadói adatok** a MusicBrainzből (ingyenes), a Wikipédiából és a TheAudioDB-ből (*Beállítások → Előadói
   adatok*, mind kikapcsolható): fotó, ország, évek, műfaj és életrajz a lejátszóban; az üres album és év kitöltése.
   Az **Infó panel** (a hangtár fejlécének *Infó* gombja, *Ablakok → Infó*, Ctrl+I) a kijelölt vagy az
@@ -114,6 +117,8 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Adatok keresése** az elemszerkesztőben: cím, előadó, album és év a MusicBrainzből (kulcs nélkül) és a Discogsból (saját, ingyenes kulccsal),
   mezőnként átvéve; saját borító minden elemhez. Az **Elemzés most** rögtön újraméri a megnyitott elem hangerejét, jelölőit, tempóját és hangnemét.
 - **Jegyzetek panel** (*Ablakok → Jegyzetek*): jegyzetfüzet a főablakban, gépelés közben magától ment.
+- **Blokkcsoportok a Reklámban**: saját nevű és színű csoportok, például reklám :10-kor és :40-kor, rövid műsorok :25-kor. A kampány csak a saját csoportja blokkjaiba
+  kerül, és minden csoportnak saját korlátai, intrója és zárása van.
 - **Kampány kategóriából**: kiválasztott spotok helyett a kampány adásonként egy véletlen elemet is adhat egy kategóriából (például egy több epizódos rövid
   műsorhoz); az új elem magától sorra kerül, és a hossza beleszámít az órák generálásába.
 - **Reklámütemező** (*Reklám* lap): kampányok dátummal, forgó spotokkal és heti nap × óra ráccsal; blokkhelyek az óra

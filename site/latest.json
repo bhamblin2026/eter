@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.157.0",
- "name": "Éter 0.157.0",
+ "tag_name": "v0.160.0",
+ "name": "Éter 0.160.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-29T09:48:43Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.157.0",
- "body": "### Added\n- **Hook promos in the clock.** A new clock element, *Hook promo*: intro jingle, hook 1, SFX, hook 2, SFX, hook 3, outro jingle. The number of songs (1–5) can be set;\n  each jingle and the SFX can be a specific item, a random one from a category, or left out.\n  - The hooks come from the songs that really follow it in the playlist. If the order changes, the promo is mixed again until shortly before it airs.\n  - It is a single playlist row named after the songs. Hooks do not count as plays and do not affect the repeat rules.\n  - If no song follows, the promo is skipped.\n- **Hook in and Hook out markers** in the item editor (keys 6 and 7), with *▶ Hook* to listen and *Find hook* to get a suggestion. For songs without markers the\n  program picks an excerpt from the loudest part, or skips them if *only songs with a marked hook* is on.\n\nDatabase schema 45 (updated by itself at the first start).",
+ "published_at": "2026-12-30T11:50:22Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.160.0",
+ "body": "### Changed\n- **Cartwall: the length of each button is shown under its label**, all the time, not only while it plays. While a button plays, its remaining time is shown in\n  the top corner as before. On a button too low for an extra line, the length stays in the top corner.",
  "assets": []
 }

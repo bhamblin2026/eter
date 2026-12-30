@@ -5,6 +5,7 @@
 #include "i18n.h"
 #include "sched/AdPlanner.h"
 #include "ui/AdReportDialog.h"
+#include "ui/Widgets.h"
 #include "ui/Theme.h"
 
 #include <QCheckBox>
@@ -88,6 +89,14 @@ QIcon dot(const QColor &c)
     p.setBrush(c);
     p.drawEllipse(1, 1, 10, 10);
     return QIcon(pm);
+}
+
+// A csoport színe a blokkhelyek gombjain: halvány háttér, erősebb keret és szöveg.
+QString chipStyle(const QColor &c)
+{
+    auto rgba = [&](double a) { return QStringLiteral("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(a); };
+    return QStringLiteral("QToolButton { background: %1; border: 1px solid %2; color: %3; border-radius: 3px; padding: 2px 8px; }"
+                          "QToolButton:hover { border-color: %4; }").arg(rgba(0.16), rgba(0.45), c.lighter(130).name(), c.name());
 }
 
 } // namespace
@@ -256,21 +265,12 @@ void AdsPage::showViewForTest(int view)
         // A beállítások kívülről (például SQL-átvétel) is változhattak.
         const AdSettings s = AdSettings::load(db_);
         loading_ = true;
-        const QSignalBlocker b1(maxLen_), b2(maxN_), b3(intro_), b4(outro_), b5(onePerClient_), b6(carry_), b7(hard_), b8(onePerSector_);
-        maxLen_->setValue(s.maxBlockS);
-        maxN_->setValue(s.maxSpots);
-        for (QComboBox *c : {intro_, outro_}) {
-            const int keep = c == intro_ ? s.introItem : s.outroItem;
-            c->clear();
-            c->addItem(TR("nincs"), 0);
-            for (const Item &it : db_->items())
-                if (it.kind == QLatin1String("jingle") || it.kind == QLatin1String("ad")) c->addItem(it.title, it.id);
-            c->setCurrentIndex(std::max(0, c->findData(keep)));
-        }
+        const QSignalBlocker b5(onePerClient_), b6(carry_), b8(onePerSector_);
+        reloadGroups();
+        loadGroupFields();
         onePerClient_->setChecked(s.onePerClient);
         onePerSector_->setChecked(s.onePerSector);
         carry_->setChecked(s.carry);
-        hard_->setChecked(s.hardFixed);
         {
             const QSignalBlocker bd(maxDelay_);
             maxDelay_->setValue(s.maxDelayMin);
@@ -305,6 +305,12 @@ QWidget *AdsPage::buildCampaigns()
     filter_->addItems({TR("Futó"), TR("Jövőbeli"), TR("Lejárt"), TR("Mind")});
     filter_->setCurrentIndex(3);
     lv->addWidget(filter_);
+    groupFilter_ = new QComboBox;
+    Access::free(groupFilter_);
+    groupFilter_->setObjectName("adsGroupFilter");
+    groupFilter_->setAccessibleName(TR("Blokkcsoport"));
+    lv->addWidget(groupFilter_);
+    connect(groupFilter_, &QComboBox::currentIndexChanged, this, &AdsPage::fillList);
     list_ = new QListWidget;
     list_->setObjectName("adsList");
     list_->setSpacing(2);
@@ -326,6 +332,7 @@ QWidget *AdsPage::buildCampaigns()
         c.startDate = eter::now().date();
         c.endDate = eter::now().date().addDays(30);
         c.grid = QByteArray(168, '0');
+        c.groupId = std::max(0, groupFilter_->currentData().toInt());
         const int id = db_->saveAdCampaign(c);
         reload();
         showCampaign(id);
@@ -398,9 +405,14 @@ QWidget *AdsPage::buildCampaigns()
     sector_->setInsertPolicy(QComboBox::NoInsert);
     sector_->lineEdit()->setPlaceholderText(TR("Ágazat (pl. bank)"));
     sector_->setToolTip(TR("Az azonos ágazatú kampányok nem kerülnek ugyanabba a blokkba. A lista a Beállításokban szerkeszthető."));
-    const QString labels[5] = {TR("Megrendelő"), TR("Ágazat"), TR("Kampány kezdete"), TR("Kampány vége"), TR("Helye a blokkban")};
-    QWidget *fields[5] = {client_, sector_, from_, to_, pos_};
-    for (int i = 0; i < 5; ++i) {
+    campGroup_ = new QComboBox;
+    campGroup_->setObjectName("adsCampaignGroup");
+    campGroup_->setIconSize(QSize(12, 12));
+    campGroup_->setToolTip(TR("A kampány csak ennek a csoportnak a blokkjaiba kerül, akkor is, ha azok megteltek, a többi pedig üres. "
+                              "A csoportok a „Blokkhelyek és teljesülés” lapon vehetők fel."));
+    const QString labels[6] = {TR("Megrendelő"), TR("Ágazat"), TR("Kampány kezdete"), TR("Kampány vége"), TR("Blokkcsoport"), TR("Helye a blokkban")};
+    QWidget *fields[6] = {client_, sector_, from_, to_, campGroup_, pos_};
+    for (int i = 0; i < 6; ++i) {
         auto *l = new QLabel(labels[i]);
         l->setObjectName("small");
         l->setBuddy(fields[i]);
@@ -465,13 +477,14 @@ QWidget *AdsPage::buildCampaigns()
     grid_ = new AdGrid;
     grid_->setObjectName("adsGrid");
     grid_->setMaximumHeight(320);
-    rv->addWidget(grid_, 1);
+    rv->addWidget(grid_, 100);
     summary_ = new QLabel;
     summary_->setObjectName("adsSummary");
     summary_->setWordWrap(true);
     summary_->setStyleSheet(QStringLiteral("QLabel#adsSummary { background: #1b1e24; border: 1px solid #30353e; border-radius: 6px; padding: 8px 12px; }"));
     theme::rawCss(summary_);
     rv->addWidget(summary_);
+    rv->addStretch(1);                    // magas ablakban a felesleg alul marad, nem a mezők között
     rs->addWidget(editor_);
     split->addWidget(right);
     split->setStretchFactor(1, 1);
@@ -488,6 +501,10 @@ QWidget *AdsPage::buildCampaigns()
     connect(from_, &QDateEdit::dateChanged, this, changed);
     connect(to_, &QDateEdit::dateChanged, this, changed);
     connect(pos_, &QComboBox::currentIndexChanged, this, changed);
+    connect(campGroup_, &QComboBox::activated, this, [this, changed] {
+        updateSummary();
+        changed();
+    });
     connect(grid_, &AdGrid::changed, this, [this, changed] {
         updateSummary();
         changed();
@@ -570,8 +587,156 @@ QWidget *AdsPage::buildCampaigns()
     return split;
 }
 
+const AdGroup &AdsPage::groupOf(int id) const
+{
+    for (const AdGroup &g : groups_)
+        if (g.id == id) return g;
+    return groups_.first();
+}
+
+// A csoportok listája a három helyen: a kampány mezője, a lista szűrője, a blokkhelyek fölötti sor.
+void AdsPage::reloadGroups()
+{
+    groups_ = db_->adGroups();
+    curGroup_ = groupOf(curGroup_).id;
+    const QSignalBlocker b1(campGroup_), b2(groupFilter_);
+    const int keep = campGroup_->count() ? campGroup_->currentData().toInt() : 0;
+    const int f = groupFilter_->count() ? groupFilter_->currentData().toInt() : -1;
+    campGroup_->clear();
+    groupFilter_->clear();
+    groupFilter_->addItem(TR("Minden blokkcsoport"), -1);
+    for (const AdGroup &g : std::as_const(groups_)) {
+        campGroup_->addItem(dot(QColor(g.color)), g.name, g.id);
+        groupFilter_->addItem(dot(QColor(g.color)), g.name, g.id);
+    }
+    campGroup_->setCurrentIndex(std::max(0, campGroup_->findData(keep)));
+    groupFilter_->setCurrentIndex(std::max(0, groupFilter_->findData(f)));
+    groupFilter_->setVisible(groups_.size() > 1);
+    if (!groupBar_) return;
+    auto *fl = groupBar_->layout();
+    while (QLayoutItem *it = fl->takeAt(0)) {
+        if (it->widget()) it->widget()->hide(), it->widget()->deleteLater();
+        delete it;
+    }
+    for (const AdGroup &g : std::as_const(groups_)) {
+        auto *b = new QToolButton;
+        b->setObjectName("adGroupTab");
+        b->setProperty("group", g.id);
+        b->setText(g.name);
+        b->setIcon(dot(QColor(g.color)));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setCheckable(true);
+        b->setChecked(g.id == curGroup_);
+        const QColor gc(g.color);
+        b->setStyleSheet(QStringLiteral("QToolButton { background: transparent; border: 1px solid #30353e; border-radius: 4px; padding: 4px 10px; color: #c9ced6; }"
+                                        "QToolButton:checked { background: rgba(%1,%2,%3,0.2); border: 1px solid %4; color: #ffffff; font-weight: 600; }")
+                             .arg(gc.red()).arg(gc.green()).arg(gc.blue()).arg(gc.name()));
+        theme::rawCss(b);
+        b->setToolTip(TR("Az új blokkhelyek ebbe a csoportba kerülnek, és jobbra ennek a beállításai látszanak"));
+        connect(b, &QToolButton::clicked, this, [this, id = g.id] { selectGroup(id); });
+        fl->addWidget(b);
+    }
+    auto *add = new QPushButton(TR("+ Új csoport…"));
+    add->setObjectName("adGroupNew");
+    connect(add, &QPushButton::clicked, this, &AdsPage::newGroup);
+    fl->addWidget(add);
+    auto *more = groupMenu_ = new QToolButton;
+    more->setObjectName("adGroupMenu");
+    more->setText(QStringLiteral("⋯"));
+    more->setToolTip(TR("A kiválasztott csoport neve, színe, törlése"));
+    more->setAccessibleName(more->toolTip());
+    more->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(more);
+    menu->addAction(TR("Átnevezés…"), this, [this] { editGroup(0); });
+    if (curGroup_) {
+        menu->addAction(TR("Szín…"), this, [this] { editGroup(1); });
+        menu->addAction(TR("Csoport törlése…"), this, [this] { editGroup(2); });
+    }
+    more->setMenu(menu);
+    fl->addWidget(more);
+}
+
+void AdsPage::selectGroup(int id)
+{
+    curGroup_ = id;
+    QTimer::singleShot(0, this, [this] {            // a gomb a saját kattintása közben ne cserélődjön le
+        reloadGroups();
+        loadGroupFields();
+    });
+}
+
+void AdsPage::loadGroupFields()
+{
+    const AdGroup g = groupOf(curGroup_);
+    const QSignalBlocker b1(maxLen_), b2(maxN_), b3(intro_), b4(outro_), b5(hard_);
+    limitsCaption_->setText(groups_.size() > 1 ? TR("BLOKKBEÁLLÍTÁSOK – %1").arg(i18n::locale().toUpper(g.name)) : TR("BLOKKBEÁLLÍTÁSOK"));
+    maxLen_->setValue(g.maxBlockS);
+    maxN_->setValue(g.maxSpots);
+    hard_->setChecked(g.hardFixed);
+    for (QComboBox *c : {intro_, outro_}) {
+        const int keep = c == intro_ ? g.introItem : g.outroItem;
+        c->clear();
+        c->addItem(TR("nincs"), 0);
+        for (const Item &it : db_->items())
+            if (it.kind == QLatin1String("jingle") || it.kind == QLatin1String("ad")) c->addItem(it.title, it.id);
+        c->setCurrentIndex(std::max(0, c->findData(keep)));
+    }
+}
+
+void AdsPage::newGroup()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, TR("Új blokkcsoport"), TR("A csoport neve, például: Rövid műsorok"), QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty()) return;
+    static const char *colors[] = {"#5cb0ff", "#c084fc", "#45d483", "#f472b6", "#2dd4bf", "#f87171"};
+    AdGroup g;
+    g.name = name;
+    g.color = QLatin1String(colors[(groups_.size() - 1) % 6]);
+    g.maxBlockS = groups_.first().maxBlockS;
+    g.maxSpots = groups_.first().maxSpots;          // a blokk-intró és -zárás nem öröklődik: az a reklámé
+    if (const int id = db_->addAdGroup(g)) selectGroup(id);
+}
+
+void AdsPage::editGroup(int what)
+{
+    AdGroup g = groupOf(curGroup_);
+    if (what == 0) {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, TR("Csoport átnevezése"), TR("A csoport neve"), QLineEdit::Normal, g.name, &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        g.name = name;
+        db_->updateAdGroup(g);
+    } else if (what == 1) {
+        const QColor c = QColorDialog::getColor(QColor(g.color), this, TR("A csoport színe"));
+        if (!c.isValid()) return;
+        g.color = c.name();
+        db_->updateAdGroup(g);
+    } else {
+        const auto b = QMessageBox::question(this, TR("Csoport törlése"),
+                                             TR("Törlöd a(z) „%1” csoportot? A blokkhelyei és az órasémákban rá mutató reklámblokk elemek is törlődnek.").arg(g.name));
+        if (b != QMessageBox::Yes) return;
+        QString err;
+        if (!db_->deleteAdGroup(g.id, &err)) {
+            QMessageBox::information(this, TR("Csoport törlése"), err);
+            return;
+        }
+        curGroup_ = 0;
+    }
+    shownDay_ = -1;                                  // a gombok színe, felirata is változhatott
+    showViewForTest(1);
+    fillList();
+}
+
+void AdsPage::movePlace(int hour, int minute, int group)
+{
+    if (group) placeGroups_.insert(hour * 60 + minute, group);
+    else placeGroups_.remove(hour * 60 + minute);
+    savePlaces();
+}
+
 void AdsPage::reload()
 {
+    reloadGroups();
     camps_ = db_->adCampaigns();
     fillList();
 }
@@ -593,12 +758,13 @@ void AdsPage::changedElsewhere()
     }
     if (saveTimer_->isActive()) saveTimer_->stop(), saveCurrent();      // az itteni módosítás előbb
     const AdCampaign was = cur_;
+    reloadGroups();
     camps_ = db_->adCampaigns();
     bool same = false;
     for (const AdCampaign &c : std::as_const(camps_))
         if (c.id == was.id)
             same = c.name == was.name && c.client == was.client && c.color == was.color && c.sector == was.sector && c.startDate == was.startDate && c.endDate == was.endDate
-                   && c.position == was.position && c.enabled == was.enabled && c.grid == was.grid && c.spots == was.spots && c.categoryId == was.categoryId && c.minGapMin == was.minGapMin;
+                   && c.position == was.position && c.enabled == was.enabled && c.grid == was.grid && c.spots == was.spots && c.groupId == was.groupId && c.categoryId == was.categoryId && c.minGapMin == was.minGapMin;
     keepEditor_ = same;
     fillList();
     keepEditor_ = false;
@@ -609,6 +775,18 @@ void AdsPage::changedElsewhere()
 // A playout végleges azonosítót adott egy itt felvett kampánynak, illetve elemnek.
 void AdsPage::rowRenumbered(const QString &table, int before, int now)
 {
+    if (table == QLatin1String("ad_groups")) {
+        if (cur_.groupId == before) cur_.groupId = now;
+        if (curGroup_ == before) curGroup_ = now;
+        for (AdCampaign &c : camps_)
+            if (c.groupId == before) c.groupId = now;
+        for (int &g : placeGroups_)
+            if (g == before) g = now;
+        for (QComboBox *b : {campGroup_, groupFilter_})
+            if (const int k = b->findData(before); k >= 0) b->setItemData(k, now);
+        reloadGroups();
+        return;
+    }
     if (table != QLatin1String("ad_campaigns")) return;
     if (cur_.id == before) cur_.id = now;
     for (AdCampaign &c : camps_)
@@ -639,9 +817,11 @@ void AdsPage::fillList()
         const bool running = c.startDate <= today && c.endDate >= today, future = c.startDate > today, past = c.endDate < today;
         if ((f == 0 && !running) || (f == 1 && !future) || (f == 2 && !past)) continue;
         if (!q.isEmpty() && !c.name.contains(q, Qt::CaseInsensitive) && !c.client.contains(q, Qt::CaseInsensitive)) continue;
+        if (const int g = groupFilter_->currentData().toInt(); groups_.size() > 1 && g >= 0 && c.groupId != g) continue;
         const QString range = QStringLiteral("%1 – %2").arg(datetext::shortDate(c.startDate), datetext::shortDate(c.endDate));
         QString line2 = c.client.isEmpty() ? range : QStringLiteral("%1 · %2").arg(c.client, range);
         line2 += QStringLiteral("\n") + TR("%1 / %2 adás").arg(aired.value(c.id)).arg(c.totalOrdered());
+        if (groups_.size() > 1) line2 += QStringLiteral(" · ") + groupOf(c.groupId).name;
         if (!c.enabled) line2 += QStringLiteral(" · ") + TR("szünetel");
         int bad = 0;
         if ((running || future) && c.categoryId) {
@@ -693,6 +873,7 @@ void AdsPage::showCampaign(int id)
     from_->setDate(cur_.startDate);
     to_->setDate(cur_.endDate);
     pos_->setCurrentIndex(cur_.position);
+    campGroup_->setCurrentIndex(std::max(0, campGroup_->findData(cur_.groupId)));
     pause_->setChecked(!cur_.enabled);
     pause_->setText(cur_.enabled ? TR("Szüneteltetés") : TR("Folytatás"));
     color_->setStyleSheet(QStringLiteral("background: %1; border-radius: 14px; border: 1px solid #30353e;").arg(cur_.color));
@@ -805,6 +986,8 @@ void AdsPage::saveCurrent()
     cur_.startDate = from_->date();
     cur_.endDate = std::max(from_->date(), to_->date());
     cur_.position = pos_->currentIndex();
+    const int groupBefore = cur_.groupId;
+    cur_.groupId = campGroup_->currentData().toInt();
     cur_.enabled = !pause_->isChecked();
     cur_.grid = grid_->grid();
     cur_.spots.clear();
@@ -824,6 +1007,11 @@ void AdsPage::saveCurrent()
         it->setText(cur_.name + QStringLiteral("\n") + (cur_.client.isEmpty() ? range : QStringLiteral("%1 · %2").arg(cur_.client, range))
                     + (lines.size() > 2 ? QStringLiteral("\n") + lines[2] : QString()));
         it->setIcon(dot(QColor(cur_.color)));
+    }
+    if (groupBefore != cur_.groupId) {
+        keepEditor_ = true;
+        fillList();
+        keepEditor_ = false;
     }
     updateSummary();
 }
@@ -851,7 +1039,7 @@ void AdsPage::updateSummary()
                        .arg(c.weekTotal()).arg(c.totalOrdered()).arg(airedAll).arg(airedToday).arg(todayPlan);
     if (const int cat = formCategory()) {
         const PoolInfo p = poolInfo(cat, std::max(today, c.startDate));
-        const qint64 maxMs = std::max(15, db_->setting("ad_block_max_s", "180").toInt()) * 1000LL;
+        const qint64 maxMs = groupOf(campGroup_->currentData().toInt()).maxBlockS * 1000LL;
         categoryNote_->setText(p.usable ? TR("Választható: %1 elem a(z) %2 közül · hossz: %3 – %4. Minden adáshoz egy, a legrégebben szóltak közül; az új elem magától sorra kerül.")
                                               .arg(p.usable).arg(p.all).arg(mmss(p.minMs), mmss(p.maxMs))
                                         : QString());
@@ -874,14 +1062,19 @@ void AdsPage::updateSummary()
     }
     // Ahol a rács adást kér, de az órában nincs blokkhely: figyelmeztetés.
     int noPlace = 0;
-    for (int d = 0; d < 7; ++d)
-        for (int h = 0; h < 24; ++h)
-            if (c.at(d, h) > 0) {
-                const int wd = d + 1;
-                if (db_->adPlaces(db_->adPlacesOwn(wd) ? wd : 0).value(h).isEmpty()) noPlace += c.at(d, h);
-            }
+    const int group = campGroup_->currentData().toInt();
+    for (int d = 0; d < 7; ++d) {
+        const int from = db_->adPlacesOwn(d + 1) ? d + 1 : 0;
+        const auto places = db_->adPlaces(from);
+        const auto of = db_->adPlaceGroups(from);
+        for (int h = 0; h < 24; ++h) {
+            const QVector<int> ms = places.value(h);
+            if (c.at(d, h) > 0 && std::none_of(ms.cbegin(), ms.cend(), [&](int m) { return of.value(h * 60 + m) == group; })) noPlace += c.at(d, h);
+        }
+    }
     if (noPlace)
-        text += QStringLiteral("<br><span style=\"color:#ffd58a\">") + TR("%1 heti adás olyan órára esik, ahol nincs blokkhely (Blokkhelyek és teljesülés).").arg(noPlace)
+        text += QStringLiteral("<br><span style=\"color:#ffd58a\">") + (groups_.size() > 1 ? TR("%1 heti adás olyan órára esik, ahol a(z) „%2” csoportnak nincs blokkhelye (Blokkhelyek és teljesülés).").arg(noPlace).arg(groupOf(group).name.toHtmlEscaped())
+                                        : TR("%1 heti adás olyan órára esik, ahol nincs blokkhely (Blokkhelyek és teljesülés).").arg(noPlace))
                 + QStringLiteral("</span>");
     summary_->setText(text);
 }
@@ -955,6 +1148,13 @@ QWidget *AdsPage::buildPlaces()
     lv->addWidget(caption(TR("BLOKKHELYEK (PERC AZ ÓRÁBAN)")));
     lv->addWidget(small(TR("Óránként tetszőleges percekre tehető reklámblokk; ahol nincs blokkhely, ott nincs reklám. A blokk a "
                            "percéhez legközelebbi két elem közé kerül. Kattintás egy percre: törlés; „+”: új blokkhely.")));
+    groupBar_ = new QWidget;
+    groupBar_->setObjectName("adGroupBar");
+    auto *gl = new FlowLayout(groupBar_);
+    gl->setContentsMargins(0, 0, 0, 0);
+    gl->setSpacing(6);
+    lv->addWidget(caption(TR("BLOKKCSOPORTOK")));
+    lv->addWidget(groupBar_);
     auto *wr = new QHBoxLayout;
     weekday_ = new QComboBox;
     weekday_->setObjectName("adsWeekday");
@@ -979,8 +1179,8 @@ QWidget *AdsPage::buildPlaces()
     connect(own_, &QCheckBox::toggled, this, [this](bool on) {
         if (loading_) return;
         const int wd = weekday_->currentData().toInt();
-        if (on && places_.isEmpty()) places_ = db_->adPlaces(0);      // a mindennapiból indul
-        db_->setAdPlaces(wd, places_, on);
+        if (on && places_.isEmpty()) places_ = db_->adPlaces(0), placeGroups_ = db_->adPlaceGroups(0);      // a mindennapiból indul
+        db_->setAdPlaces(wd, places_, on, placeGroups_);
         loadPlaces();
     });
     split->addWidget(left);
@@ -988,7 +1188,8 @@ QWidget *AdsPage::buildPlaces()
     auto *right = new QWidget;
     auto *rv = new QVBoxLayout(right);
     rv->setContentsMargins(8, 0, 0, 0);
-    rv->addWidget(caption(TR("BLOKKBEÁLLÍTÁSOK")));
+    limitsCaption_ = caption(TR("BLOKKBEÁLLÍTÁSOK"));
+    rv->addWidget(limitsCaption_);
     const AdSettings s = AdSettings::load(db_);
     auto *form = new QGridLayout;
     maxLen_ = new QSpinBox;
@@ -1028,9 +1229,12 @@ QWidget *AdsPage::buildPlaces()
     carry_->setChecked(s.carry);
     hard_ = new QCheckBox(TR("A blokk fix időpont (HARD): pontosan a percére indul"));
     hard_->setChecked(s.hardFixed);
+    rv->addWidget(hard_);
+    rv->addSpacing(6);
+    rv->addWidget(caption(TR("MINDEN BLOKKRA")));
     for (QCheckBox *c : {onePerClient_, onePerSector_}) rv->addWidget(c);
     rv->addWidget(sectorBtn, 0, Qt::AlignLeft);
-    for (QCheckBox *c : {carry_, hard_}) rv->addWidget(c);
+    rv->addWidget(carry_);
     // Késve induló reklám: a határidőn túl az adott időpontban kimarad (a kampányban és a blokkhelyen megmarad).
     auto *delayRow = new QHBoxLayout;
     auto *delayLabel = new QLabel(TR("Késve induló spot legfeljebb"));
@@ -1050,15 +1254,20 @@ QWidget *AdsPage::buildPlaces()
     delayRow->addStretch(1);
     rv->addLayout(delayRow);
     auto saveSettings = [this] {
-        AdSettings n;
-        n.maxBlockS = maxLen_->value();
-        n.maxSpots = maxN_->value();
-        n.introItem = intro_->currentData().toInt();
-        n.outroItem = outro_->currentData().toInt();
+        if (loading_) return;
+        AdGroup g = groupOf(curGroup_);
+        g.maxBlockS = maxLen_->value();
+        g.maxSpots = maxN_->value();
+        g.introItem = intro_->currentData().toInt();
+        g.outroItem = outro_->currentData().toInt();
+        g.hardFixed = hard_->isChecked();
+        db_->updateAdGroup(g);
+        for (AdGroup &x : groups_)
+            if (x.id == g.id) x = g;
+        AdSettings n = AdSettings::load(db_);
         n.onePerClient = onePerClient_->isChecked();
         n.onePerSector = onePerSector_->isChecked();
         n.carry = carry_->isChecked();
-        n.hardFixed = hard_->isChecked();
         n.maxDelayMin = maxDelay_->value();
         n.save(db_);
     };
@@ -1135,23 +1344,27 @@ void AdsPage::loadPlaces()
     const int wd = weekday_->currentData().toInt();
     own_->setVisible(wd > 0);
     const bool own = db_->adPlacesOwn(wd);
-    const bool same = own_->isChecked() == own && shownDay_ == wd && places_ == db_->adPlaces(own ? wd : 0);
+    const bool same = own_->isChecked() == own && shownDay_ == wd && places_ == db_->adPlaces(own ? wd : 0) && placeGroups_ == db_->adPlaceGroups(own ? wd : 0);
     own_->setChecked(own);
     loading_ = false;
     if (same) return;
     shownDay_ = wd;
     places_ = db_->adPlaces(own ? wd : 0);
+    placeGroups_ = db_->adPlaceGroups(own ? wd : 0);
     rebuildPlaceRows();
 }
 
 void AdsPage::savePlaces()
 {
+    for (auto it = placeGroups_.begin(); it != placeGroups_.end();)      // a törölt helyek csoportja ne maradjon meg
+        if (places_.value(it.key() / 60).contains(it.key() % 60)) ++it;
+        else it = placeGroups_.erase(it);
     const int wd = weekday_->currentData().toInt();
     if (wd > 0 && !own_->isChecked()) {
         // A mindennapit szerkeszti: ehhez a naphoz nincs saját beállítás.
-        db_->setAdPlaces(0, places_);
+        db_->setAdPlaces(0, places_, true, placeGroups_);
     } else {
-        db_->setAdPlaces(wd, places_, true);
+        db_->setAdPlaces(wd, places_, true, placeGroups_);
     }
     rebuildPlaceRows();
     if (cur_.id) updateSummary();
@@ -1187,8 +1400,19 @@ void AdsPage::rebuildPlaceRows()
             b->setObjectName("adPlaceChip");
             b->setToolTip(TR("%1:%2 blokkhely törlése").arg(h).arg(m, 2, 10, QLatin1Char('0')));
             b->setAccessibleName(b->toolTip());
-            b->setStyleSheet(QStringLiteral("QToolButton { background: #2a2112; border: 1px solid #4a3a12; color: #f5c66a; border-radius: 3px; padding: 2px 8px; }"
-                                            "QToolButton:hover { border-color: #f5a524; }"));
+            const int gid = placeGroups_.value(h * 60 + m);
+            if (groups_.size() > 1) {
+                b->setToolTip(TR("%1 · kattintás: törlés · jobb gomb: áthelyezés másik csoportba").arg(groupOf(gid).name));
+                b->setContextMenuPolicy(Qt::CustomContextMenu);
+                connect(b, &QToolButton::customContextMenuRequested, this, [this, b, h, m, gid](const QPoint &p) {
+                    auto *menu = new QMenu(this);
+                    menu->setAttribute(Qt::WA_DeleteOnClose);
+                    for (const AdGroup &g : std::as_const(groups_))
+                        if (g.id != gid) menu->addAction(dot(QColor(g.color)), TR("Áthelyezés: %1").arg(g.name), this, [this, h, m, id = g.id] { movePlace(h, m, id); });
+                    menu->popup(b->mapToGlobal(p));
+                });
+            }
+            b->setStyleSheet(chipStyle(QColor(groupOf(gid).color)));
             theme::rawCss(b);
             connect(b, &QToolButton::clicked, this, [this, h, m] {
                 places_[h].removeAll(m);
@@ -1208,7 +1432,13 @@ void AdsPage::rebuildPlaceRows()
             bool ok = false;
             const int m = QInputDialog::getInt(this, TR("Új blokkhely"), TR("Perc %1 órakor (0–59):").arg(h), 30, 0, 59, 5, &ok);
             if (!ok) return;
-            if (!places_[h].contains(m)) places_[h] << m;
+            if (places_.value(h).contains(m)) {
+                if (placeGroups_.value(h * 60 + m) != curGroup_)
+                    QMessageBox::information(this, TR("Új blokkhely"), TR("Ez a perc már a(z) „%1” csoporté. Egy percen csak egy blokk lehet.").arg(groupOf(placeGroups_.value(h * 60 + m)).name));
+                return;
+            }
+            places_[h] << m;
+            if (curGroup_) placeGroups_.insert(h * 60 + m, curGroup_);
             savePlaces();
         });
         hl->addWidget(plus);
@@ -1222,12 +1452,28 @@ void AdsPage::rebuildPlaceRows()
         auto *menu = new QMenu(more);
         menu->addAction(TR("Másolás minden órára"), this, [this, h] {
             const QVector<int> src = places_.value(h);
-            for (int k = 0; k < 24; ++k) if (src.isEmpty()) places_.remove(k); else places_[k] = src;
+            const QHash<int, int> from = placeGroups_;
+            auto copyHour = [&](int k) {
+                for (int m : places_.value(k)) placeGroups_.remove(k * 60 + m);
+                if (src.isEmpty()) places_.remove(k);
+                else places_[k] = src;
+                for (int m : src)
+                    if (const int g = from.value(h * 60 + m)) placeGroups_.insert(k * 60 + m, g);
+            };
+            for (int k = 0; k < 24; ++k) copyHour(k);
             savePlaces();
         });
         menu->addAction(TR("Másolás a nappali órákra (6–21)"), this, [this, h] {
             const QVector<int> src = places_.value(h);
-            for (int k = 6; k <= 21; ++k) if (src.isEmpty()) places_.remove(k); else places_[k] = src;
+            const QHash<int, int> from = placeGroups_;
+            auto copyHour = [&](int k) {
+                for (int m : places_.value(k)) placeGroups_.remove(k * 60 + m);
+                if (src.isEmpty()) places_.remove(k);
+                else places_[k] = src;
+                for (int m : src)
+                    if (const int g = from.value(h * 60 + m)) placeGroups_.insert(k * 60 + m, g);
+            };
+            for (int k = 6; k <= 21; ++k) copyHour(k);
             savePlaces();
         });
         menu->addAction(TR("Ennek az órának a törlése"), this, [this, h] {
@@ -1271,7 +1517,8 @@ void AdsPage::refreshReport()
         else state = TR("tervben");
         const int r = report_->rowCount();
         report_->insertRow(r);
-        auto *n = new QTableWidgetItem(dot(QColor(c.color)), c.client.isEmpty() ? c.name : QStringLiteral("%1 · %2").arg(c.name, c.client));
+        auto *n = new QTableWidgetItem(dot(QColor(c.color)), (c.client.isEmpty() ? c.name : QStringLiteral("%1 · %2").arg(c.name, c.client))
+                                                                 + (groups_.size() > 1 ? QStringLiteral("  (%1)").arg(groupOf(c.groupId).name) : QString()));
         report_->setItem(r, 0, n);
         const QString cells[4] = {QString::number(plan), QString::number(airedDay.value(c.id)),
                                   QStringLiteral("%1 / %2").arg(airedAll.value(c.id)).arg(c.totalOrdered()), state};

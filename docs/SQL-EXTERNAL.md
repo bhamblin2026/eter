@@ -15,7 +15,10 @@ Library and scheduling tables (the column names are the same as in the local SQL
 `eter_categories`, `eter_items`, `eter_item_categories`, `eter_clocks`, `eter_clock_slots`, `eter_clock_slot_weights`,
 `eter_clock_injects`, `eter_week_grids`, `eter_week_grid_periods`, `eter_week_grid`, `eter_grid_overrides`,
 `eter_transitions`, `eter_saved_playlists`, `eter_saved_playlist_items`, `eter_cartwalls`, `eter_carts`,
-`eter_timed_events`, `eter_ad_campaigns`, `eter_ad_campaign_spots`, `eter_ad_places`.
+`eter_timed_events`, `eter_ad_campaigns`, `eter_ad_campaign_spots`, `eter_ad_groups`, `eter_ad_places`.
+
+`ad_group_id` in `ad_campaigns`, `ad_places` and `clock_slots` is the block group (`ad_groups`); NULL is the default group. A campaign is only scheduled into
+breaks of its own group.
 
 Read-only for external tools (Éter's live state; anything written there is overwritten or ignored):
 `eter_playlists`, `eter_playlist_entries`, `eter_play_log`, `eter_web_requests`, `eter_settings`, `eter_online_meta`.

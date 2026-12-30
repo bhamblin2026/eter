@@ -58,6 +58,7 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("import_files"), lib, TR("Fájlok importálása…"), QStringLiteral("Ctrl+O"), 0},
         {QStringLiteral("import_folder"), lib, TR("Mappa importálása…"), QStringLiteral("Ctrl+Shift+O"), 0},
         {QStringLiteral("item_edit"), lib, TR("Elem szerkesztése… (adatok, intro, outro)"), QStringLiteral("Ctrl+E"), 0},
+        {QStringLiteral("item_edit_2"), lib, TR("Elem szerkesztése (másik billentyű)"), QStringLiteral("F2"), 0},
         {QStringLiteral("categories"), lib, TR("Kategóriák…"), QString(), 0},
         {QStringLiteral("log"), lib, TR("Adásnapló…"), QStringLiteral("Ctrl+L"), 0},
         {QStringLiteral("missing_playlist"), lib, TR("Hiányzó fájlok a playlistben…"), QString(), 0},

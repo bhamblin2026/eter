@@ -36,6 +36,7 @@ void AdSettings::save(Database *db) const
 
 AdPlanner::AdPlanner(Database *db) : db_(db), set_(AdSettings::load(db))
 {
+    groups_ = db->adGroups();
     camps_ = db->adCampaigns();
     for (const AdCampaign &c : std::as_const(camps_)) {
         rot_.insert(c.id, c.rot);
@@ -115,6 +116,20 @@ QVector<int> AdPlanner::poolOrder(const AdCampaign &c, const QDateTime &at) cons
     return out;
 }
 
+const AdGroup &AdPlanner::group(int id) const
+{
+    for (const AdGroup &g : groups_)
+        if (g.id == id) return g;
+    return groups_.first();
+}
+
+int AdPlanner::nthOf(const QVector<AdBlockPlan> &blocks, int group, int n)
+{
+    for (int k = 0; k < blocks.size(); ++k)
+        if (blocks[k].group == group && --n == 0) return k;
+    return -1;
+}
+
 void AdPlanner::commitRotation()
 {
     for (const AdCampaign &c : std::as_const(camps_))
@@ -126,19 +141,20 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
     QVector<AdBlockPlan> blocks;
     const QDate day = hour.date();
     const int h = hour.time().hour();
-    const QVector<int> places = db_->adPlacesAt(day, h);
-    for (int m : places) blocks.push_back(AdBlockPlan{m, {}});
+    for (const AdPlace &p : db_->adPlaceListAt(day, h)) blocks.push_back(AdBlockPlan{p.minute, p.group, {}});
     if (!withSpots) return keepEmpty ? blocks : QVector<AdBlockPlan>{};
     // A tavaszi óraátállításkor kimaradó óra adásai: fele az előtte, fele az utána lévő órába (ahol van blokkhely).
     int moved = -1;                         // a kimaradó óra, ha ennek az órának jut belőle
-    bool before = false, both = false;
+    bool before = false;
+    QSet<int> both;                         // ezeknek a csoportoknak a másik szomszédos órában is van helyük
     if (eter::dayHours(day) < 24 && eter::shiftRules().springAds) {
         for (int g : {h + 1, h - 1})
             if (g >= 0 && g < 24 && !eter::slotExists(day, g)) {
                 moved = g;
                 before = g > h;
                 const int other = before ? g + 1 : g - 1;
-                both = other >= 0 && other < 24 && eter::slotExists(day, other) && !db_->adPlacesAt(day, other).isEmpty();
+                if (other >= 0 && other < 24 && eter::slotExists(day, other))
+                    for (const AdPlace &p : db_->adPlaceListAt(day, other)) both.insert(p.group);
             }
     }
     struct Want { const AdCampaign *c; int block; };
@@ -146,17 +162,21 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
     for (const AdCampaign &c : std::as_const(camps_)) {
         if (!c.activeOn(day)) continue;
         int n = c.at(day.dayOfWeek() - 1, h);
-        if (moved >= 0 && !blocks.isEmpty()) {
+        // Csak a saját csoportja blokkjai jöhetnek szóba, akkor is, ha azok megteltek, a többi pedig üres.
+        QVector<int> own;
+        for (int k = 0; k < blocks.size(); ++k)
+            if (blocks[k].group == c.groupId) own << k;
+        if (moved >= 0 && !own.isEmpty()) {
             const int m = c.at(day.dayOfWeek() - 1, moved);
-            n += !both ? m : before ? m / 2 : m - m / 2;
+            n += !both.contains(c.groupId) ? m : before ? m / 2 : m - m / 2;
         }
         if (n <= 0) continue;
-        if (blocks.isEmpty()) {
+        if (own.isEmpty()) {
             unplaced_ += n;
             continue;
         }
         // Egyenletesen a blokkhelyek között; egy kampány egy blokkba legfeljebb egyszer (nincs minimális távolság).
-        const int P = int(blocks.size());
+        const int P = int(own.size());
         QVector<bool> used(P, false);
         int placed = 0;
         for (int i = 0; i < n; ++i) {
@@ -169,7 +189,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             }
             if (k < 0) continue;
             used[k] = true;
-            wants.push_back(Want{&c, k});
+            wants.push_back(Want{&c, own[k]});
             ++placed;
         }
         unplaced_ += n - placed;
@@ -201,19 +221,19 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             if (const cartrot::Cart *cart = rotations_.cartOf(items_.value(id)); cart && cart->set.on()) {
                 // Bármelyik változata szólhat; a blokkba a várható változat kerül, a hossza szerint.
                 for (const AdBlockPlan &b : std::as_const(blocks))
-                    if (const Item v = spot ? Item() : rotations_.peek(cart->no, hour.addSecs(b.minute * 60)); v.id && !unavailable.contains(v.id)) {
+                    if (const Item v = spot || b.group != c.groupId ? Item() : rotations_.peek(cart->no, hour.addSecs(b.minute * 60)); v.id && !unavailable.contains(v.id)) {
                         items_.insert(v.id, v);
                         spot = v.id;
                     }
                 for (const AdBlockPlan &b : std::as_const(blocks))
                     for (const Item &v : cart->versions)
-                        if (!spot && !unavailable.contains(v.id) && rotations_.usable(v, hour.addSecs(b.minute * 60))) {
+                        if (!spot && b.group == c.groupId && !unavailable.contains(v.id) && rotations_.usable(v, hour.addSecs(b.minute * 60))) {
                             items_.insert(v.id, v);
                             spot = v.id;
                         }
                 continue;
             }
-            if (!unavailable.contains(id) && items_.value(id).id && std::any_of(blocks.cbegin(), blocks.cend(), [&](const AdBlockPlan &b) { return items_.value(id).validAt(airDay, h * 60 + b.minute); })) spot = id;
+            if (!unavailable.contains(id) && items_.value(id).id && std::any_of(blocks.cbegin(), blocks.cend(), [&](const AdBlockPlan &b) { return b.group == c.groupId && items_.value(id).validAt(airDay, h * 60 + b.minute); })) spot = id;
         }
         if (!spot) {
             ++unplaced_;
@@ -228,7 +248,9 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
         // óránként kevés adás felváltva használja a helyeket), végül a kampány kívánt helyéhez legközelebbi. Ha a
         // „ami nem fér el, a következő blokkba kerül” ki van kapcsolva, csak ez az első jelölt jöhet szóba.
         QVector<int> order;
-        for (int k = 0; k < blocks.size(); ++k) order.push_back(k);
+        for (int k = 0; k < blocks.size(); ++k)
+            if (blocks[k].group == c.groupId) order.push_back(k);
+        const AdGroup &lim = group(c.groupId);
         std::stable_sort(order.begin(), order.end(), [&](int x, int y) {
             if (blocks[x].spots.size() != blocks[y].spots.size()) return blocks[x].spots.size() < blocks[y].spots.size();
             const int ux = slotUse_.value(blocks[x].minute), uy = slotUse_.value(blocks[y].minute);
@@ -249,7 +271,7 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             if (campsIn[k].contains(c.id)) continue;
             if (set_.onePerClient && !client.isEmpty() && clients[k].contains(client)) continue;
             if (set_.onePerSector && !sector.isEmpty() && sectors[k].contains(sector)) continue;
-            if (b.spots.size() >= set_.maxSpots || (b.lengthMs() + ms > qint64(set_.maxBlockS) * 1000 && !b.spots.isEmpty())) continue;
+            if (b.spots.size() >= lim.maxSpots || (b.lengthMs() + ms > qint64(lim.maxBlockS) * 1000 && !b.spots.isEmpty())) continue;
             b.spots.push_back(AdBlockPlan::Spot{spot, c.id, ms});
             if (const int no = items_.value(spot).cartNo; rotations_.cart(no)) rotations_.next(no, hour.addSecs(b.minute * 60));
             campsIn[k].insert(c.id);

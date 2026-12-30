@@ -1000,6 +1000,11 @@ QWidget *SchedulerPage::buildClockPanel()
     slotBack_ = new QCheckBox(TR("Visszaidőzítés: a blokk a következő fix pontnál (vagy az óra végén) érjen véget"));
     slotBack_->setToolTip(TR("A blokk a hosszától függően korábban indul, hogy pontosan a következő fix időpontban (vagy az óra "
                              "végén) érjen véget; az előtte lévő zene ehhez igazodik. Például a :58-as blokk így ér véget az óra elején."));
+    slotAdGroup_ = new QComboBox;
+    slotAdGroup_->setObjectName("slotAdGroup");
+    slotAdGroup_->setAccessibleName(TR("Blokkcsoport"));
+    slotAdGroup_->setToolTip(TR("A Reklám oldal melyik blokkcsoportjának a helye. A sorszám a csoporton belül számít, ezért egy új csoport nem csúsztatja el a többit."));
+    row1->addWidget(slotAdGroup_);
     row1->addWidget(group({slotAdLabel_, slotAdBlock_}));
     row1->addWidget(slotBack_);
     slotNote_ = new QLineEdit;
@@ -1050,6 +1055,17 @@ QWidget *SchedulerPage::buildClockPanel()
         hl->addWidget(pair(names[1], slotHookSrc_[1]));
         hl->addWidget(pair(names[2], slotHookSrc_[2]));
         hl->addWidget(pair(TR("Részlet hossza"), slotHookLen_));
+        slotHookFade_ = new QDoubleSpinBox;
+        slotHookFade_->setObjectName("slotHookFade");
+        slotHookFade_->setRange(0.05, 2.0);
+        slotHookFade_->setSingleStep(0.05);
+        slotHookFade_->setDecimals(2);
+        slotHookFade_->setSuffix(TR(" mp"));
+        slotHookFade_->setToolTip(TR("Ennyi idő alatt úszik ki minden hook a vége előtt; az effekt vagy a záró jingle a kiúszás után indul. Minden hook-ajánlóra érvényes, "
+                                     "a már elkészült ajánlók is újrakeverődnek."));
+        slotHookFade_->setValue(std::clamp(db_->setting("hook_fade_ms", "200").toInt(), 50, 2000) / 1000.0);
+        connect(slotHookFade_, &QDoubleSpinBox::editingFinished, this, [this] { db_->setSetting("hook_fade_ms", QString::number(qRound(slotHookFade_->value() * 1000))); });
+        hl->addWidget(pair(TR("Hook kiúszása"), slotHookFade_));
         hl->addWidget(slotHookMarked_);
     }
     fl->addWidget(slotHookBox_);
@@ -1733,6 +1749,17 @@ QWidget *SchedulerPage::buildClockPanel()
         sweepIntro->setCurrentIndex(std::max(0, sweepIntro->findData(db_->setting("sweeper_intro_only", "1"))));
         row(gGen, TR("Sweeper"), sweepIntro, TR("ne beszéljen bele az énekbe"));
         connect(sweepIntro, &QComboBox::activated, this, [this, sweepIntro] { db_->setSetting("sweeper_intro_only", sweepIntro->currentData().toString()); });
+        auto *align = new QComboBox;
+        align->setObjectName("sweeperAlign");
+        align->addItem(TR("a szám elején indul"), "start");
+        align->addItem(TR("az intró végén ér véget"), "intro_end");
+        align->setToolTip(TR("Az intró végén: a sweeper annyival később indul, hogy pontosan az ének kezdetén érjen véget (például 15 mp-es intró és 4 mp-es "
+                             "sweeper: a szám kezdete után 11 mp-cel). Számonként és sweeperenként magától számolja, az elemszerkesztő intró jelölőjéből. "
+                             "Ha a sweeper hosszabb az intrónál, a fenti beállítás dönt (önállóan szól, kimarad, vagy a szám elején indul). "
+                             "A Mix editorban kézzel elhúzott sweeper ott marad, ahová húzták."));
+        align->setCurrentIndex(std::max(0, align->findData(db_->setting("sweeper_align", "start"))));
+        row(gGen, TR("Sweeper helye"), align, TR("az intrón belül"));
+        connect(align, &QComboBox::activated, this, [this, align] { db_->setSetting("sweeper_align", align->currentData().toString()); });
     }
 
     // --- Napszakok
@@ -1842,6 +1869,7 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(slotOwnOnly_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotDrop_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotAdBlock_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
+    connect(slotAdGroup_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotBack_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
     connect(slotEnergyMin_, &QComboBox::activated, this, &SchedulerPage::applySlot);
     connect(slotEnergyMax_, &QComboBox::activated, this, &SchedulerPage::applySlot);
@@ -1938,7 +1966,9 @@ qint64 SchedulerPage::slotAvgMs(const ClockSlot &s) const
             }
         if (total > 0) return sum / total;
     }
-    return categoryAvgMs_.value(s.ownOnly ? -s.categoryId : s.categoryId, 0);
+    // Saját elem nélkül az ütemező az egész ágból válogat (Scheduler::generateHours).
+    const bool own = s.ownOnly && categoryCount_.value(-s.categoryId) > 0;
+    return categoryAvgMs_.value(own ? -s.categoryId : s.categoryId, 0);
 }
 
 void SchedulerPage::reloadSlots(int selectSlotId)
@@ -1965,7 +1995,11 @@ void SchedulerPage::reloadSlots(int selectSlotId)
             }
         }
         categoryAvgMs_.clear();
-        for (auto it = sum.begin(); it != sum.end(); ++it) categoryAvgMs_[it.key()] = it.value().first / it.value().second;
+        categoryCount_.clear();
+        for (auto it = sum.begin(); it != sum.end(); ++it) {
+            categoryAvgMs_[it.key()] = it.value().first / it.value().second;
+            categoryCount_[it.key()] = it.value().second;
+        }
         avgReady_ = true;
     }
     loading_ = true;
@@ -1980,18 +2014,33 @@ void SchedulerPage::reloadSlots(int selectSlotId)
     // Becsült kezdési idő soronként (az óra elejétől): fix pontnál a fix idő, különben az előző elem becsült vége.
     // A reklámblokk perce a Reklám oldal alapbeosztásából (az első olyan óra blokkhelyei), hossza becslés.
     QVector<qint64> startEst(slots_.size(), -1);
+    const QVector<AdGroup> adGroups = db_->adGroups();
+    auto adLenOf = [&](const ClockSlot &s) {
+        int sec = adGroups.first().maxBlockS;
+        for (const AdGroup &g : adGroups)
+            if (g.id == s.adGroupId) sec = g.maxBlockS;
+        return std::min(90, sec) * 1000LL;
+    };
     {
-        QVector<int> places;
+        // Csoportonként a sorszámozott percek (az első olyan óráé, amelyben a csoportnak van helye).
+        QHash<int, QVector<int>> placesOf;
         const auto allPlaces = db_->adPlaces(0);
-        for (int h = 0; h < 24 && places.isEmpty(); ++h) places = allPlaces.value(h);
-        std::sort(places.begin(), places.end());
-        const qint64 adLen = std::min(90, std::max(15, db_->setting("ad_block_max_s", "180").toInt())) * 1000LL;
+        const auto groupOf = db_->adPlaceGroups(0);
+        for (int h = 0; h < 24; ++h) {
+            QHash<int, QVector<int>> here;
+            for (int m : allPlaces.value(h)) here[groupOf.value(h * 60 + m)] << m;
+            for (auto it = here.cbegin(); it != here.cend(); ++it)
+                if (!placesOf.contains(it.key())) placesOf.insert(it.key(), it.value());
+        }
+        for (QVector<int> &p : placesOf) std::sort(p.begin(), p.end());
         QVector<qint64> fixedAt(slots_.size(), -1);
         for (int r = int(slots_.size()) - 1; r >= 0; --r) {
             const ClockSlot &s = slots_[r];
             if (s.type == "ads") {
                 const int idx = s.count - 1;
+                const QVector<int> places = placesOf.value(s.adGroupId);
                 if (idx < 0 || idx >= places.size()) continue;
+                const qint64 adLen = adLenOf(s);
                 qint64 st = qint64(places[idx]) * 60000;
                 if (s.backtime) {
                     qint64 end = 3600000;
@@ -2012,7 +2061,7 @@ void SchedulerPage::reloadSlots(int selectSlotId)
             if (fixedAt[r] >= 0) { t = fixedAt[r]; known = true; }
             if (known) startEst[r] = t;
             if (s.type == "item") t += s.itemId ? db_->item(s.itemId).airMs() : 0;
-            else if (s.type == "ads") t += (fixedAt[r] >= 0 ? adLen : 0);
+            else if (s.type == "ads") t += (fixedAt[r] >= 0 ? adLenOf(s) : 0);
             else if (s.type == "fill" || s.upToFit) {
                 qint64 next = 3600000;
                 for (int n = r + 1; n < slots_.size(); ++n)
@@ -2031,8 +2080,8 @@ void SchedulerPage::reloadSlots(int selectSlotId)
         if (s.type == "ads") {
             const QString mode = s.trans.fixedMode == QLatin1String("hard") ? QStringLiteral("HARD") : s.trans.fixedMode == QLatin1String("soft") ? QStringLiteral("SOFT") : TR("alap");
             timing = s.backtime ? TR("blokk · vissza · %1").arg(mode) : TR("blokk · %1").arg(mode);
-            source = TR("Reklámblokk – %1. blokkhely").arg(s.count);
-            estimate = QStringLiteral("~") + formatMs(std::min(90, std::max(15, db_->setting("ad_block_max_s", "180").toInt())) * 1000LL);
+            source = s.adGroupId ? TR("%1 – %2. blokkhely").arg(s.label).arg(s.count) : TR("Reklámblokk – %1. blokkhely").arg(s.count);
+            estimate = QStringLiteral("~") + formatMs(adLenOf(s));
         } else if (s.type == "note") {
             timing = QStringLiteral("—");
             source = s.note.isEmpty() ? TR("(üres jegyzet)") : QStringLiteral("„%1”").arg(s.note);
@@ -2064,6 +2113,8 @@ void SchedulerPage::reloadSlots(int selectSlotId)
                 if (c.id == s.sweeperCategoryId) sw = c.name;
             if (!sw.isEmpty()) source = TR("↝ sweeper: %1 · ").arg(sw) + source;
         }
+        if (s.ownOnly && s.categoryId > 0 && (s.type == "category" || s.type == "fill") && categoryCount_.value(-s.categoryId) == 0)
+            source += QStringLiteral("  ⚠ ") + TR("nincs saját eleme: az egész ágból válogat");
         if (s.type != "item" && s.type != "note" && (s.energyMin || s.energyMax)) {
             const QString lo = s.energyMin ? QString::number(s.energyMin) : QStringLiteral("1"),
                           hi = s.energyMax ? QString::number(s.energyMax) : QStringLiteral("5");
@@ -2212,6 +2263,11 @@ void SchedulerPage::showSlot()
     slotBack_->setChecked(s.backtime);
     slotUpToFit_->setChecked(s.upToFit);
     slotOwnOnly_->setChecked(s.ownOnly);
+    // Hány elem van közvetlenül a kategóriában: a lista száma az egész ágé, és ha a saját 0, a jelölő mellett látszódjon.
+    if ((s.type == "category" || s.type == "fill") && s.categoryId > 0)
+        slotOwnOnly_->setText(TR("csak a saját elemei (%1)").arg(categoryCount_.value(-s.categoryId)));
+    else
+        slotOwnOnly_->setText(TR("csak a saját elemei"));
     slotFixed_->setChecked(s.fixedOffsetS >= 0);
     const int off = std::max(0, s.fixedOffsetS);
     slotTime_->setTime(QTime(0, off / 60, off % 60));
@@ -2267,6 +2323,13 @@ void SchedulerPage::showSlot()
             box->setCurrentIndex(std::max(0, box->findData(src[k])));
             box->setToolTip(src[k] > 0 ? box->currentText() : TR("Kategóriánál minden alkalommal véletlenszerűen választ, az ismétlési szabályok szerint."));
         }
+    }
+    {
+        const QVector<AdGroup> groups = db_->adGroups();
+        slotAdGroup_->clear();
+        for (const AdGroup &g : groups) slotAdGroup_->addItem(swatchIcon(QColor(g.color)), g.name, g.id);
+        slotAdGroup_->setCurrentIndex(std::max(0, slotAdGroup_->findData(s.adGroupId)));
+        slotAdGroup_->setVisible(isAds && groups.size() > 1);
     }
     slotAdLabel_->setVisible(isAds);
     slotAdBlock_->setVisible(isAds);
@@ -2340,6 +2403,7 @@ void SchedulerPage::applySlot()
         s.categoryId = 0;
         s.itemId = 0;
         s.count = slotAdBlock_->value();
+        s.adGroupId = slots_[row].type == "ads" ? slotAdGroup_->currentData().toInt() : 0;
         s.upToFit = false;
         s.energyMin = s.energyMax = 0;
         s.sweeperCategoryId = 0;

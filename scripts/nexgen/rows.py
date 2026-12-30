@@ -166,7 +166,7 @@ ROWS = [
 (P6, "Fix időpontok", "Fix pontok közti navigáció, tranzakciós szerkesztés", M, "0.121.0: Ctrl+Shift+fel/le a playlistben, ‹ › az Igazítás ablakban; az igazítás egy tranzakció, és egy lépésben visszavonható.", None),
 (P6, "Fix időpontok", "Jelzi, hogy egy esemény megszakít, halaszt vagy érint-e", M, "Előre áthúzott kihagyás, „x % szól”, „→ 13:00 után”, eltérés-sáv.", None),
 (P6, "Reklámblokkok", "Spot Block, több blokk óránként, blokkhossz, ütemezés", M, "Reklámütemező: kampányok, blokkhelyek, rács, generált blokkok.", None),
-(P6, "Reklámblokkok", "End Block, Traffic Load Position, Block Fill Position", R, "Óraséma „Reklámblokk” eleme (visszaidőzíthető); fill position nincs.", KZ),
+(P6, "Reklámblokkok", "End Block, Traffic Load Position, Block Fill Position", R, "Óraséma „Reklámblokk” eleme (visszaidőzíthető); 0.158.0: blokkcsoportok saját korlátokkal; fill position nincs.", KZ),
 (P6, "Reklámblokkok", "Automatikus blokkfeltöltés, fill-prioritások", R, "A tervező tölti a blokkot; prioritások nincsenek.", KZ),
 (P6, "Reklámblokkok", "Blokkidőzítés-ellenőrzés, alul-/túltöltött figyelmeztetés", R, "Becsült kezdés az óraséma-szerkesztőben, kihagyott (késő) blokk a riportban.", KZ),
 (P6, "Reklámblokkok", "Hiányzó cart azonosítása", M, "0.121.0: a hiányzó, lejárt vagy letiltott spot a kampánynál és a spotok között pirossal; a hiányzó fájlok listájában a blokk neve is látszik (cart-szám nélkül, fájl szerint).", None),

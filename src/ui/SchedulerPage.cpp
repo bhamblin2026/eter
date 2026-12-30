@@ -1061,9 +1061,9 @@ QWidget *SchedulerPage::buildClockPanel()
         slotHookFade_->setSingleStep(0.05);
         slotHookFade_->setDecimals(2);
         slotHookFade_->setSuffix(TR(" mp"));
-        slotHookFade_->setToolTip(TR("Ennyi idő alatt úszik ki minden hook a vége előtt; az effekt vagy a záró jingle a kiúszás után indul. Minden hook-ajánlóra érvényes, "
+        slotHookFade_->setToolTip(TR("Ennyi idő alatt úszik ki minden hook a vége előtt; az effekt vagy a záró jingle a kiúszás kezdetén indul. Minden hook-ajánlóra érvényes, "
                                      "a már elkészült ajánlók is újrakeverődnek."));
-        slotHookFade_->setValue(std::clamp(db_->setting("hook_fade_ms", "200").toInt(), 50, 2000) / 1000.0);
+        slotHookFade_->setValue(std::clamp(db_->setting("hook_fade_ms", "250").toInt(), 50, 2000) / 1000.0);
         connect(slotHookFade_, &QDoubleSpinBox::editingFinished, this, [this] { db_->setSetting("hook_fade_ms", QString::number(qRound(slotHookFade_->value() * 1000))); });
         hl->addWidget(pair(TR("Hook kiúszása"), slotHookFade_));
         hl->addWidget(slotHookMarked_);
@@ -1954,7 +1954,7 @@ qint64 SchedulerPage::slotAvgMs(const ClockSlot &s) const
             it.durationMs = src < 0 ? categoryAvgMs_.value(-src, 0) : 0;
             return it;
         };
-        return Scheduler::hookEstimateMs(s.hookCount, s.hookLenS, part(s.hookIntro), part(s.hookSfx), part(s.hookOutro));
+        return Scheduler::hookEstimateMs(s.hookCount, s.hookLenS, part(s.hookIntro), part(s.hookSfx), part(s.hookOutro), db_->setting("hook_fade_ms", "250").toInt());
     }
     if (s.type == "category" && !s.weights.isEmpty()) {
         qint64 sum = 0;

@@ -61,7 +61,7 @@ int rightFor(const QString &cmd)
     if (cmd == QLatin1String("search")) return View;
     if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
         return Playlist;
-    if (cmd == QLatin1String("next") || cmd == QLatin1String("auto") || cmd == QLatin1String("mode") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto")
+    if (cmd == QLatin1String("next") || cmd == QLatin1String("end") || cmd == QLatin1String("fadego") || cmd == QLatin1String("auto") || cmd == QLatin1String("mode") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto")
         || cmd == QLatin1String("play") || cmd == QLatin1String("cue") || cmd == QLatin1String("cartstop") || cmd == QLatin1String("emergency"))
         return Live;
     if (cmd == QLatin1String("micair")) return MicSelf;
@@ -109,7 +109,7 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
              && (w == QLatin1String("end") || w == QLatin1String("next") || isInt(w, 1, INT_MAX));
     } else if (cmd == QLatin1String("remove")) {
         ok = keys({"rows"}) && rows(a.value("rows"));
-    } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("stop") || cmd == QLatin1String("cartstop")) {
+    } else if (cmd == QLatin1String("undo") || cmd == QLatin1String("next") || cmd == QLatin1String("end") || cmd == QLatin1String("fadego") || cmd == QLatin1String("stop") || cmd == QLatin1String("cartstop")) {
         ok = a.isEmpty();
     } else if (cmd == QLatin1String("play") || cmd == QLatin1String("fade") || cmd == QLatin1String("cue")) {
         const QJsonValue p = a.value("player");

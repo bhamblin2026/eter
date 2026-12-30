@@ -1,3 +1,4 @@
+#include "EqDialog.h"
 #include "core/Station.h"
 #include "i18n.h"
 #include "Widgets.h"
@@ -306,6 +307,19 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
                                         "Az eszközre vonatkozik: ha több csatorna ugyanoda szól, közös a beállításuk. A rögzítés és a stream "
                                         "a feldolgozatlan jelet kapja."));
             grid->addWidget(outProc_[ch], ch, 5);
+            eq_[ch] = new QPushButton;
+            eq_[ch]->setAccessibleName(names[ch] + TR(" kimenetének hangszínszabályzója"));
+            eq_[ch]->setToolTip(TR("Ötsávos hangszínszabályzó ezen a kimeneten, a kiegyenlítés előtt. A stream és a rögzítés nem változik."));
+            grid->addWidget(eq_[ch], ch, 6);
+            connect(eq_[ch], &QPushButton::clicked, this, [this, ch, name = names[ch]] {
+                const bool preview = ch == 3 && !main_->previewShared();
+                const QString dev = main_->outputDeviceOf(channelOf(ch));
+                EqDialog dlg(name, main_->outputEq(dev, preview), this);
+                const stream::EqConfig before = dlg.config();
+                connect(&dlg, &EqDialog::changed, this, [this, dev, preview, &dlg] { main_->setOutputEq(dev, dlg.config(), preview); });
+                if (dlg.exec() != QDialog::Accepted) main_->setOutputEq(dev, before, preview);
+                reload();
+            });
             connect(outProc_[ch], &QComboBox::activated, this, [this, ch](int index) {
                 if (ch == 3) main_->setPreviewPreset(index);
                 else main_->setOutputPreset(main_->outputDeviceOf(channelOf(ch)), index);
@@ -3984,8 +3998,10 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             QString st = main_->busesOn() ? (ch == 3 ? QStringLiteral("CUE") : QStringLiteral("PGM")) : busy ? TR("szól – zárolva") : unused ? TR("nem használt (2 lejátszó)") : QString();
             if (outProc_[ch]) {
                 outProc_[ch]->setEnabled(!unused && !(ch == 3 && main_->previewShared()));
+                eq_[ch]->setEnabled(outProc_[ch]->isEnabled());
+                eq_[ch]->setText(main_->outputEq(main_->outputDeviceOf(channelOf(ch)), ch == 3 && !main_->previewShared()).on ? TR("EQ: be") : TR("EQ: ki"));
                 const auto m = main_->engine()->outputProcMeters(main_->outputDeviceOf(channelOf(ch)).toStdString());
-                if (m.active && !unused) st += (st.isEmpty() ? QString() : QStringLiteral(" · ")) + (outProc_[ch]->currentIndex() == 4 ? TR("csúcs %1 dB").arg(m.peakDb, 0, 'f', 1) : TR("%1 LUFS").arg(m.lufs, 0, 'f', 1));
+                if (m.active && !unused && outProc_[ch]->currentIndex() > 0) st += (st.isEmpty() ? QString() : QStringLiteral(" · ")) + (outProc_[ch]->currentIndex() == 4 ? TR("csúcs %1 dB").arg(m.peakDb, 0, 'f', 1) : TR("%1 LUFS").arg(m.lufs, 0, 'f', 1));
             }
             state_[ch]->setText(st);
         }

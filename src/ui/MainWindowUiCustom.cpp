@@ -1,5 +1,6 @@
 // A felület testreszabása a főablakban: az elemek megjelölése, a profilváltó gomb a fejlécben, a szerkesztő megnyitása.
 #include "MainWindow.h"
+#include "PlaylistBar.h"
 
 #include "DockPanels.h"
 #include "UiCustom.h"
@@ -42,21 +43,24 @@ void MainWindow::setupUiCustom()
     // Adásvezérlés
     if (nextBtn_) tag(nextBtn_, "control.next", TR("Következő"), gc);
     if (micBtn_) tag(micBtn_, "control.mic", TR("Mikrofon (ON AIR)"), gc);
+    if (fadeGoBtn_) tag(fadeGoBtn_, "control.fadego", TR("FADE + GO"), gc, Textual);
+    if (endBtn_) tag(endBtn_, "control.end", TR("END"), gc, Textual);
     if (auto *s = findChild<QPushButton *>(QStringLiteral("allStopButton"))) tag(s, "control.stop", TR("Stop (minden lejátszó)"), gc, Textual);
     if (mixerToggle_) tag(mixerToggle_, "control.mixer", TR("Keverő ▸"), gc, SimpleHidden);
     // Playlist
-    if (auto *b = findChild<QPushButton *>(QStringLiteral("playlistRefresh"))) tag(b, "playlist.refresh", TR("Frissítés"), gp, SimpleHidden | Textual);
-    if (auto *b = findChild<QPushButton *>(QStringLiteral("playlistHome"))) tag(b, "playlist.home", TR("Adásban"), gp, SimpleHidden | Textual);
-    if (auto *b = findChild<QPushButton *>(QStringLiteral("quickVtButton"))) tag(b, "playlist.vt", TR("Voice track"), gp, SimpleHidden | Textual);
-    if (auto *b = findChild<QPushButton *>(QStringLiteral("playlistInsert"))) tag(b, "playlist.insert", TR("Playlist beillesztése"), gp, SimpleHidden | Textual);
+    if (auto *b = findChild<QPushButton *>(QStringLiteral("playlistRefresh"))) tag(b, "playlist.refresh", TR("Frissítés"), gp, SimpleHidden | IconOnly);
+    if (auto *b = findChild<QPushButton *>(QStringLiteral("playlistHome"))) tag(b, "playlist.home", TR("Adásban"), gp, SimpleHidden | IconOnly);
+    if (auto *b = findChild<QPushButton *>(QStringLiteral("quickVtButton"))) tag(b, "playlist.vt", TR("Voice track"), gp, SimpleHidden | IconOnly);
+    if (auto *b = findChild<QPushButton *>(QStringLiteral("playlistInsert"))) tag(b, "playlist.insert", TR("Playlist beillesztése"), gp, SimpleHidden | IconOnly);
     for (int i = 0; i < kPlayers; ++i)
         if (toPlayer_[i])
             tag(toPlayer_[i], QStringLiteral("playlist.to%1").arg(i).toLatin1().constData(), TR("Betöltés a(z) %1 lejátszóba").arg(playerLetter(i)), gp,
-                SimpleHidden | Textual);
-    if (plDel_) tag(plDel_, "playlist.delete", TR("Törlés"), gp, Textual);
-    if (plClear_) tag(plClear_, "playlist.clear", TR("Lista ürítése"), gp, SimpleHidden | Textual);
-    if (plMore_) tag(plMore_, "playlist.more", TR("⋯ (további műveletek)"), gp);
-    if (fixBtn_) tag(fixBtn_, "playlist.fix", TR("Igazítás…"), gp, Textual);
+                SimpleHidden | IconOnly);
+    if (plDel_) tag(plDel_, "playlist.delete", TR("Törlés"), gp, IconOnly);
+    if (plClear_) tag(plClear_, "playlist.clear", TR("Lista ürítése"), gp, SimpleHidden | IconOnly);
+    if (plMore_) tag(plMore_, "playlist.more", TR("⋯ (további műveletek)"), gp, IconOnly);
+    if (fixBtn_) tag(fixBtn_, "playlist.fix", TR("Igazítás…"), gp, IconOnly);
+    if (hourBar_) tag(hourBar_, "playlist.hours", TR("Órasáv (0–23)"), gp);
     if (fixAutoBtn_) tag(fixAutoBtn_, "playlist.fixauto", TR("„Auto igazítás” kapcsoló"), gp, SimpleHidden);
     if (emergencyBtn_) tag(emergencyBtn_, "playlist.emergency", TR("Vészhelyzet…"), gp, SimpleHidden);
     if (fixBar_) tag(fixBar_, "playlist.fixbar", TR("Fix pont jelzősáv"), gp);

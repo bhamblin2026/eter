@@ -224,6 +224,8 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
   playlistben sincs, újra felhasználja. A hangot a `MainWindow::hookTick` készíti (MainWindowHooks.cpp) a sor után ténylegesen következő számokból; új sorrend = új fájl,
   a készenlétben álló lejátszó újratölt, a szóló és az 5 mp-en belül induló sorhoz nem nyúl. Üres `sig`: még csak helyőrző csend, nem mehet adásba.
 - A hook nem lejátszás: a számok statisztikája és ismétlési szabálya nem változhat tőle.
+- A hook mix pontja a kiúszás kezdete (`hook_fade_ms`, alap 250 ms): az effekt, a záró jingle (vagy effekt híján a következő hook) ekkor indul, a kiúszás alatta fut.
+  A jingle-ök és az effekt a saját outro jelölőjüknél adják át.
 
 ## Blokkcsoportok (0.158.0, 46. séma)
 - `ad_groups`; `ad_group_id` a kampányokon, a blokkhelyeken és az óraséma „ads” sorain. NULL / 0 = az alapcsoport, amelynek a beállításai a `settings` táblában vannak (`ad_block_…`, `ad_group0_name`).
@@ -243,6 +245,19 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - A fix elem sweepere a fix elemmel szól: a fix pont előtti kihagyások (`applySchedule` regroup, `rowsPastFix`, `dropOrphanJingles`) nem veszik ki.
 - `dropItemsCache()`-t írás után ne hívd: szerveren nagy hangtárnál a teljes újratöltés másodpercekig fogja a fő szálat. Az `items()` a saját írásokat (`itemWriteCount`) elemenként veszi át.
 - A vészhelyzeti csendfigyelő csak a hangszint utolsó méréséig (`soundCheckedMs_`) számol: a fő szál elakadása nem csend.
+
+## END, FADE + GO, saját cartwall, EQ, tartalék-szinkron (0.161.0, 47. séma)
+
+- END és FADE + GO minden üzemmódban hat (a `holdAfter` az `endRow_` / `fadeGoRow_` sort Automatában is tartja); a „Megállás ez után” Automatában nem.
+- A cartwall gazdája `cartwalls.owner` (üres: közös). A felületen mindig `CartwallPanel::visibleWalls`; a követő kategória minden falat frissít. Egy közös falnak maradnia kell.
+- Az EQ a kimenet hangszálán, a kiegyenlítés előtt fut; a stream, a rögzítés és a monitor nem kapja. Emelésnél, kiegyenlítés nélkül, külön limiter (`eqGuard`).
+- Tartalék: a fő gépről csak olvas. A gépen tárolt beállításokból csak a `backupsync::portableKey` kulcsai mennek át (hangeszköz, monitor, jelszó soha). A hangmásolat a választott mappa `eter-hang` almappájába kerül, az útvonalakat az átvétel írja át (`AudioCopy::relocate`).
+
+## Playlist eszközsor és órasáv (0.162.0)
+
+`src/ui/PlaylistBar.{h,cpp}`: `toolIcon` (saját ikonmotor, rajzoláskor veszi a téma színeit), `makeTool` (36×36, csak ikon, buborék: név + leírás;
+QSS: `QPushButton[tool="true"]`), `HourBar` (0–23, napválasztó, keskenyen két sor). A playlist feletti gombokra ne kerüljön felirat (`setText`);
+az állapotot az ikon és az `accessibleName` mutatja. `MainWindow::updateHourBar/jumpToHour`: az ugrás csak a nézetet görgeti.
 
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.

@@ -126,6 +126,17 @@ QPushButton:pressed { background: #1f232a; }
 QPushButton:disabled { color: #6b7380; }
 QPushButton[transport="true"] { min-width: 44px; max-width: 44px; min-height: 40px; padding: 0; }
 QPushButton[tall="true"] { min-height: 40px; }
+QPushButton[tool="true"] { min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; padding: 0; border-radius: 6px; }
+QPushButton[tool="true"]:checked { background: @ACC@; border-color: @ACC@; }
+QPushButton[tool="true"]::menu-indicator { image: none; width: 0px; }
+QPushButton#hourDay { padding: 0 8px; min-height: 26px; font-size: 12px; font-weight: 600; }
+QPushButton#hourDay::menu-indicator { image: none; width: 0px; }
+QPushButton[hourCell="true"] { padding: 0; min-width: 0px; min-height: 26px; border: 2px solid #2b3038; border-radius: 4px; background: #2b3038; color: #e8eaed; font-size: 12px; }
+QPushButton[hourCell="true"]:hover:enabled { border-color: #6b7380; background: #2b3038; }
+QPushButton[hourCell="true"][hour="empty"] { background: #1f232a; border-color: #1f232a; color: #6b7380; }
+QPushButton[hourCell="true"][hour="air"] { background: @ACC@; border-color: @ACC@; color: @ONACC@; font-weight: 700; }
+QPushButton[hourCell="true"][seen="true"] { border-color: #5cb0ff; font-weight: 700; }
+QPushButton[hourCell="true"][warn="true"] { border-bottom: 3px solid #ff8f85; }
 QPushButton[accent="true"] { background: @ACC@; border: 0; color: @ONACC@; font-weight: 600; }
 QPushButton[accent="true"]:hover:enabled { background: @ACCHOVER@; }
 QPushButton[accent="true"]:disabled { background: @ACCDIS@; color: #121418; }
@@ -134,6 +145,7 @@ QPushButton[danger="true"] { color: #ff8f85; font-weight: 600; }
 QPushButton[danger="true"]:disabled { color: #7a5450; }
 QPushButton[active="true"] { background: #14283d; border: 1px solid #5cb0ff; color: #bfe0ff; }
 QPushButton#nextButton { font-size: 16px; min-height: 56px; }
+QPushButton#endButton:checked { background: #3a1d20; border: 2px solid #e5484d; color: #ffd9da; font-weight: 700; }
 
 QHeaderView::section { background: #1b1e24; color: #9aa3af; border: 0; border-bottom: 1px solid #30353e; padding: 6px 8px; font-size: 11px; font-weight: 500; }
 QTableView { background: #1b1e24; border: 0; gridline-color: transparent; selection-background-color: #2e333c; selection-color: #e8eaed; outline: 0; }

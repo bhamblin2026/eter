@@ -302,6 +302,11 @@ struct Engine::OutDev {
     // Kiegyenlítés a kimeneten: a beállítást a felület szála írja (pörgő zár), a hangszál átveszi.
     stream::Processor proc;
     stream::ProcConfig pend;
+    stream::Equalizer eq;
+    stream::EqConfig pendEq;
+    stream::Processor eqGuard;                  // csak limiter: emelő EQ kiegyenlítés nélkül
+    bool eqBoost = false;                       // a hangszál sajátja
+    std::atomic<bool> eqDirty{false};
     std::atomic_flag cfgLock = ATOMIC_FLAG_INIT;
     std::atomic<bool> dirty{false}, procOn{false}, procPreview{false};
     std::atomic<float> mLufs{-70}, mGain{0}, mLim{0}, mPeak{-70};
@@ -542,13 +547,26 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
             o->procOn.store(on, std::memory_order_relaxed);
             o->dirty.store(false, std::memory_order_relaxed);
         }
+        if (o->eqDirty.load(std::memory_order_relaxed)) {
+            const bool guard = o->pendEq.boosts();
+            if (guard && !o->eqBoost) o->eqGuard.reset();
+            if (!o->eq.active() && o->pendEq.active()) o->eq.reset();
+            o->eq.configure(o->pendEq);
+            o->eqBoost = guard;
+            o->eqDirty.store(false, std::memory_order_relaxed);
+        }
         o->cfgLock.clear(std::memory_order_release);
     }
-    if (o->procOn.load(std::memory_order_relaxed)) {
+    const bool procOn = o->procOn.load(std::memory_order_relaxed);
+    if (procOn || o->eq.active()) {
         bool program = o->procPreview.load(std::memory_order_relaxed);
         for (int c = 0; c < Engine::ChannelCount && !program; ++c)
             program = isProgramChannel(c) && o->slots[c].load(std::memory_order_relaxed);
-        if (program) {
+        if (program && o->eq.active()) {
+            o->eq.process(out, static_cast<int>(frames));
+            if (!procOn && o->eqBoost) o->eqGuard.process(out, static_cast<int>(frames));
+        }
+        if (program && procOn) {
             o->proc.process(out, static_cast<int>(frames));
             const stream::ProcMeters m = o->proc.takeMeters();
             o->mLufs.store(m.shortTermLufs, std::memory_order_relaxed);
@@ -1228,6 +1246,15 @@ Engine::OutDev *Engine::openDevice(const std::string &deviceName, std::string *e
             dev->dirty.store(true);
             dev->procPreview.store(outProcPreview_.count(deviceName) > 0);
         }
+        if (auto eq = outEq_.find(deviceName); eq != outEq_.end()) {
+            dev->pendEq = eq->second;
+            dev->eqDirty.store(true);
+        }
+        stream::ProcConfig guard = stream::ProcConfig::fromPreset(stream::ProcConfig::Off);
+        guard.limiter = true;
+        guard.ceilingDbTp = -0.2;
+        dev->eqGuard.configure(guard);
+        dev->eqGuard.reset();
         it = outs_.emplace(deviceName, std::move(dev)).first;
     } else if (!it->second->open && !startOutput(it->second.get(), deviceName, err)) {
         return nullptr;                                    // korábban kiesett, és most sem nyitható meg
@@ -1327,6 +1354,18 @@ void Engine::setOutputProcessing(const std::string &deviceName, const stream::Pr
     while (o->cfgLock.test_and_set(std::memory_order_acquire)) {}   // a hangszál csak rövid ideig tartja
     o->pend = cfg;
     o->dirty.store(true, std::memory_order_relaxed);
+    o->cfgLock.clear(std::memory_order_release);
+}
+
+void Engine::setOutputEq(const std::string &deviceName, const stream::EqConfig &cfg)
+{
+    outEq_[deviceName] = cfg;
+    auto it = outs_.find(deviceName);
+    if (it == outs_.end()) return;
+    OutDev *o = it->second.get();
+    while (o->cfgLock.test_and_set(std::memory_order_acquire)) {}
+    o->pendEq = cfg;
+    o->eqDirty.store(true, std::memory_order_relaxed);
     o->cfgLock.clear(std::memory_order_release);
 }
 

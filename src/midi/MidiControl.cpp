@@ -37,6 +37,8 @@ QVector<MidiControl::Action> MidiControl::actions()
     QVector<Action> a;
     a << Action{QStringLiteral("next"), TR("Következő (jobb Ctrl)"), Button}
       << Action{QStringLiteral("stop_all"), TR("Stop: mindhárom lejátszó"), Button}
+      << Action{QStringLiteral("fade_go"), TR("FADE + GO: kiúsztatás, majd a következő"), Button}
+      << Action{QStringLiteral("end_after"), TR("END: megállás a szóló elem után"), Button}
       << Action{QStringLiteral("mic"), TR("Mikrofon (ON AIR): be / ki"), Button}
       << Action{QStringLiteral("fix_auto"), TR("Fix pontok automatikus igazítása: be / ki"), Button}
       << Action{QStringLiteral("emergency_play"), TR("Vészhelyzeti műsor: indítás / vissza"), Button}

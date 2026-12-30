@@ -24,6 +24,7 @@ for Icecast and a backup playout in one desktop application.
 
 ![The player on air: artist photo and details, the waveform with the automatic mix point to player B](docs/screenshots/player.png)
 
+- **Playlist toolbar**: icon buttons of one size with the description on hover, and a 0–23 **hour bar** that jumps to any hour (with a day button when the playlist spans several days).
 - **First-time setup wizard**: on a new installation Éter walks you through language and look, two or three players,
   outputs and mic ducking, music folders and basic categories, stream and logger. Every step can be skipped; start it
   again any time from *Tools → First-time setup wizard...*
@@ -43,7 +44,9 @@ for Icecast and a backup playout in one desktop application.
   10 seconds of the item on air a red countdown appears at the bottom of the window (in Auto mode it counts
   to the mix point); it never takes clicks. Optionally, a transition you set by hand (Mix editor or the mini mix
   editor in the playlist) starts the next item by itself even in Manual mode (*Settings → Automatic mix*).
-  Every channel (players A, B and C, preview, cartwall) can go to its own sound card.
+  Every channel (players A, B and C, preview, cartwall) can go to its own sound card, and every output has its own
+  five-band equaliser (80 Hz, 300 Hz, 1 kHz, 3.5 kHz, 10 kHz, ±12 dB, with presets) ahead of the levelling; the stream
+  and the recording keep the original sound.
 - **Mixdown**: build a sequence of items with voice tracks on its own timeline (transitions set by the smart mix,
   then freely adjustable; voice tracks are recorded where you click on the timeline) and render it to one MP3 or WAV file, which also goes into the library's "Mixdown"
   category.
@@ -103,8 +106,13 @@ for Icecast and a backup playout in one desktop application.
   Drag the next item onto the end of the outgoing one, listen to the transition, reset it, or open it in the
   full Mix editor.
 - **Stop after this item**: the stop button next to the crossfade icon (or right-click → "Stop after this") holds
-  playback after that item, even in Automatic mode: the next item waits for Next. A red line marks the stop; it
+  playback after that item in Manual and Live Assist: the next item waits for Next. A red line marks the stop; it
   applies once and is kept across restarts. Fixed-time items still start at their time.
+- **END and FADE + GO** (under *Next*; also shortcuts, MIDI and Stream Deck): *END* lets the playing item finish and
+  then stops, in every mode, Automatic included; click again to undo. *FADE + GO* fades the playing item out and starts
+  the next one when it is silent, without overlap.
+- **Playlist menu**: the right-click menu separates what changes only this row from what changes the library item
+  (and so every occurrence of it).
 - **Starting in the middle of the hour**: after a restart the playlist continues where it would be by now, not with the first unplayed item of the hour.
   In Auto mode by itself, otherwise Éter asks; *Settings → Station* changes this. Items added by hand and protected ads are kept.
 - **Copy, cut and paste in the playlist** (Ctrl+C, Ctrl+X, Ctrl+V or right-click): one or more rows or a whole block, with their transitions, notes and overlays.
@@ -114,7 +122,8 @@ for Icecast and a backup playout in one desktop application.
 - **Cartwall** in place of the library (the three tabs above the library: Library, Cartwall, Played items): coloured walls of instant-start buttons, filled from the library or
   from files, with its own output (by default it follows player A). Each wall has its own grid (up to 8 × 8), and each
   button can have its own colour and size (normal, wide, tall or large). Each button shows its length under the label, and
-  its remaining time in the top corner while it plays.
+  its remaining time in the top corner while it plays. With users switched on, a wall can be shared or private to one
+  user (*+ New wall*, or right-click a wall → *Who sees it*); administrators can reach and reassign other users' walls.
 - **Artist info** from MusicBrainz (free), Wikipedia and TheAudioDB (*Settings → Artist info*, each optional): photo,
   country, years, genre and biography in the player; empty album and year filled in. The **Info panel**
   (library header *Info* button, *Windows → Info*, Ctrl+I) shows everything known about the selected or the
@@ -375,7 +384,8 @@ playout keeps a searchable log of who changed what. See the
 
 ### Backup playout
 
-See the [backup playout guide](docs/backup-playout.md) for setup, takeover behavior, and the shared-audio requirement.
+The backup receives the main computer's database and program settings, and can keep its own copy of the audio files.
+See the [backup playout guide](docs/backup-playout.md) for setup and takeover behavior.
 
 ### Other
 

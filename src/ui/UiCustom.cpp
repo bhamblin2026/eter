@@ -467,7 +467,8 @@ void Manager::applyWidget(QWidget *w)
     const int st = textual ? style(key) : 0;
     const QString label = textual && !text(key).isEmpty() ? text(key) : defText_.value(key);
     if (st == 2) ic = QIcon();
-    if (!spec.isEmpty() || st != 0 || textual) b->setIcon(ic);
+    const bool iconOnly = idx >= 0 && (entries_[idx].flags & IconOnly);
+    if (!spec.isEmpty() || st != 0 || textual || iconOnly) b->setIcon(ic);
     if (textual) {
         b->setText(st == 1 && !ic.isNull() ? QString() : label);
         const QString tip = defTip_.value(w);

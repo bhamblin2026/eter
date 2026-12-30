@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.162.0
+
+### Added
+- **Hour bar** above the playlist (0–23): click an hour to jump to it. It marks the hour on air, the hour in view and hours where a fixed time is not met;
+  with a playlist over several days a day button appears.
+
+### Changed
+- The buttons above the playlist, and the two in the fixed-time bar, are **icons of one size** without captions; the description appears on hover.
+  *Emergency* stays at the right end.
+
+## 0.161.0
+
+### Added
+- **END and FADE + GO** buttons under *Next*, with keyboard shortcut, MIDI, remote-control and Stream Deck actions (plugin 0.2.0). *END* plays the current item to
+  its end and then stops, in every mode; *FADE + GO* fades it out and starts the next one without overlap.
+- **Private cartwalls.** With users switched on, a wall can be shared or visible to one user only. Existing walls stay shared.
+- **Five-band equaliser per output** (80 Hz to 10 kHz, ±12 dB, presets), ahead of the levelling. Stream and recording are not changed.
+- **Backup playout takes over program settings and, optionally, the audio files**, so it can work without a shared folder. *Sync now* button and status line.
+
+### Changed
+- The playlist's right-click menu separates what affects this row only from what affects the library item.
+- The database format is now version 47. Update every computer that shares a database, the backup playout included.
+
+## 0.160.1
+
+### Fixed
+- **Hooks in the hook promo now blend into what follows.** The SFX or the closing jingle used to start only after the hook had faded out completely, so the hook
+  still sounded cut. Now the mix point of a hook is the start of its fade-out: the next element starts there and the hook fades out under it. The default fade-out
+  is 0.25 s (*Hook fade-out* on the hook promo element). Promos already made are mixed again.
+
 ## 0.160.0
 
 ### Changed

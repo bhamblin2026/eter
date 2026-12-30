@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.160.0",
- "name": "Éter 0.160.0",
+ "tag_name": "v0.162.0",
+ "name": "Éter 0.162.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2026-12-30T11:50:22Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.160.0",
- "body": "### Changed\n- **Cartwall: the length of each button is shown under its label**, all the time, not only while it plays. While a button plays, its remaining time is shown in\n  the top corner as before. On a button too low for an extra line, the length stays in the top corner.",
+ "published_at": "2026-12-30T22:49:39Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.162.0",
+ "body": "### Added\n- **Hour bar** above the playlist (0–23): click an hour to jump to it. It marks the hour on air, the hour in view and hours where a fixed time is not met;\n  with a playlist over several days a day button appears.\n\n### Changed\n- The buttons above the playlist, and the two in the fixed-time bar, are **icons of one size** without captions; the description appears on hover.\n  *Emergency* stays at the right end.",
  "assets": []
 }

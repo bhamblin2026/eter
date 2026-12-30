@@ -1,6 +1,7 @@
 // Állomásállapot és vészhelyzet, a munkaterek (lapok) sorrendje és elférése, a Rendszer oldal adatai.
 #include "Access.h"
 #include "MainWindow.h"
+#include "PlaylistBar.h"
 #include "PlaylistTable.h"
 
 #include "SystemPage.h"
@@ -126,12 +127,15 @@ void MainWindow::openEmergencyMenu()
 void MainWindow::syncEmergencyUi()
 {
     if (!emergencyBtn_) return;
-    emergencyBtn_->setText(emergencyOn_ ? TR("VÉSZHELYZET") : TR("Vészhelyzet…"));
-    if (!emergencyOn_) emergencyBtn_->setToolTip(TR("Vészhelyzet jelzése, vagy a vészhelyzeti műsor indítása"));
+    emergencyBtn_->setAccessibleName(emergencyOn_ ? TR("VÉSZHELYZET") : TR("Vészhelyzet…"));
+    if (!emergencyOn_)
+        emergencyBtn_->setToolTip(TR("Vészhelyzet…") + QLatin1Char('\n') + TR("Vészhelyzet jelzése, vagy a vészhelyzeti műsor indítása"));
     const QColor c = theme::stateColor("emergency").isValid() ? theme::stateColor("emergency") : QColor(QStringLiteral("#b4141a"));
     theme::rawCss(emergencyBtn_);
-    emergencyBtn_->setStyleSheet(emergencyOn_ ? QStringLiteral("QPushButton { background: %1; color: %2; border: 1px solid %1; font-weight: 700; padding: 0 8px; }")
-                                                    .arg(c.name(), theme::onColor(c).name())
+    // Bekapcsolva a gomb egész felülete piros.
+    emergencyBtn_->setIcon(emergencyOn_ ? plbar::toolIcon(plbar::Tool::Emergency, theme::onColor(c)) : plbar::toolIcon(plbar::Tool::Emergency, "#ff8f85"));
+    emergencyBtn_->setStyleSheet(emergencyOn_ ? QStringLiteral("QPushButton { background: %1; border: 1px solid %1; }")
+                                                    .arg(c.name())
                                               : QString());
     stationState_ = -1;
     updateStationId();
@@ -491,7 +495,7 @@ void MainWindow::sys123Test(const QString &dir)
     // állapotok
     p(QStringLiteral("állapot: %1").arg(stationStatus_->text()));
     setEmergencyManual(true); wait(2500);
-    p(QStringLiteral("kézi: %1 ok=„%2” gomb=%3").arg(stationStatus_->text(), emergencyWhy_, emergencyBtn_->text()));
+    p(QStringLiteral("kézi: %1 ok=„%2” gomb=%3").arg(stationStatus_->text(), emergencyWhy_, emergencyBtn_->accessibleName()));
     grab().save(dir + "/vesz.png");
     setEmergencyManual(false); wait(1200);
     p(QStringLiteral("vége: %1").arg(stationStatus_->text()));

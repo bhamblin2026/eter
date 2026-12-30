@@ -991,6 +991,17 @@ bool Database::open(const QString &path, QString *err)
             }
         v = 46;
     }
+    if (v == 46) {
+        notifyMigrationVersion(v);
+        // 47. séma: felhasználónkénti cartwall (a meglévő falak közösek maradnak).
+        static const char *ddl[] = {"ALTER TABLE cartwalls ADD COLUMN owner TEXT NOT NULL DEFAULT ''", "PRAGMA user_version = 47"};
+        for (const char *s : ddl)
+            if (!q.exec(QString::fromUtf8(s))) {
+                if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+                return false;
+            }
+        v = 47;
+    }
     if (migration_.from) finishMigration(before, migStart);
     housekeeping();
     return true;
@@ -1432,6 +1443,15 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
                                           "SET i.request_count = r.n"));
         if (ok && m.exec(QStringLiteral("UPDATE schema_info SET v = '46' WHERE k = 'version'"))) version = 46;
         else elog::error(QStringLiteral("Adatbázis"), QStringLiteral("46. séma: %1").arg(m.lastError().text()));
+    }
+    if (version == 46) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        const bool has = m.exec(QStringLiteral("SHOW COLUMNS FROM cartwalls LIKE 'owner'")) && m.next();
+        if ((has || m.exec(QStringLiteral("ALTER TABLE cartwalls ADD COLUMN owner VARCHAR(64) NOT NULL DEFAULT ''")))
+            && m.exec(QStringLiteral("UPDATE schema_info SET v = '47' WHERE k = 'version'")))
+            version = 47;
+        else elog::error(QStringLiteral("Adatbázis"), QStringLiteral("47. séma: %1").arg(m.lastError().text()));
     }
     if (migration_.from && version == kSchemaVersion) finishMigration(before, migStart);
     if (version < kSchemaVersion) {
@@ -3883,19 +3903,29 @@ void Database::markEventFired(int id, qint64 occurrence, bool disable)
 QVector<Cartwall> Database::cartwalls()
 {
     QVector<Cartwall> out;
-    DbQuery q("SELECT id, name, COALESCE(color, ''), cols, rows FROM cartwalls ORDER BY position, id");
+    DbQuery q("SELECT id, name, COALESCE(color, ''), cols, rows, owner FROM cartwalls ORDER BY position, id");
     while (q.next())
         out.push_back({q.value(0).toInt(), q.value(1).toString(), q.value(2).toString(), std::clamp(q.value(3).toInt(), 1, 8),
-                       std::clamp(q.value(4).toInt(), 1, 8)});
+                       std::clamp(q.value(4).toInt(), 1, 8), q.value(5).toString()});
     return out;
 }
 
-int Database::addCartwall(const QString &name, const QString &color)
+void Database::setCartwallOwner(int id, const QString &owner)
 {
     DbQuery q;
-    q.prepare("INSERT INTO cartwalls (name, color, position) VALUES (?, ?, (SELECT p FROM (SELECT COALESCE(MAX(position), 0) + 1 AS p FROM cartwalls) x))");
+    q.prepare("UPDATE cartwalls SET owner = ? WHERE id = ?");
+    q.addBindValue(owner.isEmpty() ? QStringLiteral("") : owner);
+    q.addBindValue(id);
+    run(q);
+}
+
+int Database::addCartwall(const QString &name, const QString &color, const QString &owner)
+{
+    DbQuery q;
+    q.prepare("INSERT INTO cartwalls (name, color, owner, position) VALUES (?, ?, ?, (SELECT p FROM (SELECT COALESCE(MAX(position), 0) + 1 AS p FROM cartwalls) x))");
     q.addBindValue(name.trimmed());
     q.addBindValue(color);
+    q.addBindValue(owner.isEmpty() ? QStringLiteral("") : owner);
     return run(q) ? q.lastInsertId().toInt() : 0;
 }
 

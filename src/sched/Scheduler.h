@@ -76,7 +76,7 @@ public:
     // Külső playlistek (figyelt mappa): a „Külső playlist” sémájú és a séma nélküli órák ebből készülnek.
     void setExternal(class ExternalPlaylists *ext) { ext_ = ext; }
     // A sweeper ráfektethető-e a következő szám elejére: van intrója, és a sweeper belefér (½ mp tűréssel).
-    static qint64 hookEstimateMs(int count, int lenS, const Item &intro, const Item &sfx, const Item &outro);   // a hook-ajánló becsült hossza
+    static qint64 hookEstimateMs(int count, int lenS, const Item &intro, const Item &sfx, const Item &outro, int fadeMs);   // a hook-ajánló becsült hossza
     // „Az intró végére”: ennyivel a szám kezdete után indul a sweeper, hogy az intró végén érjen véget (0: nincs intrója, vagy nem fér bele).
     static qint64 sweeperIntroEndMs(const Item &sweeper, const Item &next);
     static bool sweeperFits(const Item &sweeper, const Item &next);

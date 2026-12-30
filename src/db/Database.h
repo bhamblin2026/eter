@@ -394,6 +394,7 @@ struct Cartwall {
     int id = 0;
     QString name, color;
     int cols = 4, rows = 4;         // a rács mérete (oszlop × sor), legfeljebb 8 × 8
+    QString owner;                  // a felhasználó azonosítója, aki egyedül látja; üres: közös
 };
 
 struct Cart {
@@ -478,7 +479,7 @@ public:
     explicit Database(QObject *parent = nullptr);
     ~Database() override;
 
-    static constexpr int kSchemaVersion = 46;   // a legújabb séma (PRAGMA user_version)
+    static constexpr int kSchemaVersion = 47;   // a legújabb séma (PRAGMA user_version)
     bool open(const QString &path, QString *err = nullptr);
     QString path() const { return path_; }
     // Külső szerver mód (MariaDB/MySQL): nincs helyi SQLite-fájl; a séma a szerveren van.
@@ -748,7 +749,8 @@ public:
 
     // Cartwall
     QVector<Cartwall> cartwalls();
-    int addCartwall(const QString &name, const QString &color);
+    int addCartwall(const QString &name, const QString &color, const QString &owner = {});
+    void setCartwallOwner(int id, const QString &owner);      // üres: közös
     void updateCartwall(int id, const QString &name, const QString &color);
     void setCartwallGrid(int id, int cols, int rows);
     void deleteCartwall(int id);

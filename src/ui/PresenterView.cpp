@@ -345,7 +345,12 @@ void PresenterView::buildCarts()
     cartButtons_.clear();
     cartSlots_.clear();
     CartwallPanel *cw = main_->cartwall();
-    const int wall = cartWall_ > 0 ? cartWall_ : (cw ? cw->currentWall() : 0);
+    int wall = cartWall_ > 0 ? cartWall_ : (cw ? cw->currentWall() : 0);
+    if (cw && cartWall_ > 0) {                       // a beállított fal egy másik felhasználóé: a kiválasztott látszik
+        bool seen = false;
+        for (const Cartwall &w : CartwallPanel::visibleWalls(db_)) seen = seen || w.id == cartWall_;
+        if (!seen) wall = cw->currentWall();
+    }
     if (wall <= 0) {
         cartsCard_->hide();
         return;

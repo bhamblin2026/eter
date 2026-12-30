@@ -3,6 +3,8 @@ import type { JsonValue } from "@elgato/utils";
 
 import { Auto } from "./actions/auto";
 import { Cart } from "./actions/cart";
+import { End } from "./actions/end";
+import { FadeGo } from "./actions/fadego";
 import { Next } from "./actions/next";
 import { Stop } from "./actions/stop";
 import { service, type PairStatus } from "./service";
@@ -10,11 +12,13 @@ import { service, type PairStatus } from "./service";
 streamDeck.logger.setLevel("info");
 
 streamDeck.actions.registerAction(new Next());
+streamDeck.actions.registerAction(new FadeGo());
+streamDeck.actions.registerAction(new End());
 streamDeck.actions.registerAction(new Auto());
 streamDeck.actions.registerAction(new Stop());
 streamDeck.actions.registerAction(new Cart());
 
-// The one property inspector for all four keys: pairing with Éter (and, for a cart key, the choice of the button).
+// The one property inspector for all keys: pairing with Éter (and, for a cart key, the choice of the button).
 const status = (): JsonValue => ({
 	event: "status", problem: service.problem, paired: service.problem !== "not-paired",
 	pair: service.pairStatus as unknown as JsonValue, station: service.state?.station ?? "",

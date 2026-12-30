@@ -343,7 +343,8 @@ CREATE TABLE cartwalls (
     color    TEXT,
     position INTEGER NOT NULL DEFAULT 0,
     cols     INTEGER NOT NULL DEFAULT 4,        -- a rács mérete (24. séma)
-    rows     INTEGER NOT NULL DEFAULT 4
+    rows     INTEGER NOT NULL DEFAULT 4,
+    owner    TEXT NOT NULL DEFAULT ''           -- csak ez a felhasználó látja; üres: közös (47. séma)
 ) STRICT;
 
 CREATE TABLE carts (

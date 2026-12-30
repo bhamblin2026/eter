@@ -49,7 +49,7 @@ struct MainWindow::HookWork {
     int itemId = 0;
     QString sig, title, path;
     std::vector<Piece> pieces;
-    qint64 fadeMs = 200;            // a hook kiúszása; a következő darab a végén indul
+    qint64 fadeMs = 250;            // a hook kiúszása; a következő darab a kiúszás kezdetén indul
 };
 
 QString MainWindow::hookDir() const { return station::dataDir() + QStringLiteral("/hooks"); }
@@ -126,9 +126,9 @@ void MainWindow::hookTick()
         }
         HookWork w;
         w.itemId = r.item.id;
-        // A hook vége: ennyi idő alatt teljesen kiúszik, és csak utána jön az effekt vagy a jingle (különben egy hangos effekt alatt vágásnak hallatszik).
-        w.fadeMs = std::clamp(db_->setting("hook_fade_ms", "200").toInt(), 50, 2000);
-        QStringList titles, key{QStringLiteral("4"), QString::number(w.fadeMs)};
+        // A hook mix pontja a kiúszás kezdete: ekkor indul az effekt vagy a záró jingle, a hook pedig ennyi idő alatt alatta úszik ki.
+        w.fadeMs = std::clamp(db_->setting("hook_fade_ms", "250").toInt(), 50, 2000);
+        QStringList titles, key{QStringLiteral("5"), QString::number(w.fadeMs)};
         auto jingle = [&](int item) {
             const Item it = item ? db_->item(item) : Item();
             if (!it.id || !it.hasAudioFile() || missingItems_.contains(it.id)) return;
@@ -233,7 +233,7 @@ void MainWindow::renderHook(const HookWork &work)
             c.end = p.toMs > 0 ? fr(p.toMs) : whole;
             if (whole > 0) c.end = std::min(c.end, whole);
             if (c.end - c.in < eter::kRate / 10) continue;
-            // A darab úsztatása: a hook finoman indul, a végén kiúszik, és a következő darab a kiúszása alatt jön.
+            // A darab úsztatása: a hook finoman indul és a végén kiúszik; a többi darab a saját jelölőivel szól.
             if (p.hook) {
                 c.fadeIn = std::min<int64_t>(fr(60), c.length() / 4);
                 c.fadeOut = std::min<int64_t>(fr(w.fadeMs), c.length() / 3);
@@ -242,7 +242,7 @@ void MainWindow::renderHook(const HookWork &work)
             if (std::abs(p.gainDb) > 0.01) c.env = {{0, float(std::pow(10.0, p.gainDb / 20))}};
             c.start = at;
             int64_t step = c.length();
-            if (p.hook) step = c.length();                 // a kiúszás végén
+            if (p.hook) step = c.length() - c.fadeOut;      // a kiúszás kezdetén
             else if (p.nextMs > 0) step = std::clamp<int64_t>(fr(p.nextMs) - c.in, eter::kRate / 20, c.length());
             at += step;
             job.clips.push_back(c);

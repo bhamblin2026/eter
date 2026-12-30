@@ -1,6 +1,6 @@
 # Éter for Stream Deck
 
-Stream Deck plugin for the Éter playout: Next, Auto, Stop and cartwall buttons over Éter's remote-control protocol.
+Stream Deck plugin for the Éter playout: Next, Auto, Stop, FADE + GO, END and cartwall buttons over Éter's remote-control protocol.
 User guide: [docs/stream-deck.md](../docs/stream-deck.md).
 
 ```sh

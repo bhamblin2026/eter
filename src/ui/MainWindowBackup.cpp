@@ -2,6 +2,7 @@
 // távoli szerkesztés élő állapotát, benne azzal, hol tart a szóló elem). Ha a tartalék átveszi az adást, ez a főablak
 // fut rajta a másolattal; a fő gép visszatérésekor a Visszaadás pontosan onnan adja vissza neki az adást, ahol tart.
 #include "MainWindow.h"
+#include "BackupSync.h"
 #include "db/DbMigrate.h"
 #include "db/DbMode.h"
 #include "i18n.h"
@@ -15,6 +16,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QMessageBox>
 #include <QProcess>
@@ -54,6 +56,22 @@ void MainWindow::sendSnapshot()
     QByteArray blob;
     const QJsonObject snap = remoteSnapshot(&blob);
     if (!snap.isEmpty()) remote_->broadcast(snap, remote::Server::Backups, blob);
+    sendPrefs();
+}
+
+void MainWindow::sendPrefs(remote::Connection *c)
+{
+    if (!remote_ || (!c && !remote_->count(remote::Server::Backups))) return;
+    const QJsonObject values = backupsync::collectPrefs();
+    const QJsonObject msg{{"t", "prefs"}, {"settings", values}};
+    if (c) {
+        c->send(msg);
+        return;
+    }
+    const QByteArray now = QJsonDocument(values).toJson(QJsonDocument::Compact);
+    if (now == sentPrefs_) return;
+    sentPrefs_ = now;
+    remote_->broadcast(msg, remote::Server::Backups);
 }
 
 QString MainWindow::applyHandback(const QJsonObject &m)

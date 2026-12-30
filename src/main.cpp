@@ -132,6 +132,7 @@ Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int 
 #include "ui/ChannelMixer.h"
 #include "ui/MixdownPage.h"
 #include "core/LibraryAnalyzer.h"
+#include "ui/BackupSync.h"
 #include "ui/BackupWindow.h"
 #include "net/WebSync.h"
 #include "net/StreamFetcher.h"
@@ -733,9 +734,13 @@ int main(int argc, char **argv)
             qint64 pos = 0;
             const int entry = standby->playingEntry(&pos);
             const BackupConfig cfg = standby->config();
+            const bool newPrefs = standby->prefsChanged();
             standby->stop();
             standby->hide();
             standby->deleteLater();
+            // A hangfájlok helyi másolatai; a fő gép beállításaival a téma is frissül.
+            if (cfg.files) backupsync::AudioCopy::relocate(replica, cfg.folder);
+            if (newPrefs) theme::apply(*qApp);
             takenDb = std::make_unique<Database>();
             QString err;
             if (!takenDb->open(replica, &err)) {

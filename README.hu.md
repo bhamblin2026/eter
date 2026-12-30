@@ -16,6 +16,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 
 ![Az adásban lévő lejátszó: az előadó fotója és adatai, a hullámforma az automatikus mix pontjával (→ B)](docs/screenshots/player.png)
 
+- **A playlist eszközsora**: egyforma méretű ikonos gombok, a leírás rámutatásra jelenik meg; a 0–23 **órasávval** bármelyik órára lehet ugrani (több napos playlistnél napválasztóval).
 - **Első beállítás varázsló**: új telepítéskor lépésenként végigvezet a nyelven és a megjelenésen, a lejátszók számán
   (kettő vagy három), a kimeneteken és a mikrofon-lehalkításon, a zenemappákon és az alap kategóriákon, a streamen és az
   adásrögzítésen. Minden lépés kihagyható; később az *Eszközök → Első beállítás varázsló…* menüből újra indítható.
@@ -35,7 +36,9 @@ tartalék playout egyetlen asztali alkalmazásban.
   lévő elem utolsó 10 másodpercében piros visszaszámláló jelenik meg az ablak alján (automata módban a mix pontig
   számol); nem kattintható. Ha kéred, a kézzel beállított átmenet (Mix editor, a playlist mini mix editora)
   Manuális módban is magától indítja a következő elemet (*Beállítások → Automatikus mix*).
-  Minden csatorna (A, B és C lejátszó, előhallgatás, cartwall) külön hangkártyára tehető.
+  Minden csatorna (A, B és C lejátszó, előhallgatás, cartwall) külön hangkártyára tehető, és minden kimenetnek saját
+  ötsávos hangszínszabályzója van (80 Hz, 300 Hz, 1 kHz, 3,5 kHz, 10 kHz, ±12 dB, kész beállításokkal) a kiegyenlítés
+  előtt; a stream és a rögzítés az eredeti hangot kapja.
 - **Mixdown**: elemek sorozata voice trackekkel, saját idővonalon (az átmenetek az okos mix szerint állnak be, utána
   szabadon állíthatók; a voice track oda kerül, ahová az idővonalon kattintottál), és kikeverés egyetlen MP3 vagy WAV fájlba, amely a hangtár „Mixdown” kategóriájába is bekerül.
 - **Mini mixer** az óra paneljén: jelszint és fader a három lejátszóhoz, a voice trackhez, a cartwallhoz és a fő
@@ -96,9 +99,14 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mini mix editor a playlistben**: a sor végén lévő nyíl lenyitja az átmenetet a következő elemmel.
   A következő elem a kimenő végére húzható, az átmenet meghallgatható, visszaállítható, vagy megnyitható a
   teljes Mix editorban.
-- **Megállás ez után**: az átmenet jele melletti stop gomb (vagy jobb gomb) az elem után megállítja a lejátszást, automata módban is:
-  a következő elem a Következő gombra vár. Piros vonal jelzi, egyszer érvényes, és újraindítás után is megmarad. A fix idejű elemek ettől
+- **Megállás ez után**: az átmenet jele melletti stop gomb (vagy jobb gomb) az elem után megállítja a lejátszást manuális és Live Assist
+  módban: a következő elem a Következő gombra vár. Piros vonal jelzi, egyszer érvényes, és újraindítás után is megmarad. A fix idejű elemek ettől
   még a saját idejükben indulnak.
+- **END és FADE + GO** (a *Következő* alatt; gyorsbillentyűről, MIDI-ről és Stream Deckről is): az *END* végigjátssza a
+  szóló elemet, majd megáll, minden módban, automatában is; újabb kattintás visszavonja. A *FADE + GO* kiúsztatja a
+  szóló elemet, és amikor elhalkult, indítja a következőt, egymásra szólás nélkül.
+- **Playlist menü**: a jobb gombos menü külön felirat alatt mutatja, ami csak ezt a sort módosítja, és ami a
+  hangtárelemet (vagyis minden előfordulását).
 - **Másolás, kivágás, beillesztés a playlistben** (Ctrl+C, Ctrl+X, Ctrl+V vagy jobb klikk): egy vagy több sor, vagy egy egész blokk, az átmenetével, jegyzetével,
   ráfektetésével együtt.
 - **Indulás az óra közepén**: újraindítás után a playlist ott folytatódik, ahol az idő szerint tartana, nem az óra első, még le nem játszott elemével.
@@ -109,7 +117,8 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Cartwall** a hangtár helyén (a hangtár fölötti nézetváltóval): színes gombfalak azonnal induló hangokkal, a hangtárból vagy fájlból
   feltöltve, saját kimenettel (alapból az A lejátszóét követi). Falanként állítható rács (legfeljebb 8 × 8), gombonként
   saját szín és méret (normál, széles, magas vagy nagy). A gomb hossza a felirat alatt mindig látszik, lejátszás közben
-  a hátralévő idő a felső sarokban.
+  a hátralévő idő a felső sarokban. Bekapcsolt felhasználóknál a fal lehet közös vagy csak egy felhasználóé
+  (*+ Új fal*, illetve jobb gomb a falon → *Ki látja*); a rendszergazda a mások falait is eléri és átadhatja.
 - **Előadói adatok** a MusicBrainzből (ingyenes), a Wikipédiából és a TheAudioDB-ből (*Beállítások → Előadói
   adatok*, mind kikapcsolható): fotó, ország, évek, műfaj és életrajz a lejátszóban; az üres album és év kitöltése.
   Az **Infó panel** (a hangtár fejlécének *Infó* gombja, *Ablakok → Infó*, Ctrl+I) a kijelölt vagy az
@@ -386,12 +395,13 @@ hálózaton. Ha az állomás ujjlenyomata megváltozik, a szerkesztő szól, és
 Egy második gép tartalékként állhat készenlétben: Fájl → Újraindítás tartalék playoutként (vagy az Éter indítása
 `--backup` kapcsolóval; Windowson `Eter-tartalek.cmd`), majd add meg a fő playout címét, egy *tartalék playout* joggal
 rendelkező felhasználót (vagy az alap jelszót), és ha kell, hogy hol van a közös hangfájlmappa a két gépen. A tartalék
-másolatot tart a fő gép teljes adatbázisáról, és követi, mi szól. Ha a fő gép adás közben nem válaszol, a tartalék a
+másolatot tart a fő gép teljes adatbázisáról, átveszi a programbeállításait, kérésre a hangfájlokat is átmásolja magára, és követi, mi szól. Ha a fő gép adás közben nem válaszol, a tartalék a
 beállított idő (alapból 10 másodperc) után átveszi az adást, vagy beállítástól függően csak az *Átvétel most* gombra. A
 szóló elemet onnan folytatja, ahol tartana. Ha a fő gép újra elérhető, a *Visszaadás a fő playoutnak* ugyanott adja
 vissza neki az adást. A fő gép szabályos leállítása soha nem indít átvételt.
 
-Mindkét gépnek el kell érnie a hangfájlokat (ugyanaz a közös mappa). Ha a két gép közti hálózat szakad meg, de mindkettő
+A hangfájlok vagy egy közös mappából szólnak, vagy a tartalék saját másolatából (*Hangfájlok másolata a tartalék
+gépre*). Ha a két gép közti hálózat szakad meg, de mindkettő
 fut, mindkettő adásba kerülhet: a tartalék a lefagyó vagy áramszünet miatt leálló fő gépre való.
 
 ### Egyéb

@@ -29,6 +29,7 @@ export type EterState = {
 	station?: string;
 	live?: boolean;
 	auto?: boolean;
+	endArmed?: boolean;
 	now?: { title?: string; artist?: string; player?: string; durMs?: number; posMs?: number } | null;
 	carts?: { id: number; name: string; cartSlots: { s: number; label: string; color: string }[] }[];
 	devices?: Record<string, { name: string; rights: string[] }>;

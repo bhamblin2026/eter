@@ -1180,7 +1180,7 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     h.introItem = in.id;
                     h.sfxItem = fx.id;
                     h.outroItem = out.id;
-                    const Item promo = db_->item(db_->newHookPromo(h, hookEstimateMs(h.count, h.lenS, in, fx, out)));
+                    const Item promo = db_->item(db_->newHookPromo(h, hookEstimateMs(h.count, h.lenS, in, fx, out, db_->setting("hook_fade_ms", "250").toInt())));
                     if (promo.id) add(promo, fixed);
                     else ++result.empty;
                 }
@@ -1275,10 +1275,12 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
     return result;
 }
 
-qint64 Scheduler::hookEstimateMs(int count, int lenS, const Item &intro, const Item &sfx, const Item &outro)
+qint64 Scheduler::hookEstimateMs(int count, int lenS, const Item &intro, const Item &sfx, const Item &outro, int fadeMs)
 {
     auto len = [](const Item &it) { return it.id ? it.airMs() : 0; };
-    return len(intro) + len(outro) + qint64(count) * lenS * 1000 + qint64(std::max(0, count - 1)) * len(sfx);
+    // Ami egy hook után jön, a kiúszása alatt indul.
+    const int overlaps = std::max(0, outro.id ? count : count - 1);
+    return len(intro) + len(outro) + qint64(count) * lenS * 1000 + qint64(std::max(0, count - 1)) * len(sfx) - qint64(overlaps) * std::clamp(fadeMs, 50, 2000);
 }
 
 QVector<int> Scheduler::daypartStarts(Database *db)

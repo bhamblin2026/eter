@@ -4,6 +4,7 @@
 #pragma once
 #include "Source.h"
 #include "MicChannel.h"
+#include "stream/Equalizer.h"
 #include "stream/Processor.h"
 
 #include <array>
@@ -88,6 +89,9 @@ public:
     void setOutputProcessing(const std::string &deviceName, const stream::ProcConfig &cfg, bool preview = false);   // preview: csak előhallgatást vivő kimeneten is dolgozik
     struct OutProcMeters { bool active = false; float lufs = -70, gainDb = 0, limGrDb = 0, peakDb = -70; };   // peakDb: lassan eső csúcs
     OutProcMeters outputProcMeters(const std::string &deviceName);
+    // Hangszínszabályzó egy kimeneten, a kiegyenlítés előtt; ugyanazokra a kimenetekre hat, mint az. Emelésnél, ha a
+    // kiegyenlítés ki van kapcsolva, egy limiter véd a túlvezérléstől.
+    void setOutputEq(const std::string &deviceName, const stream::EqConfig &cfg);
 
     // Adásrögzítéshez: az adásba szóló csatornák (lejátszók, voice track, ráfektetés, cartwall) jele, az előhallgatás
     // és a teszthang nélkül, sztereó 48 kHz. A felület szálán hívandó; ha több kimenet visz adást, összeadja őket.
@@ -181,6 +185,7 @@ private:
     std::map<std::string, std::unique_ptr<OutDev>> outs_;
     std::set<std::string> outProcPreview_;                // ezeken az előhallgatás önmagában is feldolgozott
     std::map<std::string, stream::ProcConfig> outProc_;   // eszközönként a kiegyenlítés beállítása
+    std::map<std::string, stream::EqConfig> outEq_;       // és a hangszínszabályzóé
     std::unique_ptr<Recorder> rec_;
     std::map<std::string, std::unique_ptr<InputDev>> inputs_;
     bool auxOpen_ = false;

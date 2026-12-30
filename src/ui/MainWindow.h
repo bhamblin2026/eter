@@ -33,6 +33,7 @@ class QFrame;
 class QLabel;
 class QProgressBar;
 class QPushButton;
+namespace plbar { class HourBar; }
 class QTimer;
 class QToolButton;
 class PlayerWidget;
@@ -100,6 +101,9 @@ public:
     int previewPreset() const;
     void setPreviewPreset(int preset);
     void setOutputPreset(const QString &device, int preset);
+    // Hangszínszabályzó kimenetenként; preview: a külön előhallgató kimeneté.
+    stream::EqConfig outputEq(const QString &device, bool preview = false) const;
+    void setOutputEq(const QString &device, const stream::EqConfig &cfg, bool preview = false);
     QString outputDeviceOf(int ch) const;      // az a kimeneti eszköz, amelyiken a csatorna szól
     void applyOutputProcessing();
     bool channelBusy(int ch);
@@ -296,6 +300,10 @@ public:
 public slots:
     void next();                         // a Következő gomb: védett műsor közben kérdez
     void nextNow();                      // kérdés nélkül (pult, MIDI, távvezérlés)
+    void toggleEndAfter();               // END: a szóló elem végigszól, utána a lejátszás megáll (minden üzemmódban); újra: visszavonás
+    void fadeAndGo();                    // FADE + GO: a szóló elem kiúszik, és amikor elhalkult, indul a következő
+    bool endArmed() const;
+    bool fadingToNext() const { return fadeGoRow_ != 0; }
 
 signals:
     void devicesChanged();
@@ -422,6 +430,8 @@ private:
     QSet<int> mixOff_;                    // ezekből a sorokból a mentett mix most nem érvényes (automatikus mix)
     bool tooltipsOn_ = true;
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától
+    int endRow_ = 0, fadeGoRow_ = 0;      // END, illetve FADE + GO alatt álló szóló sor
+    class QPushButton *endBtn_ = nullptr, *fadeGoBtn_ = nullptr;
     bool holdAfter(int player) const;     // a lejátszó szóló eleme után megáll a lejátszás
     bool fixFades(const Row &r) const;
     // Soft fix pont (az óra szlotja SOFT-ra állítva): nem vágja el a szólót, és ± ablakon belül érkezhet. Az ablakon
@@ -444,6 +454,10 @@ public:
 private:
     QPushButton *fixAutoBtn_ = nullptr;
     QPushButton *fixOnBtn_ = nullptr;
+    plbar::HourBar *hourBar_ = nullptr;          // 0–23 órasáv a playlist felett
+    int hourPicked_ = 0;                         // a sávon választott óra, amíg kézzel el nem görgetnek
+    void updateHourBar();
+    void jumpToHour(int key);
     QAction *fixAutoAction_ = nullptr;
     int fixSyncTick_ = 0;
     void syncFixAutoUi();
@@ -1452,6 +1466,8 @@ private:
     QTimer *snapshotTimer_ = nullptr;
     QJsonObject remoteSnapshot(QByteArray *blob);
     void sendSnapshot();
+    void sendPrefs(remote::Connection *c = nullptr);   // a tartalékoknak; c nélkül mindnek, ha változott
+    QByteArray sentPrefs_;
     QString applyHandback(const QJsonObject &m);
     remote::Client *origin_ = nullptr;                // tartalékként adásban: a fő playout figyelése
     QFrame *handbackBar_ = nullptr;

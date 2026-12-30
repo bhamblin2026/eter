@@ -22,6 +22,8 @@ QVector<Shortcuts::Def> Shortcuts::defs()
         {QStringLiteral("next"), play, TR("Következő"), QStringLiteral("RightCtrl"), SoloModifier},
         {QStringLiteral("mic"), play, TR("Mikrofon be / ki"), QStringLiteral("F8"), SoloModifier},
         {QStringLiteral("stop_all"), play, TR("Mindent megállít"), QStringLiteral("Ctrl+."), 0},
+        {QStringLiteral("fade_go"), play, TR("FADE + GO: kiúsztatás, majd a következő"), QString(), 0},
+        {QStringLiteral("end_after"), play, TR("END: megállás a szóló elem után"), QString(), 0},
         {QStringLiteral("mode"), play, TR("Üzemmódváltás: Manuális ↔ Automata (vagy Live Assist)"), QStringLiteral("F9"), 0},
         {QStringLiteral("pfl"), play, TR("Előhallgatás indítása / leállítása"), QStringLiteral("Ctrl+P"), 0},
         {QStringLiteral("fix_auto"), play, TR("Fix pontok automatikus igazítása: be / ki"), QString(), 0},

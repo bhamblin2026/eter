@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QMainWindow>
 
+namespace backupsync { class AudioCopy; }
 class QLabel;
 class QPushButton;
 class QTableWidget;
@@ -22,6 +23,9 @@ struct BackupConfig {
     QString pathFrom, pathTo;           // a hangfájlok mappája a fő gépen, és ugyanez ezen a gépen
     bool autoTakeover = true;
     int timeoutS = 10;
+    bool prefs = true;                  // a fő gép programbeállításainak átvétele
+    bool files = false;                 // a hangfájlok másolata ezen a gépen
+    QString folder;                     // ide
 };
 
 class BackupWindow : public QMainWindow {
@@ -37,6 +41,9 @@ public:
     void stop();
     const BackupConfig &config() const { return cfg_; }
     bool hasReplica() const;
+    bool prefsChanged() const { return prefsChanged_; }      // jött-e új beállítás (átvételkor a témát újra kell alkalmazni)
+    void syncNow();
+    backupsync::AudioCopy *audioCopy() const { return copy_; }
     QJsonObject lastState() const { return lastState_; }
     qint64 stateAgeMs() const { return stateClock_.isValid() ? stateClock_.elapsed() : -1; }
     // A fő gépen szóló elem és helyzete most (az utolsó állapot óta eltelt idővel együtt). 0, ha nem szólt semmi.
@@ -57,7 +64,13 @@ private:
     void refresh();
     void check();
     void openSettings();
+    void copyAudio();
 
+    backupsync::AudioCopy *copy_ = nullptr;
+    QString synced_;                                   // az utolsó szinkron ideje
+    bool prefsChanged_ = false, prefsSaved_ = false;
+    QLabel *syncInfo_ = nullptr;
+    QPushButton *syncBtn_ = nullptr;
     QString replica_;
     BackupConfig cfg_;
     remote::Client *client_;

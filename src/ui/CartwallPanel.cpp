@@ -5,6 +5,8 @@
 #include "CartwallPanel.h"
 #include "Library.h"
 #include "SchedulerPage.h"
+#include "Access.h"
+#include "Workspaces.h"
 #include "Theme.h"
 #include "audio/Decoder.h"
 #include "db/Dialect.h"
@@ -28,6 +30,7 @@
 #include <QConicalGradient>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -400,8 +403,65 @@ CartwallPanel::CartwallPanel(Database *db, eter::Engine *engine, QWidget *parent
     check->start();
 
     if (db_->cartwalls().isEmpty()) db_->addCartwall(TR("Cartwall 1"), QStringLiteral("#f5a524"));
-    wallId_ = db_->setting("cartwall_current", "0").toInt();
+    shownFor_ = currentUser();
+    wallId_ = db_->setting(currentKey(), db_->setting("cartwall_current", "0")).toInt();
     reloadWalls();
+    connect(&Workspaces::instance(), &Workspaces::changed, this, &CartwallPanel::userChanged);
+    connect(&Access::instance(), &Access::changed, this, &CartwallPanel::userChanged);
+}
+
+QString CartwallPanel::currentUser()
+{
+    Workspaces &ws = Workspaces::instance();
+    if (!ws.enabled()) return {};
+    return Access::instance().required() ? Access::instance().userId() : ws.userId();
+}
+
+bool CartwallPanel::isAdmin()
+{
+    return Access::instance().required() && Access::instance().right(Access::System) == Access::Yes;
+}
+
+QString CartwallPanel::userLabel(const QString &uid)
+{
+    const Workspaces::Index ix = Workspaces::instance().index();
+    const Workspaces::User *u = ix.user(uid);
+    return u ? u->name : uid;
+}
+
+QVector<Cartwall> CartwallPanel::visibleWalls(Database *db)
+{
+    const QVector<Cartwall> all = db->cartwalls();
+    const Workspaces::Index ix = Workspaces::instance().index();
+    if (!ix.enabled) return all;                          // felhasználók nélkül minden fal látszik
+    const QString who = currentUser();
+    QVector<Cartwall> out, own;
+    for (const Cartwall &w : all) {
+        // A megszűnt felhasználó fala nem tűnhet el: közösként látszik.
+        if (w.owner.isEmpty() || (!ix.users.isEmpty() && !ix.user(w.owner))) out << w;
+        else if (w.owner == who) own << w;
+    }
+    return out + own;
+}
+
+QString CartwallPanel::currentKey() const
+{
+    return shownFor_.isEmpty() ? QStringLiteral("cartwall_current") : QStringLiteral("cartwall_current_%1").arg(shownFor_);
+}
+
+void CartwallPanel::userChanged()
+{
+    const QString who = currentUser();
+    if (who != shownFor_) {
+        shownFor_ = who;
+        wallId_ = db_->setting(currentKey(), QString::number(wallId_)).toInt();
+        reloadWalls();
+        return;
+    }
+    QVector<int> now, had;
+    for (const Cartwall &w : visibleWalls(db_)) now << w.id;
+    for (const Cartwall &w : std::as_const(walls_)) had << w.id;
+    if (now != had) reloadWalls();
 }
 
 void CartwallPanel::setHeaderWidget(QWidget *w)
@@ -411,7 +471,7 @@ void CartwallPanel::setHeaderWidget(QWidget *w)
 
 void CartwallPanel::reloadWalls()
 {
-    walls_ = db_->cartwalls();
+    walls_ = visibleWalls(db_);
     bool found = false;
     for (const Cartwall &w : walls_) found = found || w.id == wallId_;
     if (!found) wallId_ = walls_.isEmpty() ? 0 : walls_.first().id;
@@ -421,7 +481,19 @@ void CartwallPanel::reloadWalls()
         delete item;
     }
     wallButtons_.clear();
+    bool mine = false;
+    for (const Cartwall &w : std::as_const(walls_)) mine = mine || (!w.owner.isEmpty() && w.owner == shownFor_);
+    int section = -1;
     for (const Cartwall &w : walls_) {
+        // Ha van saját fal is, a két csoport felirattal válik el.
+        const int own = !w.owner.isEmpty() && w.owner == shownFor_;
+        if (mine && own != section) {
+            section = own;
+            auto *cap = new QLabel(own ? TR("SAJÁT") : TR("KÖZÖS"));
+            cap->setStyleSheet(QStringLiteral("color: #9aa3af; font-size: 10px; font-weight: 700; letter-spacing: 1px; background: transparent;"));
+            cap->setContentsMargins(own ? 10 : 0, 0, 2, 0);
+            tabs_->addWidget(cap);
+        }
         auto *b = new QToolButton;
         b->setText(w.name);
         b->setCheckable(true);
@@ -452,6 +524,7 @@ void CartwallPanel::reloadWalls()
     tabs_->addWidget(add);
     tabs_->addStretch(1);
     reloadCarts();
+    emit wallsChanged();
 }
 
 void CartwallPanel::reloadCarts()
@@ -565,7 +638,8 @@ void CartwallPanel::refillFollowing()
     if (filling_ || dialect::readOnly()) return;        // csak olvasó gépen az író gép frissíti
     filling_ = true;
     bool current = false;
-    for (const Cartwall &w : std::as_const(walls_)) {
+    const QVector<Cartwall> all = db_->cartwalls();      // a mások falai is követik a kategóriát
+    for (const Cartwall &w : all) {
         const QStringList f = db_->setting(fillSetting(w.id), QString()).split(QLatin1Char(':'));
         if (f.size() == 2 && f[0].toInt() > 0 && fillWall(w.id, f[0].toInt(), f[1]) && w.id == wallId_) current = true;
     }
@@ -746,20 +820,40 @@ void CartwallPanel::gridDialog(int wallId)
 void CartwallPanel::selectWall(int wallId)
 {
     wallId_ = wallId;
-    db_->setSetting("cartwall_current", QString::number(wallId));
+    db_->setSetting(currentKey(), QString::number(wallId));
     for (int i = 0; i < wallButtons_.size() && i < walls_.size(); ++i) wallButtons_[i]->setChecked(walls_[i].id == wallId);
     reloadCarts();
 }
 
-int CartwallPanel::addWall(const QString &name, const QString &color)
+int CartwallPanel::addWall(const QString &name, const QString &color, const QString &owner)
 {
-    const int id = db_->addCartwall(name, color);
+    const int id = db_->addCartwall(name, color, owner);
     if (id) {
         wallId_ = id;
-        db_->setSetting("cartwall_current", QString::number(id));
+        db_->setSetting(currentKey(), QString::number(id));
     }
     reloadWalls();
     return id;
+}
+
+void CartwallPanel::copyWall(int fromId, int toId)
+{
+    for (const Cartwall &w : db_->cartwalls())
+        if (w.id == fromId) db_->setCartwallGrid(toId, w.cols, w.rows);
+    const QVector<Cart> carts = db_->carts(fromId);
+    db_->beginBatch();
+    for (Cart c : carts) {
+        if (c.itemId && c.label == db_->item(c.itemId).title) c.label.clear();   // üres felirat: követi a hangtár címét
+        db_->setCart(toId, c);
+    }
+    db_->endBatch();
+    reloadWalls();
+}
+
+void CartwallPanel::setWallOwner(int wallId, const QString &owner)
+{
+    db_->setCartwallOwner(wallId, owner);
+    reloadWalls();
 }
 
 void CartwallPanel::setWallColor(int wallId, const QString &color)
@@ -771,10 +865,32 @@ void CartwallPanel::setWallColor(int wallId, const QString &color)
 
 void CartwallPanel::newWall()
 {
-    bool ok = false;
-    const QString name = QInputDialog::getText(window(), TR("Új cartwall"), TR("A fal neve:"), QLineEdit::Normal,
-                                               TR("Cartwall %1").arg(walls_.size() + 1), &ok).trimmed();
-    if (!ok || name.isEmpty()) return;
+    const QString who = currentUser();
+    QDialog dlg(window());
+    dlg.setWindowTitle(TR("Új cartwall"));
+    auto *form = new QFormLayout(&dlg);
+    auto *edit = new QLineEdit(TR("Cartwall %1").arg(walls_.size() + 1));
+    edit->setMinimumWidth(280);
+    edit->selectAll();
+    form->addRow(TR("A fal neve:"), edit);
+    QRadioButton *own = nullptr;
+    if (!who.isEmpty()) {
+        own = new QRadioButton(TR("Csak én látom (%1)").arg(userLabel(who)));
+        auto *shared = new QRadioButton(TR("Mindenki látja (közös)"));
+        own->setChecked(true);
+        form->addRow(own);
+        form->addRow(shared);
+    }
+    auto *copy = new QCheckBox(TR("Másolat a mostani falról"));
+    copy->setEnabled(wallId_ > 0);
+    form->addRow(copy);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted) return;
+    const QString name = edit->text().trimmed();
+    if (name.isEmpty()) return;
     // Új falnak olyan szín jut, amilyen még nincs.
     const auto palette = paletteColors();
     QString color = palette.value(2).second;
@@ -783,7 +899,9 @@ void CartwallPanel::newWall()
         for (const Cartwall &w : walls_) taken = taken || w.color.compare(palette[i].second, Qt::CaseInsensitive) == 0;
         if (!taken) { color = palette[i].second; break; }
     }
-    addWall(name, color);
+    const int from = wallId_;
+    const int id = addWall(name, color, own && own->isChecked() ? who : QString());
+    if (id && copy->isChecked()) copyWall(from, id);
     emit message(TR("Új cartwall: %1. A színe a fülén jobb gombbal állítható.").arg(name));
 }
 
@@ -852,6 +970,44 @@ void CartwallPanel::wallMenu(int wallId, const QPoint &globalPos)
         sort->addAction(TR("felirat szerint"), this, [this, wallId] { sortWall(wallId, false); });
         sort->addAction(TR("kategória szerint"), this, [this, wallId] { sortWall(wallId, true); });
     }
+    // Ki látja a falat; a rendszergazda másnak is átadhatja, és a mások falait is eléri.
+    const QVector<Cartwall> all = db_->cartwalls();
+    QString owner;
+    int shared = 0;
+    for (const Cartwall &w : all) {
+        if (w.id == wallId) owner = w.owner;
+        shared += w.owner.isEmpty();
+    }
+    const bool lastShared = owner.isEmpty() && shared <= 1;      // egy közös falnak maradnia kell
+    const Workspaces::Index ix = Workspaces::instance().index();
+    const QString who = currentUser();
+    const bool admin = isAdmin();
+    if (ix.enabled && (!who.isEmpty() || admin)) {
+        QMenu *see = menu.addMenu(TR("Ki látja"));
+        auto add = [&](const QString &text, const QString &uid, bool may) {
+            QAction *a = see->addAction(text, this, [this, wallId, uid] { setWallOwner(wallId, uid); });
+            a->setCheckable(true);
+            a->setChecked(owner == uid);
+            a->setEnabled(owner == uid || (may && !(lastShared && !uid.isEmpty())));
+        };
+        // Közös falat bejelentkezéshez kötött gépen csak rendszergazda tehet sajáttá.
+        const bool mayTake = admin || !Access::instance().required() || owner == who;
+        add(TR("Mindenki (közös)"), QString(), admin || owner == who);
+        if (!who.isEmpty()) add(TR("Csak én (%1)").arg(userLabel(who)), who, mayTake);
+        if (admin)
+            for (const Workspaces::User &u : ix.users)
+                if (u.id != who) add(TR("Csak %1").arg(u.name), u.id, true);
+    }
+    if (ix.enabled && admin) {
+        QMenu *others = menu.addMenu(TR("Mások falai"));
+        for (const Cartwall &w : all) {
+            if (w.owner.isEmpty() || w.owner == who || !ix.user(w.owner)) continue;
+            QMenu *one = others->addMenu(QStringLiteral("%1 · %2").arg(w.name, userLabel(w.owner)));
+            one->addAction(TR("Legyen közös"), this, [this, id = w.id] { setWallOwner(id, {}); });
+            if (!who.isEmpty()) one->addAction(TR("Legyen az enyém"), this, [this, id = w.id, who] { setWallOwner(id, who); });
+        }
+        others->setEnabled(!others->isEmpty());
+    }
     menu.addSeparator();
     QAction *del = menu.addAction(TR("Fal törlése…"), this, [this, wallId] {
         QString name;
@@ -867,7 +1023,7 @@ void CartwallPanel::wallMenu(int wallId, const QPoint &globalPos)
         db_->setSetting(fillSetting(wallId), QString());
         reloadWalls();
     });
-    del->setEnabled(walls_.size() > 1);
+    del->setEnabled(walls_.size() > 1 && !lastShared);
     menu.exec(globalPos);
 }
 

@@ -4,6 +4,7 @@
 // és a következő elem egymáshoz képest pontosan úgy szól, ahogy felvették. Ha a beszéd hosszabb az előző elem végénél, külön
 // sorként kerül a playlistbe, mentett átmenettel mindkét oldalán.
 #include "ui/MainWindow.h"
+#include "ui/PlaylistBar.h"
 
 #include "core/ErrorLog.h"
 #include "core/LoudnessScanner.h"
@@ -72,7 +73,8 @@ void MainWindow::updateVtButton()
 {
     if (!vtInboxBtn_ || !remoteVt_) return;
     const int n = remoteVt_->waiting();
-    vtInboxBtn_->setText(TR("Voice trackek (%1)").arg(n));
+    plbar::makeTool(vtInboxBtn_, plbar::toolIcon(plbar::Tool::Inbox, "#ffc34d", 0, n), TR("Voice trackek (%1)").arg(n),
+                    TR("Beérkezett voice trackek, amelyek jóváhagyásra várnak"));
     vtInboxBtn_->setVisible(n > 0);
 }
 

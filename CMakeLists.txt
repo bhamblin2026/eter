@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.160.0 LANGUAGES C CXX)
+project(eter VERSION 0.162.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -109,6 +109,7 @@ add_executable(eter
     src/ui/PlaylistEditorPage.cpp
     src/ui/PlaylistEditorDay.cpp
     src/ui/CartwallPanel.cpp
+    src/ui/EqDialog.cpp
     src/ui/ItemEditor.cpp
     src/ui/AnalyzeNowDialog.cpp
     src/ui/SongSearchDialog.cpp
@@ -143,6 +144,7 @@ add_executable(eter
     src/core/BadFiles.cpp
     src/ui/MainWindowFiles.cpp
     src/ui/MainWindowTiming.cpp
+    src/ui/PlaylistBar.cpp src/ui/PlaylistBar.h
     src/ui/MainWindowStretch.cpp
     src/ui/MainWindowAudio.cpp
     src/ui/MainWindowClip.cpp
@@ -156,6 +158,7 @@ add_executable(eter
     src/ui/MainWindowBackup.cpp
     src/ui/MainWindowDatabase.cpp
     src/ui/BackupWindow.cpp
+    src/ui/BackupSync.cpp
     src/audio/ProgramLogger.cpp
     src/audio/TalkRecorder.cpp
     src/audio/Analysis.cpp

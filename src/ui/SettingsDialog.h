@@ -46,6 +46,7 @@ private:
     QComboBox *device_[kRows];
     QLabel *state_[kRows];
     QComboBox *outProc_[kRows] = {};      // kiegyenlítés a kimeneten (az előhallgatásnál nincs)
+    QPushButton *eq_[kRows] = {};         // hangszínszabályzó
     QPushButton *test_[kRows];
     QLabel *count_;
     QLabel *remoteState_ = nullptr;

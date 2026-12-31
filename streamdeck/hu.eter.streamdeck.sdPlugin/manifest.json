@@ -1,7 +1,7 @@
 {
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "Name": "Éter",
-  "Version": "0.1.0.0",
+  "Version": "0.2.0.0",
   "Author": "Éter",
   "Description": "Control the Éter radio playout from a Stream Deck: Next, Auto, Stop and cartwall buttons.",
   "Category": "Éter",
@@ -41,6 +41,38 @@
       "States": [
         {
           "Image": "imgs/actions/next/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Fade + Go",
+      "UUID": "hu.eter.streamdeck.fadego",
+      "Icon": "imgs/actions/fadego/icon",
+      "Tooltip": "Fades the playing item out, then starts the next one.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/fadego/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "End",
+      "UUID": "hu.eter.streamdeck.end",
+      "Icon": "imgs/actions/end/icon",
+      "Tooltip": "Stops playback after the playing item; lit red while armed.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/end/key",
           "ShowTitle": false
         }
       ]

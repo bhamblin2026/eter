@@ -144,6 +144,131 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Playlist-sorok vágólapja: `MainWindowClip.cpp`. Másolat = kézzel betett, fix idő nélkül; kivágás utáni első beillesztés = áthelyezés. Kampányreklám nem másolható.
 - Sáv vagy gombsor, amely a szélességéhez igazítja a tartalmát: a saját legkisebb mérete ne hasson vissza a szülőre (végtelen átméretezés).
 
+## Az automatikus igazítás nyoma (0.150.0)
+- `ClockTrans::adjust`: Out = kivette (a sor ilyenkor `parked`, a helyén marad), In = betette, Keep = a kezelő visszaállította, többé nem vehető ki.
+  Az automatikus `applyAdjust(…, true)` írja; a kézi *Igazítás…* ablak nem jelöl. Kikapcsoláskor `releaseAutoAdjust()` egy visszavonható lépésben rendez.
+- Új kézi művelet, amely egy sort áthelyez vagy átállít: `takenByHand(ids)`. Másolat, terv, zárolt nap: `trans.withoutAdjust()`.
+- A kapcsoló alapja az üzemmód (`Database::fixAutoFollows()`); aki korábban kikapcsolta, annál kézi marad. Minden változás után `fixAutoSwitched(volt)`.
+
+## Rövid elem vége és a követés (0.150.1)
+- Rövid elem (≤ 30 mp) saját outro jelölője intró nélküli számra csak 1 mp-et lóghat rá; különben a szám a végén, rövid intrónál `vége − intró`-nál indul.
+  A szabály a `transplan::markOverlap`-ban van; az adás, a Mix editor és az időbecslés (`transAdvanceMs`) is ezt hívja. `sweeper_intro_only = 0` kikapcsolja.
+- Az elgörgetett playlist `follow/returnS` (alap 30) mp tétlenség után visszaáll a szóló elemre (`returnToPlaying`).
+
+## Napi generálás (0.151.0)
+- `generate_mode` ahead / daily, `generate_at` (HH:mm), `generate_days` (1–7 teljes nap holnaptól). A terv hosszát mindenhol `Scheduler::aheadHours()` adja.
+- Az utolsó futás: `generate_last` („HH:mm|időpont”); a mód vagy az idő váltása újrakezdi. A munka 6 órás adagokban megy (`dailyQueue_`), elem vége és fix pont előtt vár.
+- Napi módban is mindig elkészül a folyó és a következő óra, hogy a lista ne fogyjon el.
+
+## Kihagyott sorok kifelé (0.151.1)
+- Ami a műsorból kifelé megy (weboldal, konzol, műsorvezetői nézet), csak `row.live()` sor lehet: a `parked` sor Pending állapotú, de nem szól.
+
+## Hangrendszerek (0.151.2)
+- Az automatikus sorrend egy helyen van: `kAutoBackends` (Engine.cpp). A `--selftest` hibát ad, ha a platform saját rendszere (WASAPI / Core Audio /
+  PulseAudio) nincs benne az élén; a CI ezt hangkártya nélkül is futtatja.
+- macOS: a bemenetekhez `NSMicrophoneUsageDescription` kell (`packaging/Info.plist.in`), enélkül a rendszer bezárja a programot.
+
+## Listák stílusa és rejtett oszlopok (0.152.0)
+- Új lista-táblázat: `theme::stripeTable(view)` (váltakozó háttér, saját betűszín: `ui/list/…`, `theme::ListStyle`). A modell csak jelentéssel bíró színt adjon.
+- Oszlop elrejthető a `makeColumnsResizable` előtt és után is: a `ColumnFitter::dropHiddenSpace()` eltünteti a Qt-fejlécben maradt üres helyet, és a
+  ki- és bekapcsolás nem számít kézi szélességnek.
+
+## Sweeper-mód és véletlen időzített elem (0.153.0)
+- `sweeper_intro_only`: 1 = csak intróra, különben önállóan; 0 = mindig ráfekszik; 2 = csak intróra, különben kimarad. A 2-es szabálya a
+  `Scheduler::sweeperInside` (zene jön, és a teljes hossz elfér az intróban); a saját outro jelölő szabálya (`markOverlap`) az 1-nél és a 2-nél is él (`!= "0"`).
+- Időzítés forrása pontosan egy: `itemId`, `playlistId` vagy `categoryId` (43. séma). A véletlen elemet a `Scheduler::pickFrom` választja, ugyanazzal a
+  `Picker`-rel (`setupPicker`), mint a generálás; a választás a bekerüléskor (5 perccel előbb) történik.
+
+## Kiesett hangkimenet és a telefonos lista helye (0.153.1)
+- A kimenet őre az `audioGuardTick` (`MainWindowAudio.cpp`): előbb csak a kiesett eszközt nyitja újra (`Engine::reopenOutput`), aztán az egész hangrendszert
+  (`restartDevices`). A `Source`-ok és a slotok maradnak, így a szóló elem onnan folytatódik. Kiesett kimenetnél (`programOutputDead`) sem a csendvédelem, sem
+  a vészhelyzeti műsor nem indulhat. A pótolt útvonalak a `lostRoutes_`-ban vannak; a beállításokban a kért eszköz marad.
+- A `third_party/miniaudio.h` egy helyen módosított (`ma_device_uninit`, „Eter:” megjegyzés): enélkül kiesett PulseAudio-eszköz lezárása örökre lefagy.
+  Frissítéskor a javítást át kell vinni.
+- Böngészős playlist: a lista újrarajzolása csak a `keepPlace`-en át, a `.pl` `overflow-anchor: none`. Az „Áthelyezés” minden sort újraépít, és a böngésző
+  saját horgonyzása ilyenkor elugrik.
+
+## Adatok keresése, borító, Elemzés most (0.154.0)
+- A felhasználó kérése: **a Discogsból csak a szabadon felhasználható (CC0) adat vehető át.** A `SongSearch` csak a címet, előadót, dátumot, hordozót, számlistát és
+  kiadót olvassa ki; képet, műfajt, országot, piactéri adatot nem. A találat mellett kötelező a „Data provided by Discogs.” link és a nyilatkozat (angolul,
+  fordítás nélkül), és a találatok nem tárolhatók. A MusicBrainz címkéi (műfaj) sem CC0-k.
+- A Cover Art Archive képei a jogtulajdonosokéi: a letöltésük alapból ki van kapcsolva (`songsearch/covers`).
+- A borító az `online_meta` táblában van (`cover:<elem>`, base64 JPEG, legfeljebb 45 kB, mert a MySQL TEXT 64 kB). Az elem törlésekor törölni kell, mert az
+  azonosítót új elem kaphatja. A `clearOnlineMeta` meghagyja.
+- Az űrlapra került mérés és borító csak a `save()`-ben íródik be.
+- `closeEvent`-ben a puszta `e->ignore()` + `reject()` nem törli a `WA_DeleteOnClose` ablakot: `e->setAccepted(!isVisible())` kell.
+
+## Az elemszerkesztő magassága (0.154.1)
+- A gombsor fölötti rész görgethető (`scroll_`), a Mentés sora mindig látszik. Új tartalom a görgethető részbe (`root`) kerüljön, ne az `outer`-be.
+- A fájl címkéinek nyitása a képernyőig növeli az ablakot, a csukás visszaállítja (`fitHeight`), hogy a hullámforma ne nyúljon meg.
+- A mezők fölött a kerék csak fókuszban állít értéket, különben a lapot görgeti.
+
+## Jingle, sweeper a kért szám előtt (0.155.0)
+- A `requestJingles_` (jingle sora → a kért szám sora) tartja össze a párt; a gépen marad meg (`web/beforeRows`). A `moveRows`, `moveRow`, `parkRows` és `removeRows` a
+  `withRequestJingles`-szel egészíti ki a sorokat, így egy visszavonás az egészet visszahozza. Új, sorokat mozgató műveletnél is ezt kell használni.
+- Ráfektetve csak akkor kerül be, ha a `Scheduler::sweeperFits` igaz; különben önállóan.
+- A kérés helyének számításakor az önálló jingle hossza is beleszámít a fix pontig hátralévő időbe.
+
+## Kampány kategóriából, becsült órahossz (0.156.0, 44. séma)
+- `AdCampaign::categoryId`: adásonként egy elem a kategória ágából (`Database::branchItems`: fő és további kategóriák, alkategóriák). Ilyenkor a `spots` megmarad, de
+  nem számít. Az `AdPlanner::poolOrder` a legrégebben szólt harmadból sorsol; a lejátszás és a már betervezett sorok is számítanak. Kategória törlésekor a kampány
+  marad, forrás nélkül (a szerver kaszkádja nem naplóz, ezért a `deleteCategory` maga írja).
+- Az óraséma becsült hossza ugyanabból a készletből számol, mint az ütemező (`SchedulerPage::slotAvgMs`): további kategóriák, alkategóriák, súlyok, `airMs`, a letiltott
+  elemek nélkül. Ha az ütemező készlete változik, ezt is igazítani kell.
+
+## Hook-ajánló (0.157.0, 45. séma)
+- Jelölők: `items.hook_in_ms`, `hook_out_ms` (`Item::hasHook`), csak zenénél látszanak a szerkesztőben. Elemet másoló, átvivő kód vigye őket.
+- Óraséma: az adatbázisban `slot_type = 'note'` és `hook_count > 0`, a kódban `ClockSlot::type == "hooks"`. Ez szóló elem: ami a „note” sorokat kihagyja, ezt ne hagyja ki.
+  A források (`hookIntro`, `hookSfx`, `hookOutro`): elem azonosítója, vagy −kategória.
+- Az ütemező csak helyet és jingle-öket választ (`Database::newHookPromo`, `hook_promos` tábla); az elem a „Hook-ajánlók” kategóriába kerül, és ha tegnap óta egy
+  playlistben sincs, újra felhasználja. A hangot a `MainWindow::hookTick` készíti (MainWindowHooks.cpp) a sor után ténylegesen következő számokból; új sorrend = új fájl,
+  a készenlétben álló lejátszó újratölt, a szóló és az 5 mp-en belül induló sorhoz nem nyúl. Üres `sig`: még csak helyőrző csend, nem mehet adásba.
+- Kiválasztás (0.164.0, 49. séma): `hookPick` 0 a következő számok, 1 véletlenszerűen az ajánló órájából (kevés számnál a következő órából egészül ki), 2 az időablakból
+  (`plannedStart_`); `hookSkip`, `hookUnique`. A sorsolás a `hook_promos.picked` mezőben marad meg: nézésenként ne sorsoljon újra, különben folyton újrakeverne.
+- A hook nem lejátszás: a számok statisztikája és ismétlési szabálya nem változhat tőle.
+- A hook mix pontja a kiúszás kezdete (`hook_fade_ms`, alap 250 ms): az effekt, a záró jingle (vagy effekt híján a következő hook) ekkor indul, a kiúszás alatta fut.
+  A jingle-ök és az effekt a saját outro jelölőjüknél adják át.
+
+## Blokkcsoportok (0.158.0, 46. séma)
+- `ad_groups`; `ad_group_id` a kampányokon, a blokkhelyeken és az óraséma „ads” sorain. NULL / 0 = az alapcsoport, amelynek a beállításai a `settings` táblában vannak (`ad_block_…`, `ad_group0_name`).
+- A kampány SOHA nem kerülhet másik csoport blokkjába (tele, üres vagy hiányzó blokknál sem): `AdPlanner::planHour` csak az `own` helyekkel dolgozik.
+- Az óraséma sorszáma a csoporton belül értendő (`AdPlanner::nthOf`), blokkot index szerint ne keress. A blokk neve: `AdGroup::blockTitle`.
+- Hossz, spotszám, intró, zárás, HARD: a csoporté (`Database::adGroup`), nem az `AdSettings`-é. Csoport csak kampány nélkül törölhető.
+- `items.request_count`: a kérések száma (a `web_requests` lezárt sorai egy hét után törlődnek).
+
+## Sweeper az intró végén (0.159.0)
+- `sweeper_align`: `start` (alap) vagy `intro_end`. A ráfektetett elem tényleges kezdete: `MainWindow::overlayStartMs` (lejátszás, kezdési idő, mini mix) – ne a nyers `overlayOffsetMs`-t használd.
+- Csak az ütemező sorára és a kért szám elé tett elemre vonatkozik, és csak 0 eltolásnál; a kézi eltolás marad. Hossz: `Scheduler::sweeperIntroEndMs` (a sweeper teljes hossza).
+- A „csak intróra” / „kimarad” beállítás változatlanul előbb dönt arról, hogy ráfekszik-e.
+
+## Ráfektetett elem és a száma (0.159.3)
+- A sweeper (ráfektetés) a közvetlenül utána álló számé. Ha az parkol vagy kimaradt, a sweeper sem szól (`overlayTargets`), másik számra sem.
+- Fix pont elé beszúrás: `beforeOverlays(index)`, hogy a fix szám sweepere a fix számon maradjon. Kivételnél `overlaysOf(index)` is kimarad (és vele jön vissza).
+- A fix elem sweepere a fix elemmel szól: a fix pont előtti kihagyások (`applySchedule` regroup, `rowsPastFix`, `dropOrphanJingles`) nem veszik ki.
+- `dropItemsCache()`-t írás után ne hívd: szerveren nagy hangtárnál a teljes újratöltés másodpercekig fogja a fő szálat. Az `items()` a saját írásokat (`itemWriteCount`) elemenként veszi át.
+- A vészhelyzeti csendfigyelő csak a hangszint utolsó méréséig (`soundCheckedMs_`) számol: a fő szál elakadása nem csend.
+
+## END, FADE + GO, saját cartwall, EQ, tartalék-szinkron (0.161.0, 47. séma)
+
+- END és FADE + GO minden üzemmódban hat (a `holdAfter` az `endRow_` / `fadeGoRow_` sort Automatában is tartja); a „Megállás ez után” Automatában nem.
+- A cartwall gazdája `cartwalls.owner` (üres: közös). A felületen mindig `CartwallPanel::visibleWalls`; a követő kategória minden falat frissít. Egy közös falnak maradnia kell.
+- Az EQ a kimenet hangszálán, a kiegyenlítés előtt fut; a stream, a rögzítés és a monitor nem kapja. Emelésnél, kiegyenlítés nélkül, külön limiter (`eqGuard`).
+- Tartalék: a fő gépről csak olvas. A gépen tárolt beállításokból csak a `backupsync::portableKey` kulcsai mennek át (hangeszköz, monitor, jelszó soha). A hangmásolat a választott mappa `eter-hang` almappájába kerül, az útvonalakat az átvétel írja át (`AudioCopy::relocate`).
+
+## Playlist eszközsor és órasáv (0.162.0)
+
+`src/ui/PlaylistBar.{h,cpp}`: `toolIcon` (saját ikonmotor, rajzoláskor veszi a téma színeit), `makeTool` (36×36, csak ikon, buborék: név + leírás;
+QSS: `QPushButton[tool="true"]`), `HourBar` (0–23, napválasztó, keskenyen két sor). A playlist feletti gombokra ne kerüljön felirat (`setText`);
+az állapotot az ikon és az `accessibleName` mutatja. `MainWindow::updateHourBar/jumpToHour`: az ugrás csak a nézetet görgeti.
+
+## Reklámblokk-feltöltés, blokkjelzések, felügyelet nélküli indulás (0.163.0)
+
+- Töltelék: `AdPlanner::addFill` a spotok elosztása után; `Spot::fill`, `campaignId = 0` – **nem reklámadás** (nincs `ad_entries` sor), fizetett spot
+  nem marad ki miatta, reklám nélküli blokk üres marad. A zene fix pont előtti kitöltési szabályát nem érinti.
+- A blokkhossz a csoport intró/zárás eleme nélkül értendő (`AdGroup::check`). Jelzés: `MainWindowBlocks.cpp` (késik: 3 percnél több).
+- `core/Unattended`: `<adatbázis>-fut` jelzőfájl (rendes kilépés, SIGTERM, munkamenet vége törli) + `-leallasok.json`. Újraindítás: `--watch`
+  figyelő folyamat; karbantartási módban nem indul (különben végtelen hurok). Karbantartási módban a mentett `ui/mode` nem íródik felül.
+
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.
 

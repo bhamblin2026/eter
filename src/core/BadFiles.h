@@ -19,6 +19,7 @@ struct Entry {
 
 // Indításkor, a hibanapló után: az előző összeomlás fájlja a listára kerül; a dekóder ettől kezdve kihagyja őket.
 void init();
+QString peekNewlyAdded();            // ugyanaz, törlés nélkül
 QString takeNewlyAdded();            // az ebben az indításban felvett fájl (a felület egyszer kiírja), utána üres
 QVector<Entry> list();
 void clear();

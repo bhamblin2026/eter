@@ -25,6 +25,7 @@ namespace uic {
 enum Flag {
     SimpleHidden = 1,   // az „Egyszerű” profilban gyárilag rejtve
     Textual = 2,        // a felirata állandó: átírható, és lehet „csak ikon” / „csak felirat”
+    IconOnly = 4,       // mindig csak ikon (a playlist eszközsora): az ikon cserélhető, a gyári visszaállítható
 };
 
 // Megjelölés (a csoport és a felirat a testreszabó listájához; ugyanaz a kulcs több elemen is lehet, például minden

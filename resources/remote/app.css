@@ -149,7 +149,7 @@ header { display: flex; gap: 12px; align-items: center; min-height: 52px; paddin
 .head { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--edge); flex: none; }
 .head strong { font-size: 16px; }
 .modebar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--sel); border-bottom: 1px solid #5a4a1e; color: var(--amber-soft); flex: none; }
-.pl { flex: 1; min-height: 0; overflow-y: auto; position: relative; font-variant-numeric: tabular-nums; }
+.pl { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; position: relative; font-variant-numeric: tabular-nums; }
 .foot { padding: 8px 14px; border-top: 1px solid var(--edge); flex: none; }
 .hour { padding: 4px 12px; font-size: 12px; color: var(--muted); background: var(--head); border-bottom: 1px solid var(--line); }
 .plrow { display: grid; grid-template-columns: 66px 6px minmax(0, 1fr) 90px minmax(84px, auto) 48px; gap: 10px; align-items: center; padding: 5px 12px; min-height: 46px; border-bottom: 1px solid var(--line); }

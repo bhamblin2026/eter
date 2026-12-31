@@ -71,7 +71,7 @@ void MainWindow::setupLoudness()
         engine_.refreshItemGains();
     });
     loudness_ = new LoudnessScanner(db_, this);
-    if (qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0")) loudness_->setPaused(true);
+    if (maintenance_ || qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0")) loudness_->setPaused(true);
     connect(loudness_, &LoudnessScanner::measured, this, [this](int id) {
         if (spotEditor_ && spotEditor_->itemId() == id) spotEditor_->loudnessMeasured();
     });

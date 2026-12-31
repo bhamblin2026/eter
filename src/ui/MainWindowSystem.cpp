@@ -1,6 +1,7 @@
 // Állomásállapot és vészhelyzet, a munkaterek (lapok) sorrendje és elférése, a Rendszer oldal adatai.
 #include "Access.h"
 #include "MainWindow.h"
+#include "PlaylistBar.h"
 #include "PlaylistTable.h"
 
 #include "SystemPage.h"
@@ -40,11 +41,14 @@ QString MainWindow::emergencyReason() const
 {
     if (emergencyPlaying()) return TR("vészhelyzeti műsor szól: „%1” (%2)").arg(emg_->listName(), emergencyCauseText());
     if (emergencyManual_) return TR("kézi jelzés");
+    if (audioDeadSince_ && programOutputDead(500)) return TR("a hangkimenet nem működik, a program újraindítja");
     if (emgOffer_ >= 0) return emergencyCauseText();
     QSettings s;
     const int secs = s.value(QStringLiteral("emergency/silenceS"), 10).toInt();
     if (secs > 0 && mode_ == Auto && !playoutHeld_ && hadPlayback_ && !stoppedByUser_ && !micOn_ && lastSoundMs_ > 0) {
-        const qint64 quiet = QDateTime::currentMSecsSinceEpoch() - lastSoundMs_;
+        // A csend a hangszint utolsó méréséig számít. Ha a fő szál közben elakadt (például egy lassú adatbázis-lekérdezés miatt),
+        // az elakadás ideje nem csend: a hang a háttérben szólt, a csúcsértékét a következő mérés hozza.
+        const qint64 quiet = std::max(soundCheckedMs_, lastSoundMs_) - lastSoundMs_;
         // Természetes lejátszásnál a felvétel csendje szándékos: legalább egy percig nem riaszt.
         const Row *air = onAirPlayer() >= 0 ? const_cast<MainWindow *>(this)->rowById(players_[onAirPlayer()]->rowId) : nullptr;
         if (quiet >= (air && air->natural ? std::max(60, secs) : secs) * 1000LL) return TR("csend az adásban %1 mp óta").arg(quiet / 1000);
@@ -123,12 +127,15 @@ void MainWindow::openEmergencyMenu()
 void MainWindow::syncEmergencyUi()
 {
     if (!emergencyBtn_) return;
-    emergencyBtn_->setText(emergencyOn_ ? TR("VÉSZHELYZET") : TR("Vészhelyzet…"));
-    if (!emergencyOn_) emergencyBtn_->setToolTip(TR("Vészhelyzet jelzése, vagy a vészhelyzeti műsor indítása"));
+    emergencyBtn_->setAccessibleName(emergencyOn_ ? TR("VÉSZHELYZET") : TR("Vészhelyzet…"));
+    if (!emergencyOn_)
+        emergencyBtn_->setToolTip(TR("Vészhelyzet…") + QLatin1Char('\n') + TR("Vészhelyzet jelzése, vagy a vészhelyzeti műsor indítása"));
     const QColor c = theme::stateColor("emergency").isValid() ? theme::stateColor("emergency") : QColor(QStringLiteral("#b4141a"));
     theme::rawCss(emergencyBtn_);
-    emergencyBtn_->setStyleSheet(emergencyOn_ ? QStringLiteral("QPushButton { background: %1; color: %2; border: 1px solid %1; font-weight: 700; padding: 0 8px; }")
-                                                    .arg(c.name(), theme::onColor(c).name())
+    // Bekapcsolva a gomb egész felülete piros.
+    emergencyBtn_->setIcon(emergencyOn_ ? plbar::toolIcon(plbar::Tool::Emergency, theme::onColor(c)) : plbar::toolIcon(plbar::Tool::Emergency, "#ff8f85"));
+    emergencyBtn_->setStyleSheet(emergencyOn_ ? QStringLiteral("QPushButton { background: %1; border: 1px solid %1; }")
+                                                    .arg(c.name())
                                               : QString());
     stationState_ = -1;
     updateStationId();
@@ -140,12 +147,12 @@ void MainWindow::syncEmergencyUi()
 void MainWindow::updateStationId()
 {
     if (!station_ || !station_->isVisible() || !stationStatus_->isVisible()) return;
-    const int state = emergencyOn_ ? (emergencyFlash_ ? 5 : 4) : playoutHeld_ ? 2 : anythingPlaying() ? 0 : 1;
+    const int state = emergencyOn_ ? (emergencyFlash_ ? 5 : 4) : maintenance_ ? 6 : playoutHeld_ ? 2 : anythingPlaying() ? 0 : 1;
     if (state == stationState_) return;
     stationState_ = state;
-    const QString text = state >= 4 ? TR("VÉSZHELYZET") : state == 0 ? TR("ADÁSBAN") : state == 1 ? TR("ÜRESJÁRAT") : TR("ADÁS NINCS");
+    const QString text = state == 6 ? TR("KARBANTARTÁS") : state >= 4 ? TR("VÉSZHELYZET") : state == 0 ? TR("ADÁSBAN") : state == 1 ? TR("ÜRESJÁRAT") : TR("ADÁS NINCS");
     const QColor alarm = theme::stateColor("emergency").isValid() ? theme::stateColor("emergency") : QColor(QStringLiteral("#b4141a"));
-    const QColor col = state == 4 ? alarm : state == 5 ? QColor(Qt::white) : state == 0 ? QColor(QStringLiteral("#e5484d"))
+    const QColor col = state == 6 ? QColor(QStringLiteral("#f5a524")) : state == 4 ? alarm : state == 5 ? QColor(Qt::white) : state == 0 ? QColor(QStringLiteral("#e5484d"))
                      : state == 1 ? QColor(QStringLiteral("#d9a400")) : QColor(QStringLiteral("#6b7280"));
     stationStatus_->setText(text);
     stationStatus_->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; font-weight: 700; letter-spacing: 1px; padding: 2px 8px; border-radius: 3px; }")
@@ -488,7 +495,7 @@ void MainWindow::sys123Test(const QString &dir)
     // állapotok
     p(QStringLiteral("állapot: %1").arg(stationStatus_->text()));
     setEmergencyManual(true); wait(2500);
-    p(QStringLiteral("kézi: %1 ok=„%2” gomb=%3").arg(stationStatus_->text(), emergencyWhy_, emergencyBtn_->text()));
+    p(QStringLiteral("kézi: %1 ok=„%2” gomb=%3").arg(stationStatus_->text(), emergencyWhy_, emergencyBtn_->accessibleName()));
     grab().save(dir + "/vesz.png");
     setEmergencyManual(false); wait(1200);
     p(QStringLiteral("vége: %1").arg(stationStatus_->text()));

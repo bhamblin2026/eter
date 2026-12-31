@@ -75,7 +75,12 @@ public:
     int currentWall() const { return wallId_; }
     bool hasCart(int slot) const { return slot >= 0 && slot < kSlots && carts_[slot].slot >= 0; }   // a gomb nem üres
     void selectWall(int wallId);
-    int addWall(const QString &name, const QString &color);
+    int addWall(const QString &name, const QString &color, const QString &owner = {});
+    void copyWall(int fromId, int toId);                   // rács és gombok
+    void setWallOwner(int wallId, const QString &owner);   // üres: közös
+    // Felhasználónkénti falak: a közös falakat mindenki látja, a sajátot csak a gazdája.
+    static QString currentUser();                          // üres: nincs felhasználó (vagy ki vannak kapcsolva)
+    static QVector<Cartwall> visibleWalls(Database *db);   // elöl a közösek, utánuk a sajátok
     void setWallColor(int wallId, const QString &color);
     void setWallGrid(int wallId, int cols, int rows);
     void setCartColor(int slot, const QString &color);     // üres: a fal színe
@@ -95,11 +100,17 @@ public:
 signals:
     void message(const QString &text);
     void started(int slot, const QString &label);          // egy gomb elindult (webhook)
+    void wallsChanged();                                   // más falak látszanak (felhasználóváltás, új, törölt)
 
 private:
     struct Voice { int wallId = -1; int slot = -1; qint64 inMs = 0; };
 
     void reloadWalls();
+    void userChanged();
+    static bool isAdmin();
+    static QString userLabel(const QString &uid);
+    QString currentKey() const;                // a kiválasztott fal beállításkulcsa (felhasználónként)
+    QString shownFor_;                         // melyik felhasználónak épült fel a fülsor
     void reloadCarts();
     void layoutGrid();
     void gridDialog(int wallId);

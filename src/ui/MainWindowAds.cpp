@@ -103,7 +103,7 @@ bool MainWindow::remoteAdsOp(const QJsonObject &m, remote::Connection *c)
     if (!from.isValid() || (op != QLatin1String("adBlocks") && !to.isValid())) return ack(TR("Érvénytelen nap."));
     QJsonArray rows;
     if (op == QLatin1String("adBlocks")) {
-        for (const Database::AdBlockInfo &b : db_->adBlocksOn(from)) rows.push_back(QJsonArray{b.hour, b.name, b.spots, b.ms});
+        for (const Database::AdBlockInfo &b : db_->adBlocksOn(from)) rows.push_back(QJsonArray{b.hour, b.name, b.spots, b.ms, b.group, b.lengthMs});
     } else if (op == QLatin1String("adPlays")) {
         for (const Database::AdPlay &p : db_->adPlays(eter::dayStart(from).toSecsSinceEpoch(), eter::dayStart(to.addDays(1)).toSecsSinceEpoch()))
             rows.push_back(QJsonArray{eter::iso(eter::local(p.at)), p.campaignId, p.campaign, p.client, p.title, p.durationMs});

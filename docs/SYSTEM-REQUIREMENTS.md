@@ -56,7 +56,8 @@ Building from source needs a C++20 compiler, CMake, Qt 6 (Widgets, Sql, Network 
   runs on Intel Macs from 2018 onwards, so that is the oldest Intel Mac that works.
 - Drag `Eter.app` to Applications. The app is not signed with an Apple developer certificate, so the first start needs
   right-click → *Open* → *Open* (or *System Settings → Privacy & Security → Open Anyway*).
-- Sound: CoreAudio. **MIDI control is not available on macOS yet.**
+- Sound: CoreAudio (`--backend coreaudio` selects it explicitly). macOS asks for permission when a microphone or line
+  input is first used. **MIDI control is not available on macOS yet.**
 - Data: the library in `~/Library/Application Support/eter/library.sqlite`, the log in `~/Library/Logs/Eter`.
 
 ## Screen

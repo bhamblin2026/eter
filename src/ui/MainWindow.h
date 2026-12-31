@@ -2,6 +2,7 @@
 #include "RecorderDialog.h"
 #include "SpotEditor.h"
 #include "core/SmartMixConfig.h"
+#include "core/Unattended.h"
 #include "net/WebSync.h"
 #include "net/RemoteControl.h"
 #include "net/RemoteVt.h"
@@ -22,7 +23,9 @@
 #include <QHash>
 #include <QSet>
 #include <QVector>
+#include <atomic>
 #include <memory>
+#include <thread>
 
 class QAction;
 class QComboBox;
@@ -31,6 +34,7 @@ class QFrame;
 class QLabel;
 class QProgressBar;
 class QPushButton;
+namespace plbar { class HourBar; }
 class QTimer;
 class QToolButton;
 class PlayerWidget;
@@ -69,6 +73,7 @@ public:
 
     // A Beállítások ablak is ezeket használja.
     eter::Engine *engine() { return &engine_; }
+    bool restartAudioNow();                                // a hangeszközök újraindítása kézzel
     QStringList deviceNames();
     // ch: az Engine csatornái (Player1, Player2, Player3, Pfl), illetve kCartRoute a cartwall.
     // A cartwallnál a "@player1" azt jelenti, hogy az A lejátszó kimenetét követi.
@@ -97,6 +102,9 @@ public:
     int previewPreset() const;
     void setPreviewPreset(int preset);
     void setOutputPreset(const QString &device, int preset);
+    // Hangszínszabályzó kimenetenként; preview: a külön előhallgató kimeneté.
+    stream::EqConfig outputEq(const QString &device, bool preview = false) const;
+    void setOutputEq(const QString &device, const stream::EqConfig &cfg, bool preview = false);
     QString outputDeviceOf(int ch) const;      // az a kimeneti eszköz, amelyiken a csatorna szól
     void applyOutputProcessing();
     bool channelBusy(int ch);
@@ -293,6 +301,10 @@ public:
 public slots:
     void next();                         // a Következő gomb: védett műsor közben kérdez
     void nextNow();                      // kérdés nélkül (pult, MIDI, távvezérlés)
+    void toggleEndAfter();               // END: a szóló elem végigszól, utána a lejátszás megáll (minden üzemmódban); újra: visszavonás
+    void fadeAndGo();                    // FADE + GO: a szóló elem kiúszik, és amikor elhalkult, indul a következő
+    bool endArmed() const;
+    bool fadingToNext() const { return fadeGoRow_ != 0; }
 
 signals:
     void devicesChanged();
@@ -358,6 +370,13 @@ private:
     void rebuildView();
     int insertIndexForView(int viewRow) const;
     int selectedHeaderRowId() const;      // a kijelölt blokkfejléc első sorának azonosítója, vagy −1
+    // Reklámblokk-jelzés a fejlécen (MainWindowBlocks.cpp).
+    struct BlockCheck { int adGroup = 0, state = 0; qint64 lengthMs = 0, goalMs = 0, diffMs = 0, due = 0; };
+    struct BlockBadge { QString text, length, expected; QColor back, fore; };    // üres text: nincs jelzés
+    QHash<int, BlockCheck> blockChecks_;  // playlist-csoport → állapot
+    void updateBlockChecks();
+    void jumpToBlock(int groupId);
+    BlockBadge blockBadge(int first, int count) const;
     void selectRowId(int rowId);
     void onViewRowMoved(int from, int to);
     void moveBlock(int first, int count, int to);
@@ -419,6 +438,8 @@ private:
     QSet<int> mixOff_;                    // ezekből a sorokból a mentett mix most nem érvényes (automatikus mix)
     bool tooltipsOn_ = true;
     QSet<int> stopAfter_;                 // „Megállás ez után”: ezek után a következő elem nem indul magától
+    int endRow_ = 0, fadeGoRow_ = 0;      // END, illetve FADE + GO alatt álló szóló sor
+    class QPushButton *endBtn_ = nullptr, *fadeGoBtn_ = nullptr;
     bool holdAfter(int player) const;     // a lejátszó szóló eleme után megáll a lejátszás
     bool fixFades(const Row &r) const;
     // Soft fix pont (az óra szlotja SOFT-ra állítva): nem vágja el a szólót, és ± ablakon belül érkezhet. Az ablakon
@@ -441,6 +462,10 @@ public:
 private:
     QPushButton *fixAutoBtn_ = nullptr;
     QPushButton *fixOnBtn_ = nullptr;
+    plbar::HourBar *hourBar_ = nullptr;          // 0–23 órasáv a playlist felett
+    int hourPicked_ = 0;                         // a sávon választott óra, amíg kézzel el nem görgetnek
+    void updateHourBar();
+    void jumpToHour(int key);
     QAction *fixAutoAction_ = nullptr;
     int fixSyncTick_ = 0;
     void syncFixAutoUi();
@@ -519,6 +544,16 @@ private:
     QWidget *buildPflBar();
 
     void startAudio();
+    // A hangkimenet őre (MainWindowAudio.cpp)
+    void audioGuardTick();
+    void routeToDefault();
+    void restoreLostRoutes();
+    void reapplyAudioExtras();
+    bool programOutputDead(qint64 ms) const;               // az adás egyik kimenete sem él, vagy ennyi ideje nem hívta a rendszer
+    QMap<int, QString> lostRoutes_;                        // kiesett kimenetek, amelyek helyett az alapértelmezett szól
+    QSet<QString> lostSeen_;
+    qint64 audioCheckMs_ = 0, audioDeadSince_ = 0, audioAliveSince_ = 0, audioNextTry_ = 0, audioLostMs_ = 0;
+    int audioTries_ = 0;
     void tick();
 public:
     void updateClock();
@@ -804,6 +839,7 @@ private:
     class QBoxLayout *clockTop_ = nullptr;
     class QWidget *dateRowW_ = nullptr;
     QString stationText_;
+    class AirProgress *airProgress_ = nullptr;
     int stationState_ = -1;
     void updateStationId();
     QLabel *clock_ = nullptr, *date_ = nullptr, *toHour_ = nullptr, *masterDb_ = nullptr;
@@ -878,12 +914,14 @@ private:
     int emergencyTick_ = 0;
     QString emergencyWhy_;
     qint64 lastSoundMs_ = 0;
+    qint64 soundCheckedMs_ = 0;           // a hangszint utolsó mérése: a csend eddig ítélhető meg (a fő szál elakadása nem csend)
     QElapsedTimer upTime_ = [] { QElapsedTimer t; t.start(); return t; }();
     QToolButton *tabLive_ = nullptr, *tabSched_ = nullptr, *tabMix_ = nullptr, *tabEvents_ = nullptr, *tabMixdown_ = nullptr;
     TimedEventsPage *eventsPage_ = nullptr;
     QVector<TimedEvent> events_;
     void runTimedEvents();
     void fireTimedEvent(const TimedEvent &e, const QDateTime &at);
+    Item pickTimedItem(const TimedEvent &e, const QDateTime &at);
     QHash<int, int> timedEntries_;     // időzített eseményből bekerült bejegyzések: 1 = következőként, 2 = azonnal
     void saveTimedEntries();
     void dropTimedEntry(int entryId);
@@ -894,6 +932,8 @@ private:
     // A playlist követi az adásban lévő elemet, amíg kézzel el nem görgetik róla.
     bool follow_ = true, programmaticScroll_ = false;
     int followedRowId_ = -1;
+    QElapsedTimer listTouched_;            // mikor nyúltak utoljára a playlisthez
+    void returnToPlaying();                // egy ideje senki nem nyúlt az elgörgetett listához: vissza a szóló elemhez
     int followTargetView() const;          // az adásban lévő (ennek híján a készenlétben álló) elem sora a táblázatban
     bool followTargetVisible() const;
     void followPlaying();
@@ -1027,6 +1067,13 @@ private:
     // Ráfektetett elemek
     struct OverlayVoice { int rowId = -1; int logId = 0; double duckGain = 1.0; };
     OverlayVoice ovl_[eter::Engine::kOverlayVoices];
+    // A ráfektetett elem kezdete a bejövő elem kezdetéhez képest. Az ütemező sweepere „az intró végére” beállításnál úgy indul, hogy az intró végén
+    // (az ének kezdetén) érjen véget; kézzel megadott eltolásnál az marad.
+    qint64 overlayStartMs(const Row &ovl, const Row *next) const;
+    // A ráfektetett elem (sweeper) a közvetlenül utána álló számhoz tartozik. Beszúrásnál a hely a hozzá tartozó ráfektetések elé kerül,
+    // hogy ne kerüljön közéjük más szám; kivételnél a ráfektetés is kimarad.
+    int beforeOverlays(int index) const;
+    QVector<int> overlaysOf(int index) const;
     bool overlayTargets(int index, int *a, int *c) const;   // aktív ráfektetés: az előtte (a) és utána (c) álló elem
     bool overlayActive(int index) const { return overlayTargets(index, nullptr, nullptr); }
     void runOverlays();
@@ -1180,7 +1227,7 @@ public:
     // ETER_FIXFILL_TEST: az igazítás ismételt lefuttatása után a fix pont előtti elem: mennyi szól el belőle, és mennyi a hossza (ms).
     std::pair<qint64, qint64> fixFillForTest(int fixItemId);
     void clearPlaylistForTest();
-    void dropOrphanJingles(int fixRowId, const QSet<int> &removed);
+    void dropOrphanJingles(int fixRowId, const QSet<int> &removed, bool automatic = false);
     QString skipUntilFixForTest();
 private:
     const FixInfo *nextFix() const;
@@ -1208,7 +1255,13 @@ public:
     // első zenei sor indexe (−1, ha nincs). A ráfektetett elemek nem számítanak.
     void musicAround(int fixIndex, QVector<int> *before, int *after) const;            // mennyire rossz egy eltérés (a tervek összevetéséhez)
     bool adjustAcceptable(qint64 diffMs) const;        // a tűrésen belül van-e
-    void applyAdjust(int fixRowId, const AdjustPlan &plan);
+    // automatic: az igazítás magától dolgozik – amit kivesz, az a helyén parkol, és mindkettő nyomot hagy (ClockTrans::adjust).
+    void applyAdjust(int fixRowId, const AdjustPlan &plan, bool automatic = false);
+    void setRowAdjust(Row &r, int adjust);                 // a nyom a sorban és az adatbázisban
+    void takenByHand(const QVector<int> &ids);             // kézzel nyúltak hozzá: innen a kezelőé, a kikapcsolás nem bántja
+    void fixAutoSwitched(bool was);                        // a kapcsoló vagy az üzemmód változása után
+    void releaseAutoAdjust();                              // kikapcsoláskor: a kivett sorok vissza, a betett kitöltők ki
+    void storeFixOverride() const;
     QVector<Item> fillPool(int fixRowId, int categoryId, const QSet<int> &avoidItems = {}) const;   // beszúrható számok
     bool gapFillOne(int fixRowId, qint64 gapMs, qint64 *left = nullptr, const QSet<int> &avoid = {}, int *picked = nullptr);       // hiány: egy szám, amely kitölti (kicsit túllóghat)
     QHash<int, QDateTime> plannedStart_;
@@ -1376,7 +1429,30 @@ private:
     void updateWeb();
     void onWebRequests(const QVector<std::pair<int, int>> &remoteAndItem);
     bool queueRequest(const WebRequest &r);
-    int requestInsertIndex(const Item &item, bool *moved = nullptr) const;
+    int requestInsertIndex(const Item &item, bool *moved = nullptr, qint64 extraMs = 0) const;
+    bool infoFromList_ = false;                          // az Infó panel „Kijelölt” módja: a playlist vagy a hangtár kijelölése az utolsó
+    int infoRow_ = -1;
+    // Hook-ajánló (MainWindowHooks.cpp)
+    struct HookWork;
+    QString hookDir() const;
+    QVector<const Row *> hookSongs(int row, const HookPromo &h, const QSet<int> &taken) const;
+    void hookTick();
+    void renderHook(const HookWork &work);
+    void hookRendered(const HookWork &w, bool ok, qint64 ms, const QString &err);
+    void cleanHookFiles();
+    qint64 hookNextMs_ = 0;
+    bool hookBusy_ = false;                              // egyszerre egy készül
+    QHash<int, QString> hookWant_;                       // elem → a legutóbb látott sorrend
+    QHash<int, QPair<QString, qint64>> hookFailed_;      // elem → (sorrend, mikor próbálja újra)
+    QSet<int> hookParked_;                               // sorok, amelyeket ajánlható szám híján tett félre
+    std::shared_ptr<std::atomic<bool>> hookStop_ = std::make_shared<std::atomic<bool>>(false);
+    std::thread hookThread_;
+    // A kérés elé tett jingle vagy sweeper (Beállítások → Weboldal): a sora → a kért szám sora. Együtt mozog, marad ki és törlődik vele.
+    QHash<int, int> requestJingles_;
+    Item pickRequestJingle();
+    QVector<int> withRequestJingles(const QVector<int> &ids) const;
+    void tidyRequestJingles();
+    void saveRequestJingles() const;
     void checkRequests();
     void updateRequestsButton();
     void refreshRequestsDialog();
@@ -1399,6 +1475,8 @@ private:
     QTimer *snapshotTimer_ = nullptr;
     QJsonObject remoteSnapshot(QByteArray *blob);
     void sendSnapshot();
+    void sendPrefs(remote::Connection *c = nullptr);   // a tartalékoknak; c nélkül mindnek, ha változott
+    QByteArray sentPrefs_;
     QString applyHandback(const QJsonObject &m);
     remote::Client *origin_ = nullptr;                // tartalékként adásban: a fő playout figyelése
     QFrame *handbackBar_ = nullptr;
@@ -1472,6 +1550,11 @@ private:
     void askProgramResume(int id);
     void fireProgramEvent(const TimedEvent &e, const QDateTime &at);
     int lastGenerateMinute_ = -1;
+    // Napi generálás: a hátralévő órák kis adagokban készülnek (hogy az átmenetek közben ne akadjon meg semmi).
+    QVector<QDateTime> dailyQueue_;
+    GenerateResult dailyTotal_;
+    void checkDailyGenerate(const QDateTime &now);
+    void stepDailyGenerate(const QDateTime &now);
     int lastGenerateLogHour_ = -1;   // óránként egy naplósor az automatikus generálásról
     int topUpBlockedHour_ = -1;      // a lista hossza szerinti pótlás ebben az órában nem talált elemet
     bool waitingForFixed_ = false;
@@ -1599,6 +1682,15 @@ public:
     };
     StartPoint startPoint() const;
     void checkStartPoint();
+    // Karbantartási mód (MainWindowUnattended.cpp)
+    QWidget *buildMaintenanceBar();
+    void updateMaintenanceBar();
+    void updateAirProgress();             // MainWindowProgress.cpp
+    void setMaintenance(bool on);
+    bool maintenance_ = unattended::last().maintenance;
+    QFrame *maintBar_ = nullptr;
+    QLabel *maintTitle_ = nullptr, *maintInfo_ = nullptr;
+    QAction *maintAction_ = nullptr;
     void askStartPoint(const StartPoint &at);
     void applyStartPoint();
     bool startAsk_ = false;          // a kérdés alatt automata módban sem indul magától a lejátszás

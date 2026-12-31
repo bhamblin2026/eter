@@ -43,6 +43,14 @@ public:
         int holdSecs = 180;
         int alertCount = 50;
         QList<int> clocks;
+        // Jingle vagy sweeper a kért szám előtt
+        enum Before { Nothing, OneItem, FromCategory };
+        int before = Nothing;
+        int beforeItem = 0;               // OneItem: ez az elem
+        int beforeCategory = 0;           // FromCategory: alkalmanként egy véletlen elem (az ütemező szabályaival)
+        bool beforeOver = false;          // a szám intrójára fektetve (ha elfér alatta); különben önállóan, a szám előtt
+        double beforeDuckDb = -6;         // ráfektetve ennyivel halkul alatta a zene
+        bool beforeFirstOnly = false;     // egymás utáni kéréseknél csak az első előtt
     };
     static Config loadConfig();
     static void saveConfig(const Config &c);

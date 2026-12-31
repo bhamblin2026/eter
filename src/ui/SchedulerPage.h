@@ -25,7 +25,7 @@ public:
     void generateNow();             // mostantól a beállított óraszámra (újra) generál
     void generateDialog();          // a „Playlistek generálása” gomb: melyik napok, melyik órák
     QString generateInfo() const;   // a legutóbbi generálás összegzése (fejlesztéshez)
-    void refreshAll() { categoryAvgMs_.clear(); reloadGrid(); reloadClocks(); }   // kívülről változott adatok után
+    void refreshAll() { avgReady_ = false; reloadGrid(); reloadClocks(); }   // kívülről változott adatok után
     void reloadRules();             // a szabályok ablakának minden értéke (a beállításokat máshol írták át)
     // Távoli szerkesztő: a generálás a playouton fut. Üres hours: mostantól a beállított óraszámra. Hamis: nem sikerült (már jelezte).
     using Generator = std::function<bool(const QVector<QDateTime> &hours, bool replace, GenerateResult *result, FlowStats *flow)>;
@@ -98,7 +98,10 @@ private:
     void editInjects();
     void fixOverflow();
     QVector<ClockSlot> slots_;
-    QHash<int, qint64> categoryAvgMs_;
+    QHash<int, int> categoryCount_;                // ugyanígy: bekapcsolt elemek száma (−azonosító: a saját elemeié)
+    QHash<int, qint64> categoryAvgMs_;             // mint az ütemező készlete: kategória az egész ágával; −azonosító: csak a saját elemei
+    bool avgReady_ = false;
+    qint64 slotAvgMs(const ClockSlot &s) const;    // a sor egy elemének becsült hossza
 
     QWidget *slotForm_;
     QComboBox *slotType_, *slotCategory_;
@@ -115,8 +118,20 @@ private:
     QLabel *slotHint_;
     QLabel *slotAdLabel_ = nullptr;                 // „Reklámblokk” elem: a blokkhely sorszáma és a visszaidőzítés
     QSpinBox *slotAdBlock_ = nullptr;
+    QComboBox *slotAdGroup_ = nullptr;               // melyik blokkcsoport helye (csak ha van több csoport)
     QCheckBox *slotBack_ = nullptr;
     class QLineEdit *slotNote_ = nullptr;           // „Jegyzet”: a felirat
+    // „Hook-ajánló”: számok, a részlet hossza, csak a megjelöltek; nyitó jingle, effekt, záró jingle (elem vagy kategória).
+    QWidget *slotHookBox_ = nullptr;
+    QSpinBox *slotHookCount_ = nullptr, *slotHookLen_ = nullptr;
+    QCheckBox *slotHookMarked_ = nullptr;
+    QComboBox *slotHookPick_ = nullptr;
+    QSpinBox *slotHookWindow_ = nullptr, *slotHookSkip_ = nullptr;
+    QWidget *slotHookWindowBox_ = nullptr;
+    QCheckBox *slotHookUnique_ = nullptr;
+    class QDoubleSpinBox *slotHookFade_ = nullptr;      // a hookok kiúszása (minden hook-ajánlóra: settings hook_fade_ms)
+    QComboBox *slotHookSrc_[3] = {};
+    void pickHookItem(int which);
     QComboBox *slotSweeper_ = nullptr;              // sweeper az ide vezető átmenetre
     class QDoubleSpinBox *slotSweeperDuck_ = nullptr;
     QLabel *slotSweeperLabel_ = nullptr, *slotSweeperDuckLabel_ = nullptr;
@@ -129,7 +144,7 @@ private:
     bool loading_ = false;
 
     QSpinBox *artistGap_, *titleGap_, *ahead_;
-    std::function<void()> refreshStretch_;
+    std::function<void()> refreshStretch_, refreshGen_;
     QComboBox *policy_, *fixAdjust_, *fixCategory_;
     void reloadFixCategories();
     void reloadClockFill();               // a kijelölt séma saját „Kitöltés ebből” beállítása

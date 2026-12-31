@@ -65,6 +65,7 @@ public:
 signals:
     void message(const QString &text);
     void regenerateRequested();           // a kampány vagy a blokkhelyek változtak: a jövőbeli órák újragenerálhatók
+    void blockActivated(int playlistGroup);   // a nap egyik blokkjára kattintottak
 private:
     QWidget *buildCampaigns();
     QWidget *buildPlaces();
@@ -103,6 +104,30 @@ private:
     QDateEdit *from_ = nullptr, *to_ = nullptr;
     QComboBox *pos_ = nullptr;
     QListWidget *spots_ = nullptr;
+    // Blokkcsoportok: a kampányé, a lista szűrője, a blokkhelyek lapján az aktív (ide kerül az új hely, ennek a beállításai látszanak).
+    QComboBox *campGroup_ = nullptr, *groupFilter_ = nullptr;
+    QVector<AdGroup> groups_;
+    int curGroup_ = 0;
+    QHash<int, int> placeGroups_;          // óra × 60 + perc → csoport (ami nincs benne: az alapcsoporté)
+    QWidget *groupBar_ = nullptr;
+    class QToolButton *groupMenu_ = nullptr;
+    QLabel *limitsCaption_ = nullptr;
+    const AdGroup &groupOf(int id) const;
+    void reloadGroups();
+    void selectGroup(int id);
+    void loadGroupFields();
+    void newGroup();
+    void editGroup(int what);              // 0 név, 1 szín, 2 törlés
+    void movePlace(int hour, int minute, int group);
+    QLabel *sourceCaption_ = nullptr, *categoryNote_ = nullptr;
+    QComboBox *source_ = nullptr, *category_ = nullptr;      // kiválasztott spotok vagy véletlen elem kategóriából
+    QStackedWidget *sourceStack_ = nullptr;
+    QPushButton *addSpot_ = nullptr;
+    void reloadCategories();
+    void showSource();
+    int formCategory() const;              // a kategória az űrlapon; 0: kiválasztott spotok
+    struct PoolInfo { int all = 0, usable = 0; qint64 minMs = 0, maxMs = 0; };
+    PoolInfo poolInfo(int categoryId, const QDate &day) const;
     AdGrid *grid_ = nullptr;
     QLabel *summary_ = nullptr, *state_ = nullptr;
     QWidget *editor_ = nullptr, *empty_ = nullptr;
@@ -114,6 +139,8 @@ private:
     QHash<int, QVector<int>> places_;
     int shownDay_ = -1;
     QSpinBox *maxLen_ = nullptr, *maxN_ = nullptr;
+    class AdFillEditor *fillEditor_ = nullptr;
+    class QLabel *blockSummary_ = nullptr;
     QComboBox *intro_ = nullptr, *outro_ = nullptr;
     QCheckBox *onePerClient_ = nullptr, *onePerSector_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;
     QSpinBox *maxDelay_ = nullptr;

@@ -1,6 +1,6 @@
 # Stream Deck
 
-An Elgato Stream Deck can control the playout: **Next**, **Auto**, **Stop** and every **cartwall button**, with the
+An Elgato Stream Deck can control the playout: **Next**, **Auto**, **Stop**, **FADE + GO**, **END** and every **cartwall button**, with the
 button's own label and colour on the key. The plugin talks to Éter over the [remote-control protocol](remote-control.md)
 (pairing, signed commands, rights, log), so it is as safe as the browser remote: it can do only what its device was
 given the right to do.
@@ -31,6 +31,8 @@ plugged into. That computer can be the playout computer or another one on the st
 | **Next** | starts the next item | the title now playing |
 | **Auto** | switches Auto mode on or off | green while Auto is on |
 | **Stop** | **two presses** within 3 seconds (the first only arms it); Éter then gives the studio five seconds to cancel | red; yellow "PRESS AGAIN" when armed |
+| **FADE + GO** | fades the playing item out, then starts the next one | |
+| **END** | stops playback after the playing item; press again to undo | yellow while armed |
 | **Cartwall button** | plays the button | the cart's label and colour from Éter; choose the wall and the button in the key's panel |
 
 After every press the key shows a check mark when Éter accepted the command and an alert triangle when it was refused

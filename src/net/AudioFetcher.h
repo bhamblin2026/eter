@@ -24,6 +24,9 @@ public:
     static QString defaultRoot();
     void setStation(const QString &fingerprint);          // állomásonként külön mappa
     void setLimitMb(int mb) { limitMb_ = mb; }
+    void setRoot(const QString &root);                    // saját mappa (a tartalék gép másolata)
+    // Fájl a playoutról a mappába, adatbázis nélkül (a tartalék gép hangtármásolata).
+    void fetchRemote(int id, const QString &remotePath, Done done);
     // Az elem fájljának helye ezen a gépen (akkor is, ha még nincs letöltve).
     QString pathFor(int id, const QString &remotePath) const;
     bool inCache(const QString &path) const { return !root_.isEmpty() && path.startsWith(root_ + QLatin1Char('/')); }

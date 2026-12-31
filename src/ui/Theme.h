@@ -8,6 +8,8 @@
 
 class QApplication;
 
+class QTableView;
+
 namespace theme {
 
 // Az aktuális színséma alapszínei (Beállítások → Megjelenés → Színséma). A loadColors() frissíti őket.
@@ -59,6 +61,16 @@ QColor playedColor();                       // a lejátszott sorok színe (beál
 QColor stateColor(const char *key);
 void setStateColor(const QString &key, const QColor &c);    // érvénytelen szín: vissza az alapra
 QList<QPair<QString, QString>> stateColorKeys();            // kulcs, felirat
+// Listák (Hangtár, Produkció, naplók): váltakozó sorháttér és saját betűszín (Beállítások → Megjelenés → Listák).
+struct ListStyle {
+    bool stripes = true;
+    bool playlist = false;  // a playlist sorai is
+    QColor stripe;          // a páros sorok háttere; érvénytelen: a sémához igazodó alap
+    QColor text;            // a listák betűszíne; érvénytelen: a séma szövegszíne
+};
+const ListStyle &listStyle();
+void setListStyle(const ListStyle &s);                      // menti és alkalmazza
+void stripeTable(QTableView *view);                         // a táblázat ezt a stílust kapja
 bool compactControls();                     // alacsony lejátszógombok (Beállítások → Megjelenés)
 bool currentModified();                     // a színek eltérnek a kiválasztott séma mentett színeitől
 QString saveScheme(const QString &name, const Colors &c);          // a mentett séma azonosítója

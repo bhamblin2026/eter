@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.149.0 LANGUAGES C CXX)
+project(eter VERSION 0.164.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -97,7 +97,7 @@ add_executable(eter
     src/midi/MidiIn.cpp
     src/midi/MidiControl.cpp
     src/ember/EmberClient.cpp src/ember/ConsoleControl.cpp src/ui/MainWindowConsole.cpp src/ui/SettingsConsole.cpp src/ui/ConsoleDialogs.cpp src/ui/MainWindowProgram.cpp src/ui/ProgramDialog.cpp
-    src/core/ScreenGuard.cpp src/core/DayPlan.cpp src/core/LogImport.cpp src/ui/MainWindowLocks.cpp src/ui/MainWindowStart.cpp src/ui/MainWindowEmergency.cpp src/ui/Access.cpp src/ui/AccessDialogs.cpp src/ui/MainWindowAccess.cpp src/ui/MainWindowBuses.cpp src/core/CartNumbers.cpp src/core/CartRotation.cpp src/ui/CartDialog.cpp src/ui/MainWindowRotation.cpp src/ui/IntroCheckDialog.cpp src/ui/NumbersDialog.cpp src/ui/SettingsNumbers.cpp src/ui/MainWindowNumbers.cpp src/ui/SettingsBuses.cpp src/ui/BusMeters.cpp src/core/BusConfig.cpp src/ui/SettingsAccess.cpp src/core/Station.cpp src/ui/EmergencyPlayout.cpp src/ui/SettingsEmergency.cpp src/ui/DayLogDialogs.cpp src/ui/LogImportDialog.cpp
+    src/core/ScreenGuard.cpp src/core/DayPlan.cpp src/core/LogImport.cpp src/ui/MainWindowLocks.cpp src/ui/MainWindowStart.cpp src/ui/MainWindowUnattended.cpp src/ui/MainWindowProgress.cpp src/ui/MainWindowBlocks.cpp src/ui/AdFillEditor.cpp src/ui/AirProgress.cpp src/ui/MainWindowEmergency.cpp src/ui/Access.cpp src/ui/AccessDialogs.cpp src/ui/MainWindowAccess.cpp src/ui/MainWindowBuses.cpp src/core/CartNumbers.cpp src/core/CartRotation.cpp src/ui/CartDialog.cpp src/ui/MainWindowRotation.cpp src/ui/IntroCheckDialog.cpp src/ui/NumbersDialog.cpp src/ui/SettingsNumbers.cpp src/ui/MainWindowNumbers.cpp src/ui/SettingsBuses.cpp src/ui/BusMeters.cpp src/core/BusConfig.cpp src/ui/SettingsAccess.cpp src/core/Station.cpp src/ui/EmergencyPlayout.cpp src/ui/SettingsEmergency.cpp src/ui/DayLogDialogs.cpp src/ui/LogImportDialog.cpp
     src/ui/PlaylistTable.cpp
     src/ui/SchedulerPage.cpp
     src/ui/SchedulerWeights.cpp
@@ -109,7 +109,10 @@ add_executable(eter
     src/ui/PlaylistEditorPage.cpp
     src/ui/PlaylistEditorDay.cpp
     src/ui/CartwallPanel.cpp
+    src/ui/EqDialog.cpp
     src/ui/ItemEditor.cpp
+    src/ui/AnalyzeNowDialog.cpp
+    src/ui/SongSearchDialog.cpp
     src/ui/TimedEventsPage.cpp
     src/ui/MiniMix.cpp
     src/sched/Scheduler.cpp
@@ -120,6 +123,7 @@ add_executable(eter
     src/net/Webhooks.cpp
     src/net/UpdateCheck.cpp
     src/net/ArtistInfo.cpp
+    src/net/SongSearch.cpp
     src/net/StreamFetcher.cpp
     src/ui/RemoteEditor.cpp
     src/core/FileCheck.cpp
@@ -135,22 +139,27 @@ add_executable(eter
     src/core/CrashReport.cpp
     src/core/Diag.cpp
     src/core/Autostart.cpp
+    src/core/Unattended.cpp
     src/core/ExternalEditor.cpp
     src/core/StationTime.cpp src/core/Secrets.cpp src/core/ErrorLog.cpp
     src/core/BadFiles.cpp
     src/ui/MainWindowFiles.cpp
     src/ui/MainWindowTiming.cpp
+    src/ui/PlaylistBar.cpp src/ui/PlaylistBar.h
     src/ui/MainWindowStretch.cpp
+    src/ui/MainWindowAudio.cpp
     src/ui/MainWindowClip.cpp
     src/ui/MainWindowMic.cpp
     src/ui/QuickVtDialog.cpp
     src/ui/TransOutEdit.cpp
     src/ui/MainWindowUpdateCheck.cpp
     src/ui/MainWindowRequests.cpp
+    src/ui/MainWindowHooks.cpp
     src/ui/MainWindowUpload.cpp
     src/ui/MainWindowBackup.cpp
     src/ui/MainWindowDatabase.cpp
     src/ui/BackupWindow.cpp
+    src/ui/BackupSync.cpp
     src/audio/ProgramLogger.cpp
     src/audio/TalkRecorder.cpp
     src/audio/Analysis.cpp
@@ -244,6 +253,8 @@ elseif(APPLE)
     # macOS (Apple Silicon és Intel): alkalmazáscsomag (Eter.app); a miniaudio a CoreAudio-t használja.
     set_target_properties(eter PROPERTIES
         MACOSX_BUNDLE ON
+        # Saját sablon: a mikrofon használatának indoklása nélkül a macOS a bemenet megnyitásakor bezárná a programot.
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/packaging/Info.plist.in"
         MACOSX_BUNDLE_BUNDLE_NAME "Éter"
         MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.laczfy001.eter"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"

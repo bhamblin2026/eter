@@ -11,9 +11,17 @@
 
 struct AdBlockPlan {
     int minute = 0;                         // a blokkhely az órán belül
-    struct Spot { int itemId = 0, campaignId = 0; qint64 ms = 0; };
+    int group = 0;                          // blokkcsoport (AdGroup): csak a saját csoportja kampányai kerülhetnek bele
+    struct Spot { int itemId = 0, campaignId = 0; qint64 ms = 0; bool fill = false; };    // fill: töltelék (campaignId = 0)
     QVector<Spot> spots;
     qint64 lengthMs() const { qint64 s = 0; for (const Spot &x : spots) s += x.ms; return s; }
+};
+
+// A töltőforrások (AdGroup::fillSources): kategória és az, hogy egy blokkba legfeljebb hány elem kerülhet belőle (0 = nincs határ).
+struct AdFill {
+    int categoryId = 0, maxPerBlock = 0;
+    static QVector<AdFill> parse(const QString &s);
+    static QString write(const QVector<AdFill> &l);
 };
 
 struct AdSettings {
@@ -36,14 +44,23 @@ public:
     int unplaced() const { return unplaced_; }   // ennyi kért adás nem fért el (nincs blokkhely, távolság, hossz)
     void commitRotation();                       // a spotok forgatásának állása az adatbázisba
     const AdSettings &settings() const { return set_; }
+    const AdGroup &group(int id) const;          // a csoport beállításai (ismeretlen: az alapcsoporté)
+    static int nthOf(const QVector<AdBlockPlan> &blocks, int group, int n);      // a csoport n. (1…) blokkjának indexe; −1: nincs
 
 private:
     Database *db_;
     AdSettings set_;
+    QVector<AdGroup> groups_;
     QVector<AdCampaign> camps_;
     QHash<int, int> rot_;
     QHash<int, Item> items_;
     cartrot::Rotations rotations_;
+    // Kategóriából válogató kampányok: a kategória elemei, és hogy mikor szóltak, illetve mikorra vannak már betervezve.
+    QHash<int, QVector<int>> pools_;     // kategória → elemek
+    QHash<int, QVector<qint64>> uses_;   // elem → időpontok (unix mp)
+    QVector<int> dayparts_;
+    QVector<int> poolOrder(const AdCampaign &c, const QDateTime &at) const;      // előbb a véletlenül választott, utána a tartalékok
+    void addFill(QVector<AdBlockPlan> &blocks, const QDateTime &hour, const QSet<int> &unavailable);
     QHash<int, int> slotUse_;            // blokkhely (perc) → eddig kapott adások (a helyek váltakozó használatához)
     int unplaced_ = 0;
 };

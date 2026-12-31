@@ -24,6 +24,7 @@ struct GenerateResult {
     int adBlocks = 0;       // ennyi reklámblokk készült
     int adUnplaced = 0;     // ennyi kért reklámadás nem fért el (nincs blokkhely, távolság, blokkhossz)
     int expired = 0;        // ennyi konkrét elem maradt ki, mert lejárt vagy még nem érvényes
+    int sweepersSkipped = 0;    // ennyi sweeper maradt ki, mert nem fért a szám intrójára
     int crowded = 0;        // ennyi jingle maradt ki a halmozódás elleni szabály miatt
     void noteRelaxed(int level)
     {
@@ -56,6 +57,12 @@ public:
     explicit Scheduler(Database *db) : db_(db) {}
 
     // `from` órájától `hours` órányit generál. replace: a már meglévő ütemezett sorokat újra elkészíti.
+    // Az automatikus generálás módja: folyamatosan (mindig „generate_ahead_hours” óra előre), vagy naponta egyszer
+    // („generate_at”) a következő „generate_days” teljes napra. aheadHours: a folyó órától ennyi óra tartozik a tervbe.
+    static bool dailyMode(Database *db);
+    static QTime dailyAt(Database *db);
+    static int dailyDays(Database *db);
+    static int aheadHours(Database *db, const QDateTime &now);
     GenerateResult generate(const QDateTime &from, int hours, bool replace);
     // A megadott órákat generálja (a már elmúltakat kihagyja). replace: ezeknek az óráknak a meglévő ütemezett sorait
     // újra elkészíti; különben a már elkészült órák maradnak.
@@ -69,7 +76,15 @@ public:
     // Külső playlistek (figyelt mappa): a „Külső playlist” sémájú és a séma nélküli órák ebből készülnek.
     void setExternal(class ExternalPlaylists *ext) { ext_ = ext; }
     // A sweeper ráfektethető-e a következő szám elejére: van intrója, és a sweeper belefér (½ mp tűréssel).
+    static qint64 hookEstimateMs(int count, int lenS, const Item &intro, const Item &sfx, const Item &outro, int fadeMs);   // a hook-ajánló becsült hossza
+    // „Az intró végére”: ennyivel a szám kezdete után indul a sweeper, hogy az intró végén érjen véget (0: nincs intrója, vagy nem fér bele).
+    static qint64 sweeperIntroEndMs(const Item &sweeper, const Item &next);
     static bool sweeperFits(const Item &sweeper, const Item &next);
+    // Szigorúan: a következő elem zene, és a sweeper teljes hosszában elfér az intrója alatt („különben kimarad” mód).
+    static bool sweeperInside(const Item &sweeper, const Item &next);
+    // Egy elem a kategóriából (az alkategóriáival) a megadott időpontra, a generálás szabályai szerint: érvényes, elérhető, az
+    // ismétlési szabályokat tartja; a legrégebben szólt harmadból véletlenszerűen. id == 0: nincs választható elem.
+    Item pickFrom(int categoryId, const QDateTime &at, bool *relaxed = nullptr);
 
     // Napszakok: 0 éjjel, 1 reggel, 2 napközben, 3 délután, 4 este. A kezdő órák az adatbázis beállításában
     // (daypart_starts, alapból „0,6,10,15,19”).

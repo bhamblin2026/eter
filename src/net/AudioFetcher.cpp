@@ -43,6 +43,30 @@ void AudioFetcher::setStation(const QString &fp)
     load();
 }
 
+void AudioFetcher::setRoot(const QString &root)
+{
+    if (root == root_) return;
+    if (saveTimer_->isActive()) save();
+    root_ = root;
+    QDir().mkpath(root_);
+    load();
+}
+
+void AudioFetcher::fetchRemote(int id, const QString &remotePath, Done done)
+{
+    if (!client_ || !client_->ready()) {
+        done(false, TR("nincs kapcsolat a playouttal"));
+        return;
+    }
+    Job j;
+    j.id = id;
+    j.path = pathFor(id, remotePath);
+    index_.remove(id);                                    // a hívó tudja, hogy kell: ne a korábbi példányt fogadja el
+    j.done << std::move(done);
+    jobs_ << j;
+    if (jobs_.size() == 1) next();
+}
+
 QString AudioFetcher::pathFor(int id, const QString &remotePath) const
 {
     const qsizetype cut = std::max(remotePath.lastIndexOf(QLatin1Char('/')), remotePath.lastIndexOf(QLatin1Char('\\')));

@@ -156,5 +156,65 @@ void SettingsDialog::addEmergencyPage(QVBoxLayout *root)
         main_->emergencySettingsChanged();
         refresh();
     });
+
+    // --- Kiesett hangkimenet
+    root->addSpacing(10);
+    auto *head = new QLabel(TR("KIESETT HANGKIMENET"));
+    head->setObjectName("cap");
+    root->addWidget(head);
+    root->addWidget(small(TR("Ha a hangkártya, a keverő vagy a hangrendszer leáll vagy újraindul, a vészhelyzeti műsor sem szólna. Ilyenkor a program újra megnyitja "
+                             "az eszközt, és a szóló elem onnan folytatódik, ahol megállt.")));
+    QSettings s;
+    auto *rec = new QCheckBox(TR("A kiesett hangkimenet újraindítása"));
+    rec->setObjectName("audioRecover");
+    rec->setChecked(s.value(QStringLiteral("audio/recover"), true).toBool());
+    root->addWidget(rec);
+    auto *box = new QWidget;
+    auto *bv = new QVBoxLayout(box);
+    bv->setContentsMargins(22, 0, 0, 0);
+    auto *tr = new QHBoxLayout;
+    auto spin = [&](const char *name, const QString &key, int def, int max, const QString &suffix) {
+        auto *x = new QSpinBox;
+        x->setObjectName(QLatin1String(name));
+        x->setRange(1, max);
+        x->setSuffix(suffix);
+        x->setValue(s.value(key, def).toInt());
+        connect(x, &QSpinBox::valueChanged, this, [key](int n) { QSettings().setValue(key, n); });
+        return x;
+    };
+    auto *l1 = new QLabel(TR("Kísérletek száma"));
+    auto *tries = spin("audioRecoverTries", QStringLiteral("audio/recoverTries"), 10, 100, QString());
+    l1->setBuddy(tries);
+    auto *l2 = new QLabel(TR("Két kísérlet között"));
+    auto *every = spin("audioRecoverEvery", QStringLiteral("audio/recoverEveryS"), 3, 60, TR(" mp"));
+    l2->setBuddy(every);
+    tr->addWidget(l1);
+    tr->addWidget(tries);
+    tr->addSpacing(16);
+    tr->addWidget(l2);
+    tr->addWidget(every);
+    tr->addStretch(1);
+    bv->addLayout(tr);
+    auto *def = new QCheckBox(TR("Ha így sem jön vissza, az alapértelmezett kimeneten szóljon"));
+    def->setObjectName("audioRecoverDefault");
+    def->setToolTip(TR("Amint a kiesett eszköz újra megjelenik, az adás visszatér rá. Az előhallgatás nem kerül át az alapértelmezett kimenetre."));
+    def->setChecked(s.value(QStringLiteral("audio/recoverDefault"), true).toBool());
+    connect(def, &QCheckBox::toggled, this, [](bool x) { QSettings().setValue(QStringLiteral("audio/recoverDefault"), x); });
+    bv->addWidget(def);
+    bv->addWidget(small(TR("A kísérletek után a program félpercenként próbálja tovább.")));
+    root->addWidget(box);
+    box->setEnabled(rec->isChecked());
+    connect(rec, &QCheckBox::toggled, this, [box](bool x) {
+        QSettings().setValue(QStringLiteral("audio/recover"), x);
+        box->setEnabled(x);
+    });
+    auto *now = new QPushButton(TR("Hangeszközök újraindítása most"));
+    now->setObjectName("audioRestart");
+    now->setToolTip(TR("Adás közben rövid szünetet okoz; a szóló elem onnan folytatódik, ahol megállt."));
+    auto *nr = new QHBoxLayout;
+    nr->addWidget(now);
+    nr->addStretch(1);
+    root->addLayout(nr);
+    connect(now, &QPushButton::clicked, this, [this] { main_->restartAudioNow(); });
     root->addStretch(1);
 }

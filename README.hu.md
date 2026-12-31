@@ -16,6 +16,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 
 ![Az adásban lévő lejátszó: az előadó fotója és adatai, a hullámforma az automatikus mix pontjával (→ B)](docs/screenshots/player.png)
 
+- **A playlist eszközsora**: egyforma méretű ikonos gombok, a leírás rámutatásra jelenik meg; a 0–23 **órasávval** bármelyik órára lehet ugrani (több napos playlistnél napválasztóval).
 - **Első beállítás varázsló**: új telepítéskor lépésenként végigvezet a nyelven és a megjelenésen, a lejátszók számán
   (kettő vagy három), a kimeneteken és a mikrofon-lehalkításon, a zenemappákon és az alap kategóriákon, a streamen és az
   adásrögzítésen. Minden lépés kihagyható; később az *Eszközök → Első beállítás varázsló…* menüből újra indítható.
@@ -35,7 +36,9 @@ tartalék playout egyetlen asztali alkalmazásban.
   lévő elem utolsó 10 másodpercében piros visszaszámláló jelenik meg az ablak alján (automata módban a mix pontig
   számol); nem kattintható. Ha kéred, a kézzel beállított átmenet (Mix editor, a playlist mini mix editora)
   Manuális módban is magától indítja a következő elemet (*Beállítások → Automatikus mix*).
-  Minden csatorna (A, B és C lejátszó, előhallgatás, cartwall) külön hangkártyára tehető.
+  Minden csatorna (A, B és C lejátszó, előhallgatás, cartwall) külön hangkártyára tehető, és minden kimenetnek saját
+  ötsávos hangszínszabályzója van (80 Hz, 300 Hz, 1 kHz, 3,5 kHz, 10 kHz, ±12 dB, kész beállításokkal) a kiegyenlítés
+  előtt; a stream és a rögzítés az eredeti hangot kapja.
 - **Mixdown**: elemek sorozata voice trackekkel, saját idővonalon (az átmenetek az okos mix szerint állnak be, utána
   szabadon állíthatók; a voice track oda kerül, ahová az idővonalon kattintottál), és kikeverés egyetlen MP3 vagy WAV fájlba, amely a hangtár „Mixdown” kategóriájába is bekerül.
 - **Mini mixer** az óra paneljén: jelszint és fader a három lejátszóhoz, a voice trackhez, a cartwallhoz és a fő
@@ -71,6 +74,9 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mikrofon (ON AIR) gomb**: egyszerű talkover kapcsoló az adásvezérlésben (gomb, F8 billentyű, MIDI; kapcsoló vagy
   nyomva tartva): halkítja a lejátszókat, naplózza a mikrofon idejét, ON AIR feliratot mutat az óránál, és meghívja a
   mikrofon webhookjait.
+- **Sweeper az intró végén** (*Ütemező → Szabályok*): a szám eleje helyett a sweeper úgy is szólhat, hogy pontosan az ének kezdetén érjen véget; számonként és
+  sweeperenként az intró jelölőből számolja a program.
+- **Jingle vagy sweeper a kért szám előtt**: egy kiválasztott elem vagy egy kategória véletlen eleme, önállóan vagy a szám intrójára fektetve.
 - **Védelem a kérésáradat ellen**: egy látogató percenként egy számot kérhet (IP-cím szerint), az Éter egyszerre csak néhány kérést
   enged be (alapból 3 percenként hármat, a többi várakozik), és riaszt, ha egy percen belül legalább 50 kérés érkezik, amíg a műsorvezető
   nem törli a riasztást.
@@ -93,9 +99,14 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Mini mix editor a playlistben**: a sor végén lévő nyíl lenyitja az átmenetet a következő elemmel.
   A következő elem a kimenő végére húzható, az átmenet meghallgatható, visszaállítható, vagy megnyitható a
   teljes Mix editorban.
-- **Megállás ez után**: az átmenet jele melletti stop gomb (vagy jobb gomb) az elem után megállítja a lejátszást, automata módban is:
-  a következő elem a Következő gombra vár. Piros vonal jelzi, egyszer érvényes, és újraindítás után is megmarad. A fix idejű elemek ettől
+- **Megállás ez után**: az átmenet jele melletti stop gomb (vagy jobb gomb) az elem után megállítja a lejátszást manuális és Live Assist
+  módban: a következő elem a Következő gombra vár. Piros vonal jelzi, egyszer érvényes, és újraindítás után is megmarad. A fix idejű elemek ettől
   még a saját idejükben indulnak.
+- **END és FADE + GO** (a *Következő* alatt; gyorsbillentyűről, MIDI-ről és Stream Deckről is): az *END* végigjátssza a
+  szóló elemet, majd megáll, minden módban, automatában is; újabb kattintás visszavonja. A *FADE + GO* kiúsztatja a
+  szóló elemet, és amikor elhalkult, indítja a következőt, egymásra szólás nélkül.
+- **Playlist menü**: a jobb gombos menü külön felirat alatt mutatja, ami csak ezt a sort módosítja, és ami a
+  hangtárelemet (vagyis minden előfordulását).
 - **Másolás, kivágás, beillesztés a playlistben** (Ctrl+C, Ctrl+X, Ctrl+V vagy jobb klikk): egy vagy több sor, vagy egy egész blokk, az átmenetével, jegyzetével,
   ráfektetésével együtt.
 - **Indulás az óra közepén**: újraindítás után a playlist ott folytatódik, ahol az idő szerint tartana, nem az óra első, még le nem játszott elemével.
@@ -105,12 +116,20 @@ tartalék playout egyetlen asztali alkalmazásban.
   „Ráfektetés az átmenetre”, vagy húzással a Mix editorban (lásd lent).
 - **Cartwall** a hangtár helyén (a hangtár fölötti nézetváltóval): színes gombfalak azonnal induló hangokkal, a hangtárból vagy fájlból
   feltöltve, saját kimenettel (alapból az A lejátszóét követi). Falanként állítható rács (legfeljebb 8 × 8), gombonként
-  saját szín és méret (normál, széles, magas vagy nagy).
+  saját szín és méret (normál, széles, magas vagy nagy). A gomb hossza a felirat alatt mindig látszik, lejátszás közben
+  a hátralévő idő a felső sarokban. Bekapcsolt felhasználóknál a fal lehet közös vagy csak egy felhasználóé
+  (*+ Új fal*, illetve jobb gomb a falon → *Ki látja*); a rendszergazda a mások falait is eléri és átadhatja.
 - **Előadói adatok** a MusicBrainzből (ingyenes), a Wikipédiából és a TheAudioDB-ből (*Beállítások → Előadói
   adatok*, mind kikapcsolható): fotó, ország, évek, műfaj és életrajz a lejátszóban; az üres album és év kitöltése.
   Az **Infó panel** (a hangtár fejlécének *Infó* gombja, *Ablakok → Infó*, Ctrl+I) a kijelölt vagy az
   adásban lévő elem minden ismert adatát mutatja.
+- **Adatok keresése** az elemszerkesztőben: cím, előadó, album és év a MusicBrainzből (kulcs nélkül) és a Discogsból (saját, ingyenes kulccsal),
+  mezőnként átvéve; saját borító minden elemhez. Az **Elemzés most** rögtön újraméri a megnyitott elem hangerejét, jelölőit, tempóját és hangnemét.
 - **Jegyzetek panel** (*Ablakok → Jegyzetek*): jegyzetfüzet a főablakban, gépelés közben magától ment.
+- **Blokkcsoportok a Reklámban**: saját nevű és színű csoportok, például reklám :10-kor és :40-kor, rövid műsorok :25-kor. A kampány csak a saját csoportja blokkjaiba
+  kerül, és minden csoportnak saját korlátai, intrója és zárása van.
+- **Kampány kategóriából**: kiválasztott spotok helyett a kampány adásonként egy véletlen elemet is adhat egy kategóriából (például egy több epizódos rövid
+  műsorhoz); az új elem magától sorra kerül, és a hossza beleszámít az órák generálásába.
 - **Reklámütemező** (*Reklám* lap): kampányok dátummal, forgó spotokkal és heti nap × óra ráccsal; blokkhelyek az óra
   bármelyik percére, a generált playlistbe kinyitható sorként bekerülő reklámblokkok, teljesülés, és két CSV-be menthető riport.
 
@@ -127,6 +146,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   a hangtár, a cartwall és a számkérések panelek: egymás mellé, alá vagy fülként dokkolhatók, átméretezhetők, vagy
   önálló ablakká emelhetők (akár a második monitorra). Az elrendezés név szerint menthető, az alaphelyzet a megszokott
   főablak, és adás alatt zárolható. Kikapcsolva minden panel fixen az eredeti elrendezésben marad.
+- **Hook-ajánló az órasémában**: nyitó jingle, a következő 1–5 szám hookja, köztük effekt, a végén záró jingle, egyetlen elemként. A tényleg utána következő
+  számokból készül, és a sorrend változásakor újrakeveri a program. A hook az elemszerkesztőben jelölhető (*Hook eleje*, *Hook vége*), vagy a program keresi meg.
 - **Súlyozott kategóriák és beszórás az órasémában**: egy hely több kategóriából is válogathat megadott százalékban, és az órasémának
   lehetnek beszórási szabályai: egy másodlagos kategória (például karácsonyi) adott valószínűséggel kerül az órába, akár évente
   ismétlődő időszakban.
@@ -161,6 +182,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   jóváhagyása után vagy egyből a playlistbe kerül. Leírás: [Voice tracking in the browser](docs/browser-voice-tracking.md) (angolul).
 - **Hangbuszok** (nem kötelező): PGM, AUD, AUX és CUE forrásmátrixszal, buszgombokkal és szintmérőkkel a keverőben, élő mikrofonnal és vonalbemenettel;
   lejátszón is lehet próbálni adás nélkül. Leírás: [Audio buses](docs/audio-buses.md) (angolul).
+- **Kiesett hangkimenet**: ha a hangkártya, a keverő vagy a hangrendszer leáll vagy újraindul, a program magától újranyitja az eszközt, és a szóló
+  elem onnan folytatódik, ahol megállt; ha nem jön vissza, az alapértelmezett kimenet szól helyette.
 - **Vészhelyzeti műsor**: csendnél, elfogyott műsornál, kiesett hálózati meghajtónál vagy SQL szervernél egy mentett playlist indul, a fájljai helyi
   másolatából; a normál műsor magától visszatér. Leírás: [Emergency programme](docs/emergency-programme.md) (angolul).
 - **Védett műsor**: több órás felvétel vagy blokk, amelyet fix pont, időzítés és igazítás nem bont meg; természetes lejátszással, az eredeti
@@ -274,7 +297,7 @@ tartalék playout egyetlen asztali alkalmazásban.
 - **Testreszabható gyorsbillentyűk** minden művelethez, ütközésvizsgálattal, exporttal és importtal; a felület nagy része billentyűzetről is
   elérhető (Alt+1/2/3, Ctrl+F, Alt+P, F6).
 - **Ütemező** (1920×1080-nál kisebb képernyőn külön ablakban nyílik): órasémák kategóriákból, fix idejű elemekkel, kitöltéssel, jegyzet sorokkal, soronkénti sweeperrel és elemenkénti átmenettel (egymás után, az előző végére, a következő intrójára, kiúsztatás; „a következő szám intrójára” egy elemre vagy egy egész kategóriára, például a sweeperekre is beállítható),
-  több heti rács kézi vagy időszak szerinti váltással, előadó- (az „A and B” két előadó) és számismétlési szabályok, automatikus előre generálás. Az elemeknek energiája (1–5), tempója (a hangból
+  több heti rács kézi vagy időszak szerinti váltással, előadó- (az „A and B” két előadó) és számismétlési szabályok, automatikus előre generálás folyamatosan, vagy naponta megadott időben a következő 1–7 napra. Az elemeknek energiája (1–5), tempója (a hangból
   becsülve vagy kopogtatva), hangneme és napszakai lehetnek; a szabályok szétválasztják a lassú számokat, korlátozzák
   az energiaugrást és a tempóváltást, és egy séma-hely energiasávot is kérhet. A kitöltés a következő fix pont közelében
   ér véget (az utolsó 1–3 számot együtt választja ki). A **SOFT** fix pontoknak (például reklám :20-kor és :40-kor)
@@ -288,7 +311,8 @@ tartalék playout egyetlen asztali alkalmazásban.
   Ha a fix pont előtt hiány van, a program úgy cserél vagy tesz be számot, hogy a
   pont előtti szám végigszóljon; **töltelék** (a fix pontnál kiúszó szám) csak akkor jön, ha pontos megoldás nincs. Az óraséma elemeinél megadható, hogy *soha ne* vagy *elsőként* maradjon ki. Az **Auto igazítás** tartós főkapcsolóval
   (playlist fejléce, *Lejátszás* menü, MIDI, böngészős távvezérlő) minden automatikus igazítás kikapcsolható: ilyenkor
-  csak jelzi az eltérést. Követheti az üzemmódot is: Automata módban be, Live Assist és Manuális módban ki.
+  csak jelzi az eltérést. Alapból az üzemmódot követi: Automata módban be, Live Assist és Manuális módban ki. Amit kivett,
+  *auto kivette* jelöléssel a helyén marad, amit betett, *auto betette* jelölést kap; kikapcsoláskor az előbbi visszajön, az utóbbi kikerül.
 - **Hangnem és harmonikus keverés**: a hangtárban Hangnem oszlop van, Camelot (8A) vagy hagyományos (Am) jelöléssel
   (Beállítások → Elemzés). A hangnem a fájl címkéjéből (TKEY, INITIALKEY), az elemszerkesztőből (kézzel vagy
   *Becslés*), vagy a **háttérelemzésből** jön: ez a legkisebb prioritással végignézi a zenéket, és kitölti a hiányzó
@@ -308,7 +332,7 @@ tartalék playout egyetlen asztali alkalmazásban.
   napra: minden változás azonnal adásba kerül, és a hiányzó órák is elkészíthetők.
 
   ![Playlist szerkesztő → Generált napok: a nap órái, az élő playlist és a hangtár](docs/screenshots/generated-days.png)
-- **Időzítések**: egy hangtárelem vagy mentett playlist beküldése a playlistbe (következőként vagy a
+- **Időzítések**: egy hangtárelem, egy mentett playlist vagy egy kategória véletlen eleme (az ismétlési szabályokkal) a playlistbe (következőként vagy a
   végére), vagy azonnali indítása adásba; egyszer egy adott napon, vagy hetente a kiválasztott napokon.
 - **Időnyújtás** (alapból kikapcsolva; Ütemező → Szabályok → Fix időpontok): Automata módban a fix pont előtti utolsó néhány zene
   kicsit gyorsabban vagy lassabban szól, változatlan hangmagassággal (alapból legfeljebb ±3 %), így a pont időben jön, és egy számot
@@ -371,12 +395,13 @@ hálózaton. Ha az állomás ujjlenyomata megváltozik, a szerkesztő szól, és
 Egy második gép tartalékként állhat készenlétben: Fájl → Újraindítás tartalék playoutként (vagy az Éter indítása
 `--backup` kapcsolóval; Windowson `Eter-tartalek.cmd`), majd add meg a fő playout címét, egy *tartalék playout* joggal
 rendelkező felhasználót (vagy az alap jelszót), és ha kell, hogy hol van a közös hangfájlmappa a két gépen. A tartalék
-másolatot tart a fő gép teljes adatbázisáról, és követi, mi szól. Ha a fő gép adás közben nem válaszol, a tartalék a
+másolatot tart a fő gép teljes adatbázisáról, átveszi a programbeállításait, kérésre a hangfájlokat is átmásolja magára, és követi, mi szól. Ha a fő gép adás közben nem válaszol, a tartalék a
 beállított idő (alapból 10 másodperc) után átveszi az adást, vagy beállítástól függően csak az *Átvétel most* gombra. A
 szóló elemet onnan folytatja, ahol tartana. Ha a fő gép újra elérhető, a *Visszaadás a fő playoutnak* ugyanott adja
 vissza neki az adást. A fő gép szabályos leállítása soha nem indít átvételt.
 
-Mindkét gépnek el kell érnie a hangfájlokat (ugyanaz a közös mappa). Ha a két gép közti hálózat szakad meg, de mindkettő
+A hangfájlok vagy egy közös mappából szólnak, vagy a tartalék saját másolatából (*Hangfájlok másolata a tartalék
+gépre*). Ha a két gép közti hálózat szakad meg, de mindkettő
 fut, mindkettő adásba kerülhet: a tartalék a lefagyó vagy áramszünet miatt leálló fő gépre való.
 
 ### Egyéb

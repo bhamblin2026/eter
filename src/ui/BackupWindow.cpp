@@ -1,3 +1,6 @@
+#include "BackupSync.h"
+#include "core/Station.h"
+#include "SettingsTransfer.h"
 #include "BackupWindow.h"
 #include "Widgets.h"
 #include "db/Database.h"
@@ -10,6 +13,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QFileDialog>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -50,6 +54,10 @@ BackupConfig BackupWindow::loadConfig()
     c.pathTo = s.value("backup/pathTo").toString();
     c.autoTakeover = s.value("backup/auto", true).toBool();
     c.timeoutS = std::clamp(s.value("backup/timeout", 10).toInt(), 3, 300);
+    c.prefs = s.value("backup/prefs", true).toBool();
+    c.files = s.value("backup/files", false).toBool();
+    c.folder = s.value("backup/folder").toString();
+    if (c.folder.isEmpty()) c.folder = station::dataDir() + QStringLiteral("/backup-audio");
     // Fejlesztéshez: környezeti változókkal felülbírálható.
     if (qEnvironmentVariableIsSet("ETER_BACKUP_HOST")) c.host = qEnvironmentVariable("ETER_BACKUP_HOST");
     if (qEnvironmentVariableIsSet("ETER_BACKUP_PORT")) c.port = quint16(qEnvironmentVariableIntValue("ETER_BACKUP_PORT"));
@@ -71,6 +79,9 @@ void BackupWindow::saveConfig(const BackupConfig &c)
     s.setValue("backup/pathTo", c.pathTo);
     s.setValue("backup/auto", c.autoTakeover);
     s.setValue("backup/timeout", c.timeoutS);
+    s.setValue("backup/prefs", c.prefs);
+    s.setValue("backup/files", c.files);
+    s.setValue("backup/folder", c.folder);
 }
 
 // ------------------------------------------------------------------ ablak
@@ -123,12 +134,19 @@ BackupWindow::BackupWindow(const QString &replicaPath, QWidget *parent)
     info_->setObjectName("small");
     info_->setWordWrap(true);
     v->addWidget(info_);
+    syncInfo_ = new QLabel;
+    syncInfo_->setObjectName("small");
+    syncInfo_->setWordWrap(true);
+    v->addWidget(syncInfo_);
     auto *buttons = new QHBoxLayout;
     auto *settings = new QPushButton(TR("Beállítások…"));
     takeBtn_ = new QPushButton(TR("Átvétel most"));
     takeBtn_->setProperty("accent", true);
     takeBtn_->setToolTip(TR("A tartalék azonnal átveszi az adást a fő playouttól"));
     buttons->addWidget(settings);
+    syncBtn_ = new QPushButton(TR("Szinkron most"));
+    syncBtn_->setToolTip(TR("A fő gép adatbázisának, beállításainak és hangfájljainak átvétele most (a fő gépen nem változtat semmit)"));
+    buttons->addWidget(syncBtn_);
     buttons->addStretch(1);
     buttons->addWidget(takeBtn_);
     v->addLayout(buttons);
@@ -143,6 +161,9 @@ BackupWindow::BackupWindow(const QString &replicaPath, QWidget *parent)
     checker_->setInterval(250);
     connect(checker_, &QTimer::timeout, this, &BackupWindow::check);
 
+    copy_ = new backupsync::AudioCopy(client_, this);
+    connect(copy_, &backupsync::AudioCopy::changed, this, &BackupWindow::refresh);
+    connect(syncBtn_, &QPushButton::clicked, this, &BackupWindow::syncNow);
     client_->setRole(QStringLiteral("backup"));
     connect(client_, &remote::Client::loggedIn, this, [this] {
         everConnected_ = true;
@@ -164,6 +185,7 @@ BackupWindow::BackupWindow(const QString &replicaPath, QWidget *parent)
         refresh();
     });
     connect(client_, &remote::Client::lost, this, [this](const QString &why) {
+        copy_->stop();
         online_ = false;
         lastError_ = why;
         lostClock_.restart();
@@ -200,7 +222,27 @@ void BackupWindow::stop()
 {
     retry_->stop();
     checker_->stop();
+    copy_->stop();
     client_->disconnectFromHost();
+}
+
+void BackupWindow::syncNow()
+{
+    if (client_->ready()) client_->sendOp(QStringLiteral("backupSync"), {});
+}
+
+// A hiányzó és változott hangfájlok letöltése; a fő gép playlistjének elemei elöl.
+void BackupWindow::copyAudio()
+{
+    if (!cfg_.files || !online_ || !hasReplica()) return;
+    QVector<int> first;
+    for (const QJsonValue &v : lastState_.value("rows").toArray()) {
+        const QJsonObject o = v.toObject();
+        const QString st = o.value("state").toString();
+        if (st == QLatin1String("playing") || st == QLatin1String("cued") || st == QLatin1String("pending")) first << o.value("item").toInt();
+    }
+    copy_->setFolder(cfg_.folder);
+    copy_->sync(replica_, first);
 }
 
 bool BackupWindow::hasReplica() const { return QFileInfo::exists(replica_) && QFileInfo(replica_).size() > 0; }
@@ -209,7 +251,20 @@ void BackupWindow::onMessage(const QJsonObject &m, const QByteArray &blob)
 {
     const QString t = m.value("t").toString();
     stateClock_.restart();                         // minden üzenet életjel
-    if (t == QLatin1String("snapshot")) storeSnapshot(m, blob);
+    if (t == QLatin1String("ack")) {
+        copy_->onMessage(m, blob);
+    } else if (t == QLatin1String("snapshot")) {
+        storeSnapshot(m, blob);
+        synced_ = snapshotAt_;
+        copyAudio();
+    } else if (t == QLatin1String("prefs")) {
+        if (cfg_.prefs && !takenOver_) {
+            // Az első átvétel előtt ennek a gépnek a beállításai a szokásos automatikus mentések közé kerülnek.
+            if (!prefsSaved_) settingsx::autoSaveNow();
+            prefsSaved_ = true;
+            if (backupsync::applyPrefs(m.value("settings").toObject())) prefsChanged_ = true;
+        }
+    }
     else if (t == QLatin1String("state")) {
         lastState_ = m;
         refresh();
@@ -376,6 +431,16 @@ void BackupWindow::refresh()
         next_->setItem(r, 2, new QTableWidgetItem(st == QLatin1String("playing") ? TR("ADÁSBAN") : st == QLatin1String("cued") ? TR("KÉSZENLÉT") : QString()));
     }
     now_->setText(nowText);
+    QStringList sync;
+    if (online_) sync << (synced_.isEmpty() ? TR("Kapcsolódva") : TR("Kapcsolódva · utolsó szinkron: %1").arg(synced_));
+    sync << (cfg_.prefs ? TR("programbeállítások: átvéve") : TR("programbeállítások: a tartalék gép sajátjai"));
+    if (!cfg_.files) sync << TR("hangfájlok: közös mappából");
+    else {
+        sync << TR("hangfájlok: %1 / %2 a tartalék gépen").arg(copy_->done()).arg(copy_->total());
+        if (copy_->failed()) sync << TR("%1 nem sikerült: %2").arg(copy_->failed()).arg(copy_->lastError());
+    }
+    syncInfo_->setText(sync.join(QStringLiteral(" · ")));
+    syncBtn_->setEnabled(client_->ready() && !takenOver_);
     info_->setText(hasReplica() ? TR("Az adatbázis másolata: %1 · %2 elem · %3").arg(snapshotAt_).arg(snapshotItems_).arg(QDir::toNativeSeparators(replica_))
                                 : TR("Még nincs másolat a fő playout adatbázisáról – az első csatlakozáskor érkezik."));
     takeBtn_->setEnabled(hasReplica() && !takenOver_);
@@ -405,6 +470,7 @@ void BackupWindow::takeOverNow(bool ask)
         if (QMessageBox::question(this, TR("Átvétel"), q, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     }
     takenOver_ = true;
+    copy_->stop();
     std::printf("tartalék: átvétel (utolsó jel %lld ms)\n", static_cast<long long>(stateAgeMs()));
     std::fflush(stdout);
     emit takeoverRequested();
@@ -456,6 +522,36 @@ void BackupWindow::openSettings()
     f->addRow(TR("Átvétel"), mode);
     f->addRow(TR("Ennyi csend után"), timeout);
     v->addLayout(f);
+    auto *cap = new QLabel(TR("MIT VEGYEN ÁT A FŐ GÉPTŐL?"));
+    cap->setObjectName("caption");
+    v->addWidget(cap);
+    auto *always = new QLabel(TR("A hangtár, a playlist, az ütemező és a reklám mindig átjön."));
+    always->setObjectName("small");
+    v->addWidget(always);
+    auto *prefs = new QCheckBox(TR("Programbeállítások"));
+    prefs->setChecked(cfg_.prefs);
+    prefs->setToolTip(TR("Lejátszás, átmenetek, megjelenés, gyorsbillentyűk, cartwall. A hangeszközök, a monitorok és a jelszavak a tartalék gépen maradnak."));
+    v->addWidget(prefs);
+    auto *files = new QCheckBox(TR("Hangfájlok másolata a tartalék gépre"));
+    files->setChecked(cfg_.files);
+    files->setToolTip(TR("A hangtár fájljai ide is átmásolódnak (a playlist elemei elöl); átvételkor innen szólnak, közös mappa nélkül is."));
+    v->addWidget(files);
+    auto *folderRow = new QHBoxLayout;
+    auto *folder = new QLineEdit(QDir::toNativeSeparators(cfg_.folder));
+    folder->setAccessibleName(TR("A másolat mappája"));
+    auto *browse = new QPushButton(TR("Tallózás…"));
+    folderRow->addSpacing(24);
+    folderRow->addWidget(folder, 1);
+    folderRow->addWidget(browse);
+    v->addLayout(folderRow);
+    folder->setEnabled(cfg_.files);
+    browse->setEnabled(cfg_.files);
+    connect(files, &QCheckBox::toggled, folder, &QWidget::setEnabled);
+    connect(files, &QCheckBox::toggled, browse, &QWidget::setEnabled);
+    connect(browse, &QPushButton::clicked, &dlg, [&dlg, folder] {
+        const QString d = QFileDialog::getExistingDirectory(&dlg, TR("A másolat mappája"), folder->text());
+        if (!d.isEmpty()) folder->setText(QDir::toNativeSeparators(d));
+    });
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setText(TR("Mentés és csatlakozás"));
     bb->button(QDialogButtonBox::Cancel)->setText(TR("Mégse"));
@@ -481,6 +577,9 @@ void BackupWindow::openSettings()
     cfg_.pathTo = to->text().trimmed();
     cfg_.autoTakeover = mode->currentData().toBool();
     cfg_.timeoutS = timeout->value();
+    cfg_.prefs = prefs->isChecked();
+    cfg_.files = files->isChecked();
+    if (!folder->text().trimmed().isEmpty()) cfg_.folder = QDir::fromNativeSeparators(folder->text().trimmed());
     if (newLogin) {
         cfg_.salt.clear();
         cfg_.key.clear();

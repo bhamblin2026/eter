@@ -243,6 +243,7 @@ private:
     void selectTreeNode();               // a fa kijelölése a mostani szűrő szerint (szűrés nélkül)
     void updateTreeVisibility();
     void applyColumnOrder();
+    std::function<void()> showColumns_;         // a beállítás szerint látható oszlopok
     void reloadTreeSettings();
     void updateCrumb();
     void showTreePopup();

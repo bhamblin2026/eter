@@ -4,6 +4,7 @@
 #pragma once
 #include "Source.h"
 #include "MicChannel.h"
+#include "stream/Equalizer.h"
 #include "stream/Processor.h"
 
 #include <array>
@@ -43,8 +44,25 @@ public:
     void shutdown();
     bool ready() const;
     std::string backendName() const;
+    const std::string &backendKey() const { return backendKey_; }   // a legutóbb használt (nem néma) rendszer, az init() nevével
+    static std::vector<std::string> autoBackends();        // az automatikus választás valódi (nem néma) rendszerei ezen a platformon
+    bool silent() const;                                   // csak a néma kimenet jutott
 
     std::vector<DeviceInfo> devices();
+
+    // A nyitott kimenetek életjele. Az eszköz akkor él, ha nyitva van, a rendszer nem jelezte a leállását, és hívja a kimenetet.
+    struct OutputState {
+        std::string name;                                  // "" = alapértelmezett
+        bool program = false;                              // adás szól rajta (nem csak előhallgatás vagy monitor)
+        bool alive = false;
+        int64_t quietMs = 0;                               // ennyi ideje nem hívta a rendszer
+    };
+    std::vector<OutputState> outputStates() const;
+    // Kiesett kimenet újranyitása a helyén: a rajta szóló csatornák megmaradnak, és onnan folytatódnak, ahol megálltak.
+    bool reopenOutput(const std::string &deviceName, std::string *err = nullptr);
+    // A teljes hangrendszer újraindítása ugyanígy, a kimenetekkel és a stream- és vonalbemenetekkel együtt. A monitor és az élő
+    // bemenetek beállítását utána újra ki kell adni. Igaz: minden kimenet, amelyen az adás szól, megnyílt.
+    bool restartDevices(const std::string &backend, std::string *err = nullptr);
 
     // deviceName: "" = a rendszer alapértelmezett kimenete
     bool setRoute(Channel ch, const std::string &deviceName, std::string *err = nullptr);
@@ -71,6 +89,9 @@ public:
     void setOutputProcessing(const std::string &deviceName, const stream::ProcConfig &cfg, bool preview = false);   // preview: csak előhallgatást vivő kimeneten is dolgozik
     struct OutProcMeters { bool active = false; float lufs = -70, gainDb = 0, limGrDb = 0, peakDb = -70; };   // peakDb: lassan eső csúcs
     OutProcMeters outputProcMeters(const std::string &deviceName);
+    // Hangszínszabályzó egy kimeneten, a kiegyenlítés előtt; ugyanazokra a kimenetekre hat, mint az. Emelésnél, ha a
+    // kiegyenlítés ki van kapcsolva, egy limiter véd a túlvezérléstől.
+    void setOutputEq(const std::string &deviceName, const stream::EqConfig &cfg);
 
     // Adásrögzítéshez: az adásba szóló csatornák (lejátszók, voice track, ráfektetés, cartwall) jele, az előhallgatás
     // és a teszthang nélkül, sztereó 48 kHz. A felület szálán hívandó; ha több kimenet visz adást, összeadja őket.
@@ -151,6 +172,10 @@ private:
     void releaseDevice(const std::string &key, Channel ch);
     OutDev *openDevice(const std::string &deviceName, std::string *err);   // már nyitva: az; különben megnyitja
     void closeIfUnused(const std::string &key);
+    bool startOutput(OutDev *dev, const std::string &deviceName, std::string *err);
+    void stopOutput(OutDev *dev);
+    bool startInput(InputDev *in, const std::string &deviceName, std::string *err);
+    bool initContext(const std::string &backend, std::string *err);
     bool setRouteOne(Channel ch, const std::string &deviceName, std::string *err);
 
     std::unique_ptr<Impl> impl_;
@@ -160,9 +185,11 @@ private:
     std::map<std::string, std::unique_ptr<OutDev>> outs_;
     std::set<std::string> outProcPreview_;                // ezeken az előhallgatás önmagában is feldolgozott
     std::map<std::string, stream::ProcConfig> outProc_;   // eszközönként a kiegyenlítés beállítása
+    std::map<std::string, stream::EqConfig> outEq_;       // és a hangszínszabályzóé
     std::unique_ptr<Recorder> rec_;
     std::map<std::string, std::unique_ptr<InputDev>> inputs_;
     bool auxOpen_ = false;
+    std::string backendKey_;
     std::string busDev_[BusCount];
     bool busOpen_[BusCount] = {};
     std::string auxDevice_;

@@ -155,8 +155,9 @@ void MainWindow::updateMissingUi()
                         : TR("A playlist minden fájlja elérhető."));
 }
 
-void MainWindow::removeRows(const QVector<int> &rowIds)
+void MainWindow::removeRows(const QVector<int> &removing)
 {
+    const QVector<int> rowIds = withRequestJingles(removing);
     LockGate gate(this, autoRemoving_ ? QVector<int>() : rowIds, -1, 0,
                   rowIds.size() == 1 && rowById(rowIds.first()) ? TR("„%1” törlése").arg(rowById(rowIds.first())->item.title) : TR("%1 sor törlése").arg(rowIds.size()));
     if (!gate) return;
@@ -343,7 +344,7 @@ QStringList MainWindow::watchedFolders()
 void MainWindow::reloadWatchedFolders()
 {
     watchFolders_ = watchedFolders();
-    if (watchFolders_.isEmpty()) {
+    if (watchFolders_.isEmpty() || maintenance_) {
         delete watchFs_;
         watchFs_ = nullptr;
         if (watchTimer_) watchTimer_->stop();
@@ -382,7 +383,7 @@ QString MainWindow::playerPathForTest(int p) const
 
 void MainWindow::scanWatchedFolders()
 {
-    if (!folderWatch_ || watchFolders_.isEmpty()) return;
+    if (!folderWatch_ || watchFolders_.isEmpty() || maintenance_) return;
     const QVector<WatchedFile> files = db_->filesUnder(watchFolders_);
     QSet<QString> known;
     for (const WatchedFile &f : files) known.insert(f.path);

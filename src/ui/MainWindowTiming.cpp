@@ -14,6 +14,7 @@
 #include "i18n.h"
 #include "Theme.h"
 
+#include <QSettings>
 #include <QCheckBox>
 #include "SchedulerPage.h"
 #include "TimedEventsPage.h"
@@ -258,7 +259,7 @@ QVector<Item> MainWindow::fillPool(int fixRowId, int categoryId, const QSet<int>
             const Row &r = rows_[i];
             if (r.state == Row::Playing) times[r.item.id] << (r.startedAt.isValid() ? r.startedAt : now).toSecsSinceEpoch();
             else if (r.state == Row::Played && r.startedAt.isValid()) times[r.item.id] << r.startedAt.toSecsSinceEpoch();
-            else if (r.state == Row::Pending || r.state == Row::Cued)
+            else if ((r.state == Row::Pending || r.state == Row::Cued) && !(r.parked && r.trans.adjust == ClockTrans::Out))
                 times[r.item.id] << plannedStart_.value(r.id, fixRow ? fixRow->fixedAt : now).toSecsSinceEpoch();
             if (i < at && i >= at - 4)
                 for (const QString &a : artists::split(r.item.artist, seps, groups)) nearArtists.insert(a);
@@ -304,7 +305,7 @@ void MainWindow::musicAround(int fixIndex, QVector<int> *before, int *after) con
         before->clear();
         for (int i = 0; i < fixIndex && i < rows_.size(); ++i) {
             const Row &r = rows_[i];
-            if (r.overlay || r.item.kind != QLatin1String("music")) continue;
+            if (r.overlay || r.item.kind != QLatin1String("music") || (r.parked && r.trans.adjust == ClockTrans::Out)) continue;
             if (r.state == Row::Played || r.state == Row::Skipped || r.state == Row::Failed) {
                 before->clear();                     // csak a legutóbbi lejátszottól számít (az még szól vagy szólt)
                 before->push_back(i);
@@ -474,27 +475,130 @@ MainWindow::AdjustPlan MainWindow::planAdjust(int fixRowId, qint64 diffMs, int c
     return best;
 }
 
-void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
+void MainWindow::setRowAdjust(Row &r, int adjust)
 {
-    // A kivett elemek nem törlődnek: „kihagyva” állapotú sorként a listában maradnak (szürkítve, nem számítanak az időbe).
+    if (r.trans.adjust == adjust) return;
+    r.trans.adjust = adjust;
+    db_->setEntryTrans(r.id, r.trans);
+}
+
+void MainWindow::takenByHand(const QVector<int> &ids)
+{
+    for (int id : ids)
+        if (Row *r = rowById(id); r && r->trans.adjust == ClockTrans::In) setRowAdjust(*r, ClockTrans::NoAdjust);
+}
+
+void MainWindow::storeFixOverride() const
+{
+    if (fixAutoOverride_ < 0) QSettings().remove(QStringLiteral("ui/fixAutoOverride"));
+    else QSettings().setValue(QStringLiteral("ui/fixAutoOverride"), QStringLiteral("%1:%2").arg(modeKind()).arg(fixAutoOverride_));
+}
+
+void MainWindow::fixAutoSwitched(bool was)
+{
+    autoFixed_.clear();                                    // visszakapcsolva az aktuális listából, tiszta lappal indul
+    if (was && !fixAutoEnabled()) releaseAutoAdjust();
+}
+
+// Az igazítás kikapcsolása: a hatása is megszűnik. Amit kivett, visszajön a helyére; amit betett, kikerül. Nem nyúl ahhoz, ami
+// szól vagy lement, ami zárolt, és amihez azóta kézzel nyúltak (annak már nincs nyoma). Egy lépésben visszavonható.
+void MainWindow::releaseAutoAdjust()
+{
+    if (playoutHeld_) return;                              // a lejátszó gép dolga
+    const QDateTime now = eter::now();
+    // Pár másodpercen belül induló elem: már nem cserélődik ki alatta a lejátszó.
+    int soonId = 0;
+    if (onAirPlayer() >= 0)
+        for (const Row &r : std::as_const(rows_))
+            if (r.state == Row::Cued && r.live() && !r.overlay) {
+                if (const QDateTime t = plannedStart_.value(r.id); t.isValid() && now.msecsTo(t) < 10000) soonId = r.id;
+                break;
+            }
+    QVector<int> back, out, late;
+    bool afterSoon = !soonId;
+    for (int i = 0; i < rows_.size(); ++i) {
+        const Row &r = rows_[i];
+        if (r.state != Row::Pending && r.state != Row::Cued) continue;
+        if (r.id == soonId) {
+            afterSoon = true;
+            if (r.trans.adjust != ClockTrans::Out) continue;
+        }
+        if (rowLock(r) || r.programId) continue;
+        if (r.trans.adjust == ClockTrans::Out && r.parked) {
+            back << r.id;
+            if (!afterSoon) late << r.id;
+        } else if (r.trans.adjust == ClockTrans::In) {
+            out << r.id;
+        }
+    }
+    if (back.isEmpty() && out.isEmpty()) return;
+    {
+        PlaylistUndo undo(this, TR("az igazítás visszavétele"));
+        Database::Batch batch(db_);
+        for (int id : std::as_const(back)) {
+            Row *r = rowById(id);
+            r->parked = false;
+            db_->setEntryParked(id, false);
+            setRowAdjust(*r, ClockTrans::NoAdjust);
+        }
+        for (int id : std::as_const(out)) {
+            const int i = indexOfRow(id);
+            if (rows_[i].state == Row::Cued && rows_[i].player >= 0) players_[rows_[i].player]->eject();
+            dropTimedEntry(id);
+            db_->deleteEntry(id);
+            rows_.remove(i);
+        }
+        if (!late.isEmpty()) moveRowsAfterFix(late, soonId);
+        persistOrder();
+    }
+    reconcile();
+    refreshTable();
+    const QString msg = TR("Az igazítás visszavéve: %1 elem visszakerült, %2 kitöltő kikerült. Visszavonás: Ctrl+Z.").arg(back.size()).arg(out.size());
+    elog::info(QStringLiteral("Pontos idő"), msg);
+    say(msg, 12000);
+}
+
+void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan, bool automatic)
+{
+    // A kivett elemek nem törlődnek: kézi igazításnál „kihagyva” állapotú sorként maradnak a listában, az automatikusnál a
+    // helyükön parkolnak (szürkítve, nem számítanak az időbe), és a kikapcsolásakor visszajönnek.
     // Egy tranzakció: a csere vagy egészben megtörténik, vagy sehogy (és egy lemezírás a sok kis módosítás helyett).
     Database::Batch batch(db_);
     bool skippedAny = false;
-    for (int id : plan.remove) {
+    // A kivett szám sweepere (ráfektetése) vele együtt marad ki, és vele jön vissza: másik számra nem kerülhet.
+    QVector<int> remove = plan.remove;
+    for (int id : plan.remove)
+        if (const int i = indexOfRow(id); i >= 0 && !rows_[i].overlay)
+            for (int o : overlaysOf(i))
+                if (!remove.contains(o)) remove << o;
+    for (int id : std::as_const(remove)) {
         Row *r = nullptr;
         for (Row &x : rows_)
             if (x.id == id) { r = &x; break; }
         if (!r || (r->state != Row::Pending && r->state != Row::Cued)) continue;
         const int pl = r->player;
         const bool cued = r->state == Row::Cued && pl >= 0;
-        r->state = Row::Skipped;
+        r->state = automatic ? Row::Pending : Row::Skipped;
         r->player = -1;
-        db_->setEntryStatus(r->id, "skipped");
+        if (automatic) {
+            r->parked = true;
+            db_->setEntryParked(r->id, true);
+            if (r->trans.adjust != ClockTrans::In) setRowAdjust(*r, ClockTrans::Out);
+        } else {
+            db_->setEntryStatus(r->id, "skipped");
+        }
         if (cued) players_[pl]->eject();   // előbb a sor zárul, utána ürül a lejátszó
         skippedAny = true;
     }
     if (skippedAny) {
-        dropOrphanJingles(fixRowId, QSet<int>(plan.remove.begin(), plan.remove.end()));
+        dropOrphanJingles(fixRowId, QSet<int>(remove.begin(), remove.end()), automatic);
+        // Amit maga az igazítás tett be, és most kivesz, annak nincs hová visszajönnie: törlődik.
+        if (automatic)
+            for (int id : std::as_const(remove))
+                if (const int i = indexOfRow(id); i >= 0 && rows_[i].parked && rows_[i].trans.adjust == ClockTrans::In) {
+                    db_->deleteEntry(id);
+                    rows_.remove(i);
+                }
         persistOrder();
     }
     if (skippedAny) {
@@ -505,9 +609,13 @@ void MainWindow::applyAdjust(int fixRowId, const AdjustPlan &plan)
     for (const Item &it : plan.add) ids << it.id;
     const int at = indexOfRow(fixRowId);
     if (!ids.isEmpty() && at >= 0) {
-        appendItems(ids, at, 0, {}, QStringLiteral("scheduler"));
+        // A fix ponthoz tartozó sweeper elé: a sweeper a fix elemen marad.
+        appendItems(ids, beforeOverlays(at), 0, {}, QStringLiteral("scheduler"));
         // Ha az utolsó túllógna a fix ponton: töltelék, csak a hiányt tölti ki.
-        const int fix = indexOfRow(fixRowId);
+        const int fix = beforeOverlays(indexOfRow(fixRowId));
+        if (automatic)
+            for (int i = std::max(0, fix - int(ids.size())); i < fix; ++i)
+                if (ids.contains(rows_[i].item.id) && rows_[i].live() && rows_[i].scheduled) setRowAdjust(rows_[i], ClockTrans::In);
         if (plan.trimMs > 0 && fix > 0 && rows_[fix - 1].item.id == ids.last()) markFiller(rows_[fix - 1].id);
     }
 }
@@ -525,31 +633,33 @@ bool MainWindow::dropMisplacedFillers(int fixIndex)
         if (n >= 0 && n < fixIndex && !rows_[n].trans.filler) p.remove << r.id;
     }
     if (p.remove.isEmpty()) return false;
-    applyAdjust(rows_[fixIndex].id, p);
+    applyAdjust(rows_[fixIndex].id, p, true);
     return true;
 }
 
 // A kivett zenék körül maradt jinglik (sweeper, drop, ID, ráfektetés) se szóljanak egymás után: ami a kivett szám
 // előtt vagy után állt, és most nem zene elé kerülne (vagy jingle után jönne), az is kimarad. Ami szólnia kell, az
 // marad: reklám, hírek, voice track, egyéb, fix idejű vagy időzített elem, blokk (kézi playlist, reklámblokk) része.
-void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
+void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed, bool automatic)
 {
     const int fixIdx = indexOfRow(fixRowId);
     if (fixIdx < 0 || removed.isEmpty()) return;
     auto isMusic = [](const Row &r) { return r.item.kind == QLatin1String("music"); };
     auto droppable = [&](const Row &r) {
         return r.item.kind == QLatin1String("jingle") && r.live() && r.groupId == 0 && !r.fixedAt.isValid() && r.timed == 0
-               && r.trans.drop != 1 && !rowLock(r) && r.id != fixRowId;
+               && r.trans.drop != 1 && r.trans.adjust != ClockTrans::Keep && !rowLock(r) && r.id != fixRowId;
     };
     // Jelöltek: a kivett zene melletti, zenét nem tartalmazó szakasz jinglijei (a kivett sorok és a már korábban
     // kihagyottak átugorva).
     QSet<int> cand;
+    const QVector<int> fixOwn = overlaysOf(fixIdx);     // a fix elem sweepere a fix elemmel szól, akármi maradt ki előtte
     for (int i = 0; i < fixIdx; ++i) {
         if (!removed.contains(rows_[i].id)) continue;
         for (int dir : {-1, 1})
             for (int k = i + dir; k >= 0 && k < fixIdx; k += dir) {
                 const Row &r = rows_[k];
                 if (removed.contains(r.id) || r.state == Row::Skipped || r.parked) continue;
+                if (fixOwn.contains(r.id)) continue;
                 if (droppable(r)) { cand.insert(k); continue; }
                 break;              // zene, védett elem, vagy ami már szól / lement
             }
@@ -581,9 +691,15 @@ void MainWindow::dropOrphanJingles(int fixRowId, const QSet<int> &removed)
         Row &r = rows_[i];
         const int pl = r.player;
         const bool cued = r.state == Row::Cued && pl >= 0;
-        r.state = Row::Skipped;
+        r.state = automatic ? Row::Pending : Row::Skipped;
         r.player = -1;
-        db_->setEntryStatus(r.id, "skipped");
+        if (automatic) {
+            r.parked = true;
+            db_->setEntryParked(r.id, true);
+            setRowAdjust(r, ClockTrans::Out);
+        } else {
+            db_->setEntryStatus(r.id, "skipped");
+        }
         if (cued) players_[pl]->eject();
         titles << r.item.title;
     }
@@ -674,7 +790,7 @@ void MainWindow::autoAdjustFixes()
     size_t sig = 0;
     for (const Row &r : rows_) {
         if (r.id == rowId) break;
-        if (r.state == Row::Pending || r.state == Row::Cued || r.state == Row::Playing)
+        if (r.live() || r.state == Row::Playing)
             sig = sig * 1000003u + size_t(r.id) * 7u + size_t(r.state);
     }
     if (sig != st.sig) {
@@ -693,7 +809,7 @@ void MainWindow::autoAdjustFixes()
                 QStringList out;
                 for (int id : plan.remove)
                     if (const Row *r = rowById(id)) out << r->item.title;
-                applyAdjust(rowId, plan);
+                applyAdjust(rowId, plan, true);
                 say(TR("Soft fix pont: %1 helyett %2 (ablak: %3). Kimarad: %4.")
                         .arg(diffText(diff), diffText(plan.afterMs), softWindowText(softEarly, softMs), out.join(QStringLiteral(", "))),
                     20000);
@@ -714,7 +830,7 @@ void MainWindow::autoAdjustFixes()
                 for (int id : plan.remove)
                     if (const Row *r = rowById(id)) out << r->item.title;
                 for (const Item &it : plan.add) in << it.title;
-                applyAdjust(rowId, plan);
+                applyAdjust(rowId, plan, true);
                 QString msg = TR("Pontos idő: %1 helyett %2.").arg(diffText(diff), diffText(plan.afterMs));
                 if (!out.isEmpty()) msg += TR(" Kimarad: %1.").arg(out.join(QStringLiteral(", ")));
                 if (!in.isEmpty()) msg += TR(" Bekerül: %1.").arg(in.join(QStringLiteral(", ")));
@@ -762,7 +878,7 @@ QVector<int> MainWindow::removableBeforeFix(int at) const
     for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
         if (r.state == Row::Playing || r.state == Row::Played || r.programId) break;   // a védett műsor előtti rész már nem segít
-        if (r.state != Row::Pending && r.state != Row::Cued) continue;
+        if (!r.live() || r.trans.adjust == ClockTrans::Keep) continue;      // parkol, vagy a kezelő visszaállította
         if (r.trans.filler) continue;             // a töltelék nem számít az időbe: a kivétele nem segítene
         const bool dropFirst = r.trans.drop == 2;
         if (r.fixedAt.isValid() || r.overlay || r.groupId || !r.scheduled || r.trans.drop == 1
@@ -850,7 +966,7 @@ bool MainWindow::replacePoorFiller(int fixRowId, const QString &how)
     ++st.applied;
     elog::info(QStringLiteral("Pontos idő"), better ? QStringLiteral("„%1” töltelékből csak %2 szólt volna: pontosabb kitöltés került a helyére").arg(filler.item.title, mmssText(gap))
                                                      : QStringLiteral("„%1” töltelékből csak %2 szólt volna: kimarad, a fix pont korábban indul").arg(filler.item.title, mmssText(gap)));
-    applyAdjust(fixRowId, plan);
+    applyAdjust(fixRowId, plan, true);
     return true;
 }
 
@@ -904,12 +1020,13 @@ bool MainWindow::gapFillOne(int fixRowId, qint64 gapMs, qint64 *left, const QSet
     over = int(it.airMs() - gapMs);
     const int at = indexOfRow(fixRowId);
     if (at < 0) return false;
-    appendItems({it.id}, at, 0, {}, QStringLiteral("scheduler"));
+    appendItems({it.id}, beforeOverlays(at), 0, {}, QStringLiteral("scheduler"));         // a fix elem sweepere elé
+    if (const int fix = beforeOverlays(indexOfRow(fixRowId)); fix > 0 && rows_[fix - 1].item.id == it.id) setRowAdjust(rows_[fix - 1], ClockTrans::In);
     if (left) *left = std::max<qint64>(0, gapMs - it.airMs());
     if (picked) *picked = it.id;
     // Csak a hiányt tölti ki: a fix pontnál kiúszik, és az időszámításban sem számít többet.
     if (over > 0)
-        if (const int fix = indexOfRow(fixRowId); fix > 0 && rows_[fix - 1].item.id == it.id) markFiller(rows_[fix - 1].id);
+        if (const int fix = beforeOverlays(indexOfRow(fixRowId)); fix > 0 && rows_[fix - 1].item.id == it.id) markFiller(rows_[fix - 1].id);
     say(over >= 0 ? TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); csak a hiányt tölti ki, a fix időpontban kiúszik.")
                         .arg(mmssText(gapMs), it.title, mmssText(it.airMs()))
                   : TR("Kitöltés: %1 hiányzott, bekerült „%2” (%3); még %4 hiányzik.")
@@ -953,8 +1070,10 @@ QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) con
     if (at < 0 || !fixedAt.isValid()) return out;
     const QDateTime limit = fixedAt.addSecs(-30);
     const QSet<int> adGroups = adGroupIds();          // „Reklám nem marad ki”: a reklámot nem hagyja ki
+    const QVector<int> own = overlaysOf(at);            // a fix elem sweepere vele szól
     for (int i = at - 1; i >= 0; --i) {
         const Row &r = rows_[i];
+        if (own.contains(r.id)) continue;
         if (r.state == Row::Playing || r.state == Row::Played || r.guarded) break;
         if (r.state != Row::Pending && r.state != Row::Cued) continue;
         const QDateTime start = plannedStart_.value(r.id);
@@ -1351,6 +1470,7 @@ bool MainWindow::swapRow(int rowId, int itemId)
     {
         PlaylistUndo undo(this, TR("csere"));
         Database::Batch batch(db_);
+        setRowAdjust(rows_[i], ClockTrans::NoAdjust);
         const Row old = rows_[i];
         int fixedS = -1;
         if (old.fixedRaw.isValid()) {
@@ -1407,7 +1527,7 @@ int MainWindow::copyHour(int playlistId)
         u.overlayOffsetMs = r.overlayOffsetMs;
         u.overlayDuckDb = r.overlayDuckDb;
         u.note = r.note;
-        u.trans = r.trans;
+        u.trans = r.trans.withoutAdjust();
         u.scheduled = r.scheduled;
         u.rot = r.rot;
         hourClip_.push_back(u);

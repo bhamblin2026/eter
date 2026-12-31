@@ -57,6 +57,13 @@ void RemoteEditorWindow::setupProduction()
     connect(prod_, &ProductionPage::deleteRequested, this, &RemoteEditorWindow::confirmErase);
     connect(prod_, &ProductionPage::measureRequested, this, &RemoteEditorWindow::measure);
     connect(library_, &LibraryPanel::editRequested, this, &RemoteEditorWindow::openEditorFor);
+    {
+        auto *edit = new QAction(library_);                // a hangtárban kijelölt elem, mint a főablakban
+        edit->setShortcut(QKeySequence(Qt::Key_F2));
+        edit->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        connect(edit, &QAction::triggered, this, [this] { if (const int id = library_->currentItem().id) openEditorFor(id); });
+        library_->addAction(edit);
+    }
     connect(library_, &LibraryPanel::deleteRequested, this, &RemoteEditorWindow::confirmErase);
 
     mirror_->setUploader([this](const QString &local, const QString &title, std::function<void(const QString &, const QString &)> done) {

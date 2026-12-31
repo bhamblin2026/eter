@@ -1,4 +1,5 @@
 #include "core/StationTime.h"
+#include "ui/Theme.h"
 #include "RemoteLogDialog.h"
 #include "Widgets.h"
 #include "i18n.h"
@@ -48,6 +49,7 @@ RemoteLogDialog::RemoteLogDialog(QWidget *parent) : QDialog(parent)
     top->addWidget(again);
     v->addLayout(top);
     table_ = new QTableWidget(0, 5);
+    theme::stripeTable(table_);
     table_->setObjectName("remoteLogTable");
     table_->setHorizontalHeaderLabels({TR("Mikor"), TR("Felhasználó"), TR("Honnan"), TR("Hol"), TR("Mit")});
     table_->verticalHeader()->hide();

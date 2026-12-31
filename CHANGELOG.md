@@ -1,5 +1,271 @@
 # Changelog
 
+## 0.164.0
+
+### Added
+- **Hook promo song selection** (clock element): *the next songs* (as before), *random from the hour*, or *random from a time window* (5–240 minutes).
+  The chosen songs play in playlist order and stay chosen while they remain in place.
+- *Songs skipped*: leave out the first few songs after the promo (0–10).
+- *A song in only one promo per hour*. Database schema 49.
+
+## 0.163.0
+
+### Added
+- **Ad block length and filling** (per block group): target length and tolerance; *Fill automatically up to the target length* from categories in
+  priority order (with a per-block limit), placed after, before or between the ads. Filler is not an ad airing. Database schema 48.
+- **Block warnings**: the block header in the playlist shows *OK*, *underfilled*, *overfilled* or *late*; the Ads page lists the day's blocks with their
+  state, and a click jumps to the block.
+- **Item and block progress bar** below the clock, with countdowns; outside a block it shows the stretch up to the next fixed time.
+- **Unattended start**: after 3 unexpected stops within 10 minutes the program starts in **maintenance mode** (nothing starts by itself); it can also be
+  switched on from the *Tools* menu. Optional automatic restart after a crash (off by default). *Settings → Station*.
+
+## 0.162.0
+
+### Added
+- **Hour bar** above the playlist (0–23): click an hour to jump to it. It marks the hour on air, the hour in view and hours where a fixed time is not met;
+  with a playlist over several days a day button appears.
+
+### Changed
+- The buttons above the playlist, and the two in the fixed-time bar, are **icons of one size** without captions; the description appears on hover.
+  *Emergency* stays at the right end.
+
+## 0.161.0
+
+### Added
+- **END and FADE + GO** buttons under *Next*, with keyboard shortcut, MIDI, remote-control and Stream Deck actions (plugin 0.2.0). *END* plays the current item to
+  its end and then stops, in every mode; *FADE + GO* fades it out and starts the next one without overlap.
+- **Private cartwalls.** With users switched on, a wall can be shared or visible to one user only. Existing walls stay shared.
+- **Five-band equaliser per output** (80 Hz to 10 kHz, ±12 dB, presets), ahead of the levelling. Stream and recording are not changed.
+- **Backup playout takes over program settings and, optionally, the audio files**, so it can work without a shared folder. *Sync now* button and status line.
+
+### Changed
+- The playlist's right-click menu separates what affects this row only from what affects the library item.
+- The database format is now version 47. Update every computer that shares a database, the backup playout included.
+
+## 0.160.1
+
+### Fixed
+- **Hooks in the hook promo now blend into what follows.** The SFX or the closing jingle used to start only after the hook had faded out completely, so the hook
+  still sounded cut. Now the mix point of a hook is the start of its fade-out: the next element starts there and the hook fades out under it. The default fade-out
+  is 0.25 s (*Hook fade-out* on the hook promo element). Promos already made are mixed again.
+
+## 0.160.0
+
+### Changed
+- **Cartwall: the length of each button is shown under its label**, all the time, not only while it plays. While a button plays, its remaining time is shown in
+  the top corner as before. On a button too low for an extra line, the length stays in the top corner.
+
+## 0.159.5
+
+### Fixed
+- **False emergency “silence on air” while audio was playing.** After a hook promo was created or rendered, the whole library was reloaded on the main thread.
+  On a server with a large library (about 60,000 items on MariaDB) this took several seconds, twice, and the interface froze. The silence watchdog then counted
+  the freeze as silence and raised the emergency, although the audio played on in the background. The library now takes only the changed item, and the silence
+  watchdog counts only the time up to its last level reading, so a frozen interface is no longer taken for silence. Real silence still raises the emergency.
+
+## 0.159.4
+
+### Fixed
+- **The sweeper of a fixed-time song was skipped.** When a song was fixed to a time, for example the top of the hour, the items before it were skipped when its time
+  came, and its own sweeper was skipped with them, even when the song had enough intro. The sweeper now stays with the fixed song and plays over its intro. The same
+  applies to *Skip to the fixed point* and to Auto timing.
+
+## 0.159.3
+
+### Fixed
+- **A sweeper could play over the wrong song after Auto timing.** When Auto timing inserted music before a fixed-time song, the new song could land between the
+  fixed song and its sweeper, so the sweeper played over a song from another category. Inserted songs now go before the sweeper, which stays with its own song.
+- **A skipped song's sweeper went onto the next song.** When Auto timing (or the user) takes a song out, its sweeper is taken out with it, and comes back with it when
+  the song returns. A sweeper never moves on to another song.
+
+## 0.159.2
+
+### Fixed
+- **Hooks sounded cut off before the SFX.** The SFX started while the hook was still fading out, so a loud SFX hid the fade. Now each hook fades out completely,
+  and the SFX or the outro jingle starts right after.
+  - The fade length can be set: *Hook fade-out* on the hook promo element (default 0.2 s, 0.05–2 s). It applies to all hook promos; those already made are mixed again.
+
+## 0.159.1
+
+### Fixed
+- **Hour only half filled when “own items only” was ticked** for a category whose songs are all in its subcategories. The element found nothing, so the hour
+  ended about halfway and the playlist ran out. The scheduler now picks from the whole branch in this case and writes a warning to the log.
+  - The clock shows it: the element is marked *no items of its own: picks from the whole branch*, and the option shows how many items are directly in the category,
+    for example *own items only (0)*. The list of categories shows the count of the whole branch.
+
+## 0.159.0
+
+### Added
+- **Sweeper at the end of the intro.** *Scheduler → Rules → Sweeper position*: *ends at the end of the intro* starts the sweeper just late enough to end exactly
+  when the vocals begin. With a 15 s intro and a 4 s sweeper it starts 11 s into the song. It is worked out for every song and sweeper from the intro marker,
+  when the song is about to start, so a changed marker or order is followed.
+  - The existing setting still decides first: if the sweeper is longer than the intro, it plays on its own, is skipped, or starts at the beginning of the song, as before.
+  - It also applies to the jingle or sweeper laid over the intro of a requested song.
+  - A sweeper dragged by hand in the Mix editor stays where it was put. The default is unchanged (starts at the beginning).
+
+## 0.158.0
+
+### Added
+- **Block groups in Commercial.** Breaks can be sorted into named, coloured groups on *Commercial → Block slots and delivery*, for example commercials at :10 and :40 and
+  short programs at :25. Each campaign selects the group it uses.
+  - A campaign never goes into a break of another group, even if its own breaks are full, empty or missing.
+  - Each group has its own block length, number of spots, block intro and outro, and HARD timing.
+  - The *Ad block* clock element can select the group. Its number counts within the group, so existing clocks do not shift.
+  - The block has the name of its group in the playlist. The campaign list and the reports can be filtered by group.
+  - Existing breaks and campaigns stay together in the default group.
+- **F2 opens the item editor** for the item selected in the library or the playlist, next to Ctrl+E. Both can be changed under *Shortcuts*; if F2 is already used for
+  something else, that stays. It also works in the library of the remote editor.
+- **Full-screen item editor**: the *Full screen* button or F11, with a larger waveform. The program remembers it.
+- **More in the Info panel**: genre, tempo, key, energy, all categories, loudness, number, client, talent, comment, number of plays (all, 7 and 30 days), last airing, number of
+  requests, date added, validity.
+
+### Changed
+- With *Selected*, the Info panel also shows the item selected in the playlist, not only in the library.
+
+Database schema 46 (updated by itself at the first start).
+
+## 0.157.0
+
+### Added
+- **Hook promos in the clock.** A new clock element, *Hook promo*: intro jingle, hook 1, SFX, hook 2, SFX, hook 3, outro jingle. The number of songs (1–5) can be set;
+  each jingle and the SFX can be a specific item, a random one from a category, or left out.
+  - The hooks come from the songs that really follow it in the playlist. If the order changes, the promo is mixed again until shortly before it airs.
+  - It is a single playlist row named after the songs. Hooks do not count as plays and do not affect the repeat rules.
+  - If no song follows, the promo is skipped.
+- **Hook in and Hook out markers** in the item editor (keys 6 and 7), with *▶ Hook* to listen and *Find hook* to get a suggestion. For songs without markers the
+  program picks an excerpt from the loudest part, or skips them if *only songs with a marked hook* is on.
+
+Database schema 45 (updated by itself at the first start).
+
+## 0.156.0
+
+### Added
+- **Campaign from a category.** In *Commercial → Campaigns*, a campaign can take **a random item from a category** for each scheduled broadcast instead of chosen
+  spots. Items played longest ago come first, new items join by themselves, expired or missing ones are left out, and the real lengths count when the hours are generated.
+
+### Fixed
+- **Scheduler: the estimated clock length** left out tracks that belong to a category only as an additional category, as well as tracks in subcategories. Weighted
+  slots now count all their categories, and disabled items no longer distort the average.
+
+Database schema 44 (updated by itself at the first start).
+
+## 0.155.0
+
+### Added
+- **Jingle or sweeper before a requested song.** *Settings → Website → Before the requested song*: one item from the library, or a random item from a category
+  (chosen by the scheduler's repeat rules). It plays on its own before the song, or over the song's intro if it fits there. With several requests in a row it can be
+  limited to the first one. The jingle is moved, skipped and removed together with the song.
+
+## 0.154.1
+
+### Fixed
+- **Item editor: Save can always be reached.** Opening *The file's tags* could make the window taller than the screen. The part above the buttons now scrolls, and
+  the row with *Save* stays visible, also on low screens.
+- **Item editor: the waveform is no longer stretched** after *The file's tags* is closed; the window returns to its earlier height.
+
+## 0.154.0
+
+### Added
+- **Analyse now** in the item editor: loudness, cue in, intro, cue out, tempo and key of the open item are measured right away, ahead of the background analysis.
+  The present and the new values are shown side by side, and only the ticked ones are taken.
+- **Find details** in the item editor: title, artist, album and year from **MusicBrainz** (no key) and **Discogs** (with your own free key). Only data that Discogs
+  releases as free to use is taken.
+- **Cover for each item**, from an image file, the tag of the audio file, or (off by default) the Cover Art Archive. Shown in the editor and the Info panel.
+
+### Fixed
+- An item whose editor was closed with the window's own close button could not be opened again until another item had been edited.
+
+## 0.153.1
+
+### Fixed
+- **Audio output lost while playing.** When something changes in the audio chain outside Éter (mixer or sound card switched off, driver or sound system
+  restarted), Éter now restarts the output by itself, and the item on air continues from where it stopped. Until now it stayed silent, with only the alarm
+  sounding on the preview output. Closing a lost PulseAudio/PipeWire device can no longer freeze the program.
+- **Phone remote: the playlist no longer jumps** when *Move* is chosen, when the target row is tapped, or when rows above change.
+
+### Added
+- **Settings → Emergency programme → Lost audio output**: number of tries, time between tries, and whether the default output takes over if the chosen device
+  does not come back. The chosen device is used again once it returns.
+- **Restart audio devices** in the *Emergency…* menu and in the settings.
+
+## 0.153.0
+
+### Added
+- **Third sweeper mode: “skip if the intro is too short”** (*Scheduler → Rules → Generation and sweepers → Sweeper*). A sweeper is placed only before music, and
+  only if its whole length fits within the song's intro; from the category one that fits is chosen. Otherwise it is left out and does not play on its own
+  either. It is checked again just before air, in case the playlist or the intro has changed.
+- **Timed events: random item from a category**. At every occurrence one item is chosen from the category and its subcategories, at random from those played
+  longest ago, following the repetition rules, validity and dayparts. New items in the category join in by themselves.
+
+### Changed
+- Database schema 43. The database is updated at the first start, after a backup copy; with a shared server database, update every computer.
+
+## 0.152.0
+
+### Added
+- **Alternating row background** in the library, Production, the play log and the other lists (*Settings → Appearance → Lists*). The background of every second
+  row and the text colour of the lists can be chosen, and the stripes can also be switched on in the playlist.
+
+### Fixed
+- **Empty space in place of switched-off library columns** after a restart: the header kept the width of the hidden columns, and the last columns slid out of
+  view.
+- Switching a column off or on no longer counts as setting a width by hand; a column switched back on returns with its earlier width.
+- The set of visible library columns now belongs to the workspace, like their order and width.
+
+## 0.151.2
+
+### Fixed
+- **No sound on macOS**: CoreAudio was missing from the automatic list of audio systems, so the program fell back to the silent output and offered only
+  "NULL Playback Device". CoreAudio is now used by default, and can be chosen in *Settings → Audio devices* and with `--backend coreaudio`.
+- macOS: the app now states why it needs the microphone. Without this, macOS would close the program when an input is opened.
+
+### Added
+- A warning when no working audio system is found and the program runs silently.
+- The audio self-test fails if the platform's own audio system is missing from the automatic list.
+
+## 0.151.1
+
+### Fixed
+- **Skipped songs were sent to the website.** Songs removed by Auto timing, or skipped by hand, appeared in the *Up next* list without a time. They are no
+  longer sent, neither to the WordPress plugin nor to Éter Web (PHP). The website modules do not need an update.
+
+## 0.151.0
+
+### Added
+- **Daily generation at a set time**: *Scheduler → Rules → Generation and sweepers → When to generate* can be *daily*, for example at 23:45 for the next
+  1–7 full days. Only missing hours are created. If the computer was off at that time, it catches up at the next start; if the list would run out earlier,
+  the next hour is still created by itself.
+- **Scroll bar under the waveform** in the item editor and the spot editor, shown when zoomed in.
+- **Category tree on the Production page**: grouped by type like the library, with subcategories that can be folded. Selecting a type shows all its items.
+
+## 0.150.1
+
+### Fixed
+- **The playing item was lost from view** after the playlist had been scrolled, until the *On air* button was pressed. The list now returns to it after
+  30 seconds without scrolling or clicking (*Settings → Station and system → Scrolled-away playlist*; can be changed or switched off).
+- **A sweeper with its own outro marker talked over songs without an intro.** Such a song now starts when the sweeper ends; with a short intro, just late enough
+  for the sweeper to finish before the vocals. A tail of up to 1 second may still overlap. A transition saved by hand is not changed, and
+  *Scheduler → Rules → Sweeper: always* keeps the old behaviour.
+- Category names on the *Production* page were cut off, and could overlap with a larger font.
+
+## 0.150.0
+
+### Added
+- **Switching Auto timing off takes its effect back**: songs it removed before a fixed time return to their place, and fillers it added go out. The item on air,
+  locked rows and rows moved or changed by hand are left alone. It is one step, and Ctrl+Z undoes it.
+- Rows show what Auto timing did: *auto removed* and *auto added*. The marks survive a restart.
+- **Restore a single removed song** from its context menu, also while Auto timing is on; Auto timing will not remove it again.
+
+### Changed
+- Auto timing now follows the mode by default: on in Auto, off in Live Assist and Manual. Stations that had switched it off keep the manual switch
+  (*Scheduler → Rules → Fixed times*).
+- A manual override of the switch now survives a restart, until the next mode change.
+- Songs removed by Auto timing stay in their place in the playlist, greyed out, until the fixed time passes.
+
+### Fixed
+- Starting in the middle of the hour could jump to a fixed-time item that was not due yet and play it too early, when the items before it were already over
+  by the estimate. The last item before the fixed time plays now.
+
 ## 0.149.0
 
 ### Added

@@ -361,14 +361,14 @@ DayPlan MainWindow::captureDay(const QDate &date)
         x.artist = r.item.artist;
         x.airMs = r.item.airMs();                            // mint a beolvasott soroké és az ütemezőé
         if (r.fixedRaw.isValid()) x.fixS = int(eter::keyStart(r.playlistKey).secsTo(r.fixedRaw));
-        x.trans = r.trans.toString();
+        x.trans = r.trans.withoutAdjust().toString();
         x.group = r.groupId;
         x.groupName = r.groupName;
         x.overlay = r.overlay;
         x.overlayMs = r.overlayOffsetMs;
         x.overlayDb = r.overlayDuckDb;
         x.note = r.note;
-        x.parked = r.parked;
+        x.parked = r.parked && r.trans.adjust != ClockTrans::Out;
         x.lock = r.lock;
         x.lockInfo = r.lockInfo;
         x.rot = r.rot;
@@ -395,7 +395,7 @@ DayPlan MainWindow::captureDay(const QDate &date)
             continue;
         }
         if (r.state != Row::Pending && r.state != Row::Cued && r.state != Row::Playing) continue;
-        if (r.trans.filler) continue;                        // a program töltelékei nem részei a tervnek
+        if (r.trans.filler || r.trans.adjust == ClockTrans::In) continue;   // a program töltelékei nem részei a tervnek
         add(r);
     }
     for (int p : aside.keys()) addAside(p);
@@ -530,7 +530,7 @@ MainWindow::PlanResult MainWindow::applyDayPlan(const DayPlan &plan, const QSet<
                 if (r.fixedRaw.isValid()) t = std::max<qint64>(t, eter::keyStart(key).msecsTo(r.fixedRaw));
                 const bool ad = camps.contains(r.id) || (r.groupId && adGroups.contains(r.groupId));
                 if (ad && r.groupId && !blocks.isEmpty() && blocks.last().ad && blocks.last().rows.last().groupId == r.groupId) blocks.last().rows << r;
-                else if (ad || requestEntries_.contains(r.id)) {
+                else if (ad || requestEntries_.contains(r.id) || requestJingles_.contains(r.id)) {
                     Block b;
                     b.rows << r;
                     b.ad = ad;

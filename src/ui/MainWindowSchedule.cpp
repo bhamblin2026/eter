@@ -12,6 +12,7 @@
 
 #include <QDateTime>
 #include <QHashFunctions>
+#include <QPushButton>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -216,7 +217,7 @@ bool MainWindow::remoteScheduleOp(const QJsonObject &m, remote::Connection *c)
         }
         if (hours.isEmpty() && !asked.isEmpty()) return ack(TR("Érvénytelen óra."));
         const bool replace = m.value("replace").toBool();
-        const GenerateResult r = hours.isEmpty() ? scheduler_.generate(now, std::clamp(db_->setting("generate_ahead_hours", "24").toInt(), 1, 168), replace)
+        const GenerateResult r = hours.isEmpty() ? scheduler_.generate(now, Scheduler::aheadHours(db_, now), replace)
                                                  : scheduler_.generateHours(hours, now, replace);
         syncRowsFromDb();
         reconcile();
@@ -257,8 +258,9 @@ static QString settingLabel(const QString &key)
         {QStringLiteral("rule_genre_max"), "Azonos műfaj egymás után"}, {QStringLiteral("fixed_time_policy"), "Fix időpontkor"}, {QStringLiteral("fix_adjust"), "Fix pontok igazítása"},
         {QStringLiteral("fix_fill_category"), "Kitöltés ebből"}, {QStringLiteral("fill_tolerance_s"), "Kitöltés pontossága"}, {QStringLiteral("fix_auto_follow"), "Az igazítás kapcsolása"},
         {QStringLiteral("stretch_on"), "Időnyújtás"}, {QStringLiteral("stretch_pct"), "Nyújtás legfeljebb"}, {QStringLiteral("stretch_songs"), "Nyújtás elosztása"}, {QStringLiteral("stretch_use"), "Mire használja"},
-        {QStringLiteral("auto_generate"), "Automatikus generálás"}, {QStringLiteral("ad_block_max_s"), "Blokk max. hossza"}, {QStringLiteral("ad_block_max_n"), "Max. spot / blokk"},
-        {QStringLiteral("ad_block_intro"), "Blokk-intró"}, {QStringLiteral("ad_block_outro"), "Blokk-zárás"}, {QStringLiteral("ad_sectors"), "Ágazatok"},
+        {QStringLiteral("auto_generate"), "Automatikus generálás"}, {QStringLiteral("generate_mode"), "Mikor generáljon"},
+        {QStringLiteral("generate_at"), "Generálás ideje"}, {QStringLiteral("generate_days"), "Napok száma"}, {QStringLiteral("ad_block_max_s"), "Blokk max. hossza"}, {QStringLiteral("ad_block_max_n"), "Max. spot / blokk"},
+        {QStringLiteral("ad_block_intro"), "Blokk-intró"}, {QStringLiteral("ad_block_outro"), "Blokk-zárás"}, {QStringLiteral("ad_sectors"), "Ágazatok"}, {QStringLiteral("ad_group0_name"), "Blokkcsoport"}, {QStringLiteral("sweeper_align"), "Sweeper helye"}, {QStringLiteral("hook_fade_ms"), "Hook kiúszása"},
         {QStringLiteral("ad_one_per_client"), "Egy megrendelő egy blokkban csak egyszer"}, {QStringLiteral("ad_one_per_sector"), "Egy ágazat egy blokkban csak egyszer"},
         {QStringLiteral("ad_max_delay_min"), "Késve induló spot legfeljebb"},
         {QStringLiteral("smart_mix"), "Okos mix bekapcsolva"}, {QStringLiteral("auto_mix_threshold_db"), "Mix pont küszöbe"}, {QStringLiteral("auto_cue_threshold_db"), "Kezdőpont küszöbe"},
@@ -338,7 +340,8 @@ QString MainWindow::applyRemoteSettings(const QJsonObject &m, remote::Connection
     }
     if (follow) {
         fixAutoOverride_ = -1;
-        autoFixed_.clear();
+        storeFixOverride();
+        fixAutoSwitched(fixAutoBtn_ && fixAutoBtn_->isChecked());
         syncFixAutoUi();
     }
     if (grids) emit db_->weekGridsChanged();

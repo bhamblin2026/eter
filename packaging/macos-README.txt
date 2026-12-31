@@ -18,6 +18,9 @@ Hol vannak az adatok:
 - beállítások: ~/Library/Preferences
 - napló:       ~/Library/Logs/Eter
 
+A mikrofon vagy a vonalbemenet első használatakor a macOS engedélyt kér: válaszd az Engedélyezést. Később:
+Rendszerbeállítások → Adatvédelem és biztonság → Mikrofon → Éter.
+
 A MIDI vezérlés macOS-en egyelőre nem érhető el.
 
 -----------------------------------------------------------------------------------------------------------------
@@ -39,5 +42,8 @@ Where your data is:
 - database: ~/Library/Application Support/eter/library.sqlite
 - settings: ~/Library/Preferences
 - log:      ~/Library/Logs/Eter
+
+The first time a microphone or line input is used, macOS asks for permission: choose Allow. Later: System Settings →
+Privacy & Security → Microphone → Éter.
 
 MIDI control is not available on macOS yet.

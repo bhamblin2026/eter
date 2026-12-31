@@ -795,6 +795,17 @@
     }
     while (at) { const nx = at.nextSibling; at.remove(); at = nx; }
   }
+  // The rows on screen stay where they are when the list is redrawn: the scroll follows the way most of them moved, so neither a moved
+  // row nor new rows above change what is being looked at. (The browser's own scroll anchoring is off in the style sheet: it follows
+  // the redrawn rows and jumps.)
+  function keepPlace(list, rows, change) {
+    const top = list.scrollTop, bottom = top + list.clientHeight, seen = [];
+    if (top > 0) for (const [key, n] of rowNodes) if (n.e.parentNode === list && n.e.offsetTop + n.e.offsetHeight > top && n.e.offsetTop < bottom) seen.push([key, n.e.offsetTop]);
+    change();
+    const by = seen.filter(([key]) => rows.has(key)).map(([key, y]) => rows.get(key).e.offsetTop - y).sort((a, b) => a - b);
+    const want = top + (by.length ? by[by.length >> 1] : 0);
+    if (top > 0 && list.scrollTop !== want) list.scrollTop = want;
+  }
   // Rebuilding a part must not throw away the keyboard focus.
   function fill(parent, ...kids) {
     const id = document.activeElement && parent.contains(document.activeElement) ? document.activeElement.id : '';
@@ -1051,10 +1062,10 @@
     const left = (st.pl ? st.pl.n : rows.length) - rows.length;
     node('end', JSON.stringify([left > 0, drag]), () => el('div', { class: 'dropend muted small', text: left > 0 ? L.loading : '',
       ondragover: (e) => { if (S.drag) e.preventDefault(); }, ondrop: (e) => { e.preventDefault(); dropOn('end'); } }));
-    rowNodes = cache;
     ui.list.classList.toggle('touch', touch() && can('playlist'));
     ui.list.classList.toggle('noacts', !can('playlist'));
-    sync(ui.list, nodes);
+    keepPlace(ui.list, cache, () => sync(ui.list, nodes));
+    rowNodes = cache;
     // A short list on a tall screen: there is nothing to scroll, so the rest is asked for at once.
     if (left > 0 && ui.list.clientHeight && ui.list.scrollHeight < ui.list.clientHeight + 600) moreRows();
   }

@@ -11,7 +11,8 @@
 class QAction;
 class QLabel;
 class QLineEdit;
-class QListWidget;
+class QTreeWidget;
+class QTreeWidgetItem;
 class QProgressBar;
 class QPushButton;
 class QTableView;
@@ -103,7 +104,9 @@ private:
     eter::Engine *engine_;
     std::function<QSet<int>()> missing_;
     ProductionModel *model_;
-    QListWidget *cats_;
+    QTreeWidget *cats_;
+    static QString nodeKey(const QTreeWidgetItem *n);
+    QSet<int> currentBranch() const;
     QTableView *view_;
     QLineEdit *search_;
     QPushButton *version_, *edit_, *delete_, *play_, *send_, *pack_;
@@ -112,7 +115,7 @@ private:
     int waitingFor_ = 0;                         // ez szólal meg, amint letöltődött
     QLabel *title_, *time_, *output_, *empty_;
     QProgressBar *progress_;
-    QTimer *timer_, *delay_;
+    QTimer *timer_ = nullptr, *delay_ = nullptr;
     std::string playing_;                        // az előhallgatott fájl; üres: nem szól
     bool stale_ = true, filling_ = false;
 };

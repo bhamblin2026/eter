@@ -42579,6 +42579,11 @@ MA_API void ma_device_uninit(ma_device* pDevice)
 
     /* Wake up the worker thread and wait for it to properly terminate. */
     if (!ma_context_is_backend_asynchronous(pDevice->pContext)) {
+        /* Eter: the worker may be asleep in the data loop of a device that has gone away (PulseAudio/PipeWire: a killed stream asks for
+        no more data, so nothing wakes the main loop). Without this the thread is waited for forever. */
+        if (pDevice->pContext->callbacks.onDeviceDataLoopWakeup != NULL) {
+            pDevice->pContext->callbacks.onDeviceDataLoopWakeup(pDevice);
+        }
         ma_event_signal(&pDevice->wakeupEvent);
         ma_thread_wait(&pDevice->thread);
     }

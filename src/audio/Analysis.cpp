@@ -474,4 +474,51 @@ int64_t estimateIntroMs(const std::string &path, double bpm, const std::atomic<b
     return int64_t(std::llround(at * hop / rate * 1000.0));
 }
 
+int64_t suggestHookMs(const std::string &path, int64_t minMs, int64_t maxMs, int64_t lenMs, const std::atomic<bool> &cancel)
+{
+    Decoder dec;
+    if (!dec.open(path) || lenMs <= 0) return -1;
+    minMs = std::max<int64_t>(0, minMs / 100 * 100);
+    if (minMs > 0 && !dec.seek(minMs * kRate / 1000)) return -1;
+    // Átlagos hangerő 50 ms-onként.
+    constexpr int kStep = kRate / 20;
+    std::vector<float> buf(size_t(kStep) * kChannels);
+    std::vector<double> e;
+    const size_t want = size_t(std::max<int64_t>(lenMs, maxMs - minMs) / 50);
+    while (e.size() < want && !cancel.load()) {
+        int got = 0;
+        while (got < kStep) {
+            const int n = dec.read(buf.data() + size_t(got) * kChannels, kStep - got);
+            if (n <= 0) break;
+            got += n;
+        }
+        if (got < kStep) break;
+        double sum = 0;
+        for (int i = 0; i < kStep * kChannels; ++i) sum += double(buf[size_t(i)]) * buf[size_t(i)];
+        e.push_back(sum / (kStep * kChannels));
+    }
+    if (cancel.load() || e.empty()) return -1;
+    const size_t win = size_t(lenMs / 50);
+    if (e.size() <= win) return minMs;
+    std::vector<double> acc(e.size() + 1, 0.0);
+    for (size_t i = 0; i < e.size(); ++i) acc[i + 1] = acc[i] + e[i];
+    auto mean = [&](size_t i) { return acc[i + win] - acc[i]; };
+    double top = 0;
+    for (size_t i = 0; i + win <= e.size(); ++i) top = std::max(top, mean(i));
+    size_t best = 0;
+    while (best + win < e.size() && mean(best) < top * 0.97) ++best;       // az első, amely eléri: nem a szám legvége
+    // Igazítás: ±1 mp-en belül ott, ahol a hangerő a legjobban megugrik.
+    const int r = 20, n = int(e.size());
+    int at = int(best);
+    double jump = 0;
+    for (int i = std::max(4, int(best) - r); i <= std::min(n - int(win), int(best) + r) && i + 4 <= n; ++i) {
+        const double before = (acc[size_t(i)] - acc[size_t(i - 4)]) / 4, after = (acc[size_t(i + 4)] - acc[size_t(i)]) / 4;
+        if (after - before > jump) {
+            jump = after - before;
+            at = i;
+        }
+    }
+    return minMs + int64_t(at) * 50;
+}
+
 } // namespace eter

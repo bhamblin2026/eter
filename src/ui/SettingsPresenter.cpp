@@ -1,4 +1,5 @@
 // Beállítások → Műsorvezetői nézet: mi látsszon, a gyorsgombok fala, a szövegméret, indítás és zárolás (PIN-kód).
+#include "CartwallPanel.h"
 #include "ui/SettingsDialog.h"
 
 #include "db/Database.h"
@@ -77,7 +78,7 @@ void SettingsDialog::addPresenterPage(QVBoxLayout *root, Database *db)
     auto *wall = new QComboBox;
     wall->setObjectName("presenterWall");
     wall->addItem(TR("A cartwallon épp kiválasztott fal"), 0);
-    for (const Cartwall &w : db->cartwalls()) wall->addItem(w.name, w.id);
+    for (const Cartwall &w : CartwallPanel::visibleWalls(db)) wall->addItem(w.name, w.id);
     wall->setCurrentIndex(std::max(0, wall->findData(QSettings().value(QStringLiteral("presenter/cartWall"), 0).toInt())));
     auto *scale = new QComboBox;
     scale->setObjectName("presenterScale");

@@ -24,6 +24,7 @@ for Icecast and a backup playout in one desktop application.
 
 ![The player on air: artist photo and details, the waveform with the automatic mix point to player B](docs/screenshots/player.png)
 
+- **Playlist toolbar**: icon buttons of one size with the description on hover, and a 0–23 **hour bar** that jumps to any hour (with a day button when the playlist spans several days).
 - **First-time setup wizard**: on a new installation Éter walks you through language and look, two or three players,
   outputs and mic ducking, music folders and basic categories, stream and logger. Every step can be skipped; start it
   again any time from *Tools → First-time setup wizard...*
@@ -43,7 +44,9 @@ for Icecast and a backup playout in one desktop application.
   10 seconds of the item on air a red countdown appears at the bottom of the window (in Auto mode it counts
   to the mix point); it never takes clicks. Optionally, a transition you set by hand (Mix editor or the mini mix
   editor in the playlist) starts the next item by itself even in Manual mode (*Settings → Automatic mix*).
-  Every channel (players A, B and C, preview, cartwall) can go to its own sound card.
+  Every channel (players A, B and C, preview, cartwall) can go to its own sound card, and every output has its own
+  five-band equaliser (80 Hz, 300 Hz, 1 kHz, 3.5 kHz, 10 kHz, ±12 dB, with presets) ahead of the levelling; the stream
+  and the recording keep the original sound.
 - **Mixdown**: build a sequence of items with voice tracks on its own timeline (transitions set by the smart mix,
   then freely adjustable; voice tracks are recorded where you click on the timeline) and render it to one MP3 or WAV file, which also goes into the library's "Mixdown"
   category.
@@ -79,6 +82,9 @@ for Icecast and a backup playout in one desktop application.
   for Discord bots, OBS scene switching or overlays, an ON AIR light. Settings → Webhooks.
 - **Mic (ON AIR) button**: a simple talkover switch on the on-air control (button, key F8, MIDI; toggle or
   push-to-talk): it ducks the players, logs the mic time, shows ON AIR at the clock and fires the mic webhooks.
+- **Sweeper at the end of the intro** (*Scheduler → Rules*): instead of the start of the song, a sweeper can be placed so that it ends exactly when the vocals begin,
+  worked out for every song and sweeper from the intro marker.
+- **Jingle or sweeper before a requested song**: a chosen item, or a random one from a category, played on its own or over the song's intro.
 - **Request flood protection**: a visitor can request one song per minute (by IP address, in the plugin and in Éter Web), Éter itself lets in only a few requests at a time (3 per 3 minutes by default, the rest wait on hold) and raises an alert if 50+ requests arrive within a minute, until the presenter clears it.
 - **Website (WordPress)**: with the Éter Radio plugin (`eter-radio-<version>.zip`, attached to each release) the site gets
   *Now playing*, *Up next* and *Song request* blocks (and the shortcodes `[eter_now_playing]`, `[eter_up_next]`,
@@ -100,8 +106,13 @@ for Icecast and a backup playout in one desktop application.
   Drag the next item onto the end of the outgoing one, listen to the transition, reset it, or open it in the
   full Mix editor.
 - **Stop after this item**: the stop button next to the crossfade icon (or right-click → "Stop after this") holds
-  playback after that item, even in Automatic mode: the next item waits for Next. A red line marks the stop; it
+  playback after that item in Manual and Live Assist: the next item waits for Next. A red line marks the stop; it
   applies once and is kept across restarts. Fixed-time items still start at their time.
+- **END and FADE + GO** (under *Next*; also shortcuts, MIDI and Stream Deck): *END* lets the playing item finish and
+  then stops, in every mode, Automatic included; click again to undo. *FADE + GO* fades the playing item out and starts
+  the next one when it is silent, without overlap.
+- **Playlist menu**: the right-click menu separates what changes only this row from what changes the library item
+  (and so every occurrence of it).
 - **Starting in the middle of the hour**: after a restart the playlist continues where it would be by now, not with the first unplayed item of the hour.
   In Auto mode by itself, otherwise Éter asks; *Settings → Station* changes this. Items added by hand and protected ads are kept.
 - **Copy, cut and paste in the playlist** (Ctrl+C, Ctrl+X, Ctrl+V or right-click): one or more rows or a whole block, with their transitions, notes and overlays.
@@ -110,12 +121,19 @@ for Icecast and a backup playout in one desktop application.
   item → "Overlay on the transition", or drag in the Mix editor (see below).
 - **Cartwall** in place of the library (the three tabs above the library: Library, Cartwall, Played items): coloured walls of instant-start buttons, filled from the library or
   from files, with its own output (by default it follows player A). Each wall has its own grid (up to 8 × 8), and each
-  button can have its own colour and size (normal, wide, tall or large).
+  button can have its own colour and size (normal, wide, tall or large). Each button shows its length under the label, and
+  its remaining time in the top corner while it plays. With users switched on, a wall can be shared or private to one
+  user (*+ New wall*, or right-click a wall → *Who sees it*); administrators can reach and reassign other users' walls.
 - **Artist info** from MusicBrainz (free), Wikipedia and TheAudioDB (*Settings → Artist info*, each optional): photo,
   country, years, genre and biography in the player; empty album and year filled in. The **Info panel**
   (library header *Info* button, *Windows → Info*, Ctrl+I) shows everything known about the selected or the
   on-air item.
+- **Find details** in the item editor: title, artist, album and year from MusicBrainz (no key) and Discogs (with your own free key), taken field by field;
+  an own cover for each item. **Analyse now** measures loudness, markers, tempo and key of the open item right away. See
+  [Details, covers and analysis of a song](docs/song-details.md).
 - **Notes panel** (*Windows → Notes*): a notepad in the main window that saves itself as you type.
+- **Campaign from a category**: instead of chosen spots, a campaign can take one random item from a library category for each broadcast (for example a short
+  programme with several episodes); new items join by themselves, and their lengths count when the hours are generated.
 - **Spot scheduler** (*Commercial* tab): campaigns with dates, rotating spots and a weekly day × hour grid of airings, block
   slots at any minutes of each hour, ad blocks built into the generated playlist as collapsible rows, and delivery
   figures, and two reports (*Reports…*): a scheduled report (which hours each campaign is booked for, flags campaigns
@@ -142,6 +160,10 @@ for Icecast and a backup playout in one desktop application.
   cartwall and song requests are panels that can be docked side by side, stacked, tabbed, resized, or popped out into
   windows of their own (also onto a second monitor). Layouts are saved by name, the default is the usual main window,
   and the layout can be locked during a show. Switched off, every panel stays fixed in the original layout.
+- **Block groups in Commercial**: named, coloured groups of breaks, for example commercials at :10 and :40 and short programs at :25. A campaign only uses the
+  breaks of its own group, and every group has its own limits, intro and outro.
+- **Hook promos in the clock**: a clock element with an intro jingle, hooks of the next 1–5 songs with an SFX between them, and an outro jingle. It is mixed
+  from the songs that really follow and is redone when the order changes. Mark the hooks in the item editor (*Hook in*, *Hook out*), or let the program find them.
 - **Weighted categories and injection in the clock**: a slot can draw from several categories in given percentages
   (*Ratios…*), and the clock can have injection rules (*Injection…*): a secondary category, for example Christmas, gets into
   the hour with a probability, optionally within a yearly date window.
@@ -173,6 +195,8 @@ for Icecast and a backup playout in one desktop application.
   recordings wait for approval in the studio, or go straight into the playlist. See [Voice tracking in the browser](docs/browser-voice-tracking.md).
 - **Audio buses** (optional): PGM, AUD, AUX and CUE with a source matrix, bus buttons and meters in the mixer, a live microphone and line input, and
   audition on a player without going on air. See [Audio buses](docs/audio-buses.md).
+- **Lost audio output**: when the sound card, mixer or sound system stops or restarts, the device is reopened by itself and the item on air continues
+  from where it stopped; if it does not come back, the default output takes over.
 - **Emergency programme**: a saved playlist, with local copies of its files, starts when there is silence, nothing left to play, or a lost network
   drive or SQL server; the normal programme returns by itself. See [Emergency programme](docs/emergency-programme.md).
 - **Protected programmes**: recordings and blocks over several hours that no fixed point, timed event or adjustment breaks up, with natural
@@ -252,7 +276,8 @@ for Icecast and a backup playout in one desktop application.
   fades out there is used only when nothing fits. In
   the clock each element can be set to *never dropped* or *dropped first*. A persistent **Auto timing** on/off
   switch (playlist header, *Play* menu, MIDI, browser remote) turns all automatic timing off: the difference is then
-  only shown. It can also follow the mode: on in Auto, off in Live Assist and Manual.
+  only shown. By default it follows the mode: on in Auto, off in Live Assist and Manual. What it removed stays in its place
+  marked *auto removed*, what it put in is marked *auto added*; switching it off brings the first back and takes the second out.
 - **Time stretch** (off by default, *Scheduler → Rules → Fixed times*): in Auto mode the last few songs before a fixed point play
   slightly faster or slower at the same pitch (at most ±3 % by default), so that the point comes on time without cutting a song. The
   playlist and the player show the tempo. A song on air never changes. Jingles, ads and speech are never stretched, and a song or a
@@ -319,7 +344,7 @@ for Icecast and a backup playout in one desktop application.
   on your computer. Suggestions are accepted in the item editor or in bulk, uncertain ones are marked, and the accuracy can be checked against your own
   markers. See [Intro detection](docs/intro-detection.md).
 - **Scheduler** (on screens below 1920×1080 it opens in its own window): clocks built from categories, fixed-time elements and fills, note rows, copy / paste / duplicate of rows (also between clocks), per-row sweepers and per-element transition styles (back to back, over the previous end, over the next intro, hard fade; “over the next intro” can also be set on an item or a whole category, for example sweepers),
-  several week grids switched by hand or by date period, artist (“A and B” counts as two) and title separation, automatic generation ahead of time. Items can have an energy (1–5), a tempo (estimated
+  several week grids switched by hand or by date period, artist (“A and B” counts as two) and title separation, automatic generation ahead of time, continuously or daily at a set time for the next 1–7 days. Items can have an energy (1–5), a tempo (estimated
   from the audio or tapped in), a musical key and dayparts; rules keep slow songs apart, limit energy jumps and tempo
   changes, and a clock slot can ask for an energy band. Fills end close to the next fixed point (the last 1–3 tracks
   are chosen together).
@@ -342,7 +367,7 @@ for Icecast and a backup playout in one desktop application.
   every change goes on air at once, missing hours can be generated from their clocks, and played rows are hidden.
 
   ![Playlist editor → Generated days: the hours of the day, the on-air playlist and the library](docs/screenshots/generated-days.png)
-- **Timed events**: send a library item or a saved playlist into the playlist (as next or at the end),
+- **Timed events**: send a library item, a saved playlist or a random item of a category (by the repetition rules) into the playlist (as next or at the end),
   or start it on air, once on a date or weekly on chosen days.
 
 ### Remote editing
@@ -359,7 +384,8 @@ playout keeps a searchable log of who changed what. See the
 
 ### Backup playout
 
-See the [backup playout guide](docs/backup-playout.md) for setup, takeover behavior, and the shared-audio requirement.
+The backup receives the main computer's database and program settings, and can keep its own copy of the audio files.
+See the [backup playout guide](docs/backup-playout.md) for setup and takeover behavior.
 
 ### Other
 
@@ -420,7 +446,8 @@ refuses to open it: right-click `Eter.app` → Open → Open (or System Settings
 `Read me` file in the disk image has the details. The remote editor: File → Remote editor, or
 `/Applications/Eter.app/Contents/MacOS/eter --editor`. The library is stored in
 `~/Library/Application Support/eter/library.sqlite`, the log in `~/Library/Logs/Eter`. MIDI control is not available
-on macOS yet. The macOS build is new and the least tested of the three.
+on macOS yet. The first time a microphone or line input is used, macOS asks for
+permission. The macOS build is new and the least tested of the three.
 
 ### Both
 

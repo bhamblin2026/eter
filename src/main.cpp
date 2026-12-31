@@ -3,6 +3,7 @@
 #include "sched/Scheduler.h"
 #include "ui/LibraryTree.h"
 #include "core/CrashReport.h"
+#include "core/Unattended.h"
 #include "core/Diag.h"
 #include "core/VolumeEnvelope.h"
 #include "audio/Engine.h"
@@ -132,6 +133,7 @@ Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int 
 #include "ui/ChannelMixer.h"
 #include "ui/MixdownPage.h"
 #include "core/LibraryAnalyzer.h"
+#include "ui/BackupSync.h"
 #include "ui/BackupWindow.h"
 #include "net/WebSync.h"
 #include "net/StreamFetcher.h"
@@ -145,6 +147,7 @@ Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int 
 #include <QTemporaryDir>
 #include <QNetworkProxy>
 #include <QTimer>
+#include <QSessionManager>
 #include <QEventLoop>
 #include <QProcessEnvironment>
 #include <QThread>
@@ -178,6 +181,23 @@ static int selfTest(const QString &file, const QString &backend)
     std::string err;
     check(engine.init(backend.toStdString(), &err), "hangrendszer indul");
     std::printf("      háttérrendszer: %s\n", engine.backendName().c_str());
+    {   // a platform saját hangrendszere benne van-e az automatikus sorrendben (a CI hangkártya nélkül is ellenőrzi)
+        const std::vector<std::string> real = Engine::autoBackends();
+        std::string all;
+        for (const std::string &b : real) all += (all.empty() ? "" : ", ") + b;
+        std::printf("      automatikus sorrend: %s\n", all.c_str());
+#if defined(_WIN32)
+        const char *own = "WASAPI";
+#elif defined(__APPLE__)
+        const char *own = "Core Audio";
+#else
+        const char *own = "PulseAudio";
+#endif
+        if (real.empty() || real.front() != own) {
+            std::printf("HIBA: a platform hangrendszere (%s) hiányzik az automatikus sorrendből\n", own);
+            return 1;
+        }
+    }
     for (const auto &d : engine.devices())
         std::printf("      kimenet: %s%s\n", d.name.c_str(), d.isDefault ? " (alapértelmezett)" : "");
     for (int ch = 0; ch < Engine::ChannelCount; ++ch)
@@ -439,6 +459,8 @@ public:
 
 int main(int argc, char **argv)
 {
+    // Figyelő folyamat (váratlan leállás utáni újraindítás): felület nélkül, semmi más nem indul el.
+    if (argc > 1 && std::strcmp(argv[1], "--watch") == 0) return unattended::watcher(argc, argv);
     // Alapból X11 (Wayland alatt XWayland) – ott a rendszer rajzolja az ablakkeretet;
     // ha az nem érhető el, natív Wayland. A QT_QPA_PLATFORM változóval felülbírálható.
 #ifdef Q_OS_LINUX
@@ -593,7 +615,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("Éter – rádiós adáslebonyolító"));
     parser.addHelpOption();
     parser.addVersionOption();
-    QCommandLineOption backendOpt("backend", QStringLiteral("Hangrendszer: pulseaudio, alsa, jack (Linux), wasapi, dsound (Windows) vagy null."), "név");
+    QCommandLineOption backendOpt("backend", QStringLiteral("Hangrendszer: pulseaudio, alsa, jack (Linux), wasapi, dsound (Windows), coreaudio (macOS) vagy null."), "név");
     QCommandLineOption selfTestOpt("selftest", QStringLiteral("Hangmotor önteszt a megadott hangfájllal."), "fájl");
     QCommandLineOption shotOpt("screenshot", QStringLiteral("Képernyőkép mentése és kilépés (fejlesztéshez)."), "png");
     QCommandLineOption iconOpt("write-icon", QStringLiteral("Az alkalmazásikon mentése PNG-be."), "png");
@@ -716,9 +738,13 @@ int main(int argc, char **argv)
             qint64 pos = 0;
             const int entry = standby->playingEntry(&pos);
             const BackupConfig cfg = standby->config();
+            const bool newPrefs = standby->prefsChanged();
             standby->stop();
             standby->hide();
             standby->deleteLater();
+            // A hangfájlok helyi másolatai; a fő gép beállításaival a téma is frissül.
+            if (cfg.files) backupsync::AudioCopy::relocate(replica, cfg.folder);
+            if (newPrefs) theme::apply(*qApp);
             takenDb = std::make_unique<Database>();
             QString err;
             if (!takenDb->open(replica, &err)) {
@@ -895,6 +921,17 @@ int main(int argc, char **argv)
         return 1;
     }
     elog::startupMark("a program előkészítése");
+    // Felügyelet nélküli indulás: az előző futás rendesen ért-e véget; sok váratlan leállás után karbantartási mód.
+    bool guarded = !headless;
+    for (const QString &a : QCoreApplication::arguments())
+        if (a.startsWith(QStringLiteral("--")) && a.endsWith(QStringLiteral("test"))) guarded = false;
+    struct RunGuard { ~RunGuard() { unattended::end(); } } runGuard;   // a korai, szabályos kilépés sem leállás
+    if (guarded) {
+        const unattended::Verdict v = unattended::begin(lockBase, badfiles::peekNewlyAdded(), QDateTime::currentMSecsSinceEpoch());
+        if (v.maintenance)
+            elog::warning(QStringLiteral("Karbantartás"), TR("A program %1 percen belül %2-szor állt le váratlanul: karbantartási módban indul.")
+                                                             .arg(v.minutes).arg(v.count));
+    }
     // Külső SQL szerver: ha a szerveren egy másik gép újabb adatot hagyott, az lesz az importálandó adatbázis.
     const bool sqlActive = !serverMode && sqlsrv::startupCheck(dbPath, !qEnvironmentVariableIsSet("ETER_SQL_NONINTERACTIVE"));
     if (!serverMode) {
@@ -1038,6 +1075,16 @@ int main(int argc, char **argv)
     window.startWorkspaces();
     window.openStartSpace();
     screenguard::install();
+    if (guarded) {
+        // Jelzőfájl frissítése, rendes kilépés és gépleállítás, kérésre a figyelő folyamat.
+        auto *beat = new QTimer(&window);
+        QObject::connect(beat, &QTimer::timeout, &window, [] { unattended::heartbeat(); });
+        beat->start(10000);
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] { unattended::end(); });
+        QObject::connect(qApp, &QGuiApplication::commitDataRequest, qApp, [](QSessionManager &) { unattended::sessionEnding(); });
+        unattended::installSignals();
+        unattended::startWatcher(autostart::target(), QCoreApplication::arguments().mid(1));
+    }
     if (QSettings().value(QStringLiteral("ui/fullscreen"), false).toBool()) window.setFullScreen(true);
     QTimer::singleShot(0, &window, [] {
         elog::startupDone();

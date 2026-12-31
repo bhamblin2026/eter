@@ -59,14 +59,14 @@ void MainWindow::setupAccess()
         for (const QString &id : l)
             if (QAction *a = scActions_.value(id)) A::tag(a, perm);
     };
-    QStringList play{QStringLiteral("next"), QStringLiteral("stop_all"), QStringLiteral("play_a"), QStringLiteral("play_b"), QStringLiteral("play_c"),
+    QStringList play{QStringLiteral("next"), QStringLiteral("fade_go"), QStringLiteral("end_after"), QStringLiteral("stop_all"), QStringLiteral("play_a"), QStringLiteral("play_b"), QStringLiteral("play_c"),
                      QStringLiteral("fade_a"), QStringLiteral("fade_b"), QStringLiteral("fade_c"), QStringLiteral("cart_stop")};
     for (int i = 1; i <= 16; ++i) play << QStringLiteral("cart_%1").arg(i);
     ids(A::Play, play);
     ids(A::Mode, {QStringLiteral("mode")});
     ids(A::Playlist, {QStringLiteral("fix_auto"), QStringLiteral("hard_time"), QStringLiteral("quick_vt"), QStringLiteral("undo"), QStringLiteral("redo")});
     ids(A::Emergency, {QStringLiteral("emergency_play")});
-    ids(A::LibEdit, {QStringLiteral("import_files"), QStringLiteral("import_folder"), QStringLiteral("item_edit"), QStringLiteral("categories"), QStringLiteral("missing_library")});
+    ids(A::LibEdit, {QStringLiteral("import_files"), QStringLiteral("import_folder"), QStringLiteral("item_edit"), QStringLiteral("item_edit_2"), QStringLiteral("categories"), QStringLiteral("missing_library")});
     ids(A::System, {QStringLiteral("streams_start"), QStringLiteral("streams_stop"), QStringLiteral("settings_export"), QStringLiteral("settings_import"),
                     QStringLiteral("settings_restore"), QStringLiteral("wizard"), QStringLiteral("backup_restart")});
     A::tag(offAirAction_, A::Mode);

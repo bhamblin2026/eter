@@ -322,6 +322,7 @@ QJsonObject MainWindow::remoteControlState()
     st.insert("mode", QLatin1String(kinds[modeKind()]));
     st.insert("modeGuard", modeGuardAsks());          // a böngésző is rákérdez a módváltásra
     st.insert("fixAuto", fixAutoEnabled());
+    st.insert("endArmed", endArmed());
     if (EmergencyPlayout::enabled() && manualEmergencyList()) {
         QJsonObject o{{"on", emergencyPlaying()}};
         if (emergencyPlaying())
@@ -378,7 +379,7 @@ QJsonObject MainWindow::remoteControlState()
         for (const Category &c : db_->categories())
             if (const QColor col(c.color); col.isValid()) remoteCatColors_.insert(c.id, col.name());
         QJsonArray walls;
-        for (const Cartwall &w : db_->cartwalls()) {
+        for (const Cartwall &w : CartwallPanel::visibleWalls(db_)) {
             QJsonArray cartSlots;
             const QVector<Cart> carts = db_->carts(w.id);
             // Csak a fal rácsában látható gombok (mint a cartwallon), a gomb (vagy a fal) színével.
@@ -499,6 +500,14 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         nextNow();
         return Result{true, TR("Következő"), {}};
     }
+    if (cmd == QLatin1String("fadego")) {
+        fadeAndGo();
+        return Result{true, TR("FADE + GO"), {}};
+    }
+    if (cmd == QLatin1String("end")) {
+        toggleEndAfter();
+        return Result{true, endArmed() ? TR("END: be") : TR("END: ki"), {}};
+    }
     // Külön parancsok egy lejátszóra, mint a stúdióban a gombjai: indítás, kiúsztatás, vissza a kezdőpontra (CUE).
     if (cmd == QLatin1String("play") || cmd == QLatin1String("fade") || cmd == QLatin1String("cue")) {
         const QString letterArg = args.value("player").toString();
@@ -554,7 +563,7 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         const int wall = args.value("wall").toInt(), slot = args.value("slot").toInt();
         bool found = false;
         QString label;
-        for (const Cartwall &w : db_->cartwalls())
+        for (const Cartwall &w : CartwallPanel::visibleWalls(db_))
             if (w.id == wall)
                 for (const Cart &c : db_->carts(w.id))
                     if (c.slot == slot) {
@@ -596,7 +605,7 @@ QString MainWindow::fixAutoTestReport()
     QStringList out;
     auto state = [&](const char *what) {
         out << QStringLiteral("%1: be=%2 gomb=%3 menü=%4 távoli=%5").arg(QString::fromUtf8(what)).arg(fixAutoEnabled())
-                   .arg(fixAutoBtn_ ? fixAutoBtn_->text() : QStringLiteral("-")).arg(fixAutoAction_ && fixAutoAction_->isChecked())
+                   .arg(fixAutoBtn_ ? fixAutoBtn_->accessibleName() : QStringLiteral("-")).arg(fixAutoAction_ && fixAutoAction_->isChecked())
                    .arg(remoteControlState().value("fixAuto").toBool());
     };
     state("kezdetben");

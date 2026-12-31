@@ -78,7 +78,16 @@ bool MainWindow::remoteSyncOp(const QJsonObject &m, remote::Connection *c)
         c->send(extra);
         return true;
     };
-    if (c->role != QLatin1String("editor")) return false;
+    // A tartalék gép: hangfájlok másolása és „Szinkron most”. Csak olvas.
+    const bool backup = c->role == QLatin1String("backup") && c->perms.contains(QStringLiteral("backup"));
+    if (backup && op == QLatin1String("backupSync")) {
+        sendPrefs(c);
+        QByteArray blob;
+        const QJsonObject snap = remoteSnapshot(&blob);
+        if (!snap.isEmpty()) c->send(snap, blob);
+        return true;
+    }
+    if (c->role != QLatin1String("editor") && !(backup && (op == QLatin1String("audioBegin") || op == QLatin1String("audioChunk")))) return false;
     if (remoteScheduleOp(m, c) || remoteAdsOp(m, c) || remoteLiveOp(m, c)) return true;
     if (op == QLatin1String("settings")) return ack(applyRemoteSettings(m, c));
     if (op == QLatin1String("copy")) {

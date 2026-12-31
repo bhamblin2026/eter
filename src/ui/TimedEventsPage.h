@@ -47,13 +47,15 @@ private:
     void updateProgram();                   // a védett műsor beállításainak összegzése és az ütközések
     void editProgram();
     void reloadPlaylists();
+    void reloadCategories();
 
     Database *db_;
     QTableWidget *table_;
     QLabel *formTitle_, *sourceLabel_, *hint_, *nextRun_;
-    QRadioButton *srcItem_, *srcPlaylist_, *once_, *weekly_;
+    QRadioButton *srcItem_, *srcPlaylist_, *srcCategory_, *once_, *weekly_;
+    QLabel *categoryNote_;
     QPushButton *chooseItem_, *save_, *delete_, *new_;
-    QComboBox *playlist_, *action_;
+    QComboBox *playlist_, *category_, *action_;
     QTimeEdit *time_;
     QLabel *programNote_, *clash_;
     QPushButton *programBtn_;

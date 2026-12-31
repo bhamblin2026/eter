@@ -69,6 +69,12 @@ WebSync::Config WebSync::loadConfig()
     c.batch = std::clamp(s.value("web/batch", 3).toInt(), 1, 50);
     c.holdSecs = std::clamp(s.value("web/holdSecs", 180).toInt(), 5, 3600);
     c.alertCount = std::clamp(s.value("web/alertCount", 50).toInt(), 5, 1000);
+    c.before = std::clamp(s.value("web/before", 0).toInt(), 0, 2);
+    c.beforeItem = s.value("web/beforeItem", 0).toInt();
+    c.beforeCategory = s.value("web/beforeCategory", 0).toInt();
+    c.beforeOver = s.value("web/beforeOver", false).toBool();
+    c.beforeDuckDb = std::clamp(s.value("web/beforeDuck", -6).toDouble(), -30.0, 0.0);
+    c.beforeFirstOnly = s.value("web/beforeFirstOnly", false).toBool();
     return c;
 }
 
@@ -90,6 +96,12 @@ void WebSync::saveConfig(const Config &c)
     s.setValue("web/batch", c.batch);
     s.setValue("web/holdSecs", c.holdSecs);
     s.setValue("web/alertCount", c.alertCount);
+    s.setValue("web/before", c.before);
+    s.setValue("web/beforeItem", c.beforeItem);
+    s.setValue("web/beforeCategory", c.beforeCategory);
+    s.setValue("web/beforeOver", c.beforeOver);
+    s.setValue("web/beforeDuck", c.beforeDuckDb);
+    s.setValue("web/beforeFirstOnly", c.beforeFirstOnly);
 }
 
 WebSync::WebSync(Database *db, QObject *parent)

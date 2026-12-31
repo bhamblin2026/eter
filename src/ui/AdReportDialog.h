@@ -30,7 +30,8 @@ private:
 
     Database *db_;
     QVector<AdCampaign> camps_;
-    QComboBox *type_ = nullptr, *camp_ = nullptr;
+    QVector<AdGroup> groups_;
+    QComboBox *type_ = nullptr, *camp_ = nullptr, *group_ = nullptr;
     QCheckBox *own_ = nullptr;
     QDateEdit *from_ = nullptr, *to_ = nullptr;
     QTableWidget *summary_ = nullptr, *details_ = nullptr;

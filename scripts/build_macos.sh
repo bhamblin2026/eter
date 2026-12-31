@@ -54,5 +54,15 @@ cp "$ROOT/packaging/macos-README.txt" "$STAGE/Olvass el - Read me.txt"
 
 DMG="$ROOT/build/Eter-$VERSION-macos-$ARCH.dmg"
 rm -f "$DMG"
-hdiutil create -volname "Éter $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+# A hdiutil időnként „Resource busy” hibával áll le (a rendszer, például a Spotlight épp olvassa a lemezképet): ilyenkor újra.
+try=1
+until hdiutil create -volname "Éter $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"; do
+    if [ "$try" -ge 8 ]; then
+        echo "A lemezkép $try próbára sem készült el." >&2
+        exit 1
+    fi
+    echo "A lemezkép nem készült el ($try. próba), újra $((try * 5)) másodperc múlva."
+    sleep $((try * 5))
+    try=$((try + 1))
+done
 echo "Kész: $DMG"

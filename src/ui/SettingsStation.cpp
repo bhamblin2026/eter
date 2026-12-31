@@ -2,6 +2,7 @@
 #include "ui/SettingsDialog.h"
 
 #include "core/Autostart.h"
+#include "core/Unattended.h"
 #include "core/ExternalEditor.h"
 #include "db/Database.h"
 #include "i18n.h"
@@ -103,6 +104,10 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
     auto *status = new QCheckBox(TR("Az üzemállapot látszik a név alatt"));
     status->setChecked(QSettings().value(QStringLiteral("station/status"), true).toBool());
     form->addRow(QString(), status);
+    auto *progress = new QCheckBox(TR("Elem és blokk folyamatjelző az óra alatt"));
+    progress->setObjectName("stationProgress");
+    progress->setChecked(QSettings().value(QStringLiteral("station/progress"), true).toBool());
+    form->addRow(QString(), progress);
     // Az állomás kiemelőszíne: az adatbázisban van, így minden gépen (stúdióban) ugyanaz.
     {
         auto *w = new QWidget;
@@ -148,6 +153,10 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
     });
     connect(size, &QSpinBox::valueChanged, this, [this](int v) {
         QSettings().setValue(QStringLiteral("station/size"), v);
+        main_->applyStationStyle();
+    });
+    connect(progress, &QCheckBox::toggled, this, [this](bool v) {
+        QSettings().setValue(QStringLiteral("station/progress"), v);
         main_->applyStationStyle();
     });
     connect(status, &QCheckBox::toggled, this, [this](bool v) {
@@ -279,6 +288,50 @@ void SettingsDialog::addStationPage(QVBoxLayout *root)
             autoOn->setChecked(autostart::enabled());
         }
     });
+
+    // --- Felügyelet nélküli indulás
+    root->addSpacing(8);
+    cap(TR("FELÜGYELET NÉLKÜLI INDULÁS"));
+    small(TR("Ha a program váratlanul áll le, magától újraindulhat. Ha rövid időn belül többször leáll, karbantartási módban "
+             "indul: semmi nem indul el magától, amíg a kezelő vissza nem kapcsolja a normál működést. A rendes kilépés és a "
+             "gép leállítása nem számít váratlan leállásnak."));
+    const unattended::Settings un = unattended::settings();
+    auto *again = new QCheckBox(TR("Váratlan leállás után induljon újra magától"));
+    again->setObjectName("restartAfterCrash");
+    again->setChecked(un.restart);
+    root->addWidget(again);
+    auto *loop = new QCheckBox(TR("Hurokvédelem bekapcsolva"));
+    loop->setObjectName("loopGuard");
+    loop->setChecked(un.guard);
+    root->addWidget(loop);
+    auto *loopRow = new QHBoxLayout;
+    auto *crashes = new QSpinBox;
+    crashes->setObjectName("loopCrashes");
+    crashes->setRange(2, 20);
+    crashes->setSuffix(QLatin1Char(' ') + TR("leállás"));
+    crashes->setValue(un.crashes);
+    auto *minutes = new QSpinBox;
+    minutes->setObjectName("loopMinutes");
+    minutes->setRange(1, 120);
+    minutes->setSuffix(QLatin1Char(' ') + TR("percen belül"));
+    minutes->setValue(un.minutes);
+    loopRow->addWidget(crashes);
+    loopRow->addWidget(minutes);
+    loopRow->addWidget(new QLabel(TR("→ karbantartási mód")));
+    loopRow->addStretch(1);
+    root->addLayout(loopRow);
+    crashes->setEnabled(un.guard);
+    minutes->setEnabled(un.guard);
+    const auto store = [again, loop, crashes, minutes] {
+        unattended::save({again->isChecked(), loop->isChecked(), crashes->value(), minutes->value()});
+        crashes->setEnabled(loop->isChecked());
+        minutes->setEnabled(loop->isChecked());
+        unattended::setRestart(again->isChecked());
+    };
+    connect(again, &QCheckBox::toggled, this, store);
+    connect(loop, &QCheckBox::toggled, this, store);
+    connect(crashes, &QSpinBox::valueChanged, this, store);
+    connect(minutes, &QSpinBox::valueChanged, this, store);
 
     // --- Külső hangszerkesztő
     root->addSpacing(8);

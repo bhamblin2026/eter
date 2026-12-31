@@ -2,6 +2,7 @@
 #include "RecorderDialog.h"
 #include "SpotEditor.h"
 #include "core/SmartMixConfig.h"
+#include "core/Unattended.h"
 #include "net/WebSync.h"
 #include "net/RemoteControl.h"
 #include "net/RemoteVt.h"
@@ -369,6 +370,13 @@ private:
     void rebuildView();
     int insertIndexForView(int viewRow) const;
     int selectedHeaderRowId() const;      // a kijelölt blokkfejléc első sorának azonosítója, vagy −1
+    // Reklámblokk-jelzés a fejlécen (MainWindowBlocks.cpp).
+    struct BlockCheck { int adGroup = 0, state = 0; qint64 lengthMs = 0, goalMs = 0, diffMs = 0, due = 0; };
+    struct BlockBadge { QString text, length, expected; QColor back, fore; };    // üres text: nincs jelzés
+    QHash<int, BlockCheck> blockChecks_;  // playlist-csoport → állapot
+    void updateBlockChecks();
+    void jumpToBlock(int groupId);
+    BlockBadge blockBadge(int first, int count) const;
     void selectRowId(int rowId);
     void onViewRowMoved(int from, int to);
     void moveBlock(int first, int count, int to);
@@ -831,6 +839,7 @@ private:
     class QBoxLayout *clockTop_ = nullptr;
     class QWidget *dateRowW_ = nullptr;
     QString stationText_;
+    class AirProgress *airProgress_ = nullptr;
     int stationState_ = -1;
     void updateStationId();
     QLabel *clock_ = nullptr, *date_ = nullptr, *toHour_ = nullptr, *masterDb_ = nullptr;
@@ -1426,7 +1435,7 @@ private:
     // Hook-ajánló (MainWindowHooks.cpp)
     struct HookWork;
     QString hookDir() const;
-    QVector<const Row *> hookSongs(int row, const HookPromo &h) const;
+    QVector<const Row *> hookSongs(int row, const HookPromo &h, const QSet<int> &taken) const;
     void hookTick();
     void renderHook(const HookWork &work);
     void hookRendered(const HookWork &w, bool ok, qint64 ms, const QString &err);
@@ -1673,6 +1682,15 @@ public:
     };
     StartPoint startPoint() const;
     void checkStartPoint();
+    // Karbantartási mód (MainWindowUnattended.cpp)
+    QWidget *buildMaintenanceBar();
+    void updateMaintenanceBar();
+    void updateAirProgress();             // MainWindowProgress.cpp
+    void setMaintenance(bool on);
+    bool maintenance_ = unattended::last().maintenance;
+    QFrame *maintBar_ = nullptr;
+    QLabel *maintTitle_ = nullptr, *maintInfo_ = nullptr;
+    QAction *maintAction_ = nullptr;
     void askStartPoint(const StartPoint &at);
     void applyStartPoint();
     bool startAsk_ = false;          // a kérdés alatt automata módban sem indul magától a lejátszás

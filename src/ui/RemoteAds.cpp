@@ -115,7 +115,7 @@ void RemoteEditorWindow::setupAds()
     db_->adSource.blocks = [this](const QDate &day) {
         QVector<Database::AdBlockInfo> out;
         for (const QJsonValue &v : adData(QStringLiteral("adBlocks"), QJsonObject{{"from", day.toString(Qt::ISODate)}}))
-            out.push_back({v[0].toInt(), v[1].toString(), v[2].toInt(), v[3].toInteger()});
+            out.push_back({v[0].toInt(), v[1].toString(), v[2].toInt(), v[3].toInteger(), v[4].toInt(), v[5].toInteger(v[3].toInteger())});
         return out;
     };
     // A riport ablaka megvárja a választ; addig nem kezelhető.

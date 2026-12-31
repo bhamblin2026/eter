@@ -868,6 +868,7 @@ MainWindow::ProgramPoint MainWindow::programPoint(const Program &p, const QStrin
 // Induláskor (a playlist betöltése után): van-e félbemaradt műsor. A döntésig a lejátszás nem indul el magától.
 void MainWindow::checkProgramResume()
 {
+    if (maintenance_) return;
     const qint64 now = eter::now().toSecsSinceEpoch();
     for (Program &p : programs_) {
         const bool late = p.status == kPlanned && now > p.startAt + 120;

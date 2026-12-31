@@ -6,6 +6,7 @@
 #include "net/Webhooks.h"
 #include "ui/SystemPage.h"
 #include "MainWindow.h"
+#include "ui/AirProgress.h"
 #include "DateText.h"
 #include "Shortcuts.h"
 #include "FirstStartWizard.h"
@@ -300,7 +301,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
         // Régi „auto” = a megállás-jelölőt tiszteletben tartó automata → ma „Live Assist”.
         const QString m = s.value("ui/mode").toString();
         const QStringList o = s.value(QStringLiteral("ui/fixAutoOverride")).toString().split(QLatin1Char(':'));   // a módváltás törli
-        setModeKind(m == "full" ? 2 : (m == "semi" || m == "auto") ? 1 : 0);
+        setModeKind(maintenance_ ? 0 : m == "full" ? 2 : (m == "semi" || m == "auto") ? 1 : 0);
         // A kézi átkapcsolás a következő módváltásig él, újraindítás után is („mód:érték”).
         if (o.size() == 2 && o[0].toInt() == modeKind() && fixAutoFollows()) fixAutoOverride_ = o[1].toInt() ? 1 : 0;
         storeFixOverride();
@@ -381,7 +382,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     configureTalk();
     setupLoudness();
     analyzer_ = new LibraryAnalyzer(db_, this);
-    if (qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0")) analyzer_->setPaused(true);
+    if (maintenance_ || qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0")) analyzer_->setPaused(true);
 
     // Tartalék playoutoknak: a változások után fél perccel, és tíz percenként mindenképp új adatbázis-másolat.
     snapshotTimer_ = new QTimer(this);
@@ -991,6 +992,7 @@ void MainWindow::buildUi()
     connect(db_, &Database::adsChanged, adsPage_, &AdsPage::changedElsewhere);
     connect(adsPage_, &AdsPage::message, this, [this](const QString &m) { say(m, 8000); });
     connect(adsPage_, &AdsPage::regenerateRequested, this, [this] { if (schedPage_) schedPage_->generateDialog(); });
+    connect(adsPage_, &AdsPage::blockActivated, this, &MainWindow::jumpToBlock);
     stack_->addWidget(adsPage_);       // 7
     buildSystemPage();
     stack_->addWidget(systemPage_);    // 8
@@ -1306,6 +1308,8 @@ QWidget *MainWindow::buildDeck()
     dateRowW_->setLayout(dateRow);
     kl->addLayout(clockTop_, 10);
     kl->addWidget(dateRowW_);
+    airProgress_ = new AirProgress;          // „Elem” és „Blokk” folyamatjelző a hívójel alatt
+    kl->addWidget(airProgress_);
     clk->installEventFilter(this);
     micBadge_ = new QLabel;
     micBadge_->setObjectName("micBadge");
@@ -1614,6 +1618,7 @@ QWidget *MainWindow::buildPlaylistPanel()
     fixBar_->setFixedHeight(42);
     fixBar_->hide();
     connect(fixBtn_, &QPushButton::clicked, this, &MainWindow::openFixDialog);
+    v->addWidget(buildMaintenanceBar());
     v->addWidget(buildEmergencyBar());
     v->addWidget(buildProgramBar());
     v->addWidget(fixBar_);
@@ -1996,6 +2001,11 @@ void MainWindow::buildMenus()
     tools->addSeparator();
     addRemoteKillAction(tools);
     tools->addSeparator();
+    maintAction_ = tools->addAction(TR("Karbantartási mód"));
+    maintAction_->setObjectName("maintenanceAction");
+    maintAction_->setCheckable(true);
+    maintAction_->setChecked(maintenance_);
+    connect(maintAction_, &QAction::toggled, this, &MainWindow::setMaintenance);
     bindShortcut(QStringLiteral("settings"), tools->addAction(TR("Beállítások…"), this, &MainWindow::openSettings));
     infoAction_ = tools->addAction(TR("Infó panel"), this, &MainWindow::toggleInfoWindow);
     infoAction_->setCheckable(true);
@@ -2121,7 +2131,8 @@ void MainWindow::updateModeButtons()
         }
     }
     if (autoAction_) autoAction_->setChecked(mode_ == Auto);
-    QSettings().setValue("ui/mode", kind == 0 ? "assist" : kind == 1 ? "semi" : "full");
+    // Karbantartási módban a mentett üzemmód megmarad (utána ahhoz tér vissza).
+    if (!maintenance_) QSettings().setValue("ui/mode", kind == 0 ? "assist" : kind == 1 ? "semi" : "full");
 }
 
 void MainWindow::setMode(Mode mode)
@@ -3436,7 +3447,30 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         p->setFont(sans);
         p->setPen(theme::c("#9aa3af"));
         p->drawText(QRect(right - 118 - 70 - 80, r.top(), 74, r.height()), Qt::AlignVCenter | Qt::AlignRight, TR("%1 elem").arg(vr.count));
+        // Reklámblokk: a tartalom hossza a célhoz képest és az alul-/túltöltés vagy késés jelzése.
+        const BlockBadge badge = blockBadge(vr.first, vr.count);
+        int badgeSpace = 0;
+        if (!badge.text.isEmpty()) {
+            const int bw = QFontMetrics(sansBold).horizontalAdvance(badge.text) + 16, bx = right - 118 - 70 - 80 - 8 - bw;
+            const QRect box(bx, r.center().y() - 10, bw, 20);
+            p->setPen(Qt::NoPen);
+            p->setBrush(badge.back);
+            p->drawRoundedRect(box, 4, 4);
+            p->setBrush(Qt::NoBrush);
+            p->setFont(sansBold);
+            p->setPen(badge.fore);
+            p->drawText(box, Qt::AlignCenter, badge.text);
+            badgeSpace = bw + 8;
+            if (r.width() >= 760) {
+                const int lw = QFontMetrics(mono).horizontalAdvance(badge.length) + 8;
+                p->setFont(mono);
+                p->setPen(theme::c("#c9ced6"));
+                p->drawText(QRect(bx - lw - 6, r.top(), lw, r.height()), Qt::AlignVCenter | Qt::AlignRight, badge.length);
+                badgeSpace += lw + 6;
+            }
+        }
         QString title = QStringLiteral("%1  %2").arg(open ? QStringLiteral("▾") : QStringLiteral("▸"), head.groupName);
+        if (!badge.expected.isEmpty()) title += QStringLiteral(" · ") + badge.expected;
         if (!open && !nowTitle.isEmpty()) title += TR("  –  most: %1").arg(nowTitle);
         if (head.programId) {
             theme::icon(theme::Icon::Shield, theme::blueSoft).paint(p, QRect(x, r.center().y() - 7, 16, 16));
@@ -3444,7 +3478,7 @@ void MainWindow::paintPlaylistRowAt(QPainter *p, const QStyleOptionViewItem &opt
         }
         p->setFont(sansBold);
         p->setPen(theme::c("#f3f4f6"));
-        const int tw = right - 118 - 70 - 80 - x - 8;
+        const int tw = right - 118 - 70 - 80 - x - 8 - badgeSpace;
         p->drawText(QRect(x, r.top(), tw, r.height()), Qt::AlignVCenter, QFontMetrics(sansBold).elidedText(title, Qt::ElideRight, tw));
         if (selected) {
             p->setOpacity(1.0);
@@ -4140,7 +4174,7 @@ void MainWindow::devAdExpireTest(int campaignId)
 void MainWindow::runTimedEvents()
 {
     // Csak olvasó gép (szerver mód, egy másik gép ír): az időzítések ott futnak, itt nem (két gép ne induljon egyszerre).
-    if (playoutHeld_) return;
+    if (playoutHeld_ || maintenance_) return;
     const QDateTime now = eter::now();
     constexpr int kLeadS = 5 * 60;
     for (const TimedEvent &e : QVector<TimedEvent>(events_)) {
@@ -4402,6 +4436,26 @@ void MainWindow::jumpToHour(int key)
     updateHourBar();
 }
 
+// A Reklám oldal napi listájából: a playlist a blokkhoz ugrik (ha még benne van).
+void MainWindow::jumpToBlock(int groupId)
+{
+    for (int i = 0; i < rows_.size(); ++i) {
+        if (rows_[i].groupId != groupId) continue;
+        showPage(0);
+        jumpToHour(rows_[i].playlistKey);
+        for (int v = 0; v < view_.size(); ++v)
+            if ((view_[v].kind == ViewRow::Header && view_[v].first == i) || (view_[v].kind == ViewRow::Item && view_[v].row == i)) {
+                programmaticScroll_ = true;
+                table_->selectRow(v);
+                table_->scrollTo(table_->model()->index(v, 0), QAbstractItemView::PositionAtCenter);
+                programmaticScroll_ = false;
+                break;
+            }
+        return;
+    }
+    say(TR("Ez a blokk már nincs a playlistben."), 5000);
+}
+
 // Vissza az adásban lévő elemhez (⌂ gomb, Home): a lista újra követi a lejátszást.
 void MainWindow::jumpToPlaying()
 {
@@ -4462,6 +4516,7 @@ void MainWindow::updateClock()
     }
     updateShiftInfo(now);
     updateStationId();
+    updateAirProgress();
     const int left = 3600 - (now.time().minute() * 60 + now.time().second());
     toHour_->setText(QStringLiteral("%1:%2").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
 }
@@ -4548,12 +4603,13 @@ void MainWindow::applyStationStyle()
                                 .arg((bgc.isValid() ? bgc : theme::panel2).name(), (fg.isValid() ? fg : theme::text).name()).arg(px));
     theme::rawCss(station_);
     stationStatus_->setVisible(s.value(QStringLiteral("station/status"), true).toBool());
+    if (airProgress_) airProgress_->setVisible(s.value(QStringLiteral("station/progress"), true).toBool());
     // A leghosszabb állapot szélessége: a felirat váltása (VÉSZHELYZET) ne méretezze át a panelt.
     QFont sf = stationStatus_->font();
     sf.setWeight(QFont::Bold);
     sf.setLetterSpacing(QFont::AbsoluteSpacing, 1);
     int sw = 0;
-    for (const QString &t : {TR("ADÁSBAN"), TR("ÜRESJÁRAT"), TR("ADÁS NINCS"), TR("VÉSZHELYZET")}) sw = std::max(sw, QFontMetrics(sf).horizontalAdvance(t));
+    for (const QString &t : {TR("ADÁSBAN"), TR("ÜRESJÁRAT"), TR("ADÁS NINCS"), TR("VÉSZHELYZET"), TR("KARBANTARTÁS")}) sw = std::max(sw, QFontMetrics(sf).horizontalAdvance(t));
     stationStatus_->setMinimumWidth(sw + 20);
     stationState_ = -1;
     updateStationId();
@@ -7766,6 +7822,7 @@ void MainWindow::refreshTable()
     const QVector<int> multi = selectedRowIds();
     updateFlowIssues();
     rebuildView();
+    updateBlockChecks();
     table_->setRowCount(view_.size());
     applyRowHeights();
     // Melyik sorból visz egyedi mix (és voice track) a következőbe.
@@ -8254,6 +8311,15 @@ void MainWindow::updateStartTimes()
         if (view_[v].kind == ViewRow::Hour || view_[v].kind == ViewRow::Wave || view_[v].kind == ViewRow::Note) continue;
         int r = view_[v].row;
         if (view_[v].kind == ViewRow::Header) {
+            // Táblázatos nézetben a jelzés a fejléc „elem” cellájában; a késés a becsült kezdéssel változik.
+            if (const BlockBadge badge = blockBadge(view_[v].first, view_[v].count); !badge.text.isEmpty())
+                if (auto *item = table_->item(v, 2)) {
+                    const QString text = TR("%1 elem").arg(view_[v].count) + QStringLiteral(" · ") + badge.text;
+                    if (item->text() != text) item->setText(text);
+                    item->setBackground(badge.back);
+                    item->setForeground(badge.fore);
+                    item->setToolTip(badge.length + (badge.expected.isEmpty() ? QString() : QStringLiteral(" · ") + badge.expected));
+                }
             r = view_[v].first;
             for (int i = view_[v].first; i < view_[v].first + view_[v].count; ++i)
                 if (rows_[i].state == Row::Playing || rows_[i].live()) { r = i; break; }
@@ -8311,7 +8377,7 @@ ItemEditorDialog *MainWindow::openItemEditor(int itemId)
         });
     });
     connect(dlg, &ItemEditorDialog::analysisRunning, this, [this](bool on) {
-        if (analyzer_) analyzer_->setPaused(on || qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0"));
+        if (analyzer_) analyzer_->setPaused(on || maintenance_ || qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0"));
     });
     connect(dlg, &ItemEditorDialog::previewStarting, this, [this] {
         stopOtherPreviews(itemEditor_);        // egyszerre csak egy előhallgatás szólhat

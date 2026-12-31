@@ -344,7 +344,7 @@ QStringList MainWindow::watchedFolders()
 void MainWindow::reloadWatchedFolders()
 {
     watchFolders_ = watchedFolders();
-    if (watchFolders_.isEmpty()) {
+    if (watchFolders_.isEmpty() || maintenance_) {
         delete watchFs_;
         watchFs_ = nullptr;
         if (watchTimer_) watchTimer_->stop();
@@ -383,7 +383,7 @@ QString MainWindow::playerPathForTest(int p) const
 
 void MainWindow::scanWatchedFolders()
 {
-    if (!folderWatch_ || watchFolders_.isEmpty()) return;
+    if (!folderWatch_ || watchFolders_.isEmpty() || maintenance_) return;
     const QVector<WatchedFile> files = db_->filesUnder(watchFolders_);
     QSet<QString> known;
     for (const WatchedFile &f : files) known.insert(f.path);

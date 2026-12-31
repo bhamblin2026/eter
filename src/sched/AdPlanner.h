@@ -12,9 +12,16 @@
 struct AdBlockPlan {
     int minute = 0;                         // a blokkhely az órán belül
     int group = 0;                          // blokkcsoport (AdGroup): csak a saját csoportja kampányai kerülhetnek bele
-    struct Spot { int itemId = 0, campaignId = 0; qint64 ms = 0; };
+    struct Spot { int itemId = 0, campaignId = 0; qint64 ms = 0; bool fill = false; };    // fill: töltelék (campaignId = 0)
     QVector<Spot> spots;
     qint64 lengthMs() const { qint64 s = 0; for (const Spot &x : spots) s += x.ms; return s; }
+};
+
+// A töltőforrások (AdGroup::fillSources): kategória és az, hogy egy blokkba legfeljebb hány elem kerülhet belőle (0 = nincs határ).
+struct AdFill {
+    int categoryId = 0, maxPerBlock = 0;
+    static QVector<AdFill> parse(const QString &s);
+    static QString write(const QVector<AdFill> &l);
 };
 
 struct AdSettings {
@@ -53,6 +60,7 @@ private:
     QHash<int, QVector<qint64>> uses_;   // elem → időpontok (unix mp)
     QVector<int> dayparts_;
     QVector<int> poolOrder(const AdCampaign &c, const QDateTime &at) const;      // előbb a véletlenül választott, utána a tartalékok
+    void addFill(QVector<AdBlockPlan> &blocks, const QDateTime &hour, const QSet<int> &unavailable);
     QHash<int, int> slotUse_;            // blokkhely (perc) → eddig kapott adások (a helyek váltakozó használatához)
     int unplaced_ = 0;
 };

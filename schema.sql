@@ -140,7 +140,12 @@ CREATE TABLE ad_groups (
     max_n         INTEGER NOT NULL DEFAULT 6,
     ad_intro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
     ad_outro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
-    hard          INTEGER NOT NULL DEFAULT 0
+    hard          INTEGER NOT NULL DEFAULT 0,
+    target_s      INTEGER NOT NULL DEFAULT 0,          -- célhossz (mp); 0 = nincs
+    tol_s         INTEGER NOT NULL DEFAULT 5,
+    fill          INTEGER NOT NULL DEFAULT 0,          -- automatikus feltöltés a célhosszig
+    fill_pos      INTEGER NOT NULL DEFAULT 0,          -- 0 reklámok után, 1 előttük, 2 közöttük
+    fill_src      TEXT NOT NULL DEFAULT ''             -- kategória:blokkonként_legfeljebb,…
 ) STRICT;
 
 -- Hook-ajánlók a playlistben: miből készül a hangjuk (a számok a soruk után következők)
@@ -152,7 +157,12 @@ CREATE TABLE hook_promos (
     intro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
     sfx_item   INTEGER REFERENCES items(id) ON DELETE SET NULL,
     outro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,
-    sig        TEXT NOT NULL DEFAULT ''
+    sig        TEXT NOT NULL DEFAULT '',
+    pick       INTEGER NOT NULL DEFAULT 0,
+    window_min INTEGER NOT NULL DEFAULT 60,
+    skip_n     INTEGER NOT NULL DEFAULT 0,
+    uniq       INTEGER NOT NULL DEFAULT 0,
+    picked     TEXT NOT NULL DEFAULT ''          -- a legutóbb kiválasztott számok
 ) STRICT;
 
 CREATE TABLE clock_slots (
@@ -177,6 +187,10 @@ CREATE TABLE clock_slots (
     hook_count     INTEGER NOT NULL DEFAULT 0,  -- > 0: hook-ajánló ennyi számmal (a slot_type ilyenkor 'note')
     hook_len_s     INTEGER NOT NULL DEFAULT 8,  -- a részlet hossza, ha a számnak nincs megjelölt hookja
     hook_marked    INTEGER NOT NULL DEFAULT 0,  -- 1: csak a megjelölt hookú számok
+    hook_pick      INTEGER NOT NULL DEFAULT 0,  -- 0: a következő számok, 1: véletlenszerűen az órából, 2: időablakból
+    hook_window    INTEGER NOT NULL DEFAULT 60, -- időablak percben
+    hook_skip      INTEGER NOT NULL DEFAULT 0,  -- az ajánló utáni ennyi számot nem ajánlja
+    hook_uniq      INTEGER NOT NULL DEFAULT 0,  -- 1: egy szám ne legyen az óra két ajánlójában
     hook_intro_item INTEGER REFERENCES items(id) ON DELETE SET NULL,          -- nyitó jingle: elem vagy kategória
     hook_intro_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
     hook_sfx_item  INTEGER REFERENCES items(id) ON DELETE SET NULL,           -- effekt a hookok között

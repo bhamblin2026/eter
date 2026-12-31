@@ -4,6 +4,7 @@
 
 #include "i18n.h"
 #include "sched/AdPlanner.h"
+#include "ui/AdFillEditor.h"
 #include "ui/AdReportDialog.h"
 #include "ui/Widgets.h"
 #include "ui/Theme.h"
@@ -673,6 +674,7 @@ void AdsPage::loadGroupFields()
     maxLen_->setValue(g.maxBlockS);
     maxN_->setValue(g.maxSpots);
     hard_->setChecked(g.hardFixed);
+    fillEditor_->load(g);
     for (QComboBox *c : {intro_, outro_}) {
         const int keep = c == intro_ ? g.introItem : g.outroItem;
         c->clear();
@@ -1231,6 +1233,18 @@ QWidget *AdsPage::buildPlaces()
     hard_->setChecked(s.hardFixed);
     rv->addWidget(hard_);
     rv->addSpacing(6);
+    fillEditor_ = new AdFillEditor(db_, [this] {
+        if (loading_) return;
+        AdGroup g = groupOf(curGroup_);
+        fillEditor_->store(g);
+        db_->updateAdGroup(g);
+        for (AdGroup &x : groups_)
+            if (x.id == g.id) x = g;
+        refreshReport();
+    });
+    fillEditor_->load(db_->adGroup(curGroup_));
+    rv->addWidget(fillEditor_);
+    rv->addSpacing(6);
     rv->addWidget(caption(TR("MINDEN BLOKKRA")));
     for (QCheckBox *c : {onePerClient_, onePerSector_}) rv->addWidget(c);
     rv->addWidget(sectorBtn, 0, Qt::AlignLeft);
@@ -1261,6 +1275,7 @@ QWidget *AdsPage::buildPlaces()
         g.introItem = intro_->currentData().toInt();
         g.outroItem = outro_->currentData().toInt();
         g.hardFixed = hard_->isChecked();
+        fillEditor_->store(g);
         db_->updateAdGroup(g);
         for (AdGroup &x : groups_)
             if (x.id == g.id) x = g;
@@ -1315,9 +1330,12 @@ QWidget *AdsPage::buildPlaces()
     report_->setMinimumHeight(150);
     rv->addWidget(report_, 2);
     rv->addWidget(caption(TR("A NAP REKLÁMBLOKKJAI (A PLAYLISTBEN)")));
-    blocks_ = new QTableWidget(0, 4);
+    blockSummary_ = new QLabel;
+    blockSummary_->setObjectName("adsBlockSummary");
+    rv->addWidget(blockSummary_);
+    blocks_ = new QTableWidget(0, 5);
     blocks_->setObjectName("adsBlocks");
-    blocks_->setHorizontalHeaderLabels({TR("Óra"), TR("Blokk"), TR("Spot"), TR("Hossz")});
+    blocks_->setHorizontalHeaderLabels({TR("Óra"), TR("Blokk"), TR("Spot"), TR("Hossz"), TR("Állapot")});
     blocks_->verticalHeader()->hide();
     blocks_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     blocks_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -1325,6 +1343,10 @@ QWidget *AdsPage::buildPlaces()
     blocks_->setShowGrid(false);
     blocks_->setMinimumHeight(150);
     rv->addWidget(blocks_, 2);
+    blocks_->setToolTip(TR("Kattintásra a playlist a blokkhoz ugrik."));
+    connect(blocks_, &QTableWidget::cellClicked, this, [this](int row, int) {
+        if (auto *it = blocks_->item(row, 0); it && it->data(Qt::UserRole).toInt()) emit blockActivated(it->data(Qt::UserRole).toInt());
+    });
     auto *exp = new QPushButton(TR("Riportok…"));
     Access::free(exp);
     exp->setObjectName("adsReports");
@@ -1334,7 +1356,7 @@ QWidget *AdsPage::buildPlaces()
     split->addWidget(right);
     split->setStretchFactor(1, 1);
     split->setSizes({520, 680});
-    split->setMinimumHeight(760);
+    split->setMinimumHeight(1160);
     return split;
 }
 
@@ -1530,12 +1552,26 @@ void AdsPage::refreshReport()
         }
     }
     blocks_->setRowCount(0);
+    const QVector<AdGroup> limits = db_->adGroups();
+    int under = 0, over = 0;
     for (const Database::AdBlockInfo &b : db_->adBlocksOn(day)) {
         const int r = blocks_->rowCount();
         blocks_->insertRow(r);
-        const QString cells[4] = {eter::slotName(day, b.hour), b.name, QString::number(b.spots), mmss(b.ms)};
-        for (int k = 0; k < 4; ++k) blocks_->setItem(r, k, new QTableWidgetItem(cells[k]));
+        const AdGroup *g = &limits.first();
+        for (const AdGroup &x : limits)
+            if (x.id == b.group) g = &x;
+        qint64 diff = 0;
+        const int state = g->check(b.lengthMs, &diff);
+        under += state < 0;
+        over += state > 0;
+        const QString status = state < 0 ? TR("alultöltött −%1").arg(mmss(diff)) : state > 0 ? TR("túltöltött +%1").arg(mmss(diff)) : TR("rendben");
+        const QString cells[5] = {eter::slotName(day, b.hour), b.name, QString::number(b.spots), mmss(b.lengthMs), status};
+        for (int k = 0; k < 5; ++k) blocks_->setItem(r, k, new QTableWidgetItem(cells[k]));
+        blocks_->item(r, 4)->setBackground(QColor(QLatin1String(state < 0 ? "#4a3a12" : state > 0 ? "#3d1a14" : "#173826")));
+        blocks_->item(r, 0)->setData(Qt::UserRole, b.blockId);
+        blocks_->item(r, 4)->setForeground(QColor(QLatin1String(state < 0 ? "#ffd98a" : state > 0 ? "#ffb3a5" : "#9ff0c0")));
     }
+    blockSummary_->setText(blocks_->rowCount() ? TR("%1 blokk · %2 alultöltött · %3 túltöltött").arg(blocks_->rowCount()).arg(under).arg(over) : QString());
     if (blocks_->rowCount() == 0) {
         blocks_->insertRow(0);
         auto *it = new QTableWidgetItem(TR("Erre a napra még nincs reklámblokk a playlistben (a generáláskor készülnek)."));

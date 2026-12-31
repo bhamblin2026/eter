@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.164.0
+
+### Added
+- **Hook promo song selection** (clock element): *the next songs* (as before), *random from the hour*, or *random from a time window* (5–240 minutes).
+  The chosen songs play in playlist order and stay chosen while they remain in place.
+- *Songs skipped*: leave out the first few songs after the promo (0–10).
+- *A song in only one promo per hour*. Database schema 49.
+
+## 0.163.0
+
+### Added
+- **Ad block length and filling** (per block group): target length and tolerance; *Fill automatically up to the target length* from categories in
+  priority order (with a per-block limit), placed after, before or between the ads. Filler is not an ad airing. Database schema 48.
+- **Block warnings**: the block header in the playlist shows *OK*, *underfilled*, *overfilled* or *late*; the Ads page lists the day's blocks with their
+  state, and a click jumps to the block.
+- **Item and block progress bar** below the clock, with countdowns; outside a block it shows the stretch up to the next fixed time.
+- **Unattended start**: after 3 unexpected stops within 10 minutes the program starts in **maintenance mode** (nothing starts by itself); it can also be
+  switched on from the *Tools* menu. Optional automatic restart after a crash (off by default). *Settings → Station*.
+
 ## 0.162.0
 
 ### Added

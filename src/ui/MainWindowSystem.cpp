@@ -147,12 +147,12 @@ void MainWindow::syncEmergencyUi()
 void MainWindow::updateStationId()
 {
     if (!station_ || !station_->isVisible() || !stationStatus_->isVisible()) return;
-    const int state = emergencyOn_ ? (emergencyFlash_ ? 5 : 4) : playoutHeld_ ? 2 : anythingPlaying() ? 0 : 1;
+    const int state = emergencyOn_ ? (emergencyFlash_ ? 5 : 4) : maintenance_ ? 6 : playoutHeld_ ? 2 : anythingPlaying() ? 0 : 1;
     if (state == stationState_) return;
     stationState_ = state;
-    const QString text = state >= 4 ? TR("VÉSZHELYZET") : state == 0 ? TR("ADÁSBAN") : state == 1 ? TR("ÜRESJÁRAT") : TR("ADÁS NINCS");
+    const QString text = state == 6 ? TR("KARBANTARTÁS") : state >= 4 ? TR("VÉSZHELYZET") : state == 0 ? TR("ADÁSBAN") : state == 1 ? TR("ÜRESJÁRAT") : TR("ADÁS NINCS");
     const QColor alarm = theme::stateColor("emergency").isValid() ? theme::stateColor("emergency") : QColor(QStringLiteral("#b4141a"));
-    const QColor col = state == 4 ? alarm : state == 5 ? QColor(Qt::white) : state == 0 ? QColor(QStringLiteral("#e5484d"))
+    const QColor col = state == 6 ? QColor(QStringLiteral("#f5a524")) : state == 4 ? alarm : state == 5 ? QColor(Qt::white) : state == 0 ? QColor(QStringLiteral("#e5484d"))
                      : state == 1 ? QColor(QStringLiteral("#d9a400")) : QColor(QStringLiteral("#6b7280"));
     stationStatus_->setText(text);
     stationStatus_->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; font-weight: 700; letter-spacing: 1px; padding: 2px 8px; border-radius: 3px; }")

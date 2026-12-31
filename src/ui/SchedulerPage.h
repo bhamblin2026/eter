@@ -125,6 +125,10 @@ private:
     QWidget *slotHookBox_ = nullptr;
     QSpinBox *slotHookCount_ = nullptr, *slotHookLen_ = nullptr;
     QCheckBox *slotHookMarked_ = nullptr;
+    QComboBox *slotHookPick_ = nullptr;
+    QSpinBox *slotHookWindow_ = nullptr, *slotHookSkip_ = nullptr;
+    QWidget *slotHookWindowBox_ = nullptr;
+    QCheckBox *slotHookUnique_ = nullptr;
     class QDoubleSpinBox *slotHookFade_ = nullptr;      // a hookok kiúszása (minden hook-ajánlóra: settings hook_fade_ms)
     QComboBox *slotHookSrc_[3] = {};
     void pickHookItem(int which);

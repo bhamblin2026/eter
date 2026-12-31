@@ -223,6 +223,8 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 - Az ütemező csak helyet és jingle-öket választ (`Database::newHookPromo`, `hook_promos` tábla); az elem a „Hook-ajánlók” kategóriába kerül, és ha tegnap óta egy
   playlistben sincs, újra felhasználja. A hangot a `MainWindow::hookTick` készíti (MainWindowHooks.cpp) a sor után ténylegesen következő számokból; új sorrend = új fájl,
   a készenlétben álló lejátszó újratölt, a szóló és az 5 mp-en belül induló sorhoz nem nyúl. Üres `sig`: még csak helyőrző csend, nem mehet adásba.
+- Kiválasztás (0.164.0, 49. séma): `hookPick` 0 a következő számok, 1 véletlenszerűen az ajánló órájából (kevés számnál a következő órából egészül ki), 2 az időablakból
+  (`plannedStart_`); `hookSkip`, `hookUnique`. A sorsolás a `hook_promos.picked` mezőben marad meg: nézésenként ne sorsoljon újra, különben folyton újrakeverne.
 - A hook nem lejátszás: a számok statisztikája és ismétlési szabálya nem változhat tőle.
 - A hook mix pontja a kiúszás kezdete (`hook_fade_ms`, alap 250 ms): az effekt, a záró jingle (vagy effekt híján a következő hook) ekkor indul, a kiúszás alatta fut.
   A jingle-ök és az effekt a saját outro jelölőjüknél adják át.
@@ -258,6 +260,14 @@ A felhasználó döntése (2026-12-25): a szám alakja frissítés után a régi
 `src/ui/PlaylistBar.{h,cpp}`: `toolIcon` (saját ikonmotor, rajzoláskor veszi a téma színeit), `makeTool` (36×36, csak ikon, buborék: név + leírás;
 QSS: `QPushButton[tool="true"]`), `HourBar` (0–23, napválasztó, keskenyen két sor). A playlist feletti gombokra ne kerüljön felirat (`setText`);
 az állapotot az ikon és az `accessibleName` mutatja. `MainWindow::updateHourBar/jumpToHour`: az ugrás csak a nézetet görgeti.
+
+## Reklámblokk-feltöltés, blokkjelzések, felügyelet nélküli indulás (0.163.0)
+
+- Töltelék: `AdPlanner::addFill` a spotok elosztása után; `Spot::fill`, `campaignId = 0` – **nem reklámadás** (nincs `ad_entries` sor), fizetett spot
+  nem marad ki miatta, reklám nélküli blokk üres marad. A zene fix pont előtti kitöltési szabályát nem érinti.
+- A blokkhossz a csoport intró/zárás eleme nélkül értendő (`AdGroup::check`). Jelzés: `MainWindowBlocks.cpp` (késik: 3 percnél több).
+- `core/Unattended`: `<adatbázis>-fut` jelzőfájl (rendes kilépés, SIGTERM, munkamenet vége törli) + `-leallasok.json`. Újraindítás: `--watch`
+  figyelő folyamat; karbantartási módban nem indul (különben végtelen hurok). Karbantartási módban a mentett `ui/mode` nem íródik felül.
 
 ## Kézbesítés
 - Kiadásonként csak a forrás-tarball kell (eter-X.Y.Z-forras.tar.gz); AppImage-et csak külön kérésre (a felhasználó kérése, 2026-12-14, megerősítve 2026-12-25). A táblázat (`docs/Eter-NexGen-osszevetes.xlsx`) továbbra is megy vele.

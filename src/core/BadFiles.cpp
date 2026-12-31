@@ -108,6 +108,12 @@ void init()
     eter::Decoder::setOpenGuard(&guard);
 }
 
+QString peekNewlyAdded()
+{
+    QMutexLocker lk(&g_mutex);
+    return g_new;
+}
+
 QString takeNewlyAdded()
 {
     QMutexLocker lk(&g_mutex);

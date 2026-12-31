@@ -961,7 +961,7 @@ QWidget *SchedulerPage::buildClockPanel()
     slotType_->addItem(TR("Kitöltés a következő fix pontig"), "fill");
     slotType_->addItem(TR("Jegyzet (csak felirat)"), "note");
     slotType_->addItem(TR("Reklámblokk (a Reklám oldalról)"), "ads");
-    slotType_->addItem(TR("Hook-ajánló (a következő számok részletei)"), "hooks");
+    slotType_->addItem(TR("Hook-ajánló (számok részletei)"), "hooks");
     slotType_->setAccessibleName(TR("Az elem típusa"));
     slotCategoryLabel_ = new QLabel(TR("Kategória"));
     slotCategory_ = new QComboBox;
@@ -1025,7 +1025,7 @@ QWidget *SchedulerPage::buildClockPanel()
         slotHookCount_ = new QSpinBox;
         slotHookCount_->setObjectName("slotHookCount");
         slotHookCount_->setRange(1, 5);
-        slotHookCount_->setToolTip(TR("Ennyi, az ajánló után következő szám részlete szól benne"));
+        slotHookCount_->setToolTip(TR("Ennyi szám részlete szól benne"));
         slotHookLen_ = new QSpinBox;
         slotHookLen_->setObjectName("slotHookLen");
         slotHookLen_->setRange(3, 30);
@@ -1051,6 +1051,27 @@ QWidget *SchedulerPage::buildClockPanel()
             slotHookSrc_[k]->setMinimumContentsLength(16);
         }
         hl->addWidget(pair(TR("Hookok száma"), slotHookCount_));
+        slotHookPick_ = new QComboBox;
+        slotHookPick_->setObjectName("slotHookPick");
+        slotHookPick_->addItems({TR("A következő számok"), TR("Véletlenszerűen az órából"), TR("Véletlenszerűen időablakból")});
+        slotHookPick_->setToolTip(TR("A következő számok: az ajánló után sorban. Véletlenszerűen: az ajánló órájának hátralévő számaiból, illetve a megadott időn "
+                                     "belül következőkből sorsol; a kiválasztottak a playlist sorrendjében szólnak."));
+        slotHookWindow_ = new QSpinBox;
+        slotHookWindow_->setObjectName("slotHookWindow");
+        slotHookWindow_->setRange(5, 240);
+        slotHookWindow_->setSingleStep(5);
+        slotHookWindow_->setValue(60);
+        slotHookWindow_->setSuffix(TR(" perc"));
+        slotHookSkip_ = new QSpinBox;
+        slotHookSkip_->setObjectName("slotHookSkip");
+        slotHookSkip_->setRange(0, 10);
+        slotHookSkip_->setToolTip(TR("Az ajánló után rögtön következő ennyi számot nem ajánlja"));
+        slotHookUnique_ = new QCheckBox(TR("egy szám csak egy ajánlóban az órán belül"));
+        slotHookUnique_->setObjectName("slotHookUnique");
+        hl->addWidget(pair(TR("Számok kiválasztása"), slotHookPick_));
+        slotHookWindowBox_ = pair(TR("Időablak"), slotHookWindow_);
+        hl->addWidget(slotHookWindowBox_);
+        hl->addWidget(pair(TR("Kihagyott számok"), slotHookSkip_));
         hl->addWidget(pair(names[0], slotHookSrc_[0]));
         hl->addWidget(pair(names[1], slotHookSrc_[1]));
         hl->addWidget(pair(names[2], slotHookSrc_[2]));
@@ -1067,6 +1088,7 @@ QWidget *SchedulerPage::buildClockPanel()
         connect(slotHookFade_, &QDoubleSpinBox::editingFinished, this, [this] { db_->setSetting("hook_fade_ms", QString::number(qRound(slotHookFade_->value() * 1000))); });
         hl->addWidget(pair(TR("Hook kiúszása"), slotHookFade_));
         hl->addWidget(slotHookMarked_);
+        hl->addWidget(slotHookUnique_);
     }
     fl->addWidget(slotHookBox_);
     auto *row2 = new FlowLayout;
@@ -1879,6 +1901,10 @@ QWidget *SchedulerPage::buildClockPanel()
     connect(slotHookCount_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     connect(slotHookLen_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     connect(slotHookMarked_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
+    connect(slotHookUnique_, &QCheckBox::toggled, this, &SchedulerPage::applySlot);
+    connect(slotHookPick_, &QComboBox::currentIndexChanged, this, &SchedulerPage::applySlot);
+    connect(slotHookWindow_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
+    connect(slotHookSkip_, &QSpinBox::valueChanged, this, &SchedulerPage::applySlot);
     for (int k = 0; k < 3; ++k)
         connect(slotHookSrc_[k], &QComboBox::activated, this, [this, k] {
             if (slotHookSrc_[k]->currentData().toInt() == kPickHookItem) pickHookItem(k);
@@ -2311,6 +2337,11 @@ void SchedulerPage::showSlot()
         slotHookCount_->setValue(s.hookCount);
         slotHookLen_->setValue(s.hookLenS);
         slotHookMarked_->setChecked(s.hookMarkedOnly);
+        slotHookUnique_->setChecked(s.hookUnique);
+        slotHookPick_->setCurrentIndex(s.hookPick);
+        slotHookWindow_->setValue(s.hookWindowMin);
+        slotHookSkip_->setValue(s.hookSkip);
+        slotHookWindowBox_->setVisible(s.hookPick == 2);
         const int src[3] = {s.hookIntro, s.hookSfx, s.hookOutro};
         for (int k = 0; k < 3; ++k) {
             QComboBox *box = slotHookSrc_[k];
@@ -2361,7 +2392,7 @@ void SchedulerPage::showSlot()
         w->setVisible(!isNote && !isAds && s.sweeperCategoryId > 0);
     syncSlotGroups({slotCategory_, slotCount_, slotAdBlock_, slotFixed_, slotEnergyLabel_, slotDrop_, slotSweeper_, slotSweeperDuck_});
     slotTime_->setEnabled(s.fixedOffsetS >= 0);
-    slotHint_->setText(isHooks ? TR("Egyetlen sorként kerül a playlistbe: nyitó jingle, a tényleg utána következő számok részletei effekttel elválasztva, záró jingle. Ha a sorrend változik, "
+    slotHint_->setText(isHooks ? TR("Egyetlen sorként kerül a playlistbe: nyitó jingle, a playlistben utána álló számok részletei effekttel elválasztva, záró jingle. Ha ezek változnak, "
                                     "a program újrakeveri. A részletek helye az elemszerkesztőben jelölhető meg (Hook eleje, Hook vége).")
                        : isAds ? TR("A Reklám oldal blokkhelyének blokkja: a perce a Reklám oldalról jön (óránként más lehet), a kampányok a generáláskor töltődnek bele. "
                                   "Előtte és utána más elem is tehető (időjárás, beszélgetés). Üres blokk helyőrző feliratot kap, és nem szól; kampánnyal újragenerálva megtelik. "
@@ -2426,6 +2457,11 @@ void SchedulerPage::applySlot()
             s.hookCount = slotHookCount_->value();
             s.hookLenS = slotHookLen_->value();
             s.hookMarkedOnly = slotHookMarked_->isChecked();
+            s.hookUnique = slotHookUnique_->isChecked();
+            s.hookPick = std::max(0, slotHookPick_->currentIndex());
+            s.hookWindowMin = slotHookWindow_->value();
+            s.hookSkip = slotHookSkip_->value();
+            slotHookWindowBox_->setVisible(s.hookPick == 2);
             int *src[3] = {&s.hookIntro, &s.hookSfx, &s.hookOutro};
             for (int k = 0; k < 3; ++k)
                 if (const int v = slotHookSrc_[k]->currentData().toInt(); v != kPickHookItem) *src[k] = v;

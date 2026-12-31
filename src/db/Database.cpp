@@ -1002,6 +1002,40 @@ bool Database::open(const QString &path, QString *err)
             }
         v = 47;
     }
+    if (v == 47) {
+        notifyMigrationVersion(v);
+        // 48. séma: reklámblokk célhossz, tűrés és automatikus feltöltés a blokkcsoportoknál.
+        static const char *ddl[] = {"ALTER TABLE ad_groups ADD COLUMN target_s INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE ad_groups ADD COLUMN tol_s INTEGER NOT NULL DEFAULT 5",
+                                    "ALTER TABLE ad_groups ADD COLUMN fill INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE ad_groups ADD COLUMN fill_pos INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE ad_groups ADD COLUMN fill_src TEXT NOT NULL DEFAULT ''", "PRAGMA user_version = 48"};
+        for (const char *s : ddl)
+            if (!q.exec(QString::fromUtf8(s))) {
+                if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+                return false;
+            }
+        v = 48;
+    }
+    if (v == 48) {
+        notifyMigrationVersion(v);
+        // 49. séma: a hook-ajánló számainak kiválasztása (mód, időablak, kihagyás, ismétlés tiltása).
+        static const char *ddl[] = {"ALTER TABLE clock_slots ADD COLUMN hook_pick INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE clock_slots ADD COLUMN hook_window INTEGER NOT NULL DEFAULT 60",
+                                    "ALTER TABLE clock_slots ADD COLUMN hook_skip INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE clock_slots ADD COLUMN hook_uniq INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE hook_promos ADD COLUMN pick INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE hook_promos ADD COLUMN window_min INTEGER NOT NULL DEFAULT 60",
+                                    "ALTER TABLE hook_promos ADD COLUMN skip_n INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE hook_promos ADD COLUMN uniq INTEGER NOT NULL DEFAULT 0",
+                                    "ALTER TABLE hook_promos ADD COLUMN picked TEXT NOT NULL DEFAULT ''", "PRAGMA user_version = 49"};
+        for (const char *s : ddl)
+            if (!q.exec(QString::fromUtf8(s))) {
+                if (err) *err = TR("Az adatbázis frissítése nem sikerült: %1").arg(q.lastError().text());
+                return false;
+            }
+        v = 49;
+    }
     if (migration_.from) finishMigration(before, migStart);
     housekeeping();
     return true;
@@ -1452,6 +1486,36 @@ bool Database::openServer(const sqlsrv::Config &cfg, QString *err)
             && m.exec(QStringLiteral("UPDATE schema_info SET v = '47' WHERE k = 'version'")))
             version = 47;
         else elog::error(QStringLiteral("Adatbázis"), QStringLiteral("47. séma: %1").arg(m.lastError().text()));
+    }
+    if (version == 47) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        static const char *cols[][2] = {{"target_s", "BIGINT NOT NULL DEFAULT 0"}, {"tol_s", "BIGINT NOT NULL DEFAULT 5"},
+                                        {"fill", "BIGINT NOT NULL DEFAULT 0"}, {"fill_pos", "BIGINT NOT NULL DEFAULT 0"},
+                                        {"fill_src", "TEXT NOT NULL DEFAULT ('')"}};
+        bool ok = true;
+        for (const auto &c : cols) {
+            const bool has = m.exec(QStringLiteral("SHOW COLUMNS FROM ad_groups LIKE '%1'").arg(QLatin1String(c[0]))) && m.next();
+            if (ok && !has) ok = m.exec(QStringLiteral("ALTER TABLE ad_groups ADD COLUMN %1 %2").arg(QLatin1String(c[0]), QLatin1String(c[1])));
+        }
+        if (ok && m.exec(QStringLiteral("UPDATE schema_info SET v = '48' WHERE k = 'version'"))) version = 48;
+        else elog::error(QStringLiteral("Adatbázis"), QStringLiteral("48. séma: %1").arg(m.lastError().text()));
+    }
+    if (version == 48) {
+        notifyMigrationVersion(version);
+        QSqlQuery m;
+        static const char *cols[][3] = {{"clock_slots", "hook_pick", "BIGINT NOT NULL DEFAULT 0"}, {"clock_slots", "hook_window", "BIGINT NOT NULL DEFAULT 60"},
+                                        {"clock_slots", "hook_skip", "BIGINT NOT NULL DEFAULT 0"}, {"clock_slots", "hook_uniq", "BIGINT NOT NULL DEFAULT 0"},
+                                        {"hook_promos", "pick", "BIGINT NOT NULL DEFAULT 0"}, {"hook_promos", "window_min", "BIGINT NOT NULL DEFAULT 60"},
+                                        {"hook_promos", "skip_n", "BIGINT NOT NULL DEFAULT 0"}, {"hook_promos", "uniq", "BIGINT NOT NULL DEFAULT 0"},
+                                        {"hook_promos", "picked", "TEXT NOT NULL DEFAULT ('')"}};
+        bool ok = true;
+        for (const auto &c : cols) {
+            const bool has = m.exec(QStringLiteral("SHOW COLUMNS FROM %1 LIKE '%2'").arg(QLatin1String(c[0]), QLatin1String(c[1]))) && m.next();
+            if (ok && !has) ok = m.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3").arg(QLatin1String(c[0]), QLatin1String(c[1]), QLatin1String(c[2])));
+        }
+        if (ok && m.exec(QStringLiteral("UPDATE schema_info SET v = '49' WHERE k = 'version'"))) version = 49;
+        else elog::error(QStringLiteral("Adatbázis"), QStringLiteral("49. séma: %1").arg(m.lastError().text()));
     }
     if (migration_.from && version == kSchemaVersion) finishMigration(before, migStart);
     if (version < kSchemaVersion) {
@@ -3124,11 +3188,15 @@ int Database::newHookPromo(const HookPromo &h, qint64 estimateMs)
         run(q);
     }
     DbQuery q;
-    q.prepare("UPDATE hook_promos SET hook_count = ?, len_s = ?, marked = ?, intro_item = ?, sfx_item = ?, outro_item = ?, sig = '' WHERE item_id = ?");
+    q.prepare("UPDATE hook_promos SET hook_count = ?, len_s = ?, marked = ?, intro_item = ?, sfx_item = ?, outro_item = ?, pick = ?, window_min = ?, skip_n = ?, uniq = ?, picked = '', sig = '' WHERE item_id = ?");
     q.addBindValue(std::clamp(h.count, 1, 5));
     q.addBindValue(std::clamp(h.lenS, 3, 30));
     q.addBindValue(h.markedOnly ? 1 : 0);
     for (int x : {h.introItem, h.sfxItem, h.outroItem}) q.addBindValue(x > 0 ? QVariant(x) : QVariant());
+    q.addBindValue(std::clamp(h.pick, 0, 2));
+    q.addBindValue(std::clamp(h.windowMin, 5, 240));
+    q.addBindValue(std::clamp(h.skip, 0, 10));
+    q.addBindValue(h.unique ? 1 : 0);
     q.addBindValue(id);
     run(q);
     // A teljes hangtár nem töltődik újra: az items() a saját írásokat elemenként veszi át (nagy hangtárnál, szerveren másodpercekig tartana).
@@ -3140,7 +3208,7 @@ QHash<int, HookPromo> Database::hookPromos()
 {
     QHash<int, HookPromo> out;
     DbQuery q;
-    if (!q.exec("SELECT item_id, hook_count, len_s, marked, COALESCE(intro_item, 0), COALESCE(sfx_item, 0), COALESCE(outro_item, 0), sig FROM hook_promos")) return out;
+    if (!q.exec("SELECT item_id, hook_count, len_s, marked, COALESCE(intro_item, 0), COALESCE(sfx_item, 0), COALESCE(outro_item, 0), sig, pick, window_min, skip_n, uniq, picked FROM hook_promos")) return out;
     while (q.next()) {
         HookPromo h;
         h.itemId = q.value(0).toInt();
@@ -3151,9 +3219,23 @@ QHash<int, HookPromo> Database::hookPromos()
         h.sfxItem = q.value(5).toInt();
         h.outroItem = q.value(6).toInt();
         h.sig = q.value(7).toString();
+        h.pick = q.value(8).toInt();
+        h.windowMin = q.value(9).toInt();
+        h.skip = q.value(10).toInt();
+        h.unique = q.value(11).toInt() != 0;
+        h.picked = q.value(12).toString();
         out.insert(h.itemId, h);
     }
     return out;
+}
+
+void Database::setHookPicked(int itemId, const QString &picked)
+{
+    DbQuery q;
+    q.prepare("UPDATE hook_promos SET picked = ? WHERE item_id = ?");
+    q.addBindValue(picked.isNull() ? QStringLiteral("") : picked);
+    q.addBindValue(itemId);
+    run(q);
 }
 
 bool Database::setHookRender(int itemId, const QString &path, qint64 durationMs, const QString &title, const QString &artist, const QString &sig)
@@ -4613,7 +4695,7 @@ QVector<ClockSlot> Database::clockSlots(int clockId)
               "COALESCE(s.fixed_offset_s, -1), c.name, c.kind, c.color, i.title, i.artist, ic.kind, ic.color, s.energy_min, s.energy_max, s.up_to_fit, "
               "s.note_text, COALESCE(s.sweeper_category_id, 0), s.sweeper_duck_db, s.trans, s.backtime, s.own_only, s.hook_count, s.hook_len_s, s.hook_marked, "
               "COALESCE(s.hook_intro_item, -s.hook_intro_category_id, 0), COALESCE(s.hook_sfx_item, -s.hook_sfx_category_id, 0), "
-              "COALESCE(s.hook_outro_item, -s.hook_outro_category_id, 0), COALESCE(s.ad_group_id, 0) "
+              "COALESCE(s.hook_outro_item, -s.hook_outro_category_id, 0), COALESCE(s.ad_group_id, 0), s.hook_pick, s.hook_window, s.hook_skip, s.hook_uniq "
               "FROM clock_slots s LEFT JOIN categories c ON c.id = s.category_id "
               "LEFT JOIN items i ON i.id = s.item_id LEFT JOIN categories ic ON ic.id = i.category_id "
               "WHERE s.clock_id = ? ORDER BY s.position");
@@ -4647,6 +4729,10 @@ QVector<ClockSlot> Database::clockSlots(int clockId)
             s.hookIntro = q.value(26).toInt();
             s.hookSfx = q.value(27).toInt();
             s.hookOutro = q.value(28).toInt();
+            s.hookPick = std::clamp(q.value(30).toInt(), 0, 2);
+            s.hookWindowMin = std::clamp(q.value(31).toInt(), 5, 240);
+            s.hookSkip = std::clamp(q.value(32).toInt(), 0, 10);
+            s.hookUnique = q.value(33).toInt() != 0;
             s.label = TR("Hook-ajánló");
             s.kind = QStringLiteral("jingle");
             s.color = QStringLiteral("#f472b6");
@@ -4695,6 +4781,14 @@ static void bindHooks(DbQuery &q, const ClockSlot &s)
     q.addBindValue(s.type == "ads" && s.adGroupId > 0 ? QVariant(s.adGroupId) : QVariant());      // a reklámblokk csoportja
 }
 // Az adatbázisban a hook-ajánló „note” típusú sor: a slot_type ellenőrzése így nem változik, a régebbi szerkesztő jegyzetnek látja.
+static void bindHookPick(DbQuery &q, const ClockSlot &s)
+{
+    const bool on = s.type == "hooks";
+    q.addBindValue(on ? std::clamp(s.hookPick, 0, 2) : 0);
+    q.addBindValue(std::clamp(s.hookWindowMin, 5, 240));
+    q.addBindValue(on ? std::clamp(s.hookSkip, 0, 10) : 0);
+    q.addBindValue(on && s.hookUnique ? 1 : 0);
+}
 static QString slotDbType(const ClockSlot &s) { return s.type == "hooks" ? QStringLiteral("note") : s.type; }
 
 int Database::addSlot(const ClockSlot &slot)
@@ -4702,8 +4796,8 @@ int Database::addSlot(const ClockSlot &slot)
     DbQuery q;
     q.prepare("INSERT INTO clock_slots (clock_id, position, slot_type, category_id, item_id, item_count, fixed_offset_s, energy_min, energy_max, up_to_fit, "
               "note_text, sweeper_category_id, sweeper_duck_db, trans, backtime, own_only, hook_count, hook_len_s, hook_marked, hook_intro_item, hook_intro_category_id, "
-              "hook_sfx_item, hook_sfx_category_id, hook_outro_item, hook_outro_category_id, ad_group_id) "
-              "VALUES (?, (SELECT p FROM (SELECT COALESCE(MAX(position), 0) + 1 AS p FROM clock_slots WHERE clock_id = ?) x), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+              "hook_sfx_item, hook_sfx_category_id, hook_outro_item, hook_outro_category_id, ad_group_id, hook_pick, hook_window, hook_skip, hook_uniq) "
+              "VALUES (?, (SELECT p FROM (SELECT COALESCE(MAX(position), 0) + 1 AS p FROM clock_slots WHERE clock_id = ?) x), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     q.addBindValue(slot.clockId);
     q.addBindValue(slot.clockId);
     q.addBindValue(slotDbType(slot));
@@ -4721,6 +4815,7 @@ int Database::addSlot(const ClockSlot &slot)
     q.addBindValue(slot.type == "ads" && slot.backtime ? 1 : 0);
     q.addBindValue((slot.type == "category" || slot.type == "fill") && slot.ownOnly ? 1 : 0);
     bindHooks(q, slot);
+    bindHookPick(q, slot);
     if (!run(q)) return 0;
     const int id = q.lastInsertId().toInt();
     if (id && !slot.weights.isEmpty()) setSlotWeights(id, slot.weights);
@@ -4917,9 +5012,14 @@ QVector<AdGroup> Database::adGroups()
     d.introItem = setting("ad_block_intro", "0").toInt();
     d.outroItem = setting("ad_block_outro", "0").toInt();
     d.hardFixed = setting("ad_block_hard", "0") == QLatin1String("1");
+    d.targetS = std::max(0, setting("ad_block_target_s", "0").toInt());
+    d.toleranceS = std::max(0, setting("ad_block_tol_s", "5").toInt());
+    d.fill = setting("ad_block_fill", "0") == QLatin1String("1");
+    d.fillPos = setting("ad_block_fill_pos", "0").toInt();
+    d.fillSources = setting("ad_block_fill_src", "");
     QVector<AdGroup> out{d};
     DbQuery q;
-    if (q.exec("SELECT id, name, color, max_s, max_n, COALESCE(ad_intro_item, 0), COALESCE(ad_outro_item, 0), hard FROM ad_groups ORDER BY id"))
+    if (q.exec("SELECT id, name, color, max_s, max_n, COALESCE(ad_intro_item, 0), COALESCE(ad_outro_item, 0), hard, target_s, tol_s, fill, fill_pos, fill_src FROM ad_groups ORDER BY id"))
         while (q.next()) {
             AdGroup g;
             g.id = q.value(0).toInt();
@@ -4930,6 +5030,11 @@ QVector<AdGroup> Database::adGroups()
             g.introItem = q.value(5).toInt();
             g.outroItem = q.value(6).toInt();
             g.hardFixed = q.value(7).toInt() != 0;
+            g.targetS = q.value(8).toInt();
+            g.toleranceS = q.value(9).toInt();
+            g.fill = q.value(10).toInt() != 0;
+            g.fillPos = q.value(11).toInt();
+            g.fillSources = q.value(12).toString();
             out << g;
         }
     return out;
@@ -4952,12 +5057,17 @@ static void bindAdGroup(DbQuery &q, const AdGroup &g)
     q.addBindValue(g.introItem > 0 ? QVariant(g.introItem) : QVariant());
     q.addBindValue(g.outroItem > 0 ? QVariant(g.outroItem) : QVariant());
     q.addBindValue(g.hardFixed ? 1 : 0);
+    q.addBindValue(std::max(0, g.targetS));
+    q.addBindValue(std::max(0, g.toleranceS));
+    q.addBindValue(g.fill ? 1 : 0);
+    q.addBindValue(std::clamp(g.fillPos, 0, 2));
+    q.addBindValue(g.fillSources.isNull() ? QStringLiteral("") : g.fillSources);
 }
 
 int Database::addAdGroup(const AdGroup &g)
 {
     DbQuery q;
-    q.prepare("INSERT INTO ad_groups (name, color, max_s, max_n, ad_intro_item, ad_outro_item, hard) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    q.prepare("INSERT INTO ad_groups (name, color, max_s, max_n, ad_intro_item, ad_outro_item, hard, target_s, tol_s, fill, fill_pos, fill_src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     bindAdGroup(q, g);
     return run(q) ? q.lastInsertId().toInt() : 0;
 }
@@ -4972,10 +5082,15 @@ void Database::updateAdGroup(const AdGroup &g)
         setSetting("ad_block_intro", QString::number(g.introItem));
         setSetting("ad_block_outro", QString::number(g.outroItem));
         setSetting("ad_block_hard", g.hardFixed ? "1" : "0");
+        setSetting("ad_block_target_s", QString::number(std::max(0, g.targetS)));
+        setSetting("ad_block_tol_s", QString::number(std::max(0, g.toleranceS)));
+        setSetting("ad_block_fill", g.fill ? "1" : "0");
+        setSetting("ad_block_fill_pos", QString::number(g.fillPos));
+        setSetting("ad_block_fill_src", g.fillSources);
         return;
     }
     DbQuery q;
-    q.prepare("UPDATE ad_groups SET name = ?, color = ?, max_s = ?, max_n = ?, ad_intro_item = ?, ad_outro_item = ?, hard = ? WHERE id = ?");
+    q.prepare("UPDATE ad_groups SET name = ?, color = ?, max_s = ?, max_n = ?, ad_intro_item = ?, ad_outro_item = ?, hard = ?, target_s = ?, tol_s = ?, fill = ?, fill_pos = ?, fill_src = ? WHERE id = ?");
     bindAdGroup(q, g);
     q.addBindValue(g.id);
     run(q);
@@ -5075,6 +5190,19 @@ QHash<int, int> Database::adEntryCampaigns(const QVector<int> &entryIds)
     return out;
 }
 
+QHash<int, int> Database::adEntryGroups(const QVector<int> &entryIds)
+{
+    QHash<int, int> out;
+    if (entryIds.isEmpty()) return out;
+    QStringList ids;
+    for (int id : entryIds) ids << QString::number(id);
+    DbQuery q;
+    if (q.exec(QStringLiteral("SELECT a.entry_id, COALESCE(c.ad_group_id, 0) FROM ad_entries a JOIN ad_campaigns c ON c.id = a.campaign_id "
+                              "WHERE a.entry_id IN (%1)").arg(ids.join(QLatin1Char(',')))))
+        while (q.next()) out.insert(q.value(0).toInt(), q.value(1).toInt());
+    return out;
+}
+
 QHash<int, int> Database::adPlayedCounts(qint64 from, qint64 to)
 {
     if (adSource.counts) return adSource.counts(from, to);
@@ -5133,13 +5261,35 @@ QVector<Database::AdBlockInfo> Database::adBlocksOn(const QDate &day)
     if (adSource.blocks) return adSource.blocks(day);
     QVector<AdBlockInfo> out;
     DbQuery q;
-    q.prepare("SELECT p.hour, COALESCE(pe.group_name, ''), COUNT(*), SUM(i.duration_ms) FROM playlist_entries pe "
-              "JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id JOIN items i ON i.id = pe.item_id "
-              "WHERE p.air_date = ? AND pe.aside = 0 GROUP BY p.hour, COALESCE(pe.group_id, -pe.id) ORDER BY p.hour, MIN(pe.position)");
+    q.prepare("SELECT p.hour, COALESCE(pe.group_name, ''), COUNT(*), SUM(i.duration_ms), MIN(COALESCE(c.ad_group_id, 0)), COALESCE(pe.group_id, 0) "
+              "FROM playlist_entries pe JOIN playlists p ON p.id = pe.playlist_id JOIN ad_entries a ON a.entry_id = pe.id JOIN items i ON i.id = pe.item_id "
+              "JOIN ad_campaigns c ON c.id = a.campaign_id "
+              "WHERE p.air_date = ? AND pe.aside = 0 GROUP BY p.hour, COALESCE(pe.group_id, -pe.id), COALESCE(pe.group_id, 0), COALESCE(pe.group_name, '') "
+              "ORDER BY p.hour, MIN(pe.position)");
     q.addBindValue(day.toString(Qt::ISODate));
-    if (run(q))
-        while (q.next())
-            out.push_back(AdBlockInfo{q.value(0).toInt(), q.value(1).toString(), q.value(2).toInt(), q.value(3).toLongLong()});
+    if (!run(q)) return out;
+    QVector<int> blockIds;
+    while (q.next()) {
+        out.push_back(AdBlockInfo{q.value(0).toInt(), q.value(1).toString(), q.value(2).toInt(), q.value(3).toLongLong(),
+                                  q.value(4).toInt(), q.value(3).toLongLong()});
+        blockIds << q.value(5).toInt();
+        out.last().blockId = blockIds.last();
+    }
+    // A blokk teljes hossza: a csoport minden sora, a nyitó és a záró elem nélkül.
+    const QVector<AdGroup> groups = adGroups();
+    for (int k = 0; k < out.size(); ++k) {
+        if (!blockIds[k]) continue;
+        const AdGroup *g = &groups.first();
+        for (const AdGroup &x : groups)
+            if (x.id == out[k].group) g = &x;
+        DbQuery s;
+        s.prepare("SELECT COALESCE(SUM(i.duration_ms), 0) FROM playlist_entries pe JOIN items i ON i.id = pe.item_id "
+                  "WHERE pe.group_id = ? AND pe.aside = 0 AND pe.item_id <> ? AND pe.item_id <> ?");
+        s.addBindValue(blockIds[k]);
+        s.addBindValue(g->introItem);
+        s.addBindValue(g->outroItem);
+        if (run(s) && s.next()) out[k].lengthMs = s.value(0).toLongLong();
+    }
     return out;
 }
 
@@ -5207,7 +5357,8 @@ void Database::updateSlot(const ClockSlot &slot)
     q.prepare("UPDATE clock_slots SET slot_type = ?, category_id = ?, item_id = ?, item_count = ?, fixed_offset_s = ?, "
               "energy_min = ?, energy_max = ?, up_to_fit = ?, note_text = ?, sweeper_category_id = ?, sweeper_duck_db = ?, trans = ?, backtime = ?, own_only = ?, "
               "hook_count = ?, hook_len_s = ?, hook_marked = ?, hook_intro_item = ?, hook_intro_category_id = ?, "
-              "hook_sfx_item = ?, hook_sfx_category_id = ?, hook_outro_item = ?, hook_outro_category_id = ?, ad_group_id = ? WHERE id = ?");
+              "hook_sfx_item = ?, hook_sfx_category_id = ?, hook_outro_item = ?, hook_outro_category_id = ?, ad_group_id = ?, "
+              "hook_pick = ?, hook_window = ?, hook_skip = ?, hook_uniq = ? WHERE id = ?");
     q.addBindValue(slotDbType(slot));
     q.addBindValue(slot.type != "item" && slot.categoryId ? QVariant(slot.categoryId) : QVariant());
     q.addBindValue(slot.type == "item" && slot.itemId ? QVariant(slot.itemId) : QVariant());
@@ -5223,6 +5374,7 @@ void Database::updateSlot(const ClockSlot &slot)
     q.addBindValue(slot.type == "ads" && slot.backtime ? 1 : 0);
     q.addBindValue((slot.type == "category" || slot.type == "fill") && slot.ownOnly ? 1 : 0);
     bindHooks(q, slot);
+    bindHookPick(q, slot);
     q.addBindValue(slot.id);
     run(q);
     setSlotWeights(slot.id, slot.type == "category" ? slot.weights : QVector<QPair<int, int>>());

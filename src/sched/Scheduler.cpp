@@ -1176,6 +1176,10 @@ GenerateResult Scheduler::generateHours(QVector<QDateTime> hours, const QDateTim
                     h.count = slot.hookCount;
                     h.lenS = slot.hookLenS;
                     h.markedOnly = slot.hookMarkedOnly;
+                    h.pick = slot.hookPick;
+                    h.windowMin = slot.hookWindowMin;
+                    h.skip = slot.hookSkip;
+                    h.unique = slot.hookUnique;
                     const Item in = source(slot.hookIntro), fx = slot.hookCount > 1 ? source(slot.hookSfx) : Item(), out = source(slot.hookOutro);
                     h.introItem = in.id;
                     h.sfxItem = fx.id;

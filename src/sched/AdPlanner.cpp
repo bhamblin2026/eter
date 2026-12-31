@@ -6,6 +6,23 @@
 #include <algorithm>
 #include <cmath>
 
+QVector<AdFill> AdFill::parse(const QString &s)
+{
+    QVector<AdFill> out;
+    for (const QString &part : s.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const AdFill f{part.section(QLatin1Char(':'), 0, 0).toInt(), std::max(0, part.section(QLatin1Char(':'), 1, 1).toInt())};
+        if (f.categoryId > 0) out << f;
+    }
+    return out;
+}
+
+QString AdFill::write(const QVector<AdFill> &l)
+{
+    QStringList out;
+    for (const AdFill &f : l) out << QStringLiteral("%1:%2").arg(f.categoryId).arg(f.maxPerBlock);
+    return out.join(QLatin1Char(','));
+}
+
 AdSettings AdSettings::load(Database *db)
 {
     AdSettings s;
@@ -45,15 +62,21 @@ AdPlanner::AdPlanner(Database *db) : db_(db), set_(AdSettings::load(db))
     }
     // Kategóriából válogató kampány: a kategória és az alkategóriái elemei (a további kategóriák szerint is), minden generáláskor frissen,
     // így az új epizód magától sorra kerül.
-    for (const AdCampaign &c : std::as_const(camps_)) {
-        if (!c.categoryId || !c.enabled || pools_.contains(c.categoryId)) continue;
-        QVector<int> &pool = pools_[c.categoryId];
-        for (const Item &it : db->branchItems(c.categoryId)) {
+    auto loadPool = [&](int category) {
+        if (!category || pools_.contains(category)) return;
+        QVector<int> &pool = pools_[category];
+        for (const Item &it : db->branchItems(category)) {
             if (!it.enabled || (it.durationMs <= 0 && !it.path.contains(QLatin1String("://")))) continue;
             pool << it.id;
             items_.insert(it.id, it);
         }
-    }
+    };
+    for (const AdCampaign &c : std::as_const(camps_))
+        if (c.enabled) loadPool(c.categoryId);
+    // A töltőforrások kategóriái is (saját promók, közérdekű közlemények, állomásjelzések).
+    for (const AdGroup &g : std::as_const(groups_))
+        if (g.fill && g.targetS > 0)
+            for (const AdFill &f : AdFill::parse(g.fillSources)) loadPool(f.categoryId);
     if (!pools_.isEmpty()) {
         dayparts_ = Scheduler::daypartStarts(db);
         for (auto it = items_.cbegin(); it != items_.cend(); ++it)
@@ -291,7 +314,65 @@ QVector<AdBlockPlan> AdPlanner::planHour(const QDateTime &hour, const QSet<int> 
             auto rank = [](int p) { return p == 1 ? 0 : p == 2 ? 2 : 1; };
             return rank(pos.value(x.campaignId)) < rank(pos.value(y.campaignId));
         });
+    addFill(blocks, hour, unavailable);
     if (!keepEmpty)
         blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [](const AdBlockPlan &b) { return b.spots.isEmpty(); }), blocks.end());
     return blocks;
+}
+
+// Töltelék a célhosszig: a reklámok elosztása után, a forrásokból fontossági sorrendben (amíg az elsőből fér, onnan).
+// Fizetett spot nem marad ki miatta, és az üres (kampány nélküli) blokk üres marad. A töltelék nem reklámadás.
+void AdPlanner::addFill(QVector<AdBlockPlan> &blocks, const QDateTime &hour, const QSet<int> &unavailable)
+{
+    const int airDay = Item::dayKey(hour.date()), h = hour.time().hour();
+    for (AdBlockPlan &b : blocks) {
+        const AdGroup &g = group(b.group);
+        if (!g.fill || g.targetS <= 0 || b.spots.isEmpty()) continue;
+        const qint64 target = qint64(g.targetS) * 1000, tol = qint64(g.toleranceS) * 1000,
+                     limit = std::min<qint64>(target + tol, qint64(g.maxBlockS) * 1000 + tol);
+        const QDateTime at = hour.addSecs(b.minute * 60);
+        QSet<int> in;
+        for (const AdBlockPlan::Spot &x : std::as_const(b.spots)) in.insert(x.itemId);
+        QVector<AdBlockPlan::Spot> extra;
+        qint64 len = b.lengthMs();
+        for (const AdFill &f : AdFill::parse(g.fillSources)) {
+            int used = 0;
+            while (len < target - tol && (!f.maxPerBlock || used < f.maxPerBlock)) {
+                AdCampaign pick;
+                pick.categoryId = f.categoryId;
+                int chosen = 0;
+                for (int id : poolOrder(pick, at)) {
+                    const Item it = items_.value(id);
+                    if (in.contains(id) || unavailable.contains(id) || !it.validAt(airDay, h * 60 + b.minute)) continue;
+                    if (it.airMs() <= 0 || len + it.airMs() > limit) continue;
+                    chosen = id;
+                    break;
+                }
+                if (!chosen) break;                  // ebből a forrásból már semmi nem fér be: jön a következő
+                const qint64 ms = items_.value(chosen).airMs();
+                extra.push_back(AdBlockPlan::Spot{chosen, 0, ms, true});
+                in.insert(chosen);
+                uses_[chosen] << at.toSecsSinceEpoch();
+                len += ms;
+                ++used;
+            }
+        }
+        if (extra.isEmpty()) continue;
+        if (g.fillPos == 1) {
+            b.spots = extra + b.spots;
+        } else if (g.fillPos == 2 && b.spots.size() > 1) {
+            // A reklámok közötti hézagokba, egyenletesen; az első és az utolsó spot a helyén marad.
+            QVector<AdBlockPlan::Spot> mixed;
+            const int gaps = int(b.spots.size()) - 1, n = int(extra.size());
+            int next = 0;
+            for (int k = 0; k < b.spots.size(); ++k) {
+                mixed << b.spots[k];
+                if (k < gaps)
+                    for (const int upTo = (n * (k + 1) + gaps - 1) / gaps; next < upTo; ++next) mixed << extra[next];
+            }
+            b.spots = mixed;
+        } else {
+            b.spots += extra;
+        }
+    }
 }

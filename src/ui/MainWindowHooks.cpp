@@ -18,6 +18,9 @@
 #include <QFile>
 #include <QMutex>
 #include <QPointer>
+#include <QRandomGenerator>
+
+#include <algorithm>
 
 #include <cmath>
 #include <thread>
@@ -26,6 +29,8 @@ namespace {
 
 constexpr int kAhead = 60;                  // ennyi sorral előre készülnek el
 constexpr int kSongsWithin = 40;            // ennyi soron belül keresi a következő számokat
+constexpr int kSongsFar = 400;              // a véletlenszerű módoknál ennyi soron belül
+constexpr qint64 kWindowSlackMs = 300000;   // a már kiválasztott szám ennyivel csúszhat ki az időablakból
 constexpr qint64 kFreezeMs = 5000;          // ennyivel a kezdése előtt már nem cseréli le
 
 // Egy darab a keverésben: jingle vagy effekt (a jelölőivel), illetve egy szám részlete.
@@ -54,20 +59,64 @@ struct MainWindow::HookWork {
 
 QString MainWindow::hookDir() const { return station::dataDir() + QStringLiteral("/hooks"); }
 
-// A sor után következő számok, amelyek részlete az ajánlóba kerül.
-QVector<const MainWindow::Row *> MainWindow::hookSongs(int row, const HookPromo &h) const
+// Az ajánlóba kerülő számok, a playlist sorrendjében. Alapból a sor után következő számok; a véletlenszerű módok az ajánló órájából,
+// illetve a kezdése utáni időablakból sorsolnak. A korábbi sorsolás (h.picked) megmarad, amíg a szám a helyén van.
+QVector<const MainWindow::Row *> MainWindow::hookSongs(int row, const HookPromo &h, const QSet<int> &taken) const
 {
-    QVector<const Row *> out;
+    const int key = rows_[row].playlistKey;
+    const QDateTime from = plannedStart_.value(rows_[row].id);
+    const qint64 window = h.windowMin * 60000LL;
+    QVector<const Row *> pool, spare;      // pool: ebből sorsol; spare: a határon túliak (csak tartalék, illetve a már kiválasztottak)
     QSet<int> seen;
-    const int end = std::min<int>(int(rows_.size()), row + 1 + kSongsWithin);
-    for (int i = row + 1; i < end && out.size() < h.count; ++i) {
+    int skipped = 0, nextKey = -1;
+    qint64 ahead = rowAirMs(rows_[row]);
+    const int end = std::min<int>(int(rows_.size()), row + 1 + (h.pick ? kSongsFar : kSongsWithin));
+    for (int i = row + 1; i < end; ++i) {
         const Row &r = rows_[i];
-        if (!r.live() || r.overlay || r.item.kind != QLatin1String("music") || seen.contains(r.item.id)) continue;
+        if (!r.live() || r.overlay) continue;
+        const QDateTime at = plannedStart_.value(r.id);
+        const qint64 dt = from.isValid() && at.isValid() ? from.msecsTo(at) : ahead;
+        ahead += rowAirMs(r);
+        if (r.item.kind != QLatin1String("music") || seen.contains(r.item.id)) continue;
         if (!r.item.hasAudioFile() || missingItems_.contains(r.item.id) || r.item.airMs() < 20000) continue;
         if (h.markedOnly && !r.item.hasHook()) continue;
         seen.insert(r.item.id);
-        out << &r;
+        if (skipped < h.skip) {
+            ++skipped;
+            continue;
+        }
+        if (h.unique && taken.contains(r.item.id)) continue;
+        if (h.pick == 1) {
+            if (r.playlistKey == key) {
+                pool << &r;
+            } else {
+                // Ha az órában nincs elég szám, a következő órából egészül ki.
+                if (nextKey < 0) nextKey = r.playlistKey;
+                if (r.playlistKey != nextKey) break;
+                spare << &r;
+            }
+        } else if (h.pick == 2) {
+            if (dt > window + kWindowSlackMs) break;
+            (dt <= window ? pool : spare) << &r;
+        } else {
+            pool << &r;
+            if (pool.size() >= h.count) break;
+        }
     }
+    if (!h.pick) return pool;
+    QVector<const Row *> out;
+    for (const QString &id : h.picked.split(QLatin1Char(','), Qt::SkipEmptyParts))
+        for (const QVector<const Row *> *list : {&pool, &spare})
+            for (const Row *r : *list)
+                if (out.size() < h.count && r->item.id == id.toInt() && !out.contains(r)) out << r;
+    QVector<const Row *> rest;
+    for (const Row *r : pool)
+        if (!out.contains(r)) rest << r;
+    while (out.size() < h.count && !rest.isEmpty()) out << rest.takeAt(int(QRandomGenerator::global()->bounded(int(rest.size()))));
+    if (h.pick == 1)
+        for (int k = 0; k < spare.size() && out.size() < h.count; ++k)
+            if (!out.contains(spare[k])) out << spare[k];
+    std::sort(out.begin(), out.end());     // mind a rows_ eleme: a cím szerinti sorrend a playlist sorrendje
     return out;
 }
 
@@ -103,10 +152,28 @@ void MainWindow::hookTick()
         if (r.item.categoryId != cat || done.contains(r.item.id)) continue;
         done.insert(r.item.id);
         if (promos.isEmpty()) promos = db_->hookPromos();
-        const auto spec = promos.constFind(r.item.id);
+        auto spec = promos.constFind(r.item.id);
         if (spec == promos.cend()) continue;               // kézzel ebbe a kategóriába tett elem
         const int id = r.id;
-        const QVector<const Row *> songs = hookSongs(i, *spec);
+        QSet<int> taken;
+        if (spec->unique)
+            for (int k = 0; k < i; ++k) {      // az óra korábbi ajánlóiban szereplő számok
+                if (rows_[k].playlistKey != r.playlistKey || rows_[k].item.categoryId != cat || rows_[k].item.id == r.item.id) continue;
+                const auto other = promos.constFind(rows_[k].item.id);
+                if (other == promos.cend()) continue;
+                for (const QString &x : other->picked.split(QLatin1Char(','), Qt::SkipEmptyParts)) taken.insert(x.toInt());
+            }
+        const QVector<const Row *> songs = hookSongs(i, *spec, taken);
+        if (!songs.isEmpty()) {
+            QStringList ids;
+            for (const Row *s : songs) ids << QString::number(s->item.id);
+            const QString picked = ids.join(QLatin1Char(','));
+            if (picked != spec->picked) {
+                db_->setHookPicked(r.item.id, picked);
+                promos[r.item.id].picked = picked;
+                spec = promos.constFind(r.item.id);
+            }
+        }
         const qint64 left = i == first ? onAirLeftMs() : -1;
         const bool soon = left >= 0 && left < kFreezeMs;
         if (songs.isEmpty()) {

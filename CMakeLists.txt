@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.162.0 LANGUAGES C CXX)
+project(eter VERSION 0.164.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -97,7 +97,7 @@ add_executable(eter
     src/midi/MidiIn.cpp
     src/midi/MidiControl.cpp
     src/ember/EmberClient.cpp src/ember/ConsoleControl.cpp src/ui/MainWindowConsole.cpp src/ui/SettingsConsole.cpp src/ui/ConsoleDialogs.cpp src/ui/MainWindowProgram.cpp src/ui/ProgramDialog.cpp
-    src/core/ScreenGuard.cpp src/core/DayPlan.cpp src/core/LogImport.cpp src/ui/MainWindowLocks.cpp src/ui/MainWindowStart.cpp src/ui/MainWindowEmergency.cpp src/ui/Access.cpp src/ui/AccessDialogs.cpp src/ui/MainWindowAccess.cpp src/ui/MainWindowBuses.cpp src/core/CartNumbers.cpp src/core/CartRotation.cpp src/ui/CartDialog.cpp src/ui/MainWindowRotation.cpp src/ui/IntroCheckDialog.cpp src/ui/NumbersDialog.cpp src/ui/SettingsNumbers.cpp src/ui/MainWindowNumbers.cpp src/ui/SettingsBuses.cpp src/ui/BusMeters.cpp src/core/BusConfig.cpp src/ui/SettingsAccess.cpp src/core/Station.cpp src/ui/EmergencyPlayout.cpp src/ui/SettingsEmergency.cpp src/ui/DayLogDialogs.cpp src/ui/LogImportDialog.cpp
+    src/core/ScreenGuard.cpp src/core/DayPlan.cpp src/core/LogImport.cpp src/ui/MainWindowLocks.cpp src/ui/MainWindowStart.cpp src/ui/MainWindowUnattended.cpp src/ui/MainWindowProgress.cpp src/ui/MainWindowBlocks.cpp src/ui/AdFillEditor.cpp src/ui/AirProgress.cpp src/ui/MainWindowEmergency.cpp src/ui/Access.cpp src/ui/AccessDialogs.cpp src/ui/MainWindowAccess.cpp src/ui/MainWindowBuses.cpp src/core/CartNumbers.cpp src/core/CartRotation.cpp src/ui/CartDialog.cpp src/ui/MainWindowRotation.cpp src/ui/IntroCheckDialog.cpp src/ui/NumbersDialog.cpp src/ui/SettingsNumbers.cpp src/ui/MainWindowNumbers.cpp src/ui/SettingsBuses.cpp src/ui/BusMeters.cpp src/core/BusConfig.cpp src/ui/SettingsAccess.cpp src/core/Station.cpp src/ui/EmergencyPlayout.cpp src/ui/SettingsEmergency.cpp src/ui/DayLogDialogs.cpp src/ui/LogImportDialog.cpp
     src/ui/PlaylistTable.cpp
     src/ui/SchedulerPage.cpp
     src/ui/SchedulerWeights.cpp
@@ -139,6 +139,7 @@ add_executable(eter
     src/core/CrashReport.cpp
     src/core/Diag.cpp
     src/core/Autostart.cpp
+    src/core/Unattended.cpp
     src/core/ExternalEditor.cpp
     src/core/StationTime.cpp src/core/Secrets.cpp src/core/ErrorLog.cpp
     src/core/BadFiles.cpp

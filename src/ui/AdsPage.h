@@ -65,6 +65,7 @@ public:
 signals:
     void message(const QString &text);
     void regenerateRequested();           // a kampány vagy a blokkhelyek változtak: a jövőbeli órák újragenerálhatók
+    void blockActivated(int playlistGroup);   // a nap egyik blokkjára kattintottak
 private:
     QWidget *buildCampaigns();
     QWidget *buildPlaces();
@@ -138,6 +139,8 @@ private:
     QHash<int, QVector<int>> places_;
     int shownDay_ = -1;
     QSpinBox *maxLen_ = nullptr, *maxN_ = nullptr;
+    class AdFillEditor *fillEditor_ = nullptr;
+    class QLabel *blockSummary_ = nullptr;
     QComboBox *intro_ = nullptr, *outro_ = nullptr;
     QCheckBox *onePerClient_ = nullptr, *onePerSector_ = nullptr, *carry_ = nullptr, *hard_ = nullptr;
     QSpinBox *maxDelay_ = nullptr;

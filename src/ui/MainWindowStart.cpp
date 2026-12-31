@@ -242,7 +242,7 @@ MainWindow::StartPoint MainWindow::startPoint() const
 void MainWindow::checkStartPoint()
 {
     const QString how = QSettings().value(QStringLiteral("start/playlist"), QStringLiteral("auto")).toString();
-    if (how == QLatin1String("first") || programResume_) return;
+    if (maintenance_ || how == QLatin1String("first") || programResume_) return;
     startAsk_ = true;
     QTimer::singleShot(1000, this, [this, how] {
         const StartPoint at = playoutHeld_ || programResume_ || onAirPlayer() >= 0 ? StartPoint{} : startPoint();

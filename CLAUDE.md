@@ -90,6 +90,12 @@ egy ideiglenes mappa legyen, hogy a felhasználó adatai ne keveredjenek.
 - A sima „automatikus kitöltés” nem vesz ki dalt a listából.
 Minden kiadás előtt: `sh scripts/check_fix_fill.sh` (kilépési kód 0). Zárolásnál, importnál és minden új funkciónál is hibátlannak kell maradnia.
 
+## Az automatikus csere korlátja és visszavétele (0.166.1, bejelentett hiba)
+A fenti szabály „egy-két dalt” fix pontonként ÖSSZESEN jelent, nem körönként: az `autoAdjustFixes` a `planAdjust`-nak a maradék keretet adja
+(`swapBudget` = 2 − `autoRemovedSongs`), és hiánynál csak olyan kivételt enged, amellyel az idő rendbe jön. Hiánynál a kitöltés előtt a
+`restoreAdjusted` veszi vissza a korábban kivett számokat. A kézi igazító ablakra (`swapBudget` < 0) a korlát nem vonatkozik; a tiszta
+(beszúrás nélküli) rövidítés túllógásnál korlátlan.
+
 ## Zárolás, változatok, logimport (0.138.0)
 - Kézi playlist-módosítás csak `LockGate`-en át (`MainWindowLocks.cpp`); a program saját művelete `++lockPass_ … --lockPass_` közé kerül, hogy ne nyisson ablakot adás közben.
 - Távoli művelet előtt `lockProblem()`; a zárolt rész csak a stúdióban oldható fel. Automatika: `rowLock(row)` ≠ 0 → nem marad ki, nem cserélődik.
@@ -278,3 +284,17 @@ az állapotot az ikon és az `accessibleName` mutatja. `MainWindow::updateHourBa
 - A `playlists.hour` és a playlist-kulcs utolsó két jegye óraszám a napon belül (slot), nem a faliórán látott óra: ősszel 0–24. Átváltás: `slotOf`, `slotHour`, `slotStart`, `slotName`,
   `keyStart`. Az óraséma (`clockAt`) a faliórás órát várja.
 - Próba: `ETER_DST_TEST=mappa` (`ETER_DST_SPRING`, `ETER_DST_RULES`, `ETER_DST_TZ`, `ETER_DST_SHOT`).
+
+## Böngészős stúdió: Napló és Riportok (0.165.0)
+`resources/remote/log.js` (a két oldal, saját szótárral) + `src/ui/MainWindowWebLog.cpp` (lekérdezések: `hours`, `hour`, `report`,
+`ads`; parancsok: `dins`, `dmove`, `ddel`, `dswap`, `dundo`). A szerkesztés a `dayOps_`-t hívja, mint a „Generált napok” és a
+távoli szerkesztő: ugyanaz a zárolás és visszavonás (`undoWho_`: eszközönként). A riportokhoz `remotectl::Reports` jog kell.
+A CSV a böngészőben készül; a képletnek látszó cella aposztrófot kap. A CSP nem enged beágyazott stílust vagy szkriptet.
+
+## Böngészős stúdió: Ütemezés (0.166.0)
+- Oldal: `resources/remote/sched.js` (a log.js kezeli az oldalváltást); program oldal: `src/ui/MainWindowWebSchedule.cpp`. Jog: `Schedule` („Ütemezés”), eszközönként.
+- Ugyanazokat a Database-műveleteket hívja, mint a stúdió. A sémaelem mezőinek szabályai a `SchedulerPage::applySlot` és az `applySlotJson` helyen vannak: **ha az egyik változik (új mező, új típus), a másikat és a `slotJson`/`FIELDS` listát is át kell írni.**
+- A sémaelem kiírt alakját a `SchedulerPage::slotTexts` adja a stúdiónak és a böngészőnek is.
+- Mentés csak a lekérdezéskor kapott `rev` egyezésekor; a visszavonás csak a legutóbbi böngészős ütemezés-lépésre, és csak ha azóta semmi nem változtatta meg. A séma törlése nem vonható vissza.
+- Csak a stúdióban: szabályok, arányok, beszórás, rács-időszakok, új rács, hook kiúszási ideje.
+- Próba: `/tmp/h/wl2.cpp` + `wl2.py` (igazi headless Chrome).

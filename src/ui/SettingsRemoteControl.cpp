@@ -65,7 +65,7 @@ QString ago(qint64 ms)
 
 // A jogok jelölőnégyzetei (párosításkor és a Jogok… ablakban).
 struct RightsBoxes {
-    QCheckBox *view, *playlist, *live, *stop, *mic, *self, *vt, *direct;
+    QCheckBox *view, *playlist, *live, *stop, *mic, *self, *vt, *direct, *reports, *schedule;
     explicit RightsBoxes(QVBoxLayout *v, int rights)
     {
         view = new QCheckBox(TR("Nézés (most szól, playlist, keresés a hangtárban)"));
@@ -81,6 +81,12 @@ struct RightsBoxes {
         vt->setObjectName("rightVt");
         direct = new QCheckBox(TR("A voice trackjéhez nem kell jóváhagyás"));
         direct->setObjectName("rightVtDirect");
+        reports = new QCheckBox(TR("Riportok (játszási napló és reklám adásigazolás a böngészőben)"));
+        reports->setObjectName("rightReports");
+        reports->setChecked(rights & Reports);
+        schedule = new QCheckBox(TR("Ütemezés (heti rács, playlistek generálása és órasémák a böngészőben)"));
+        schedule->setObjectName("rightSchedule");
+        schedule->setChecked(rights & Schedule);
         vt->setChecked(rights & (Vt | VtDirect));
         direct->setChecked(rights & VtDirect);
         view->setChecked(rights & View);
@@ -89,10 +95,10 @@ struct RightsBoxes {
         stop->setChecked(rights & Stop);
         mic->setChecked(rights & (Mic | MicSelf));
         self->setChecked(rights & MicSelf);
-        for (QCheckBox *c : {view, playlist, live, stop, mic, self, vt, direct}) v->addWidget(c);
+        for (QCheckBox *c : {view, playlist, live, stop, schedule, reports, mic, self, vt, direct}) v->addWidget(c);
         // Nézés nélkül a vezérlés nem használható; aki csak beszélni jön, annak viszont nem kell. Az önálló megnyitás a mikrofon joga.
         auto sync = [this] {
-            const bool needs = playlist->isChecked() || live->isChecked() || stop->isChecked() || !(mic->isChecked() || vt->isChecked());
+            const bool needs = playlist->isChecked() || live->isChecked() || stop->isChecked() || reports->isChecked() || schedule->isChecked() || !(mic->isChecked() || vt->isChecked());
             if (needs) view->setChecked(true);
             view->setEnabled(!needs);
             if (!mic->isChecked()) self->setChecked(false);
@@ -100,14 +106,14 @@ struct RightsBoxes {
             if (!vt->isChecked()) direct->setChecked(false);
             direct->setEnabled(vt->isChecked());
         };
-        for (QCheckBox *c : {playlist, live, stop, mic, vt}) QObject::connect(c, &QCheckBox::toggled, view, sync);
+        for (QCheckBox *c : {playlist, live, stop, schedule, reports, mic, vt}) QObject::connect(c, &QCheckBox::toggled, view, sync);
         sync();
     }
     int value() const
     {
         return (view->isChecked() ? View : 0) | (playlist->isChecked() ? Playlist : 0) | (live->isChecked() ? Live : 0) | (stop->isChecked() ? Stop : 0)
                | (mic->isChecked() ? Mic : 0) | (self->isChecked() ? MicSelf : 0)
-               | (vt->isChecked() ? Vt : 0) | (direct->isChecked() ? VtDirect : 0);
+               | (vt->isChecked() ? Vt : 0) | (direct->isChecked() ? VtDirect : 0) | (reports->isChecked() ? Reports : 0) | (schedule->isChecked() ? Schedule : 0);
     }
 };
 

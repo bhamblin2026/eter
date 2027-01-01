@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.164.0 LANGUAGES C CXX)
+project(eter VERSION 0.166.1 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -86,7 +86,7 @@ add_executable(eter
     src/ui/MainWindowShortcuts.cpp
     src/ui/SettingsShortcuts.cpp
     src/ui/CommandPalette.cpp
-    src/net/SelfCert.cpp src/net/MicServer.cpp src/net/RemoteMic.cpp src/net/RemoteVt.cpp src/ui/MainWindowVt.cpp src/ui/VtInboxDialog.cpp src/ui/MainWindowRemoteMic.cpp src/ui/SettingsRemoteMic.cpp src/ui/RemoteMicPanel.cpp
+    src/net/SelfCert.cpp src/net/MicServer.cpp src/net/RemoteMic.cpp src/net/RemoteVt.cpp src/ui/MainWindowVt.cpp src/ui/VtInboxDialog.cpp src/ui/MainWindowRemoteMic.cpp src/ui/MainWindowWebLog.cpp src/ui/MainWindowWebSchedule.cpp src/ui/SettingsRemoteMic.cpp src/ui/RemoteMicPanel.cpp
     src/ui/SettingsTransfer.cpp
     src/net/RemoteControl.cpp
     src/ui/MainWindowRemote.cpp

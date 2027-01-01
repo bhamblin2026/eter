@@ -18,6 +18,9 @@ class QTimeEdit;
 class QTableView;
 class LibraryModel;
 
+// Az óraséma egy sorának kiírt alakja (a stúdió táblázata és a böngészős Ütemezés oldal ugyanezt mutatja).
+struct SlotText { QString timing, kind, source, estimate, trans, start; };
+
 class SchedulerPage : public QWidget {
     Q_OBJECT
 public:
@@ -31,6 +34,9 @@ public:
     using Generator = std::function<bool(const QVector<QDateTime> &hours, bool replace, GenerateResult *result, FlowStats *flow)>;
     void setGenerator(Generator g) { generator_ = std::move(g); }
     void rowRenumbered(const QString &table, int before, int now);
+    QVector<SlotText> slotTexts(const QVector<ClockSlot> &list, qint64 *totalMs);
+    void externalChange();          // a rácsot vagy egy sémát kívülről (böngészőből) módosították: a kijelölés megmarad
+    QString generateForWeb(const QVector<QDateTime> &hours, bool replace);   // a megadott órák; az összegzés szövegét adja
     void refreshFixSettings();      // a fix pontok igazításának beállításai kívülről változtak
 
 signals:

@@ -521,6 +521,23 @@ void SchedulerPage::assignSelection(int clockId)
 
 QString SchedulerPage::generateInfo() const { return genInfo_->text(); }
 
+QString SchedulerPage::generateForWeb(const QVector<QDateTime> &hours, bool replace)
+{
+    avgReady_ = false;
+    const GenerateResult r = scheduler_->generateHours(hours, eter::now(), replace);
+    reportGenerated(r, Scheduler::keyOf(hours.first()));
+    return genInfo_->text();
+}
+
+void SchedulerPage::externalChange()
+{
+    const int clock = currentClockId();
+    const int slot = slots_.value(currentSlotRow()).id;
+    reloadGrid();
+    reloadClocks(clock);
+    if (slot) reloadSlots(slot);
+}
+
 void SchedulerPage::generateNow()
 {
     if (!db_->hasWeekGrid() && !ExternalPlaylists(db_).enabled()) {
@@ -1997,7 +2014,7 @@ qint64 SchedulerPage::slotAvgMs(const ClockSlot &s) const
     return categoryAvgMs_.value(own ? -s.categoryId : s.categoryId, 0);
 }
 
-void SchedulerPage::reloadSlots(int selectSlotId)
+QVector<SlotText> SchedulerPage::slotTexts(const QVector<ClockSlot> &list, qint64 *totalMs)
 {
     if (!avgReady_) {
         // Ugyanaz a készlet, amelyből az ütemező válogat: a fő és a további kategóriák szerint is, az alkategóriákkal együtt.
@@ -2028,18 +2045,11 @@ void SchedulerPage::reloadSlots(int selectSlotId)
         }
         avgReady_ = true;
     }
-    loading_ = true;
-    const int clockId = currentClockId();
-    slots_ = clockId ? db_->clockSlots(clockId) : QVector<ClockSlot>();
-    slotTable_->setRowCount(slots_.size());
+    QVector<SlotText> out;
     qint64 total = 0;
-    bool hasFill = false;
-    int selectRow = -1;
-    QFont mono(theme::baseFamily());
-    mono.setPixelSize(12);
     // Becsült kezdési idő soronként (az óra elejétől): fix pontnál a fix idő, különben az előző elem becsült vége.
     // A reklámblokk perce a Reklám oldal alapbeosztásából (az első olyan óra blokkhelyei), hossza becslés.
-    QVector<qint64> startEst(slots_.size(), -1);
+    QVector<qint64> startEst(list.size(), -1);
     const QVector<AdGroup> adGroups = db_->adGroups();
     auto adLenOf = [&](const ClockSlot &s) {
         int sec = adGroups.first().maxBlockS;
@@ -2059,9 +2069,9 @@ void SchedulerPage::reloadSlots(int selectSlotId)
                 if (!placesOf.contains(it.key())) placesOf.insert(it.key(), it.value());
         }
         for (QVector<int> &p : placesOf) std::sort(p.begin(), p.end());
-        QVector<qint64> fixedAt(slots_.size(), -1);
-        for (int r = int(slots_.size()) - 1; r >= 0; --r) {
-            const ClockSlot &s = slots_[r];
+        QVector<qint64> fixedAt(list.size(), -1);
+        for (int r = int(list.size()) - 1; r >= 0; --r) {
+            const ClockSlot &s = list[r];
             if (s.type == "ads") {
                 const int idx = s.count - 1;
                 const QVector<int> places = placesOf.value(s.adGroupId);
@@ -2070,7 +2080,7 @@ void SchedulerPage::reloadSlots(int selectSlotId)
                 qint64 st = qint64(places[idx]) * 60000;
                 if (s.backtime) {
                     qint64 end = 3600000;
-                    for (int n = r + 1; n < slots_.size(); ++n)
+                    for (int n = r + 1; n < list.size(); ++n)
                         if (fixedAt[n] >= 0) { end = fixedAt[n]; break; }
                     st = std::max<qint64>(0, end - adLen);
                 }
@@ -2081,8 +2091,8 @@ void SchedulerPage::reloadSlots(int selectSlotId)
         }
         qint64 t = 0;
         bool known = true;
-        for (int r = 0; r < slots_.size(); ++r) {
-            const ClockSlot &s = slots_[r];
+        for (int r = 0; r < list.size(); ++r) {
+            const ClockSlot &s = list[r];
             if (s.type == "note") continue;
             if (fixedAt[r] >= 0) { t = fixedAt[r]; known = true; }
             if (known) startEst[r] = t;
@@ -2090,14 +2100,14 @@ void SchedulerPage::reloadSlots(int selectSlotId)
             else if (s.type == "ads") t += (fixedAt[r] >= 0 ? adLenOf(s) : 0);
             else if (s.type == "fill" || s.upToFit) {
                 qint64 next = 3600000;
-                for (int n = r + 1; n < slots_.size(); ++n)
+                for (int n = r + 1; n < list.size(); ++n)
                     if (fixedAt[n] >= 0) { next = fixedAt[n]; break; }
                 t = std::max(t, next);
             } else t += slotAvgMs(s) * s.count;
         }
     }
-    for (int r = 0; r < slots_.size(); ++r) {
-        const ClockSlot &s = slots_[r];
+    for (int r = 0; r < list.size(); ++r) {
+        const ClockSlot &s = list[r];
         QString timing = TR("folytatólagos");
         if (s.fixedOffsetS >= 0)
             timing = TR("fix :%1:%2").arg(s.fixedOffsetS / 60, 2, 10, QLatin1Char('0')).arg(s.fixedOffsetS % 60, 2, 10, QLatin1Char('0'));
@@ -2118,7 +2128,6 @@ void SchedulerPage::reloadSlots(int selectSlotId)
         } else if (s.type == "fill") {
             source = TR("Kitöltés: %1").arg(s.label);
             estimate = TR("változó");
-            hasFill = true;
         } else if (s.type == "hooks") {
             source = TR("Hook-ajánló: %1 szám").arg(s.hookCount);
             QStringList parts;
@@ -2154,9 +2163,28 @@ void SchedulerPage::reloadSlots(int selectSlotId)
             trans = (s.trans.drop == 1 ? TR("soha nem marad ki") : TR("elsőként marad ki")) + (trans.isEmpty() ? QString() : QStringLiteral(" · ") + trans);
         total += ms;
         const QString startText = startEst[r] >= 0 ? QStringLiteral("~") + formatMs(startEst[r]) : QStringLiteral("—");
-        const QString cells[7] = {QString::number(r + 1), timing, kindLabel(s.kind), source, estimate,
-                                  trans,
-                                  s.type == "note" ? QString() : startText};
+        out.push_back({timing, kindLabel(s.kind), source, estimate, trans, s.type == "note" ? QString() : startText});
+    }
+    if (totalMs) *totalMs = total;
+    return out;
+}
+
+void SchedulerPage::reloadSlots(int selectSlotId)
+{
+    loading_ = true;
+    const int clockId = currentClockId();
+    slots_ = clockId ? db_->clockSlots(clockId) : QVector<ClockSlot>();
+    slotTable_->setRowCount(slots_.size());
+    qint64 total = 0;
+    const QVector<SlotText> texts = slotTexts(slots_, &total);
+    const bool hasFill = std::any_of(slots_.cbegin(), slots_.cend(), [](const ClockSlot &s) { return s.type == "fill"; });
+    int selectRow = -1;
+    QFont mono(theme::baseFamily());
+    mono.setPixelSize(12);
+    for (int r = 0; r < slots_.size(); ++r) {
+        const ClockSlot &s = slots_[r];
+        const SlotText &x = texts[r];
+        const QString cells[7] = {QString::number(r + 1), x.timing, x.kind, x.source, x.estimate, x.trans, x.start};
         for (int c = 0; c < 7; ++c) {
             auto *item = new QTableWidgetItem(cells[c]);
             if (c == 0 || c == 1 || c == 4 || c == 6) item->setFont(mono);

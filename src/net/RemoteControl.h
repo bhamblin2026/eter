@@ -17,8 +17,8 @@ class QTcpSocket;
 
 namespace remotectl {
 
-enum Right { View = 1, Playlist = 2, Live = 4, Stop = 8, Mic = 16, MicSelf = 32, Vt = 64, VtDirect = 128, AllRights = 255 };
-// MicSelf: a stúdió nélkül is adásba kapcsolhat; Vt: voice tracket küldhet; VtDirect: a voice trackje jóváhagyás nélkül a playlistbe kerül
+enum Right { View = 1, Playlist = 2, Live = 4, Stop = 8, Mic = 16, MicSelf = 32, Vt = 64, VtDirect = 128, Reports = 256, Schedule = 512, AllRights = 1023 };
+// Reports: játszási napló és reklám igazolás a böngészőben; Schedule: heti rács, generálás és órasémák a böngészőben; MicSelf: a stúdió nélkül is adásba kapcsolhat; Vt: voice tracket küldhet; VtDirect: a voice trackje jóváhagyás nélkül a playlistbe kerül
 
 struct Device {
     QString id, name, pub;          // id: a kulcs SHA-256-jának első 12 hexa jegye; pub: base64url

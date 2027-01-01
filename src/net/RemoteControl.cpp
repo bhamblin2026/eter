@@ -59,11 +59,17 @@ QString keyPath()
 int rightFor(const QString &cmd)
 {
     if (cmd == QLatin1String("search")) return View;
-    if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo"))
+    if (cmd == QLatin1String("add") || cmd == QLatin1String("move") || cmd == QLatin1String("remove") || cmd == QLatin1String("undo")
+        || cmd == QLatin1String("dins") || cmd == QLatin1String("dmove") || cmd == QLatin1String("ddel") || cmd == QLatin1String("dswap") || cmd == QLatin1String("dundo"))
         return Playlist;
     if (cmd == QLatin1String("next") || cmd == QLatin1String("end") || cmd == QLatin1String("fadego") || cmd == QLatin1String("auto") || cmd == QLatin1String("mode") || cmd == QLatin1String("cart") || cmd == QLatin1String("fixauto")
         || cmd == QLatin1String("play") || cmd == QLatin1String("cue") || cmd == QLatin1String("cartstop") || cmd == QLatin1String("emergency"))
         return Live;
+    if (cmd == QLatin1String("sgrid") || cmd == QLatin1String("sactive") || cmd == QLatin1String("sundo") || cmd == QLatin1String("sgen")
+        || cmd == QLatin1String("snew") || cmd == QLatin1String("scopy") || cmd == QLatin1String("sdel") || cmd == QLatin1String("sclock")
+        || cmd == QLatin1String("sadd") || cmd == QLatin1String("sslot") || cmd == QLatin1String("sdelslot") || cmd == QLatin1String("sdup")
+        || cmd == QLatin1String("smove"))
+        return Schedule;
     if (cmd == QLatin1String("micair")) return MicSelf;
     if (cmd == QLatin1String("stop") || cmd == QLatin1String("fade")) return Stop;      // a kiúsztatás után csend lehet
     return 0;
@@ -120,6 +126,51 @@ bool validArgs(const QString &cmd, const QJsonObject &a, QString *why)
         const QJsonValue k = a.value("kind");
         ok = keys({"kind", "confirm"}) && a.value("confirm").isBool()
              && (k == QLatin1String("manual") || k == QLatin1String("assist") || k == QLatin1String("auto"));
+    } else if (cmd == QLatin1String("dins") || cmd == QLatin1String("dmove") || cmd == QLatin1String("ddel") || cmd == QLatin1String("dswap")) {
+        // A Napló oldal: key = ÉÉÉÉHHNNÓÓ; before: a sor, amely elé kerül (0: az óra végére).
+        ok = isInt(a.value("key"), 2000010100, 2100010100);
+        if (cmd == QLatin1String("dins"))
+            ok = ok && keys({"key", "items", "before"}) && rows(a.value("items")) && isInt(a.value("before"), 0, INT_MAX);
+        else if (cmd == QLatin1String("dmove"))
+            ok = ok && keys({"key", "ids", "before"}) && rows(a.value("ids")) && isInt(a.value("before"), 0, INT_MAX);
+        else if (cmd == QLatin1String("ddel"))
+            ok = ok && keys({"key", "ids"}) && rows(a.value("ids"));
+        else
+            ok = ok && keys({"key", "id", "item"}) && isInt(a.value("id"), 1, INT_MAX) && isInt(a.value("item"), 1, INT_MAX);
+    } else if (cmd == QLatin1String("dundo") || cmd == QLatin1String("sundo")) {
+        ok = a.isEmpty();
+    } else if (cmd == QLatin1String("sactive")) {
+        ok = keys({"grid"}) && isInt(a.value("grid"), 1, INT_MAX);
+    } else if (cmd == QLatin1String("sgrid")) {
+        // cells: nap × 100 + óra (0 = hétfő), a kijelölt órák.
+        const QJsonArray cells = a.value("cells").toArray();
+        ok = keys({"grid", "cells", "clock"}) && isInt(a.value("grid"), 1, INT_MAX) && isInt(a.value("clock"), 0, INT_MAX)
+             && !cells.isEmpty() && cells.size() <= 168
+             && std::all_of(cells.begin(), cells.end(), [](const QJsonValue &v) { return isInt(v, 0, 623) && v.toInt() % 100 < 24; });
+    } else if (cmd == QLatin1String("sgen")) {
+        ok = keys({"from", "to", "h1", "h2", "replace"}) && isInt(a.value("from"), 20000101, 21000101) && isInt(a.value("to"), 20000101, 21000101)
+             && isInt(a.value("h1"), 0, 23) && isInt(a.value("h2"), 0, 23) && a.value("replace").isBool();
+    } else if (cmd == QLatin1String("snew") || cmd == QLatin1String("scopy") || cmd == QLatin1String("sclock")) {
+        static const QRegularExpression color(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+        const QString name = a.value("name").toString().trimmed();
+        ok = a.value("name").isString() && !name.isEmpty() && name.size() <= 80;
+        if (cmd == QLatin1String("scopy")) ok = ok && keys({"id", "name"}) && isInt(a.value("id"), 1, INT_MAX);
+        else ok = ok && color.match(a.value("color").toString()).hasMatch();
+        if (cmd == QLatin1String("snew")) ok = ok && keys({"name", "color"});
+        if (cmd == QLatin1String("sclock"))
+            ok = ok && keys({"id", "name", "color", "fill"}) && isInt(a.value("id"), 1, INT_MAX) && a.value("fill").isString()
+                 && a.value("fill").toString().size() <= 10;
+    } else if (cmd == QLatin1String("sdel")) {
+        ok = keys({"id"}) && isInt(a.value("id"), 1, INT_MAX);
+    } else if (cmd == QLatin1String("sadd")) {
+        ok = keys({"clock", "after"}) && isInt(a.value("clock"), 1, INT_MAX) && isInt(a.value("after"), 0, INT_MAX);
+    } else if (cmd == QLatin1String("sslot")) {
+        ok = keys({"clock", "rev", "id", "slot"}) && isInt(a.value("clock"), 1, INT_MAX) && isInt(a.value("id"), 1, INT_MAX)
+             && a.value("rev").isString() && a.value("slot").isObject();
+    } else if (cmd == QLatin1String("sdelslot") || cmd == QLatin1String("sdup")) {
+        ok = keys({"clock", "ids"}) && isInt(a.value("clock"), 1, INT_MAX) && rows(a.value("ids"));
+    } else if (cmd == QLatin1String("smove")) {
+        ok = keys({"clock", "ids", "before"}) && isInt(a.value("clock"), 1, INT_MAX) && rows(a.value("ids")) && isInt(a.value("before"), 0, INT_MAX);
     } else if (cmd == QLatin1String("cart")) {
         ok = keys({"wall", "slot"}) && isInt(a.value("wall"), 1, INT_MAX) && isInt(a.value("slot"), 0, 255);
     }
@@ -134,6 +185,8 @@ QString remotectl::rightsText(int rights)
     QStringList out;
     if (rights & View) out << TR("Nézés");
     if (rights & Playlist) out << TR("Playlist");
+    if (rights & Reports) out << TR("Riportok");
+    if (rights & Schedule) out << TR("Ütemezés");
     if (rights & Live) out << TR("Élő vezérlés");
     if (rights & Stop) out << TR("Megállítás");
     if (rights & Mic) out << TR("Távoli mikrofon");
@@ -710,6 +763,8 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
                      "<meta name=\"referrer\" content=\"no-referrer\">\n<title>\xC3\x89ter t\xC3\xA1vvez\xC3\xA9rl\xC3\xA9s</title>\n"
                      "<link rel=\"stylesheet\" href=\"/app.css?v=" ETER_VERSION + cssTag + "\">\n"
                      "<script src=\"/eter-crypto.js?v=" ETER_VERSION "\" defer></script>\n"
+                     "<script src=\"/log.js?v=" ETER_VERSION "\" defer></script>\n"
+                     "<script src=\"/sched.js?v=" ETER_VERSION "\" defer></script>\n"
                      "<script src=\"/app.js?v=" ETER_VERSION "\" defer></script>\n</head>\n<body>\n"
                      "<div id=\"app\"><p class=\"boot\">Bet\xC3\xB6lt\xC3\xA9s\xE2\x80\xA6</p></div>\n</body>\n</html>\n";
             return r;
@@ -747,6 +802,8 @@ RemoteControl::Response RemoteControl::route(const Request &rq)
         if (rq.secure && rq.path == QLatin1String("/mic-worklet.js")) return file(":/remote/mic-worklet.js", "text/javascript; charset=utf-8");
         if (rq.secure && rq.path == QLatin1String("/mic.css")) return file(":/remote/mic.css", "text/css; charset=utf-8");
         if (rq.path == QLatin1String("/app.js")) return file(":/remote/app.js", "text/javascript; charset=utf-8");
+        if (rq.path == QLatin1String("/log.js")) return file(":/remote/log.js", "text/javascript; charset=utf-8");
+        if (rq.path == QLatin1String("/sched.js")) return file(":/remote/sched.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/eter-crypto.js")) return file(":/remote/eter-crypto.js", "text/javascript; charset=utf-8");
         if (rq.path == QLatin1String("/app.css")) {
             Response r = file(":/remote/app.css", "text/css; charset=utf-8");
@@ -895,6 +952,18 @@ RemoteControl::Response RemoteControl::apiQuery(const Request &rq)
         ok = a.size() == 4 && a.value("q").isString() && q.size() <= 100 && isInt(a.value("cat"), 0, INT_MAX) && isInt(a.value("from"), 0, 10000000)
              && (a.value("sort") == QLatin1String("title") || a.value("sort") == QLatin1String("artist") || a.value("sort") == QLatin1String("new"));
     else if (what == QLatin1String("cats")) ok = a.isEmpty();
+    else if (what == QLatin1String("hours")) ok = a.size() == 1 && isInt(a.value("day"), 0, 21000101);
+    else if (what == QLatin1String("hour")) ok = a.size() == 1 && isInt(a.value("key"), 2000010100, 2100010100);
+    else if (what == QLatin1String("grid") || what == QLatin1String("clock")) {
+        if (!(d->rights & Schedule)) return fail(403, "schedule", TR("Ennek az eszköznek nincs „Ütemezés” joga."));
+        ok = a.size() == 1 && isInt(a.value(what == QLatin1String("grid") ? "grid" : "id"), 0, INT_MAX);
+    }
+    else if (what == QLatin1String("report") || what == QLatin1String("ads")) {
+        if (!(d->rights & Reports)) return fail(403, "reports", TR("Ennek az eszköznek nincs „Riportok” joga."));
+        ok = isInt(a.value("from"), 20000101, 21000101) && isInt(a.value("to"), 20000101, 21000101) && isInt(a.value("offset"), 0, 10000000);
+        if (what == QLatin1String("ads")) ok = ok && a.size() == 3;
+        else ok = ok && a.size() == 5 && a.value("q").isString() && q.size() <= 100 && a.value("kind").isString() && a.value("kind").toString().size() <= 20;
+    }
     if (!ok || !query) return fail(400, "args", TR("hibás argumentumok"));
     const QByteArray out = QJsonDocument(QJsonObject{{"v", 1}, {"dev", dev}, {"id", id}, {"what", what}, {"ts", double(nowMs())}, {"data", query(what, a)}}).toJson(QJsonDocument::Compact);
     Response r;
@@ -919,6 +988,8 @@ QJsonObject RemoteControl::signedState()
             QJsonArray rights;
             if (d.rights & View) rights.append("view");
             if (d.rights & Playlist) rights.append("playlist");
+            if (d.rights & Reports) rights.append("reports");
+            if (d.rights & Schedule) rights.append("schedule");
             if (d.rights & Live) rights.append("live");
             if (d.rights & Stop) rights.append("stop");
             if (d.rights & Mic) rights.append("mic");

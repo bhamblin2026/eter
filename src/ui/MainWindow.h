@@ -741,6 +741,10 @@ public:
     QString remoteMicTest(const QString &what);         // fejlesztéshez
     void reconfigureRemoteControl();
     QJsonObject remoteRow(int i) const;
+    QJsonObject remoteSchedQuery(const QString &what, const QJsonObject &args);                                   // MainWindowWebSchedule.cpp
+    remotectl::Result remoteSchedOp(const remotectl::Device &dev, const QString &cmd, const QJsonObject &args);
+    QJsonObject remoteLogQuery(const QString &what, const QJsonObject &args);     // a böngészős Napló és Riportok
+    remotectl::Result remoteLogOp(const remotectl::Device &dev, const QString &cmd, const QJsonObject &args);
     QJsonObject remoteQuery(const QString &what, const QJsonObject &args);
     void buildRemoteLib();
     std::shared_ptr<struct RemoteLib> remoteLib_;
@@ -1245,7 +1249,10 @@ public:
         int tier = 0;                                  // a zenei folyam: 0 = illik, 1 = csak a tempó, 2 = az sem
         bool changes() const { return !remove.isEmpty() || !add.isEmpty(); }
     };
-    AdjustPlan planAdjust(int fixRowId, qint64 diffMs, int categoryId, bool allowRemove, const QSet<int> &avoidItems = {}) const;
+    AdjustPlan planAdjust(int fixRowId, qint64 diffMs, int categoryId, bool allowRemove, const QSet<int> &avoidItems = {}, int swapBudget = -1) const;
+    int autoRemovedSongs(int fixRowId) const;   // ennyi ütemezett dalt vett már ki az automatika a fix pont előtt
+    // Hiánynál előbb az automatika saját kivételeit veszi vissza (a betett elemei helyére is). Igaz, ha visszavett valamit.
+    bool restoreAdjusted(int fixRowId, qint64 diffMs);
     // Soft pont az ablakán túl késve: egyetlen ütemezett zene kivétele, amely nélkül a legközelebb ér a célhoz.
     AdjustPlan planSoftShorten(int fixRowId, qint64 diffMs, qint64 earlyMs, qint64 lateMs) const;
     QVector<int> removableBeforeFix(int fixIndex) const;   // a kivehető (ütemezett, még messze lévő) zenei sorok

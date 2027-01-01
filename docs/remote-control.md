@@ -113,6 +113,27 @@ The browser sends `POST /api/cmd {payload, sig}` where `payload` is
 | `cartstop` | live   | –  (stops every playing cart, nothing else)                              |
 | `stop`   | stop     | –  (the studio hears a signal and has 5 s to cancel it)                  |
 | `micair` | micself  | `on`: true/false: opens or closes the device's own remote microphone (needs *Remote live*) |
+| `dins`   | playlist | `key`: hour as YYYYMMDDHH; `items`: 1–50 library item ids; `before`: playlist row id they go before, 0 for the end of the hour |
+| `dmove`  | playlist | `key`, `ids`: 1–50 waiting rows; `before` as above                       |
+| `ddel`   | playlist | `key`, `ids`: 1–50 waiting rows                                          |
+| `dswap`  | playlist | `key`, `id`: the waiting row to replace; `item`: library item id         |
+| `dundo`  | playlist | –  (only if the latest step of the playlist is this device's own)        |
+| `sgrid`  | schedule | `grid`; `cells`: 1–168 of weekday × 100 + hour (Monday = 0); `clock` (0 clears) |
+| `sactive`| schedule | `grid`: the week grid to make active                                      |
+| `sgen`   | schedule | `from`, `to`: YYYYMMDD; `h1`, `h2`: hours (may wrap midnight); `replace`: regenerate ready hours. The ack's `msg` is the summary, parts separated by ` · ` |
+| `snew`   | schedule | `name`, `color` (#rrggbb)                                                 |
+| `scopy`  | schedule | `id`, `name`                                                              |
+| `sclock` | schedule | `id`, `name`, `color`, `fill` (`""`, `"0"`, `"-1"` or a category id)      |
+| `sdel`   | schedule | `id`: the clock (also leaves the week grids; cannot be undone)            |
+| `sadd`   | schedule | `clock`, `after`: element id, 0 for the end                               |
+| `sslot`  | schedule | `clock`, `rev` (from the `clock` query; refused if the clock changed), `id`, `slot`: the element's fields |
+| `sdelslot`, `sdup` | schedule | `clock`, `ids`: 1–50 elements                                  |
+| `smove`  | schedule | `clock`, `ids`, `before`: element id, 0 for the end                       |
+| `sundo`  | schedule | –  (only the latest schedule change made from a browser, if this device made it and nothing has changed it since) |
+
+The `d…` commands belong to the *Log* page. Aired hours cannot be edited, only waiting rows can be moved, replaced or
+removed, locked hours and rows stay locked (they are released in the studio), and the hour is at most 366 days ahead.
+They do what the *Generated days* view of the studio does.
 
 `mode` with `confirm: false` is refused when the studio would ask for a confirmation too (*Settings → Appearance → Mode
 change*); the state says so in advance in `modeGuard`, and the page then asks before it sends `confirm: true`.
@@ -154,11 +175,26 @@ What does not fit in the state is asked for separately: `POST /api/query {payloa
 |--------|-----------|--------|
 | `rows` | `from`: position, counted from the first row of the state's `playlist` | up to 100 `rows`, and `n` |
 | `cats` | – | `cats`: id, name, item count, colour |
+| `hours` | `day`: YYYYMMDD, 0 for today | `day`, `today`, and `hours`: `key`, `name`, `st` (`past`, `air`, `none`, `short`, `ok`), row count `n`, length `ms`, `held` if locked |
+| `hour` | `key`: YYYYMMDDHH | `rows`: `id`, `start`, `title`, `artist`, `kind`, `lenMs`, `st` (`done`, `playing`, `cued`, `pending`), `fixed`, `held`, `cc`; `ro` for an aired hour |
+| `report` | `from`, `to`: YYYYMMDD, at most 92 days; `kind`: item type or empty; `q`: up to 100 characters; `offset` | up to 500 `rows` of the play log, newest first: start, kind, artist, title, length in ms, player, mode, end reason; `n` in total |
+| `ads`  | `from`, `to`, `offset` | `sum` per campaign: name, client, scheduled, aired, total ms; up to 500 aired spots in `rows`: time, campaign, client, spot, ms; `n` |
 | `lib`  | `q`: up to 100 characters, may be empty; `cat`: category id with its subcategories, 0 for all; `sort`: `"title"`, `"artist"` or `"new"`; `from` | up to 50 `items`, and `n`; or `busy: true` while Éter builds its index: ask again |
 
 A query changes nothing, so it has no sequence number: it needs the *view* right, a time stamp within 60 s, and at most 120 are answered per
 minute per device. The answer is `{payload, sig}`, signed as `ETR1 reply\n` + payload; its payload holds the `dev`, `id` and `what` of the
 question and the result in `data`, and the page drops an answer that does not match its question.
+
+`report` and `ads` need the *Reports* right as well (`reports` in the state's `rights`), given per device like the others.
+
+`grid` and `clock` need the *Schedule* right (`schedule` in the state's `rights`).
+
+| `what`  | `args` | answer |
+|---|---|---|
+| `grid`  | `grid`: id, 0 for the one valid today | `grid`, `current`, `active`, `grids`, `clocks` (`id`, `name`, `color`; `ext` for the external playlist), `cells` (weekday × 100 + hour → clock), `day`, `hour` (now, at the station), `undoBy` |
+| `clock` | `id`: clock, 0 for the first | `id`, `name`, `color`, `fill`, `rev`, `slots` (all fields of each element, plus `row`: the texts the studio's table shows), `totalMs`, `injects`, `clocks`, `cats`, `groups`, `colors`, `undoBy` |
+
+Element fields (as in `sslot`'s `slot`): `type` (`category`, `item`, `fill`, `note`, `ads`, `hooks`), `cat`, `item`, `count`, `upTo`, `own`, `fixed` (seconds in the hour, −1 none), `emin`, `emax`, `adg`, `back`, `note`, `sw`, `duck`, `in`, `out`, `align`, `tduck`, `fix` (`""`, `hard`, `soft`), `swin`, `searly`, `drop`, and for hook promos `hc`, `hl`, `hm`, `hp`, `hw`, `hs`, `hu`, `hi`, `hx`, `ho` (a positive number is a library item, a negative one a category). Category weights and injections are not sent back: saving leaves them as they are.
 
 ## HTTP
 

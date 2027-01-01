@@ -211,7 +211,7 @@ ROWS = [
 (P7, "Mentett órák", "Verziók, összehasonlítás, védett visszaállítás, megjegyzés", M, "0.138.0: Változatok ablak, elemenkénti összevetés, névvel mentett változat.", None),
 # ---------------- VIII
 (P8, "Böngészős stúdió", "Control Room nézet, playlist, élő vezérlés", M, "0.135.0: lejátszónként idő, haladás és mix pont, óra és fix pont, teljes playlist, hangtár kategóriánként, beszúrás egy sor elé, cartwall a hátralévő idővel, élő parancsok jogokkal.", None),
-(P8, "Böngészős stúdió", "Log, Prod, ütemezés, sémák, riportok, mérnöki és admin a böngészőben", N, "—", NN),
+(P8, "Böngészős stúdió", "Log, Prod, ütemezés, sémák, riportok, mérnöki és admin a böngészőben", R, "0.165.0: Napló (nap és óra, beszúrás, áthelyezés, csere, törlés, visszavonás) és riportok (játszási napló, reklám igazolás, CSV). 0.166.0: ütemezés (heti rács, generálás) és órasémák szerkesztése. Nincs: Prod, mérnöki, admin.", NN),
 (P8, "Böngészős stúdió", "Asztali, tablet, mobil elrendezés", M, "0.135.0: külön elrendezés asztali gépre, tabletre (fekve és állítva) és telefonra.", None),
 (P8, "Böngészős stúdió", "Ugyanazok a jogok és védelmek", M, "Eszközönkénti jogok, „Remote live” kapcsoló.", None),
 (P8, "Távoli lejátszás", "Next, Stop, mód, playlist, cartwall, állapot, idők", M, "Böngészőből: next, stop, auto, cart, fixauto, playlist-parancsok. 0.129.0: a távoli szerkesztőből (asztali Éter) is: Következő, Kiúsztatás, lejátszónként indítás és CUE, üzemmód, cartwall, Megállítás.", None),
@@ -253,7 +253,7 @@ ROWS = [
 (P10, "Adás előtti ellenőrzés", "Hang, playlist, órahossz, fix pontok, blokkok, kódoló, kimenet ellenőrzése", R, "Háttérben fut a hiányzófájl- és fixpont-ellenőrzés; ellenőrzőlista, nyugtázás és előzmény nincs.", NA),
 (P10, "As-played riport", "Cím, tényleges idő, hossz, állapot, CSV, múltbeli adatok", M, "Játszási napló CSV-exporttal, reklám adásigazolás.", None),
 (P10, "As-played riport", "Number, Cut, Type, tervezett idő, állomás, üzemmód, rotáció", R, "Típus részben; a többi nincs.", KZ),
-(P10, "As-played riport", "Óra/nap/hét/időszak riport, böngészős nézet", R, "Időszak szűrhető; böngészőből nincs.", KZ),
+(P10, "As-played riport", "Óra/nap/hét/időszak riport, böngészős nézet", M, "0.165.0: a böngészőben is, időszakra, típusra és szövegre szűrve, CSV-letöltéssel.", None),
 (P10, "Audit", "Bejelentkezés, módváltás, szerkesztések, ütemezés, javítás, átvétel naplója", R, "0.141.0: belépési napló (belépés, kilépés, hibás jelszó, engedély, jogváltozás). Módváltás és zárolás a hibanaplóban, a távoli módosítások saját naplóban. A stúdió többi szerkesztése nincs benne.", KZ),
 (P10, "Felhasználók", "Egyéni fiókok, szerepkörök, jogosultságok", M, "0.141.0: belépés jelszóval, szerepek, egyszeri engedély; a távoli szerkesztőnek és a böngésző-eszközöknek saját jogaik vannak.", None),
 (P10, "Felhasználók", "Jelszószabály, legalább 8 karakter, biztonságos tárolás, munkamenet", M, "0.141.0: legalább 8 karakter, sózott Argon2id, várakozás hibás próbák után, kiléptetés tétlenségkor.", None),

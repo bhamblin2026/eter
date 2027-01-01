@@ -242,6 +242,8 @@ QJsonObject MainWindow::remoteQuery(const QString &what, const QJsonObject &args
         for (int i = first + args.value("from").toInt(); i < rows_.size() && rows.size() < 100; ++i) rows.append(remoteRow(i));
         return {{"from", args.value("from")}, {"rows", rows}, {"n", int(rows_.size()) - first}};
     }
+    if (what == QLatin1String("hours") || what == QLatin1String("hour") || what == QLatin1String("report") || what == QLatin1String("ads")) return remoteLogQuery(what, args);
+    if (what == QLatin1String("grid") || what == QLatin1String("clock")) return remoteSchedQuery(what, args);
     if (what == QLatin1String("cats")) {
         QJsonArray out;
         for (const Category &c : db_->categories()) out.append(QJsonObject{{"id", c.id}, {"name", c.label()}, {"n", c.branchCount}, {"color", c.color}});
@@ -422,6 +424,9 @@ Result MainWindow::remoteExecute(const remotectl::Device &dev, const QString &cm
         for (const QJsonValue &x : v.toArray()) ids << x.toInt();
         return ids;
     };
+    if (cmd == QLatin1String("dins") || cmd == QLatin1String("dmove") || cmd == QLatin1String("ddel") || cmd == QLatin1String("dswap") || cmd == QLatin1String("dundo"))
+        return remoteLogOp(dev, cmd, args);
+    if (cmd.startsWith(QLatin1Char('s')) && cmd != QLatin1String("search") && cmd != QLatin1String("stop")) return remoteSchedOp(dev, cmd, args);
     if (cmd == QLatin1String("micair")) return remoteMic_->selfAir(dev, args.value("on").toBool());
     if (cmd == QLatin1String("search")) {
         const QStringList words = CommandPalette::fold(args.value("q").toString()).split(QLatin1Char(' '), Qt::SkipEmptyParts);

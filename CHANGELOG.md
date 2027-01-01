@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.166.1
+
+### Fixed
+- Auto timing: repeated recalculation could take out more and more scheduled songs and put long fill items in their place. Swapping
+  a scheduled song for a library item is now limited to two songs per fixed point, and with a shortfall a song is only taken out if
+  the swap brings the time right.
+- Auto timing: if the time changes and there is a shortfall, songs it removed earlier are now put back first, instead of adding
+  more fill items next to them.
+
+## 0.166.0
+
+### Added
+- **Browser studio: Schedule page.** Week grid (assign a clock to hours, clear, switch the active grid), playlist generation for chosen
+  days and hours, and clock editing: new, copy, delete, name, colour, fill category, and every element type with its settings; add,
+  duplicate, delete and reorder elements. Undo for your own last grid or clock change. Needs the new **Schedule** right, given per device.
+- Saving an element is refused if the clock changed in the meantime. Rules, weights, injections, grid periods and new grids stay in the studio.
+
+### Fixed
+- Browser studio: the control room no longer stays visible for a moment after switching to another page.
+- Browser studio, Log page: choosing another day while the list was loading could jump back to the previous day.
+
+## 0.165.0
+
+### Added
+- **Browser studio: Log page.** Any day and hour: insert from the library, move (drag or tap), replace, delete and undo from the
+  browser, with the studio's locks and protections. Aired, playing and loaded rows are read only. Needs the *Playlist* right to edit.
+- **Browser studio: Reports page.** Play log and ad proof of play for up to 92 days, filtered by date, type and text, with CSV download.
+  Needs the new **Reports** right, given per device.
+- Desktop, tablet and phone layouts. Playlist generation and clocks are not in the browser yet.
+
 ## 0.164.0
 
 ### Added

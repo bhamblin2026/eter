@@ -32,7 +32,7 @@
     sent: 'elküldve…', got: 'az Éter megkapta', done: 'végrehajtva', refused: 'elutasítva: ', failed: 'nem ment el: ',
     noHit: 'Nincs találat',
     played: 'lement', cued: 'kész', skipped: 'kihagyva', fixed: 'fix',
-    rights: { view: 'Nézés', playlist: 'Playlist', live: 'Élő vezérlés', stop: 'Megállítás', mic: 'Távoli mikrofon', micself: 'Megnyitás a stúdió nélkül' },
+    rights: { view: 'Nézés', playlist: 'Playlist', live: 'Élő vezérlés', stop: 'Megállítás', mic: 'Távoli mikrofon', micself: 'Megnyitás a stúdió nélkül', reports: 'Riportok', schedule: 'Ütemezés' },
     mode: 'ÜZEMMÓD', modeManual: 'Manuális', modeAssist: 'Live Assist', modeAuto: 'Automata',
     modeAsk: (m) => `Átváltasz erre: ${m}? A stúdióban most kockázatos a módváltás.`, modeYes: 'Igen, átváltom', btnSize: 'Gombok mérete', sizes: { low: 'Alacsony gombok', normal: 'Normál gombok', big: 'Nagy gombok' },
     play: 'Lejátszás', fade: 'Kiúsztatás', cue: 'CUE', cueHelp: 'Vissza a kezdőpontra, készenlétbe', pst: { empty: 'üres', ready: 'kész', paused: 'megállítva', playing: 'szól', leaving: 'kiúszik' },
@@ -79,7 +79,7 @@
     sent: 'sent…', got: 'Éter received it', done: 'done', refused: 'refused: ', failed: 'not sent: ',
     noHit: 'No results',
     played: 'played', cued: 'ready', skipped: 'skipped', fixed: 'fixed',
-    rights: { view: 'View', playlist: 'Playlist', live: 'Live control', stop: 'Stop', mic: 'Remote microphone', micself: 'Open without the studio' },
+    rights: { view: 'View', playlist: 'Playlist', live: 'Live control', stop: 'Stop', mic: 'Remote microphone', micself: 'Open without the studio', reports: 'Reports', schedule: 'Schedule' },
     mode: 'MODE', modeManual: 'Manual', modeAssist: 'Live Assist', modeAuto: 'Auto',
     modeAsk: (m) => `Switch to ${m}? Changing the mode is risky in the studio right now.`, modeYes: 'Yes, switch', btnSize: 'Button size', sizes: { low: 'Low buttons', normal: 'Normal buttons', big: 'Large buttons' },
     play: 'Play', fade: 'Fade', cue: 'CUE', cueHelp: 'Back to the cue point, ready', pst: { empty: 'empty', ready: 'ready', paused: 'paused', playing: 'playing', leaving: 'fading' },
@@ -127,7 +127,7 @@
     sent: 'gesendet…', got: 'Éter hat ihn erhalten', done: 'ausgeführt', refused: 'abgelehnt: ', failed: 'nicht gesendet: ',
     noHit: 'Keine Treffer',
     played: 'gespielt', cued: 'bereit', skipped: 'übersprungen', fixed: 'fest',
-    rights: { view: 'Ansehen', playlist: 'Playlist', live: 'Live-Steuerung', stop: 'Stopp', mic: 'Fernmikrofon', micself: 'Öffnen ohne das Studio' },
+    rights: { view: 'Ansehen', playlist: 'Playlist', live: 'Live-Steuerung', stop: 'Stopp', mic: 'Fernmikrofon', micself: 'Öffnen ohne das Studio', reports: 'Berichte', schedule: 'Planung' },
     mode: 'MODUS', modeManual: 'Manuell', modeAssist: 'Live Assist', modeAuto: 'Automatik',
     modeAsk: (m) => `Zu ${m} wechseln? Ein Moduswechsel ist im Studio gerade riskant.`, modeYes: 'Ja, wechseln', btnSize: 'Tastengröße', sizes: { low: 'Niedrige Tasten', normal: 'Normale Tasten', big: 'Große Tasten' },
     play: 'Start', fade: 'Ausblenden', cue: 'CUE', cueHelp: 'Zurück zum Startpunkt, bereit', pst: { empty: 'leer', ready: 'bereit', paused: 'angehalten', playing: 'läuft', leaving: 'blendet aus' },
@@ -176,7 +176,7 @@
     sent: 'verzonden…', got: 'Éter heeft het ontvangen', done: 'uitgevoerd', refused: 'geweigerd: ', failed: 'niet verzonden: ',
     noHit: 'Geen resultaten',
     played: 'gespeeld', cued: 'klaar', skipped: 'overgeslagen', fixed: 'vast',
-    rights: { view: 'Bekijken', playlist: 'Playlist', live: 'Livebesturing', stop: 'Stop', mic: 'Microfoon op afstand', micself: 'Openen zonder de studio' },
+    rights: { view: 'Bekijken', playlist: 'Playlist', live: 'Livebesturing', stop: 'Stop', mic: 'Microfoon op afstand', micself: 'Openen zonder de studio', reports: 'Rapporten', schedule: 'Programmering' },
     mode: 'MODUS', modeManual: 'Handmatig', modeAssist: 'Live Assist', modeAuto: 'Automaat',
     modeAsk: (m) => `Overschakelen naar ${m}? Van modus wisselen is nu riskant in de studio.`, modeYes: 'Ja, overschakelen', btnSize: 'Knopgrootte', sizes: { low: 'Lage knoppen', normal: 'Normale knoppen', big: 'Grote knoppen' },
     play: 'Afspelen', fade: 'Uitfaden', cue: 'CUE', cueHelp: 'Terug naar het startpunt, klaar', pst: { empty: 'leeg', ready: 'klaar', paused: 'gepauzeerd', playing: 'speelt', leaving: 'fadet uit' },
@@ -225,7 +225,7 @@
     sent: 'envoyé…', got: 'Éter l’a reçu', done: 'fait', refused: 'refusé : ', failed: 'non envoyé : ',
     noHit: 'Aucun résultat',
     played: 'diffusé', cued: 'prêt', skipped: 'ignoré', fixed: 'fixe',
-    rights: { view: 'Voir', playlist: 'Playlist', live: 'Commande en direct', stop: 'Stop', mic: 'Micro à distance', micself: 'Ouvrir sans le studio' },
+    rights: { view: 'Voir', playlist: 'Playlist', live: 'Commande en direct', stop: 'Stop', mic: 'Micro à distance', micself: 'Ouvrir sans le studio', reports: 'Rapports', schedule: 'Programmation' },
     mode: 'MODE', modeManual: 'Manuel', modeAssist: 'Live Assist', modeAuto: 'Auto',
     modeAsk: (m) => `Passer en ${m} ? Changer de mode est risqué au studio en ce moment.`, modeYes: 'Oui, changer', btnSize: 'Taille des boutons', sizes: { low: 'Boutons bas', normal: 'Boutons normaux', big: 'Grands boutons' },
     play: 'Lecture', fade: 'Fondu', cue: 'CUE', cueHelp: 'Retour au point cue, prêt', pst: { empty: 'vide', ready: 'prêt', paused: 'en pause', playing: 'en lecture', leaving: 'en fondu' },
@@ -393,6 +393,7 @@
   try { const v = localStorage.getItem('eter-btn-size'); if (SIZES.includes(v)) btnSize = v; } catch (e) { /* storage is off */ }
   function applySize() { document.body.classList.toggle('ctl-low', btnSize === 'low'); document.body.classList.toggle('ctl-big', btnSize === 'big'); }
 
+  let studio = null;      // log.js: the Log and Reports pages
   const S = { dev: null, ekey: null, state: null, gotAt: 0, lastSeq: -1, bad: false, error: '', cmdSeq: 0,
     pending: [], sel: new Set(), anchor: null, locked: false, wall: null, drag: null, tab: '', moving: null, insertAt: null,
     extra: [], extraRev: '', extraAt: 0, extraBusy: false, cats: null, catsAt: 0,
@@ -539,11 +540,13 @@
     ui.alarm = el('span', { class: 'pill bad solid', hidden: true });
     ui.toast = el('div', { class: 'toast', role: 'status', hidden: true });
     ui.sheet = el('div', { class: 'overlay', hidden: true, onclick: (e) => { if (e.target === ui.sheet) closeSheet(); } });
+    studio = window.EterLog({ el, ask, send, can, fresh, fmt, openSheet, S, lang: document.documentElement.lang, shown: () => render() });
     app.replaceChildren(
-      el('header', {}, el('strong', { class: 'brand', text: 'Éter' }), ui.station = el('strong', { class: 'station' }), ui.onAir, ui.alarm, el('span', { class: 'grow' }),
+      el('header', {}, el('strong', { class: 'brand', text: 'Éter' }), ui.station = el('strong', { class: 'station' }), studio.nav, ui.onAir, ui.alarm, el('span', { class: 'grow' }),
         ui.conn, ui.devName, ui.lockBtn, ui.setBtn),
-      ui.clock, ui.lockNote, ui.main, ui.toast, ui.sheet);
+      ui.clock, ui.lockNote, ui.main, studio.views.log, studio.views.plan, studio.views.rep, ui.toast, ui.sheet);
     document.addEventListener('keydown', (e) => {
+      if (studio.section() !== 'air' && ui.sheet.hidden) return;
       if (e.key === 'Escape') {
         if (!ui.sheet.hidden) { closeSheet(); return; }
         S.sel.clear(); S.moving = null; S.insertAt = null; render();
@@ -623,13 +626,14 @@
     }
     toast(entry);
     render();
+    return entry;
   }
 
   function applyAcks() {
     for (const a of (S.state.acks || [])) {
       if (a.dev !== S.dev.id) continue;
       const p = S.pending.find((x) => x.seq === a.seq);
-      if (p && p.st !== 'done' && p.st !== 'refused') { p.st = a.ok ? 'done' : 'refused'; p.msg = String(a.msg || ''); toast(p); }
+      if (p && p.st !== 'done' && p.st !== 'refused') { p.st = a.ok ? 'done' : 'refused'; p.msg = String(a.msg || ''); toast(p); studio.answered(); }
     }
   }
 
@@ -637,7 +641,7 @@
   const cmdText = (p) => (p.st === 'refused' ? L.refused + p.msg : p.st === 'failed' ? L.failed + p.msg : { sent: L.sent, got: L.got, done: L.done }[p.st]);
   let toastTimer = 0;
   function toast(p) {
-    if (p !== S.pending[0] || (!ui.cmds.hidden && ui.cmds.offsetParent)) return;
+    if (p !== S.pending[0] || (!ui.cmds.hidden && ui.cmds.offsetParent)) { ui.toast.hidden = true; return; }
     clearTimeout(toastTimer);
     ui.toast.replaceChildren(el('span', { text: p.label + ' · ' }), el('span', { class: `cst ${p.st}`, text: cmdText(p) }));
     ui.toast.hidden = false;
@@ -850,6 +854,10 @@
     const now = st.now ? [st.now.title, st.now.artist, st.now.player] : null;
     const next = waiting()[0], nx = next ? [next.title, next.artist] : null;
     const f = st.hour && st.hour.fix;
+    ui.main.hidden = studio.section() !== 'air';
+    ui.setBtn.hidden = S.kind !== 'wide' || studio.section() !== 'air';
+    studio.render();
+    ui.main.hidden = studio.section() !== 'air';
     memo('time', [!!st.hour, f && [f.at, f.title, Math.round(f.diffMs / 1000), f.ok]], renderTime);
     memo('players', [common, (st.players || []).map((p) => [p.p, p.title, p.artist, p.st, p.durMs, p.mixMs, startOf(p)]), now], renderPlayers);
     memo('status', [common, hl, st.hour ? 1 : 0], renderStatus);

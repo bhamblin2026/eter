@@ -1186,6 +1186,17 @@ std::pair<qint64, qint64> MainWindow::fixFillForTest(int fixItemId)
     return {-1, -1};
 }
 
+std::pair<QVector<std::pair<int, int>>, qint64> MainWindow::autoSwapForTest(int fixItemId)
+{
+    fixFillForTest(fixItemId);
+    QVector<std::pair<int, int>> rows;
+    for (const Row &r : std::as_const(rows_)) {
+        if (r.item.id == fixItemId) break;
+        if (!r.parked && r.live()) rows.push_back({r.id, r.item.id});
+    }
+    return {rows, fixes_.isEmpty() ? 0 : fixes_.first().diffMs};
+}
+
 QVector<int> MainWindow::rowsPastFix(int fixRowId, const QDateTime &fixedAt) const
 {
     QVector<int> out;

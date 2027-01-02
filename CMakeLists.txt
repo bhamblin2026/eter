@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(eter VERSION 0.166.1 LANGUAGES C CXX)
+project(eter VERSION 0.168.0 LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -97,7 +97,7 @@ add_executable(eter
     src/midi/MidiIn.cpp
     src/midi/MidiControl.cpp
     src/ember/EmberClient.cpp src/ember/ConsoleControl.cpp src/ui/MainWindowConsole.cpp src/ui/SettingsConsole.cpp src/ui/ConsoleDialogs.cpp src/ui/MainWindowProgram.cpp src/ui/ProgramDialog.cpp
-    src/core/ScreenGuard.cpp src/core/DayPlan.cpp src/core/LogImport.cpp src/ui/MainWindowLocks.cpp src/ui/MainWindowStart.cpp src/ui/MainWindowUnattended.cpp src/ui/MainWindowProgress.cpp src/ui/MainWindowBlocks.cpp src/ui/AdFillEditor.cpp src/ui/AirProgress.cpp src/ui/MainWindowEmergency.cpp src/ui/Access.cpp src/ui/AccessDialogs.cpp src/ui/MainWindowAccess.cpp src/ui/MainWindowBuses.cpp src/core/CartNumbers.cpp src/core/CartRotation.cpp src/ui/CartDialog.cpp src/ui/MainWindowRotation.cpp src/ui/IntroCheckDialog.cpp src/ui/NumbersDialog.cpp src/ui/SettingsNumbers.cpp src/ui/MainWindowNumbers.cpp src/ui/SettingsBuses.cpp src/ui/BusMeters.cpp src/core/BusConfig.cpp src/ui/SettingsAccess.cpp src/core/Station.cpp src/ui/EmergencyPlayout.cpp src/ui/SettingsEmergency.cpp src/ui/DayLogDialogs.cpp src/ui/LogImportDialog.cpp
+    src/core/ScreenGuard.cpp src/core/DayPlan.cpp src/core/LogImport.cpp src/ui/MainWindowLocks.cpp src/ui/MainWindowStart.cpp src/ui/MainWindowUnattended.cpp src/ui/MainWindowProgress.cpp src/ui/MainWindowBlocks.cpp src/ui/AdFillEditor.cpp src/ui/AirProgress.cpp src/ui/MainWindowEmergency.cpp src/ui/Access.cpp src/ui/AccessDialogs.cpp src/ui/MainWindowAccess.cpp src/ui/MainWindowBuses.cpp src/core/CartNumbers.cpp src/core/CartRotation.cpp src/ui/CartDialog.cpp src/ui/MainWindowRotation.cpp src/ui/IntroCheckDialog.cpp src/ui/NumbersDialog.cpp src/ui/SettingsNumbers.cpp src/ui/MainWindowNumbers.cpp src/ui/SettingsBuses.cpp src/ui/BusMeters.cpp src/core/BusConfig.cpp src/ui/SettingsAccess.cpp src/core/Station.cpp src/core/Paths.cpp src/ui/SettingsStorage.cpp src/ui/EmergencyPlayout.cpp src/ui/SettingsEmergency.cpp src/ui/DayLogDialogs.cpp src/ui/LogImportDialog.cpp
     src/ui/PlaylistTable.cpp
     src/ui/SchedulerPage.cpp
     src/ui/SchedulerWeights.cpp

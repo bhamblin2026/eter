@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "net/RemoteVt.h"
 
 #include "audio/Decoder.h"
@@ -91,7 +92,7 @@ RemoteVt::RemoteVt(RemoteControl *rc, QObject *parent) : QObject(parent), rc_(rc
 
 bool RemoteVt::enabled() { return QSettings().value(QStringLiteral("remotemic/vt"), false).toBool(); }
 void RemoteVt::setEnabled(bool on) { QSettings().setValue(QStringLiteral("remotemic/vt"), on); }
-QString RemoteVt::dir() { return station::dataDir() + QStringLiteral("/voicetracks"); }
+QString RemoteVt::dir() { return paths::dir(paths::VoiceTracks); }
 
 // ---------------------------------------------------------------- a beérkezett felvételek listája
 

@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "Access.h"
 #include "PlaylistBar.h"
 #include "BusMeters.h"
@@ -102,6 +103,7 @@
 #include <QStatusBar>
 #include <QStyledItemDelegate>
 #include <QTimeZone>
+#include <QThread>
 #include <QTimer>
 #include <QWidgetAction>
 #include <QToolButton>
@@ -380,6 +382,7 @@ MainWindow::MainWindow(Database *db, const QString &backendOverride, QWidget *pa
     initWeb();
     configureLogger();
     configureTalk();
+    watchStoragePaths();
     setupLoudness();
     analyzer_ = new LibraryAnalyzer(db_, this);
     if (maintenance_ || qEnvironmentVariable("ETER_ANALYZE") == QLatin1String("0")) analyzer_->setPaused(true);
@@ -2524,19 +2527,21 @@ bool MainWindow::changeBackend(const QString &backend)
 
 void MainWindow::tick()
 {
+    // A csatornák mérői a saját szintet mutatják; ami az adásról szól (OUT, csendfigyelés), az a fő fader utáni.
+    const float master = mixer_ ? mixer_->gain(ChannelMixer::Out) : 1.f;
     float peakL = 0.f, peakR = 0.f;
     float playerPeak[kPlayers] = {};
     float otherPeak = 0.f;         // cartwall, voice track, ráfektetett elem
     for (int i = 0; i < kPlayers; ++i) {
         float l = 0.f, r = 0.f;
         players_[i]->tick(&l, &r);
-        playerPeak[i] = std::max(l, r);
+        playerPeak[i] = std::max(l, r) * master;
         if (mixer_) {
             mixer_->feed(i, l, r);
             mixer_->setOnAir(i, i == onAirPlayer() && players_[i]->isPlaying());
         }
-        peakL = std::max(peakL, l);
-        peakR = std::max(peakR, r);
+        peakL = std::max(peakL, l * master);
+        peakR = std::max(peakR, r * master);
     }
     {
         float cl = 0.f, cr = 0.f;
@@ -2545,12 +2550,14 @@ void MainWindow::tick()
             mixer_->feed(ChannelMixer::Cart, cl, cr);
             mixer_->feed(ChannelMixer::Vt, vtPeak_[0], vtPeak_[1]);
         }
-        otherPeak = std::max({cl, cr, vtPeak_[0], vtPeak_[1], ovlPeak_[0], ovlPeak_[1]});
-        peakL = std::max({peakL, cl, vtPeak_[0], ovlPeak_[0]});
-        peakR = std::max({peakR, cr, vtPeak_[1], ovlPeak_[1]});
+        otherPeak = std::max({cl, cr, vtPeak_[0], vtPeak_[1], ovlPeak_[0], ovlPeak_[1]}) * master;
+        peakL = std::max({peakL, cl * master, vtPeak_[0] * master, ovlPeak_[0] * master});
+        peakR = std::max({peakR, cr * master, vtPeak_[1] * master, ovlPeak_[1] * master});
         if (emg_) {
             float el = 0.f, er = 0.f;
             emg_->tick(&el, &er);
+            el *= master;
+            er *= master;
             otherPeak = std::max({otherPeak, el, er});
             peakL = std::max(peakL, el);
             peakR = std::max(peakR, er);
@@ -5108,15 +5115,19 @@ void MainWindow::applyMixerGains()
 {
     if (!mixer_) return;
     const float out = mixer_->gain(ChannelMixer::Out);
-    for (int i = 0; i < kPlayers; ++i) engine_.source(playerChannel(i)).setGain(mixer_->gain(i) * out * micGain_);
-    engine_.source(Engine::Vt).setGain(mixer_->gain(ChannelMixer::Vt) * out);
-    for (int c = Engine::Cart1; c <= Engine::CartLast; ++c)
-        engine_.source(static_cast<Engine::Channel>(c)).setGain(mixer_->gain(ChannelMixer::Cart) * out);
-    for (int v = 0; v < Engine::kOverlayVoices; ++v) engine_.source(static_cast<Engine::Channel>(Engine::Ovl1 + v)).setGain(out);
-    if (emg_) emg_->setGain(out * micGain_);
+    // A fő fader külön megy a hangmotornak: a többi csatorna mérője a saját szintjét mutatja.
+    const auto set = [this, out](Engine::Channel c, float gain) {
+        engine_.source(c).setGain(gain);
+        engine_.source(c).setMaster(out);
+    };
+    for (int i = 0; i < kPlayers; ++i) set(playerChannel(i), mixer_->gain(i) * micGain_);
+    set(Engine::Vt, mixer_->gain(ChannelMixer::Vt));
+    for (int c = Engine::Cart1; c <= Engine::CartLast; ++c) set(static_cast<Engine::Channel>(c), mixer_->gain(ChannelMixer::Cart));
+    for (int v = 0; v < Engine::kOverlayVoices; ++v) set(static_cast<Engine::Channel>(Engine::Ovl1 + v), 1.f);
+    if (emg_) emg_->setGain(micGain_, out);
     // Élő bemenetek (hangbuszok): a mikrofon csak bekapcsolva szól.
-    engine_.setLiveGain(0, micLocal_ ? mixer_->gain(ChannelMixer::Mic) * out : 0.f);
-    engine_.setLiveGain(1, mixer_->gain(ChannelMixer::Line) * out);
+    engine_.setLiveGain(0, micLocal_ ? mixer_->gain(ChannelMixer::Mic) : 0.f, out);
+    engine_.setLiveGain(1, mixer_->gain(ChannelMixer::Line), out);
 }
 
 // Csendvédelem: automata módban, ha a szóló elem második felében hosszabb ideig nem szól semmi (rejtett szám,
@@ -8546,13 +8557,15 @@ void MainWindow::setupMidi()
     midi_ = new MidiControl(this);
     connect(midi_, &MidiControl::buttonPressed, this, &MainWindow::runControl);
     connect(midi_, &MidiControl::faderMoved, this, [this](const QString &id, double v) {
-        // A fader teteje 0 dB (a képernyőn a fader +6 dB-ig mehet); legalul −∞.
+        // A fader teteje 0 dB (a képernyőn a fader +6 dB-ig mehet); legalul −∞. A kimenet (KI) faderének teteje
+        // beállításra +6 dB (Beállítások → MIDI).
         static const QHash<QString, int> strips{{QStringLiteral("vol_a"), ChannelMixer::A}, {QStringLiteral("vol_b"), ChannelMixer::B},
                                                 {QStringLiteral("vol_c"), ChannelMixer::C}, {QStringLiteral("vol_vt"), ChannelMixer::Vt},
                                                 {QStringLiteral("vol_cart"), ChannelMixer::Cart}, {QStringLiteral("vol_out"), ChannelMixer::Out}};
         const auto it = strips.find(id);
         if (it == strips.end() || !mixer_) return;
-        const double pos = std::clamp(v, 0.0, 1.0) * ChannelMixer::posOf(0.0);
+        const bool boost = *it == ChannelMixer::Out && QSettings().value(QStringLiteral("midi/outBoost"), false).toBool();
+        const double pos = std::clamp(v, 0.0, 1.0) * ChannelMixer::posOf(boost ? ChannelMixer::kMaxDb : 0.0);
         mixer_->setDb(*it, ChannelMixer::dbOfPos(pos));
     });
     connect(midi_, &MidiControl::faderStart, this, [this](const QString &id, bool open) {
@@ -9670,20 +9683,103 @@ void MainWindow::configureLogger()
     QSettings st;
     ProgramLogger::Config c;
     c.enabled = st.value("logger/enabled", false).toBool();
-    c.folder = st.value("logger/folder").toString();
-    if (c.folder.isEmpty()) c.folder = ProgramLogger::defaultFolder();
+    c.folder = paths::dir(paths::Logger);
+    c.source = st.value("logger/source").toString();
+    c.fallback = st.value("logger/fallback", true).toBool();
     c.kbps = st.value("logger/kbps", 128).toInt();
     c.keepDays = st.value("logger/days", 30).toInt();
     c.weekly = st.value("logger/weekly", false).toBool();
     c.hours = ProgramLogger::Config::parseHours(st.value("logger/hours").toString());
     logger_->configure(c);
+    // A bemenet megnyitása/bezárása (a motor számolja a használókat: a stream és a beszédfelvétel mellett is megy).
+    if (!loggerInput_.isNull()) {
+        engine_.closeInput(loggerInput_.toStdString());
+        loggerInput_ = QString();
+    }
+    loggerLost_ = false;
+    if (loggerWantsInput()) {
+        const QString dev = c.source.mid(3);
+        std::string err;
+        if (engine_.openInput(dev.toStdString(), &err)) {
+            loggerInput_ = dev.isNull() ? QStringLiteral("") : dev;
+            loggerSeen_.start();
+        } else {
+            loggerLost_ = true;
+            loggerRetry_.start();
+            loggerSilence_.start();
+            sayWarning(QStringLiteral("Adásrögzítés"), TR("Az adásrögzítés bemenete nem nyitható meg (%1): %2")
+                                                          .arg(dev.isEmpty() ? TR("alapértelmezett bemenet") : dev, QString::fromStdString(err)), 10000);
+        }
+    }
     updateProgramTap();
+}
+
+void MainWindow::applyStoragePaths()
+{
+    paths::forget();
+    configureLogger();
+    configureTalk();
+    artistInfo_->reload();
+    cartPanel_->reloadFiles();
+    checkStoragePaths();
+}
+
+void MainWindow::watchStoragePaths()
+{
+    auto *t = new QTimer(this);
+    connect(t, &QTimer::timeout, this, [this] {
+        QStringList dirs;
+        for (int k = 0; k < paths::KindCount; ++k)
+            if (k != paths::Logs && paths::customized(paths::Kind(k))) dirs << paths::configured(paths::Kind(k));
+        if (dirs.isEmpty() && lostStorage_.isEmpty()) return;
+        if (storageProbing_) return;     // az előző még fut (lassú hálózat)
+        QThread *th = QThread::create([dirs] {
+            for (const QString &d : dirs) paths::probe(d);
+        });
+        storageProbing_ = true;
+        connect(th, &QThread::finished, this, [this] {
+            storageProbing_ = false;
+            checkStoragePaths();
+        });
+        connect(th, &QThread::finished, th, &QObject::deleteLater);
+        th->start();
+    });
+    t->start(15000);
+    checkStoragePaths();
+}
+
+void MainWindow::checkStoragePaths()
+{
+    QStringList lost, lines;
+    for (int i = 0; i < paths::KindCount; ++i) {
+        const auto k = paths::Kind(i);
+        if (!paths::fallingBack(k)) continue;
+        lost << paths::configured(k);
+        lines << QDir::toNativeSeparators(paths::configured(k)) + QStringLiteral(" → ") + QDir::toNativeSeparators(paths::builtIn(k));
+    }
+    // A logger és a beszédfelvétel a mappáját indításkor kapja meg: ha változott, átállítjuk.
+    if (logger_ && logger_->config().folder != paths::dir(paths::Logger)) configureLogger();
+    if (talkFolder_ != paths::dir(paths::Talk)) configureTalk();
+    if (lost == lostStorage_) return;
+    const bool worse = lost.size() > lostStorage_.size();
+    lostStorage_ = lost;
+    if (!storageStatus_) {
+        storageStatus_ = new QLabel;
+        storageStatus_->setObjectName("storageStatus");
+        storageStatus_->setStyleSheet(QStringLiteral("color: #ffb020; font-weight: 600;"));
+        statusBar()->addPermanentWidget(storageStatus_);
+    }
+    storageStatus_->setVisible(!lost.isEmpty());
+    storageStatus_->setText(TR("⚠ Mappa nem elérhető"));
+    storageStatus_->setToolTip(TR("Nem elérhető mappa; addig ide ment a program:") + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
+    if (worse) say(TR("Nem elérhető mappa; addig a megszokott helyre ment a program (Beállítások → Tárhely és mappák)."), 15000);
 }
 
 // A program hangja (fő kimenet) a rögzítésnek és a streamnek kell; ha egyik sem kéri, a gyűjtése kikapcsol.
 void MainWindow::updateProgramTap()
 {
-    const bool want = (logger_ && logger_->config().enabled) || (talk_ && talk_->config().enabled && !talk_->config().source.startsWith(QLatin1String("in:"))) || (streams_ && streams_->wantsProgram());
+    // A loggernek a fő kimenet akkor kell, ha arról rögzít, vagy a bemenete kiesett és arra vált.
+    const bool want = (logger_ && logger_->config().enabled && (!loggerWantsInput() || (loggerLost_ && logger_->config().fallback))) || (talk_ && talk_->config().enabled && !talk_->config().source.startsWith(QLatin1String("in:"))) || (streams_ && streams_->wantsProgram());
     if (want != engine_.programTap()) engine_.setProgramTap(want);
     for (int b : {int(Engine::Aud), int(Engine::AuxBus)}) engine_.setBusTap(Engine::Bus(b), busesOn_ && streams_ && streams_->wantsBus(b));
 }
@@ -9747,8 +9843,11 @@ void MainWindow::showStreamPage()
 
 void MainWindow::pumpLogger()
 {
-    // A program hangja a rögzítésnek és a stream enkódereknek; a bemenetek csak a streamnek.
+    // A program hangja a rögzítésnek és a stream enkódereknek; a bemeneteket eszközönként egyszer olvassuk, és
+    // mindenkinek továbbadjuk, aki kéri (stream, beszédfelvétel, adásrögzítés), hogy ne vegyék el egymás elől a hangot.
     const bool logging = logger_ && logger_->config().enabled;
+    const bool logInput = logging && loggerWantsInput();
+    const bool logProgram = logging && (!logInput || (loggerLost_ && logger_->config().fallback));
     const bool streamProgram = streams_ && streams_->wantsProgram();
     const bool talking = talk_ && talk_->config().enabled;
     const bool talkInput = talking && talk_->config().source.startsWith(QLatin1String("in:"));
@@ -9761,12 +9860,12 @@ void MainWindow::pumpLogger()
         startNow = tc.onMic && micLocal_ && !talkPrevMic_;
         talkPrevMic_ = micLocal_;
     }
-    if (logging || streamProgram || talkProgram) {
+    if (logProgram || streamProgram || talkProgram) {
         if (tapBuf_.empty()) tapBuf_.resize(size_t(eter::kRate) * 2);   // 1 mp
         for (int guard = 0; guard < 20; ++guard) {
             const int n = engine_.readProgram(tapBuf_.data(), eter::kRate);
             if (n <= 0) break;
-            if (logging) logger_->feed(tapBuf_.data(), n);
+            if (logProgram) logger_->feed(tapBuf_.data(), n);
             if (talkProgram) talk_->feed(tapBuf_.data(), n, gate, startNow), startNow = false;
             if (streamProgram) streams_->feedProgram(tapBuf_.data(), n);
         }
@@ -9781,24 +9880,35 @@ void MainWindow::pumpLogger()
                 streams_->feedBus(b, inBuf_.data(), n);
             }
         }
-    if (talkInput && !talkInput_.isNull()) {
+    QSet<QString> devices = streamInputs_;
+    if (talkInput && !talkInput_.isNull()) devices.insert(talkInput_);
+    if (!loggerInput_.isNull()) devices.insert(loggerInput_);
+    if (!loggerProbe_.isNull()) devices.insert(loggerProbe_);
+    for (const QString &d : std::as_const(devices)) {
         if (inBuf_.empty()) inBuf_.resize(size_t(eter::kRate) * 2);
         for (int guard = 0; guard < 20; ++guard) {
-            const int n = engine_.readInput(talkInput_.toStdString(), inBuf_.data(), eter::kRate);
+            const int n = engine_.readInput(d.toStdString(), inBuf_.data(), eter::kRate);
             if (n <= 0) break;
-            talk_->feed(inBuf_.data(), n, gate, startNow);
-            startNow = false;
+            QPair<float, float> &peak = inputPeaks_[d];
+            for (int i = 0; i < n; ++i) {
+                peak.first = std::max(peak.first, std::fabs(inBuf_[size_t(i) * 2]));
+                peak.second = std::max(peak.second, std::fabs(inBuf_[size_t(i) * 2 + 1]));
+            }
+            if (talkInput && !talkInput_.isNull() && talkInput_ == d) talk_->feed(inBuf_.data(), n, gate, startNow), startNow = false;
+            if (streamInputs_.contains(d)) streams_->feedInput(d, inBuf_.data(), n);
+            if (!loggerInput_.isNull() && loggerInput_ == d) {
+                loggerSeen_.start();
+                if (loggerLost_) {                  // visszajött
+                    loggerLost_ = false;
+                    elog::info(QStringLiteral("Adásrögzítés"), TR("Az adásrögzítés bemenete visszajött."));
+                    say(TR("Az adásrögzítés bemenete visszajött."), 8000);
+                    updateProgramTap();
+                }
+                if (logInput) logger_->feed(inBuf_.data(), n);
+            }
         }
     }
-    if (!streamInputs_.isEmpty()) {
-        if (inBuf_.empty()) inBuf_.resize(size_t(eter::kRate) * 2);
-        for (const QString &d : streamInputs_)
-            for (int guard = 0; guard < 20; ++guard) {
-                const int n = engine_.readInput(d.toStdString(), inBuf_.data(), eter::kRate);
-                if (n <= 0) break;
-                streams_->feedInput(d, inBuf_.data(), n);
-            }
-    }
+    if (logInput) watchLoggerInput();
     if (!logging) {
         if (loggerStatus_ && loggerStatus_->isVisible()) loggerStatus_->hide();
         return;
@@ -9817,8 +9927,12 @@ void MainWindow::pumpLogger()
                                                            .arg(loggerWhen(next), cfg.slotEnd(next).toString(QStringLiteral("HH:mm")))
                                                      : TR("Heti időrend szerint rögzít, de egy óra sincs kijelölve."));
         } else {
-            loggerStatus_->setText(err.isEmpty() ? TR("● Rögzítés") : TR("● Rögzítés: hiba"));
-            loggerStatus_->setStyleSheet(err.isEmpty() ? QStringLiteral("color: #ff6b6b; font-weight: 600;")
+            const QString dev = cfg.source.mid(3).isEmpty() ? TR("alapértelmezett bemenet") : cfg.source.mid(3);
+            const bool lost = err.isEmpty() && logInput && loggerLost_;
+            loggerStatus_->setText(!err.isEmpty() ? TR("● Rögzítés: hiba")
+                                   : lost ? (cfg.fallback ? TR("● Rögzítés: a bemenet kiesett, most a program kimenete") : TR("● Rögzítés: a bemenet kiesett (csend)"))
+                                   : logInput ? TR("● Rögzítés · %1").arg(dev) : TR("● Rögzítés"));
+            loggerStatus_->setStyleSheet(err.isEmpty() && !lost ? QStringLiteral("color: #ff6b6b; font-weight: 600;")
                                                        : QStringLiteral("color: #ffb020; font-weight: 600;"));
             QString tip = err.isEmpty() ? logger_->currentFile() : err;
             if (err.isEmpty() && cfg.weekly) tip += QLatin1Char('\n') + TR("Heti időrend szerint; ez a sáv %1-kor ér véget.").arg(cfg.slotEnd(now).toString(QStringLiteral("HH:mm")));
@@ -9854,8 +9968,8 @@ void MainWindow::configureTalk()
     c.onStop = st.value("talk/onStop", oldTrig != 1).toBool();
     c.onMic = st.value("talk/onMic", oldTrig != 0).toBool();
     c.source = st.value("talk/source").toString();
-    c.folder = st.value("talk/folder").toString();
-    if (c.folder.isEmpty()) c.folder = TalkRecorder::defaultFolder();
+    c.folder = paths::dir(paths::Talk);
+    talkFolder_ = c.folder;
     c.kbps = st.value("talk/kbps", 128).toInt();
     c.keepDays = st.value("talk/days", 30).toInt();
     talk_->configure(c);
@@ -9897,7 +10011,71 @@ QString MainWindow::loggerStatus() const
                               : TR("nem rögzít: a heti időrendben nincs kijelölt óra");
     }
     const QString f = logger_->currentFile();
-    return f.isEmpty() ? TR("indul…") : TR("rögzít: %1").arg(QDir::toNativeSeparators(f));
+    QString note;
+    if (loggerWantsInput() && loggerLost_)
+        note = QStringLiteral(" · ") + (cfg.fallback ? TR("a bemenet kiesett, most a program kimenetét rögzíti") : TR("a bemenet kiesett, csendet rögzít"));
+    return (f.isEmpty() ? TR("indul…") : TR("rögzít: %1").arg(QDir::toNativeSeparators(f))) + note;
+}
+
+bool MainWindow::loggerWantsInput() const
+{
+    return logger_ && logger_->config().enabled && logger_->config().source.startsWith(QLatin1String("in:"));
+}
+
+// A bemenet figyelése: ha 1,5 másodpercig nem jön hang, kiesettnek számít, és 10 másodpercenként újra próbáljuk.
+void MainWindow::watchLoggerInput()
+{
+    const auto &cfg = logger_->config();
+    const QString dev = cfg.source.mid(3);
+    if (!loggerLost_ && !loggerInput_.isNull() && loggerSeen_.elapsed() > 1500) {
+        loggerLost_ = true;
+        loggerRetry_.start();
+        loggerSilence_.start();
+        updateProgramTap();
+        sayWarning(QStringLiteral("Adásrögzítés"), TR("Az adásrögzítés bemenete nem ad jelet (%1).").arg(dev.isEmpty() ? TR("alapértelmezett bemenet") : dev), 10000);
+    }
+    if (!loggerLost_) return;
+    // Tartalék nélkül csend kerül a fájlba, hogy az óránkénti fájlok időben maradjanak.
+    if (!cfg.fallback) {
+        const int frames = int(std::min<qint64>(loggerSilence_.elapsed(), 1000) * eter::kRate / 1000);
+        if (frames >= eter::kRate / 10) {
+            const std::vector<float> silence(size_t(frames) * 2, 0.f);
+            logger_->feed(silence.data(), frames);
+            loggerSilence_.start();
+        }
+    }
+    if (loggerRetry_.elapsed() < 10000) return;
+    loggerRetry_.start();
+    std::string err;
+    if (!loggerInput_.isNull()) engine_.restartInput(loggerInput_.toStdString(), &err);
+    else if (engine_.openInput(dev.toStdString(), &err)) {
+        loggerInput_ = dev.isNull() ? QStringLiteral("") : dev;
+        loggerSeen_.start();
+    }
+}
+
+bool MainWindow::setLoggerProbe(const QString &device, QString *err)
+{
+    if (!loggerProbe_.isNull() && loggerProbe_ == device && !device.isNull()) return true;
+    if (!loggerProbe_.isNull()) engine_.closeInput(loggerProbe_.toStdString());
+    loggerProbe_ = QString();
+    if (device.isNull()) return true;
+    std::string e;
+    if (!engine_.openInput(device.toStdString(), &e)) {
+        if (err) *err = QString::fromStdString(e);
+        return false;
+    }
+    loggerProbe_ = device;
+    return true;
+}
+
+QStringList MainWindow::streamsUsingInput(const QString &device) const
+{
+    QStringList out;
+    if (streams_)
+        for (const stream::Encoder *e : streams_->encoders())
+            if (e->config().inputSource() && e->config().inputDevice() == device) out << e->config().name;
+    return out;
 }
 
 // „Hétfő 06:00” (ma: „ma 06:00”, holnap: „holnap 06:00”)

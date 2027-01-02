@@ -1,12 +1,14 @@
-// Az elemek hangosságának mérése a háttérben (Beállítások → Hang → Elemek hangereje). A fájlokat nem módosítja: a mért
+// Az elemek hangosságának mérése a háttérben (Beállítások → Általános és hang → ReplayGain). A fájlokat nem módosítja: a mért
 // érték és az abból számolt erősítés az adatbázisba kerül, a lejátszás azzal szól. Kézzel beállított hangerőt nem ír át.
 #pragma once
 #include "audio/Loudness.h"
 
 #include <QHash>
 #include <QObject>
+#include <QPair>
 #include <QSet>
 #include <QString>
+#include <QVector>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -38,14 +40,21 @@ public:
     void stop();                                       // a várólista ürítése
     int pending() const { return int(queue_.size()) + (busy_ ? 1 : 0); }
     int doneCount() const { return done_; }
-    int applyTarget();                                 // új cél: a mért, nem kézi elemek erősítésének újraszámolása; hány változott
+    // Új cél: a mért, nem kézi elemek erősítésének újraszámolása. Az írás kis adagokban, a felület eseményei között
+    // megy (nagy hangtárnál sem akad meg a program); menet közben újra hívható, és kilépés után folytatódik.
+    int applyTarget();                                 // hány elem változik
+    bool applying() const { return applyPos_ < apply_.size(); }
+    int applyTotal() const { return int(apply_.size()); }
+    int applyDone() const { return int(applyPos_); }
 
 signals:
     void measured(int itemId);
     void statusChanged();
+    void applyProgress(int done, int total);           // done == total: kész
 
 private:
     void tick();
+    void applyStep();
     void worker();
     void finished(int id, const QString &path, const eter::Loudness &m);
     Database *db_;
@@ -56,6 +65,10 @@ private:
     qint64 lastLook_ = 0;
     std::deque<int> queue_;
     QSet<int> failed_;                                 // ebben a futásban nem olvasható
+    QVector<QPair<int, double>> apply_;                // az új cél szerint még kiírandó erősítések
+    qsizetype applyPos_ = 0;
+    int chunk_ = 200;                                  // egy adag mérete (a sebességhez igazodik)
+    QTimer *applyTimer_;
     struct Job { int id = 0; std::string path; };
     std::mutex mx_;
     std::condition_variable cv_;

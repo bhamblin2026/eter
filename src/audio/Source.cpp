@@ -429,6 +429,7 @@ void Source::mixInto(float *out, int frames, float *pre)
     if (endHere) n = static_cast<int>(endLeft);
 
     const float gain = gain_.load(std::memory_order_relaxed);
+    const float master = master_.load(std::memory_order_relaxed);
     const int64_t fadeTotal = fadeTotal_.load(std::memory_order_relaxed);
     int64_t fadeLeft = fadeLeft_.load(std::memory_order_relaxed);
     const float fadeFrom = fadeFrom_.load(std::memory_order_relaxed);
@@ -477,10 +478,10 @@ void Source::mixInto(float *out, int frames, float *pre)
             h *= float(endLeft - i) / float(kEndRamp);
         }
         const size_t idx = static_cast<size_t>((r + i) % kRingFrames) * kChannels;
-        const float l = ring_[idx] * g;
+        const float l = ring_[idx] * g;                  // a csatorna szintje (ezt méri), még a fő fader előtt
         const float rr = ring_[idx + 1] * g;
-        out[i * 2] += l;
-        out[i * 2 + 1] += rr;
+        out[i * 2] += l * master;
+        out[i * 2 + 1] += rr * master;
         if (pre) {
             pre[i * 2] += ring_[idx] * h;
             pre[i * 2 + 1] += ring_[idx + 1] * h;

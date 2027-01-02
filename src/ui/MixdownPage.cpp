@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "ui/Access.h"
 #include "core/Station.h"
 #include "core/StationTime.h"
@@ -1458,7 +1459,7 @@ void MixdownPage::recordVoiceTrack()
     first = first > size_t(kRate) / 10 ? first - kRate / 10 : 0;
     last = std::min(samples.size(), last + size_t(kRate) / 4);
     // Mono 16 bites WAV a voice trackek mappájába.
-    const QString dir = station::dataDir() + QStringLiteral("/voicetracks");
+    const QString dir = paths::dir(paths::VoiceTracks);
     QDir().mkpath(dir);
     const QDateTime now = eter::wallNow();
     const QString path = dir + QStringLiteral("/mixdown-vt-%1.wav").arg(now.toString("yyyyMMdd-HHmmss"));
@@ -1524,7 +1525,7 @@ void MixdownPage::refreshLibrary()
 
 QString MixdownPage::projectDir() const
 {
-    const QString d = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/mixdown");
+    const QString d = paths::dir(paths::MixdownProjects);
     QDir().mkpath(d);
     return d;
 }
@@ -1647,8 +1648,14 @@ void MixdownPage::loadProjectFile(const QString &path)
 void MixdownPage::openProjectMenu()
 {
     QMenu menu(this);
-    QDir d(projectDir());
-    const QFileInfoList files = d.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Time);
+    // A korábbi projektmappákban maradt projektek is megjelennek (mappaváltás másolás nélkül).
+    QStringList dirs{projectDir()};
+    dirs << paths::history(paths::MixdownProjects);
+    QFileInfoList files;
+    QSet<QString> names;
+    for (const QString &dir : std::as_const(dirs))
+        for (const QFileInfo &fi : QDir(dir).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Time))
+            if (!names.contains(fi.fileName())) names.insert(fi.fileName()), files << fi;
     for (const QFileInfo &fi : files)
         menu.addAction(fi.completeBaseName() + QStringLiteral("   ·   ") + datetext::dateTime(fi.lastModified()), this,
                        [this, fi] { loadProjectFile(fi.absoluteFilePath()); });
@@ -1673,8 +1680,8 @@ void MixdownPage::openExportDialog()
     auto *form = new QFormLayout;
     auto *fname = new QLineEdit(name_->text().trimmed());
     auto *dirRow = new QHBoxLayout;
-    const QString defDir = QStandardPaths::writableLocation(QStandardPaths::MusicLocation) + QStringLiteral("/Eter/Mixdown");
-    auto *dir = new QLineEdit(s.value("mixdown/dir", defDir).toString());
+    const QString defDir = paths::dir(paths::MixdownExport);
+    auto *dir = new QLineEdit(defDir);
     auto *browse = new QPushButton(TR("Tallózás…"));
     dirRow->addWidget(dir, 1);
     dirRow->addWidget(browse);
@@ -1755,7 +1762,8 @@ void MixdownPage::openExportDialog()
             title = QStringLiteral("%1 (%2)").arg(base).arg(k);
             path = QDir(dir->text()).filePath(title + ext);
         }
-        s.setValue("mixdown/dir", dir->text());
+        // Csak akkor lesz saját mappa, ha itt mást választottak.
+        if (QDir::cleanPath(QDir::fromNativeSeparators(dir->text())) != QDir::cleanPath(defDir)) paths::setOwn(paths::MixdownExport, dir->text());
         s.setValue("mixdown/format", mp3->isChecked() ? "mp3" : "wav");
         s.setValue("mixdown/kbps", kbps->currentData());
         s.setValue("mixdown/bits", bits->currentData());

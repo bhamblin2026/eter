@@ -1,6 +1,7 @@
 // Hook-ajánló a playlistben: nyitó jingle, a következő számok hookjai (köztük effekttel), záró jingle, egyetlen sorként. Az ütemező csak
 // a helyét és a jingle-jeit adja (hook_promos); a hangja itt készül el, abból a sorrendből, amely ténylegesen utána következik. Ha a sorrend
 // megváltozik, újra elkészül, amíg az elem nem szól. A számok sorai, statisztikája és ismétlési szabályai nem érintettek.
+#include "core/Paths.h"
 #include "MainWindow.h"
 
 #include "audio/Analysis.h"
@@ -57,7 +58,7 @@ struct MainWindow::HookWork {
     qint64 fadeMs = 250;            // a hook kiúszása; a következő darab a kiúszás kezdetén indul
 };
 
-QString MainWindow::hookDir() const { return station::dataDir() + QStringLiteral("/hooks"); }
+QString MainWindow::hookDir() const { return paths::dir(paths::Hooks); }
 
 // Az ajánlóba kerülő számok, a playlist sorrendjében. Alapból a sor után következő számok; a véletlenszerű módok az ajánló órájából,
 // illetve a kezdése utáni időablakból sorsolnak. A korábbi sorsolás (h.picked) megmarad, amíg a szám a helyén van.

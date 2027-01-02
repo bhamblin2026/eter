@@ -91,6 +91,14 @@ egy ideiglenes mappa legyen, hogy a felhasználó adatai ne keveredjenek.
 Minden kiadás előtt: `sh scripts/check_fix_fill.sh` (kilépési kód 0). Zárolásnál, importnál és minden új funkciónál is hibátlannak kell maradnia.
 
 ## Az automatikus csere korlátja és visszavétele (0.166.1, bejelentett hiba)
+**Rögzített viselkedés (a felhasználó kérése, 2027-01-01: ez ne fordulhasson elő még egyszer). Új funkció nem változtathatja meg.**
+Őre: `ETER_AUTOSWAP_TEST` (`src/main.cpp`), a `sh scripts/check_fix_fill.sh` a kitöltési teszttel együtt futtatja; kiadás előtt mindkét sornak
+`hibás: 0`-t kell mutatnia. A tesztet vagy a korlátot lazítani csak a felhasználó kifejezett kérésére szabad.
+Általános szabály minden, magától ismétlődően módosító automatikára (igazítás, kitöltés, generálás, csere):
+1. A korlát az összes körre együtt szól, nem egy-egy újraszámolásra: a már megtett változtatásokat is számolni kell.
+2. Ha a körülmény visszaáll, előbb a saját korábbi változtatását vonja vissza, és csak utána tegyen be újat.
+3. A tesztje ne egyszer futtassa: többször egymás után, közben a listát megváltoztatva (törlés, rövidülés, hosszabbodás).
+
 A fenti szabály „egy-két dalt” fix pontonként ÖSSZESEN jelent, nem körönként: az `autoAdjustFixes` a `planAdjust`-nak a maradék keretet adja
 (`swapBudget` = 2 − `autoRemovedSongs`), és hiánynál csak olyan kivételt enged, amellyel az idő rendbe jön. Hiánynál a kitöltés előtt a
 `restoreAdjusted` veszi vissza a korábban kivett számokat. A kézi igazító ablakra (`swapBudget` < 0) a korlát nem vonatkozik; a tiszta
@@ -298,3 +306,19 @@ A CSV a böngészőben készül; a képletnek látszó cella aposztrófot kap. A
 - Mentés csak a lekérdezéskor kapott `rev` egyezésekor; a visszavonás csak a legutóbbi böngészős ütemezés-lépésre, és csak ha azóta semmi nem változtatta meg. A séma törlése nem vonható vissza.
 - Csak a stúdióban: szabályok, arányok, beszórás, rács-időszakok, új rács, hook kiúszási ideje.
 - Próba: `/tmp/h/wl2.cpp` + `wl2.py` (igazi headless Chrome).
+
+## Tárhely, cartwall mód, logger bemenet (0.167.0)
+- A program fájljainak helyét a `core/Paths` adja (`paths::dir`). Új fájlfajtát is ezen keresztül vegyél fel, ne `station::dataDir()`-ral.
+  Beállítás nélkül a helyek a régiek. Az adatbázis és a vészhelyzeti gyorsítótár mindig helyben marad. Mappaváltáskor az eredeti
+  fájlok nem törlődnek; a választott mappában idegen fájlt nem törlünk és nem másolunk.
+- A hangkártya-bemeneteket a `MainWindow::pumpLogger` eszközönként egyszer olvassa, és onnan adja tovább (stream, beszédfelvétel,
+  logger, szintmérő). Máshol ne hívj `Engine::readInput`-ot, különben a fogyasztók elveszik egymás elől a hangot.
+- Exkluzív cartwallnál a régi gomb csak akkor áll le, ha az új tényleg elindul; a többi falat nem érinti.
+
+## ReplayGain, fő fader, nagy hangtár (0.168.0)
+- A fő (OUT) fader külön megy a hangmotornak (`Source::setMaster`, `Engine::setLiveGain` harmadik értéke): a csatornák mérői a saját
+  szintjüket mutatják. Ne szorozd bele a fő fadert a `setGain`-be. Ami az adás szintjéről szól (OUT mérő, csendfigyelés), azt a
+  `MainWindow::tick` szorozza meg vele.
+- Nagy (több százezer elemes) hangtárnál a felület nem akadhat meg: sok elem írása kis adagokban, az időzítőből menjen
+  (`LoudnessScanner::applyStep`), a hangtár-gyorsítótárat pedig helyben módosítsd (`Database::patchCache`), ne töltesd újra.
+- A hangosság-beállítás neve ReplayGain. ID3-címkét a program nem ír (a felhasználó kérésére egyelőre nem is kell).

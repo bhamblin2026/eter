@@ -1,6 +1,7 @@
 // Weboldal: a „Most szól” és a „Következő számok” küldése a WordPress-oldalra, és a látogatók számkérései.
 // A kérés a most szóló elem után kerül a playlistbe; ha már vannak kérések a sorban, az utolsó alá. Ha nincs kérés,
 // a playlist a szokásos módon megy tovább. Jóváhagyásos módban a kérés először a Kérések ablakba kerül.
+#include "core/Paths.h"
 #include "core/Station.h"
 #include "core/StationTime.h"
 #include "MainWindow.h"
@@ -561,7 +562,6 @@ void MainWindow::cleanupTempVoiceTracks()
 {
     QStringList temp = QSettings().value("quickvt/temp").toStringList();
     if (temp.isEmpty()) return;
-    const QString vtDir = station::dataDir() + QStringLiteral("/voicetracks/");
     QStringList left;
     bool changed = false;
     for (const QString &s : temp) {
@@ -587,7 +587,7 @@ void MainWindow::cleanupTempVoiceTracks()
         db_->deleteDoneEntriesForItem(id);
         QString err;
         if (!db_->deleteItem(id, &err)) { left << s; continue; }
-        if (it.path.startsWith(vtDir)) QFile::remove(it.path);       // csak a saját felvétel-mappából törlünk fájlt
+        if (paths::contains(paths::VoiceTracks, it.path)) QFile::remove(it.path);       // csak a saját felvétel-mappából törlünk fájlt
         elog::info(QStringLiteral("Voice track"), QStringLiteral("Egyszer használatos gyors voice track törölve: „%1”").arg(it.title));
         changed = true;
     }

@@ -347,7 +347,7 @@ SpotEditor::SpotEditor(Database *db, Engine *engine, const Backend &b, int itemI
     gain_->setToolTip(TR("Ennyivel hangosabban vagy halkabban szól. A fájl nem változik."));
     norm_ = new QPushButton;
     norm_->setAutoDefault(false);
-    norm_->setToolTip(TR("A mért hangosságból a célhangosságra állítja a hangerőt (cél: Beállítások → Általános és hang → Elemek hangereje)"));
+    norm_->setToolTip(TR("A mért hangosságból a célhangosságra állítja a hangerőt (cél: Beállítások → Általános és hang → ReplayGain)"));
     loud_ = new QLabel;
     loud_->setObjectName("small");
     gainRow->addWidget(new QLabel(TR("Hangerő")));

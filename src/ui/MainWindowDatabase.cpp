@@ -2,6 +2,7 @@
 // Export: SQLite VACUUM INTO, így futó adás közben is konzisztens másolat készül.
 // Import: a kiválasztott fájl ellenőrzése, a jelenlegi adatbázis biztonsági mentése, majd újraindulás; az új
 // adatbázis az induláskor lép a régi helyére (applyPendingImport), a program a sémát magától frissíti.
+#include "core/Paths.h"
 #include "core/StationTime.h"
 #include "MainWindow.h"
 #include "i18n.h"
@@ -137,7 +138,10 @@ QString describe(const Inspect &r)
     return parts.join(QStringLiteral(" · "));
 }
 
-QString backupFolder(const QString &dbPath) { return QFileInfo(dbPath).absolutePath() + QStringLiteral("/biztonsagi-mentesek"); }
+QString backupFolder(const QString &dbPath)
+{
+    return paths::customized(paths::DbBackups) ? paths::dir(paths::DbBackups) : QFileInfo(dbPath).absolutePath() + QStringLiteral("/biztonsagi-mentesek");
+}
 
 } // namespace
 

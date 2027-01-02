@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "core/Genres.h"
 #include "core/Station.h"
 #include <QMutex>
@@ -3012,24 +3013,68 @@ bool Database::setItemSpot(const Item &it)
     return numbered;
 }
 
+bool Database::cacheCurrent() const { return itemsCacheChanges_ >= 0 && itemsCacheChanges_ == dialect::itemWriteCount(); }
+
+void Database::patchCache(const QHash<int, std::function<void(Item &)>> &changes)
+{
+    if (changes.isEmpty()) return;
+    int left = int(changes.size());
+    for (qsizetype i = 0; i < itemsCache_.size() && left > 0; ++i) {
+        const auto c = changes.constFind(std::as_const(itemsCache_)[i].id);
+        if (c == changes.constEnd()) continue;
+        (*c)(itemsCache_[i]);
+        --left;
+    }
+    itemsCacheChanges_ = dialect::itemWriteCount();
+    // A tükör módban gyűjtött érintett azonosítók és a szerver változásnaplója: ezek a sorok már benne vannak.
+    if (!server_ && ownItemWrites) {
+        QSet<int> done;
+        ownItemWrites(&done);
+    }
+    if (server_) {
+        ownSeen_ = changeLogMax();
+        ownModSeen_ = serverModStamp();
+    }
+}
+
 void Database::setItemLoudness(int id, double lufs, double peakDb)
 {
+    const bool current = cacheCurrent();
     DbQuery q;
     q.prepare("UPDATE items SET lufs = ?, peak_db = ? WHERE id = ?");
     q.addBindValue(lufs);
     q.addBindValue(peakDb);
     q.addBindValue(id);
-    run(q);
+    if (run(q) && current) patchCache({{id, [lufs, peakDb](Item &it) { it.lufs = lufs; it.peakDb = peakDb; }}});
 }
 
 void Database::setItemGain(int id, double gainDb, bool manual)
 {
+    const bool current = cacheCurrent();
+    const double g = std::clamp(gainDb, -30.0, 20.0);
     DbQuery q;
     q.prepare("UPDATE items SET gain_db = ?, gain_manual = ? WHERE id = ?");
-    q.addBindValue(std::clamp(gainDb, -30.0, 20.0));
+    q.addBindValue(g);
     q.addBindValue(manual ? 1 : 0);
     q.addBindValue(id);
-    run(q);
+    if (run(q) && current) patchCache({{id, [g, manual](Item &it) { it.gainDb = g; it.gainManual = manual; }}});
+}
+
+void Database::setItemGains(const QVector<QPair<int, double>> &gains)
+{
+    const bool current = cacheCurrent();
+    QHash<int, std::function<void(Item &)>> done;
+    beginBatch();
+    DbQuery q;
+    q.prepare("UPDATE items SET gain_db = ? WHERE id = ? AND gain_manual = 0");
+    for (const auto &[id, gainDb] : gains) {
+        const double g = std::clamp(gainDb, -30.0, 20.0);
+        q.addBindValue(g);
+        q.addBindValue(id);
+        if (run(q)) done.insert(id, [g](Item &it) { if (!it.gainManual) it.gainDb = g; });
+    }
+    endBatch();
+    if (current) patchCache(done);
 }
 
 QVector<Item> Database::itemVersions(int cartNo)
@@ -3147,7 +3192,7 @@ int Database::newHookPromo(const HookPromo &h, qint64 estimateMs)
     const QString title = TR("a hangja az adás előtt készül el");
     if (!id) {
         // Helyőrző hang: a fájl létezzen, amíg a keverés el nem készül (MainWindow::hookTick). Magában nem szólhat, mert a sig üres.
-        const QString dir = station::dataDir() + QStringLiteral("/hooks");
+        const QString dir = paths::dir(paths::Hooks);
         QDir().mkpath(dir);
         const QString path = dir + QStringLiteral("/hook-new-%1.wav").arg(QUuid::createUuid().toString(QUuid::Id128));
         QFile f(path);
@@ -6063,6 +6108,38 @@ QHash<QString, qint64> Database::onlineMetaTimes(const QString &prefix, bool fou
     if (run(q))
         while (q.next()) out.insert(q.value(0).toString(), q.value(1).toLongLong());
     return out;
+}
+
+QStringList Database::referencedFiles()
+{
+    QStringList out;
+    DbQuery q;
+    q.exec("SELECT file_path FROM items WHERE file_path IS NOT NULL AND file_path <> '' "
+           "UNION SELECT file_path FROM carts WHERE file_path IS NOT NULL AND file_path <> ''");
+    while (q.next()) out << q.value(0).toString();
+    return out;
+}
+
+int Database::relocateFiles(const QHash<QString, QString> &map)
+{
+    if (map.isEmpty()) return 0;
+    int n = 0;
+    {
+        Batch batch(this);
+        for (const QString &old : referencedFiles()) {
+            const auto it = map.constFind(QDir::cleanPath(QDir::fromNativeSeparators(old)));
+            if (it == map.constEnd()) continue;
+            for (const char *table : {"items", "carts"}) {
+                DbQuery q;
+                q.prepare(QStringLiteral("UPDATE %1 SET file_path = ? WHERE file_path = ?").arg(QLatin1String(table)));
+                q.addBindValue(it.value());
+                q.addBindValue(old);
+                if (run(q)) n += std::max(0, q.numRowsAffected());
+            }
+        }
+    }
+    emit itemsChanged();
+    return n;
 }
 
 void Database::clearOnlineMeta()

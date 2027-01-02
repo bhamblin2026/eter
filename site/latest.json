@@ -1,10 +1,10 @@
 {
- "tag_name": "v0.166.1",
- "name": "Éter 0.166.1",
+ "tag_name": "v0.168.0",
+ "name": "Éter 0.168.0",
  "prerelease": false,
  "draft": false,
- "published_at": "2027-01-01T11:13:32Z",
- "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.166.1",
- "body": "### Fixed\n- Auto timing: repeated recalculation could take out more and more scheduled songs and put long fill items in their place. Swapping\n  a scheduled song for a library item is now limited to two songs per fixed point, and with a shortfall a song is only taken out if\n  the swap brings the time right.\n- Auto timing: if the time changes and there is a shortfall, songs it removed earlier are now put back first, instead of adding\n  more fill items next to them.",
+ "published_at": "2027-01-02T03:42:30Z",
+ "html_url": "https://github.com/laczfy001/eter/releases/tag/v0.168.0",
+ "body": "### Changed\n- **“Item volume” is now called ReplayGain** (Settings → General and audio). It works on measured loudness (LUFS); no tags are written.\n- The ReplayGain target loudness can be set up to **0 LUFS** (the limit was −8). The peak limit still applies, so a very high target\n  only takes effect as far as the peak setting allows.\n\n### Added\n- **Settings → MIDI:** an option to make the top of the OUT master MIDI fader +6 dB. Off by default (0 dB, as before).\n\n### Fixed\n- Moving the OUT master fader no longer moves the level meters of the other faders and players; they show their own channel level.\n- On large libraries the window no longer freezes when the target loudness or peak limit is changed: the recalculation runs in small\n  steps in the background and continues after a restart if the program was closed before it finished.\n- Measuring the library no longer causes the whole library to be reloaded after each measured item.",
  "assets": []
 }

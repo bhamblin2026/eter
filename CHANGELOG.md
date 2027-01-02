@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.168.0
+
+### Changed
+- **“Item volume” is now called ReplayGain** (Settings → General and audio). It works on measured loudness (LUFS); no tags are written.
+- The ReplayGain target loudness can be set up to **0 LUFS** (the limit was −8). The peak limit still applies, so a very high target
+  only takes effect as far as the peak setting allows.
+
+### Added
+- **Settings → MIDI:** an option to make the top of the OUT master MIDI fader +6 dB. Off by default (0 dB, as before).
+
+### Fixed
+- Moving the OUT master fader no longer moves the level meters of the other faders and players; they show their own channel level.
+- On large libraries the window no longer freezes when the target loudness or peak limit is changed: the recalculation runs in small
+  steps in the background and continues after a restart if the program was closed before it finished.
+- Measuring the library no longer causes the whole library to be reloaded after each measured item.
+
+## 0.167.0
+
+### Added
+- **Settings → Storage and paths.** A common data folder, with an own location per type: artist images, voice tracks, recordings,
+  hooks, mixdown projects and files, logger, talk recordings, audio backup, database backups and logs. The database stays where it is.
+  When a folder changes you choose whether existing files stay or are copied (the originals are kept and the paths are updated).
+  If a folder is unavailable, the program saves to the default location, says so on the status bar, and returns to your folder later.
+- **Cartwall playback mode per wall:** *Mix* (as before) or *Exclusive* (a new cart stops the one playing on the same wall).
+- **Logger source:** the main output or a sound card input, with a level meter. Optionally records the program output while the
+  input is lost. The Logger and the stream encoder can use the same input at the same time.
+
+### Fixed
+- A stream and the talk recorder set to the same input took the audio from each other; the stream could get nothing.
+- Clearing the artist data cache now deletes only the program's own image files.
+
 ## 0.166.1
 
 ### Fixed

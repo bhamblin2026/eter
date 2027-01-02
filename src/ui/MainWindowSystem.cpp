@@ -1,4 +1,5 @@
 // Állomásállapot és vészhelyzet, a munkaterek (lapok) sorrendje és elférése, a Rendszer oldal adatai.
+#include "core/Paths.h"
 #include "Access.h"
 #include "MainWindow.h"
 #include "PlaylistBar.h"
@@ -361,7 +362,7 @@ QVector<SystemLine> MainWindow::systemStatus()
     }
     if (logger_ && logger_->config().enabled) {
         const QString err = logger_->lastError();
-        const QString dir = logger_->config().folder.isEmpty() ? ProgramLogger::defaultFolder() : logger_->config().folder;
+        const QString dir = logger_->config().folder.isEmpty() ? paths::dir(paths::Logger) : logger_->config().folder;
         const qint64 freeGb = QStorageInfo(dir).bytesAvailable() / 1000000000;
         out.push_back({!err.isEmpty() ? SystemLine::Error : freeGb >= 0 && freeGb < 5 ? SystemLine::Warn : logger_->activeNow() ? SystemLine::Ok : SystemLine::Off, TR("Rögzítés"),
                        !err.isEmpty() ? err : (logger_->activeNow() ? TR("rögzít") : TR("most nem rögzít")) + QStringLiteral(" · ") + TR("%1 GB szabad").arg(freeGb), {}, {}});

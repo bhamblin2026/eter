@@ -65,7 +65,7 @@ public:
     bool endingAfterTrack() const { return endAfter_; }
     bool playing() const { return cur_ >= 0; }
     void tick(float *l, float *r);               // a főablak 30 ms-os üteme
-    void setGain(float g);
+    void setGain(float g, float master);
     const Track *current() const;
     const Track *next() const;
     QString listName() const { return play_.name; }

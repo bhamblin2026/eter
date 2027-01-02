@@ -104,6 +104,8 @@ public:
     std::vector<DeviceInfo> captureDevices();
     bool openInput(const std::string &deviceName, std::string *err = nullptr);
     void closeInput(const std::string &deviceName);
+    // Elakadt (például kihúzott) bemenet újraindítása; a használói nem veszik észre. Vonalbemenetet nem indít újra.
+    bool restartInput(const std::string &deviceName, std::string *err = nullptr);
     int readInput(const std::string &deviceName, float *dst, int maxFrames);   // a felület szálán
     // Vonalbemenet egy lejátszóba (Source „line:” útvonal): a bemenetet kizárólag ez olvassa, a lejátszó saját szálán.
     // Ha az eszközt már más használja (stream-bemenet, beszédfelvétel, másik vonalbemenet), nem nyitható meg.
@@ -160,8 +162,8 @@ public:
     enum LiveMode { LiveStereo = 0, LiveLeft = 1, LiveRight = 2 };              // bal vagy jobb: az a csatorna mindkét oldalon
     bool setLiveInput(int k, bool on, const std::string &deviceName, LiveMode mode, std::string *err = nullptr);
     bool liveInputOn(int k) const;
-    void setLiveGain(int k, float gain);
-    float livePeak(int k);                                                      // a fader után
+    void setLiveGain(int k, float gain, float master = 1.f);                    // master: a fő (OUT) fader
+    float livePeak(int k);                                                      // a csatorna fadere után, a fő fader előtt
 
     struct Impl;
     struct OutDev;

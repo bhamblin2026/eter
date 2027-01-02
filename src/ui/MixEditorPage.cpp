@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "ui/Access.h"
 #include "core/Station.h"
 #include "core/StationTime.h"
@@ -2376,7 +2377,7 @@ void MixEditorPage::finishRecording()
     last = std::min(samples.size(), last + size_t(eter::kRate) / 4);
     const std::vector<float> cut(samples.begin() + first, samples.begin() + last);
 
-    const QString dir = station::dataDir() + QStringLiteral("/voicetracks");
+    const QString dir = paths::dir(paths::VoiceTracks);
     QDir().mkpath(dir);
     const QDateTime now = eter::wallNow();
     const QString path = dir + QStringLiteral("/vt-%1.wav").arg(now.toString("yyyyMMdd-HHmmss"));

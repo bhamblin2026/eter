@@ -1,5 +1,6 @@
 // Külső szerver mód a főablakban: a háttérfigyelő jelzései (elérhetőség, külső változások, az író gép zárja),
 // a kiesés és a visszatérés kezelése, a csak olvasó mód sávja és a szerver napi mentése helyi SQLite fájlba.
+#include "core/Paths.h"
 #include "core/Station.h"
 #include "net/ArtistInfo.h"
 #include "MainWindow.h"
@@ -199,7 +200,7 @@ static QString serverBackupDir()
 {
     const QString env = qEnvironmentVariable("ETER_SRVBACKUP_DIR");
     if (!env.isEmpty()) return env;
-    return station::dataDir() + QStringLiteral("/biztonsagi-mentesek");
+    return paths::dir(paths::DbBackups);
 }
 
 void MainWindow::startServerMode(bool writer)

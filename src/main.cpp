@@ -7109,6 +7109,116 @@ int main(int argc, char **argv)
             QCoreApplication::exit(bad);
         });
     }
+    if (qEnvironmentVariableIsSet("ETER_AUTOSWAP_TEST")) {
+        // A 0.166.1-ben javított hiba őre: az automatika fix pontonként legfeljebb KÉT ütemezett dalt cserélhet le (többszöri újraszámolás
+        // után is), és ha később hiány lesz, a kivett dalokat veszi vissza. A kitöltő elemek itt szándékosan hosszúak (kb. 5 perc).
+        // A kilépési kód a hibák száma. Futtatás: scripts/check_fix_fill.sh (a kitöltési teszttel együtt).
+        QTimer::singleShot(300, &window, [&window, &db] {
+            const QString dir = qEnvironmentVariable("ETER_AUTOSWAP_TEST");
+            std::mt19937 rnd(11);
+            int files = 0;
+            for (const auto &[k, v] : {std::pair{"auto_generate", "0"}, {"fix_adjust", "both"}, {"fix_gap_fill", "1"}, {"title_separation_min", "30"}})
+                db.setSetting(QLatin1String(k), QLatin1String(v));
+            const int music = db.addCategory(QStringLiteral("Zene"), "music", "#5cb0ff"), fill = db.addCategory(QStringLiteral("Fill"), "music", "#b78cff"),
+                      jingle = db.addCategory(QStringLiteral("ID"), "jingle", "#4bd07f");
+            db.setSetting("fix_fill_category", QString::number(fill));
+            QHash<int, int> lengths;
+            auto add = [&](int category, int ms) {
+                Item it;
+                it.categoryId = category;
+                it.title = QStringLiteral("Elem %1").arg(files);
+                it.artist = QStringLiteral("E%1").arg(files);
+                it.durationMs = ms;
+                it.path = QStringLiteral("%1/%2.wav").arg(dir).arg(files++);
+                const quint32 len = quint32(ms) * 8;
+                QByteArray h("RIFF");
+                auto u4 = [&h](quint32 x) { for (int i = 0; i < 4; ++i) h.append(char(x >> (8 * i))); };
+                auto u2 = [&h](quint16 x) { for (int i = 0; i < 2; ++i) h.append(char(x >> (8 * i))); };
+                u4(36 + len); h += "WAVEfmt "; u4(16); u2(1); u2(1); u4(8000); u4(8000); u2(1); u2(8); h += "data"; u4(len);
+                QFile f(it.path);
+                if (f.open(QIODevice::WriteOnly)) f.write(h + QByteArray(int(len), char(128)));
+                const int id = db.addItem(it);
+                lengths.insert(id, ms);
+                return id;
+            };
+            QVector<int> songs, fixedSongs, jingles;
+            for (int i = 0; i < 16; ++i) songs << add(music, 130000 + int(rnd() % 90000));
+            for (int i = 0; i < 7; ++i) fixedSongs << add(music, i < 2 ? 200000 : 180000);
+            for (int i = 0; i < 6; ++i) add(fill, 280000 + int(rnd() % 40000));
+            for (int i = 0; i < 7; ++i) jingles << add(jingle, 1000 + int(rnd() % 7000));
+            const int ad = add(jingle, 131000);
+            db.notifyItemsChanged();
+            window.setMode(MainWindow::Auto);
+            int bad = 0, day = 0;
+            auto prepare = [&](const QVector<int> &list) {
+                const QDate date = QDate(2027, 1, 8).addDays(day++);
+                eter::setClockOffsetMs(eter::wallNow().msecsTo(eter::at(date, QTime(9, 44))));
+                window.clearPlaylistForTest();
+                const int pl = db.playlistFor(date, 9);
+                for (int s = 0; s < list.size(); ++s) {
+                    db.addEntry(pl, jingles[s % 6], "scheduler");
+                    db.addEntry(pl, list[s], "scheduler");
+                }
+                const Entry e = db.addEntry(pl, ad, "scheduler", 57 * 60 + 51);
+                ClockTrans hard;
+                hard.fixedMode = QStringLiteral("hard");
+                db.setEntryTrans(e.id, hard);
+                emit window.schedulerPage()->generated({});
+            };
+            // hány ütemezett (és nem kézzel törölt) dal hiányzik az adásba kerülők közül
+            auto missing = [](const QVector<int> &planned, const QVector<std::pair<int, int>> &rows, const QSet<int> &deleted) {
+                int n = 0;
+                for (int s : planned)
+                    n += !deleted.contains(s) && std::none_of(rows.begin(), rows.end(), [s](const auto &r) { return r.second == s; });
+                return n;
+            };
+            const int hours = 30;
+            for (int k = 0; k < hours; ++k) {
+                // a lista a 9:57:51-es fix pontig legfeljebb három perccel rövidebb vagy hosszabb: ehhez legfeljebb két csere kellhet
+                const qint64 goal = (13 * 60 + 51) * 1000 + (qint64(rnd() % 360000) - 180000);
+                QVector<int> list;
+                qint64 t = 0;
+                for (int n = 0; t + 90000 < goal && n < songs.size(); ++n) {
+                    list << songs[n];
+                    t += lengths.value(songs[n]) + lengths.value(jingles[n % 6]);
+                }
+                prepare(list);
+                auto rows = window.autoSwapForTest(ad).first;
+                const int first = missing(list, rows, {});
+                QSet<int> deleted;                       // a műsorvezető töröl egy még nem szóló dalt
+                for (int i = 2; i < rows.size(); ++i)
+                    if (list.contains(rows[i].second)) {
+                        deleted << rows[i].second;
+                        window.removeRowsForTest({rows[i].first});
+                        break;
+                    }
+                const int second = missing(list, window.autoSwapForTest(ad).first, deleted);
+                if (first > 2 || second > 2) {
+                    ++bad;
+                    printf("HIBA %d. óra: %d, törlés után %d ütemezett dal cserélődött le (legfeljebb 2 lehet)\n", k + 1, first, second);
+                }
+            }
+            // túllógás, majd törlés: a kivett dalok jöjjenek vissza
+            prepare(fixedSongs);
+            auto rows = window.autoSwapForTest(ad).first;
+            const int removed = missing(fixedSongs, rows, {});
+            QSet<int> deleted;
+            for (int i = 2; i < rows.size() && deleted.size() < removed; ++i)
+                if (fixedSongs.contains(rows[i].second)) {
+                    deleted << rows[i].second;
+                    window.removeRowsForTest({rows[i].first});
+                }
+            const auto [after, diff] = window.autoSwapForTest(ad);
+            const int still = missing(fixedSongs, after, deleted);
+            if (removed < 1 || still != 0 || std::llabs(diff) > 20000) {
+                ++bad;
+                printf("HIBA visszavétel: kivett %d, törlés után még hiányzik %d, eltérés %lld mp\n", removed, still, (long long)(diff / 1000));
+            }
+            printf("automatikus csere korlátja: %d óra és a visszavétel, hibás: %d\n", hours, bad);
+            fflush(stdout);
+            QCoreApplication::exit(bad);
+        });
+    }
     if (qEnvironmentVariableIsSet("ETER_DST_TEST"))
         QTimer::singleShot(600, &window, [&window] {
             window.dstTest(qEnvironmentVariable("ETER_DST_TEST"));

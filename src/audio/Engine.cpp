@@ -120,8 +120,8 @@ struct Engine::Impl {
         Feed feed;
         std::atomic<bool> on{false};
         std::atomic<int> mode{0};
-        std::atomic<float> gain{0.f}, peak{0.f};
-        float now = 0.f;
+        std::atomic<float> gain{0.f}, peak{0.f}, master{1.f};
+        float now = 0.f, masterNow = 1.f;
         std::vector<float> tmp = std::vector<float>(size_t(kBusFrames) * 2, 0.f);        // a bemenet hangszála
     } live[2];
     struct BusTap {
@@ -406,6 +406,14 @@ static void dataCallback(ma_device *dev, void *output, const void *, ma_uint32 f
             }
             l.now = to;
             Engine::Impl::raise(l.peak, Engine::Impl::peakOf(bim->busPost.data(), n));
+            const float mFrom = l.masterNow, mTo = l.master.load(std::memory_order_relaxed);
+            if (mFrom != 1.f || mTo != 1.f)
+                for (int i = 0; i < n; ++i) {
+                    const float m = mFrom + (mTo - mFrom) * float(i) / float(n);
+                    bim->busPost[size_t(i) * 2] *= m;
+                    bim->busPost[size_t(i) * 2 + 1] *= m;
+                }
+            l.masterNow = mTo;
             bim->spread(k == 0 ? Engine::BusMic : Engine::BusLine, bim->busPost.data(), bim->busPre.data(), out, n);
         }
         any = true;
@@ -753,6 +761,16 @@ void Engine::closeInput(const std::string &deviceName)
     inputs_.erase(it);
 }
 
+bool Engine::restartInput(const std::string &deviceName, std::string *err)
+{
+    auto it = inputs_.find(deviceName);
+    if (it == inputs_.end() || it->second->exclusive) return false;
+    InputDev *in = it->second.get();
+    if (in->open) ma_device_uninit(&in->dev);
+    in->open = false;
+    return startInput(in, deviceName, err);
+}
+
 namespace {
 class LineFeed : public PcmFeed {
 public:
@@ -789,7 +807,7 @@ int LineFeed::read(float *dst, int maxFrames)
 std::shared_ptr<PcmFeed> Engine::openLineFeed(const std::string &deviceName, std::string *err)
 {
     if (inputs_.count(deviceName)) {
-        if (err) *err = i18n::textStd("A bemenetet már más használja (stream, beszédfelvétel vagy másik lejátszó): ") + deviceName;
+        if (err) *err = i18n::textStd("A bemenetet már más használja (stream, adásrögzítés, beszédfelvétel vagy másik lejátszó): ") + deviceName;
         return nullptr;
     }
     if (!openInput(deviceName, err)) return nullptr;
@@ -1571,7 +1589,11 @@ bool Engine::setLiveInput(int k, bool on, const std::string &deviceName, LiveMod
 }
 
 bool Engine::liveInputOn(int k) const { return impl_->live[k ? 1 : 0].on.load(); }
-void Engine::setLiveGain(int k, float gain) { impl_->live[k ? 1 : 0].gain.store(gain, std::memory_order_relaxed); }
+void Engine::setLiveGain(int k, float gain, float master)
+{
+    impl_->live[k ? 1 : 0].gain.store(gain, std::memory_order_relaxed);
+    impl_->live[k ? 1 : 0].master.store(master, std::memory_order_relaxed);
+}
 float Engine::livePeak(int k) { return impl_->live[k ? 1 : 0].peak.exchange(0.f, std::memory_order_relaxed); }
 
 void Engine::testTone(Channel ch, int ms)

@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "EqDialog.h"
 #include "core/Station.h"
 #include "i18n.h"
@@ -73,6 +74,7 @@
 #include <QDateTime>
 #include <QLabel>
 #include <QSlider>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
@@ -364,7 +366,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
                                : talk.size() == 3                      ? TR("az alapértelmezett bemenet")
                                                                        : talk.mid(3);
         auto *inNote = new QLabel(TR("A bemeneteket a funkciók külön választják: a stream-kódolók forrása a Stream oldalon, a hangbeszéd "
-                                     "rögzítése a Logger oldalon (most: %1), a gyors voice track az alapértelmezett bemenetet használja. "
+                                     "rögzítése a Logger oldalon (most: %1), az adásrögzítés forrása az Adásrögzítés oldalon, a gyors voice track az alapértelmezett bemenetet használja. "
                                      "A mikrofon a keverőpulton keveredik, a programon nem megy át.").arg(talkUse));
         inNote->setObjectName("small");
         inNote->setWordWrap(true);
@@ -493,10 +495,10 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
     }
 
     {
-        // Elemek hangereje: mérés és beállítás a célhangosságra. A fájlokat nem módosítja, csak a lejátszás hangerejét.
+        // ReplayGain (elemek hangereje): mérés és beállítás a célhangosságra. A fájlokat nem módosítja, csak a lejátszás hangerejét.
         LoudnessScanner *ls = main_->loudness();
         const LoudnessScanner::Config cfg = ls->config();
-        auto *cap = new QLabel(TR("ELEMEK HANGEREJE"));
+        auto *cap = new QLabel(QStringLiteral("REPLAYGAIN"));
         cap->setObjectName("caption");
         root->addWidget(cap);
         auto *autoNew = new QCheckBox(TR("Az új elemek mérése és beállítása magától"));
@@ -512,7 +514,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             s->setValue(v);
             return s;
         };
-        auto *target = num(-30, -8, cfg.target, QStringLiteral("LUFS"));
+        auto *target = num(-30, 0, cfg.target, QStringLiteral("LUFS"));
         auto *peak = num(-9, 0, cfg.maxPeak, QStringLiteral("dBTP"));
         auto *row = new QHBoxLayout;
         row->addWidget(new QLabel(TR("Célhangosság")));
@@ -558,7 +560,11 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         later->setSingleShot(true);
         later->setInterval(900);
         connect(later, &QTimer::timeout, this, [this, state] {
-            if (const int n = main_->loudness()->applyTarget()) state->setText(TR("%1 mért elem hangereje az új célhoz igazítva").arg(n));
+            main_->loudness()->applyTarget();
+        });
+        connect(ls, &LoudnessScanner::applyProgress, state, [state](int done, int total) {
+            state->setText(done < total ? TR("átszámolás: %1 / %2").arg(done).arg(total)
+                                        : total ? TR("%1 mért elem hangereje az új célhoz igazítva").arg(total) : QString());
         });
         for (QDoubleSpinBox *s : {target, peak}) connect(s, &QDoubleSpinBox::valueChanged, this, [store, later] { store(); later->start(); });
         connect(all, &QPushButton::clicked, this, [this, show] {
@@ -795,8 +801,8 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         auto *cap = new QLabel(TR("ADÁSRÖGZÍTÉS (LOGGER)"));
         cap->setObjectName("caption");
         root->addWidget(cap);
-        auto *about = new QLabel(TR("Az adásba szóló jelet (lejátszók, voice track, ráfektetett elemek, cartwall) rögzíti "
-                                    "óránként új MP3 fájlba, az előhallgatás nélkül. A megőrzési időnél régebbi fájlokat "
+        auto *about = new QLabel(TR("Az adásba szóló jelet (lejátszók, voice track, ráfektetett elemek, cartwall) vagy egy hangkártya-bemenetet "
+                                    "rögzít óránként új MP3 fájlba, az előhallgatás nélkül. A megőrzési időnél régebbi fájlokat "
                                     "magától törli (csak a saját, „Eter-…” nevű fájljait)."));
         about->setObjectName("small");
         about->setWordWrap(true);
@@ -810,18 +816,117 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         g->setVerticalSpacing(8);
         g->setColumnStretch(1, 1);
         auto *folder = new QLineEdit(ls.value("logger/folder").toString());
-        folder->setPlaceholderText(ProgramLogger::defaultFolder());
+        folder->setObjectName("loggerFolder");
+        connect(this, &SettingsDialog::storageChanged, folder, [folder] {
+            folder->setText(QDir::toNativeSeparators(paths::own(paths::Logger)));
+            folder->setPlaceholderText(QDir::toNativeSeparators(paths::configured(paths::Logger)));
+        });
+        folder->setPlaceholderText(QDir::toNativeSeparators(paths::configured(paths::Logger)));
         auto *browse = new QPushButton(TR("Tallózás…"));
         auto *openDir = new QPushButton(TR("Megnyitás"));
-        g->addWidget(new QLabel(TR("Mappa")), 0, 0);
-        g->addWidget(folder, 0, 1);
-        g->addWidget(browse, 0, 2);
-        g->addWidget(openDir, 0, 3);
+        g->addWidget(new QLabel(TR("Mappa")), 2, 0);
+        g->addWidget(folder, 2, 1);
+        g->addWidget(browse, 2, 2);
+        g->addWidget(openDir, 2, 3);
+        // Miről rögzítsen: a program kimenete vagy egy hangkártya-bemenet (például a processzor utáni adásjel).
+        auto *source = new QComboBox;
+        source->setObjectName("loggerSource");
+        source->setAccessibleName(TR("Forrás"));
+        source->addItem(TR("Fő kimenet (a program hangja)"), QString());
+        source->addItem(TR("Bemenet: alapértelmezett"), QStringLiteral("in:"));
+        for (const eter::DeviceInfo &d : main_->engine()->captureDevices())
+            source->addItem(TR("Bemenet: %1").arg(QString::fromStdString(d.name)), QStringLiteral("in:") + QString::fromStdString(d.name));
+        {
+            const QString cur = ls.value("logger/source").toString();
+            int si = source->findData(cur);
+            if (si < 0) {
+                source->addItem(TR("Bemenet: %1 (nem található)").arg(cur.mid(3)), cur);
+                si = source->count() - 1;
+            }
+            source->setCurrentIndex(si);
+        }
+        g->addWidget(new QLabel(TR("Forrás")), 0, 0);
+        g->addWidget(source, 0, 1, 1, 3);
+        auto *inputBox = new QWidget;
+        auto *ib = new QVBoxLayout(inputBox);
+        ib->setContentsMargins(0, 0, 0, 4);
+        ib->setSpacing(5);
+        auto *inHelp = new QLabel(TR("Bemenetről a ténylegesen kimenő jel rögzíthető, például a keverőpultról vagy a hangprocesszorból visszavezetve. "
+                                     "Ugyanazt a bemenetet a stream is használhatja; egy playlist-vonalbemenet elem viszont nem, amíg a rögzítés fogja."));
+        inHelp->setObjectName("small");
+        inHelp->setWordWrap(true);
+        ib->addWidget(inHelp);
+        auto *meterRow = new QHBoxLayout;
+        auto *bars = new QVBoxLayout;
+        bars->setSpacing(2);
+        QProgressBar *meter[2];
+        for (int c = 0; c < 2; ++c) {
+            meter[c] = new QProgressBar;
+            meter[c]->setObjectName(c ? "loggerMeterR" : "loggerMeterL");
+            meter[c]->setRange(0, 60);
+            meter[c]->setTextVisible(false);
+            meter[c]->setFixedHeight(6);
+            theme::rawCss(meter[c]);
+            meter[c]->setStyleSheet(theme::css(QStringLiteral("QProgressBar { background: #121418; border: 0; border-radius: 3px; }"
+                                                              "QProgressBar::chunk { background: #45d483; border-radius: 3px; }")));
+            bars->addWidget(meter[c]);
+        }
+        meterRow->addLayout(bars, 1);
+        auto *level = new QLabel;
+        level->setObjectName("small");
+        level->setMinimumWidth(110);
+        meterRow->addWidget(level);
+        ib->addLayout(meterRow);
+        auto *shared = new QLabel;
+        shared->setObjectName("small");
+        shared->setWordWrap(true);
+        ib->addWidget(shared);
+        auto *fallback = new QCheckBox(TR("Ha a bemenet kiesik, addig a program kimenetét rögzíti (és jelzi)"));
+        fallback->setObjectName("loggerFallback");
+        fallback->setChecked(ls.value("logger/fallback", true).toBool());
+        ib->addWidget(fallback);
+        g->addWidget(inputBox, 1, 1, 1, 3);
+        // A szintmérő csak addig tartja nyitva a bemenetet, amíg a lap látszik.
+        auto *meterTimer = new QTimer(this);
+        auto meterTick = [this, source, inputBox, level, shared, m0 = meter[0], m1 = meter[1]] {
+            const QString src = source->currentData().toString();
+            const bool input = src.startsWith(QLatin1String("in:"));
+            inputBox->setVisible(input);
+            if (!input || !source->isVisible()) {
+                main_->setLoggerProbe(QString());
+                return;
+            }
+            const QString dev = src.size() > 3 ? src.mid(3) : QStringLiteral("");
+            QString err;
+            if (!main_->setLoggerProbe(dev, &err)) {
+                m0->setValue(0);
+                m1->setValue(0);
+                level->setText(TR("nem nyitható meg"));
+                level->setToolTip(err);
+                return;
+            }
+            const QPair<float, float> pk = main_->takeInputPeak(dev);
+            auto db = [](float v) { return v > 0.001f ? 20.0 * std::log10(double(v)) : -60.0; };
+            m0->setValue(std::clamp(int(60 + db(pk.first)), 0, 60));
+            m1->setValue(std::clamp(int(60 + db(pk.second)), 0, 60));
+            const double top = db(std::max(pk.first, pk.second));
+            level->setText(top <= -60 ? TR("nincs jel") : TR("Szint %1 dB").arg(int(std::lround(top))));
+            level->setToolTip(QString());
+            const QStringList names = main_->streamsUsingInput(dev);
+            shared->setVisible(!names.isEmpty());
+            shared->setText(TR("Ugyanezt a bemenetet használja még: „%1” stream. A kettő nem zavarja egymást.").arg(names.join(QStringLiteral("”, „"))));
+        };
+        connect(meterTimer, &QTimer::timeout, this, meterTick);
+        connect(source, &QComboBox::currentIndexChanged, this, meterTick);
+        connect(this, &QDialog::finished, this, [this] { main_->setLoggerProbe(QString()); });
+        meterTimer->start(150);
+        inputBox->setVisible(source->currentData().toString().startsWith(QLatin1String("in:")));
+        shared->hide();
         auto *kbps = new QComboBox;
         for (int k : {64, 96, 128, 160, 192, 256, 320}) kbps->addItem(TR("%1 kbit/s").arg(k), k);
         kbps->setCurrentIndex(std::max(0, kbps->findData(ls.value("logger/kbps", 128).toInt())));
-        g->addWidget(new QLabel(TR("Minőség")), 1, 0);
-        g->addWidget(kbps, 1, 1, Qt::AlignLeft);
+        g->addWidget(new QLabel(TR("Minőség")), 3, 0);
+        g->addWidget(kbps, 3, 1, Qt::AlignLeft);
         // Megőrzés: napokban, vagy örökre (a beállításban 0).
         auto *days = new QSpinBox;
         days->setRange(1, 3650);
@@ -838,8 +943,8 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         keepRow->addSpacing(12);
         keepRow->addWidget(keepForever);
         keepRow->addStretch(1);
-        g->addWidget(new QLabel(TR("Megőrzés")), 2, 0);
-        g->addLayout(keepRow, 2, 1, 1, 3);
+        g->addWidget(new QLabel(TR("Megőrzés")), 4, 0);
+        g->addLayout(keepRow, 4, 1, 1, 3);
         root->addLayout(g);
 
         // Mikor rögzítsen: folyamatosan, vagy csak a heti időrend óráiban (minden héten ugyanígy).
@@ -966,23 +1071,27 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         grid->changed = estimate;
         connect(browse, &QPushButton::clicked, this, [this, folder] {
             const QString d = QFileDialog::getExistingDirectory(this, TR("Az adásrögzítés mappája"),
-                                                                folder->text().isEmpty() ? ProgramLogger::defaultFolder() : folder->text());
+                                                                folder->text().isEmpty() ? paths::dir(paths::Logger) : folder->text());
             if (!d.isEmpty()) folder->setText(QDir::toNativeSeparators(d));
         });
         connect(openDir, &QPushButton::clicked, this, [folder] {
-            const QString d = folder->text().isEmpty() ? ProgramLogger::defaultFolder() : folder->text();
+            const QString d = folder->text().isEmpty() ? paths::dir(paths::Logger) : folder->text();
             QDir().mkpath(d);
             QDesktopServices::openUrl(QUrl::fromLocalFile(d));
         });
-        connect(apply, &QPushButton::clicked, this, [this, on, folder, kbps, days, keepForever, status, weekly, grid] {
+        connect(apply, &QPushButton::clicked, this, [this, on, folder, kbps, days, keepForever, status, weekly, grid, source, fallback] {
             QSettings s;
             s.setValue("logger/enabled", on->isChecked());
             s.setValue("logger/weekly", weekly->isChecked());
             s.setValue("logger/hours", ProgramLogger::Config::hoursString(grid->hours()));
             s.setValue("logger/folder", QDir::fromNativeSeparators(folder->text().trimmed()));
+            s.setValue("logger/source", source->currentData().toString());
+            s.setValue("logger/fallback", fallback->isChecked());
             s.setValue("logger/kbps", kbps->currentData().toInt());
             s.setValue("logger/days", keepForever->isChecked() ? 0 : days->value());
+            paths::forget();
             main_->configureLogger();
+            emit storageApplied();
             status->setText(TR("Állapot: %1").arg(main_->loggerStatus()));
         });
         auto *t = new QTimer(this);
@@ -1044,7 +1153,12 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         tg->addWidget(new QLabel(TR("Miről rögzítsen")), 4, 0);
         tg->addWidget(srcBox, 4, 1, 1, 3);
         auto *tfolder = new QLineEdit(ts.value("talk/folder").toString());
-        tfolder->setPlaceholderText(TalkRecorder::defaultFolder());
+        tfolder->setPlaceholderText(QDir::toNativeSeparators(paths::configured(paths::Talk)));
+        tfolder->setObjectName("talkFolder");
+        connect(this, &SettingsDialog::storageChanged, tfolder, [tfolder] {
+            tfolder->setText(QDir::toNativeSeparators(paths::own(paths::Talk)));
+            tfolder->setPlaceholderText(QDir::toNativeSeparators(paths::configured(paths::Talk)));
+        });
         auto *tbrowse = new QPushButton(TR("Tallózás…"));
         auto *topen = new QPushButton(TR("Megnyitás"));
         tg->addWidget(new QLabel(TR("Mappa")), 1, 0);
@@ -1086,11 +1200,11 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         root->addWidget(tstatus);
         connect(tbrowse, &QPushButton::clicked, this, [this, tfolder] {
             const QString d = QFileDialog::getExistingDirectory(this, TR("A beszédfelvételek mappája"),
-                                                                tfolder->text().isEmpty() ? TalkRecorder::defaultFolder() : tfolder->text());
+                                                                tfolder->text().isEmpty() ? paths::dir(paths::Talk) : tfolder->text());
             if (!d.isEmpty()) tfolder->setText(QDir::toNativeSeparators(d));
         });
         connect(topen, &QPushButton::clicked, this, [tfolder] {
-            const QString d = tfolder->text().isEmpty() ? TalkRecorder::defaultFolder() : tfolder->text();
+            const QString d = tfolder->text().isEmpty() ? paths::dir(paths::Talk) : tfolder->text();
             QDir().mkpath(d);
             QDesktopServices::openUrl(QUrl::fromLocalFile(d));
         });
@@ -1104,7 +1218,9 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
             s.setValue("talk/folder", QDir::fromNativeSeparators(tfolder->text().trimmed()));
             s.setValue("talk/kbps", tkbps->currentData().toInt());
             s.setValue("talk/days", tforever->isChecked() ? 0 : tdays->value());
+            paths::forget();
             main_->configureTalk();
+            emit storageApplied();
             tstatus->setText(TR("Állapot: %1").arg(main_->talkStatus()));
         });
         auto *tt = new QTimer(this);
@@ -2231,6 +2347,11 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         opts->addStretch(1);
         opts->addWidget(clearAll);
         root->addLayout(opts);
+        auto *outBoost = new QCheckBox(TR("A kimenet (KI) MIDI faderének teteje +6 dB (kikapcsolva 0 dB)"));
+        outBoost->setObjectName("midiOutBoost");
+        outBoost->setChecked(QSettings().value(QStringLiteral("midi/outBoost"), false).toBool());
+        connect(outBoost, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("midi/outBoost"), on); });
+        root->addWidget(outBoost);
 
         auto fillDevices = [=] {
             const QSignalBlocker b(dev);
@@ -3212,6 +3333,8 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
         });
     }
 
+    addStoragePage(newPage(TR("Tárhely és mappák")));
+
     root = newPage(TR("Adatbázis"));
     {
         // Az adatbázis (hangtár, playlistek, ütemező, mixek, beállítások) exportálása és importálása.
@@ -3530,7 +3653,7 @@ SettingsDialog::SettingsDialog(MainWindow *main) : QDialog(main), main_(main)
                     return;
                 }
                 path = QFileDialog::getOpenFileName(this, TR("Visszaállítás mentésből"),
-                                                    station::dataDir() + QStringLiteral("/biztonsagi-mentesek"),
+                                                    paths::dir(paths::DbBackups),
                                                     TR("SQLite (*.sqlite)"));
                 if (path.isEmpty()) return;
                 if (!qEnvironmentVariableIsSet("ETER_SQL_AUTOCONFIRM")

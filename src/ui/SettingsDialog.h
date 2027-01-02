@@ -13,6 +13,8 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 signals:
     void accessUserChanged();                        // más felhasználó van kijelölve a Felhasználók lapon
+    void storageChanged();                           // a Tárhely és mappák lapon mappa változott
+    void storageApplied();                           // egy másik lapon változott mappa
 public:
     explicit SettingsDialog(MainWindow *main);
     bool showPage(const QString &title);    // a lap kiválasztása a nevével (a bal oldali listában)
@@ -37,6 +39,7 @@ private:
     void addBusesPage(class QVBoxLayout *root);      // Hangbuszok (SettingsBuses.cpp)
     void addStationsPage(class QVBoxLayout *root);   // Állomások (SettingsAccess.cpp)
     void addEmergencyPage(class QVBoxLayout *root);  // Vészhelyzeti műsor (SettingsEmergency.cpp)
+    void addStoragePage(class QVBoxLayout *root);    // Tárhely és mappák (SettingsStorage.cpp)
     void addStationPage(class QVBoxLayout *root);    // Állomás és rendszer (SettingsStation.cpp)
 
     MainWindow *main_;

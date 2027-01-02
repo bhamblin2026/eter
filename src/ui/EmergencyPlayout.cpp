@@ -376,9 +376,12 @@ void EmergencyPlayout::stop(int fadeMs)
     emit trackEnded(QStringLiteral("stopped"));
 }
 
-void EmergencyPlayout::setGain(float g)
+void EmergencyPlayout::setGain(float g, float master)
 {
-    for (int v = 0; v < 2; ++v) src(v).setGain(g);
+    for (int v = 0; v < 2; ++v) {
+        src(v).setGain(g);
+        src(v).setMaster(master);
+    }
 }
 
 qint64 EmergencyPlayout::leftMs() const

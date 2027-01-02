@@ -1230,6 +1230,8 @@ public:
     QString applyAdjustForTest();
     // ETER_FIXFILL_TEST: az igazítás ismételt lefuttatása után a fix pont előtti elem: mennyi szól el belőle, és mennyi a hossza (ms).
     std::pair<qint64, qint64> fixFillForTest(int fixItemId);
+    // ETER_AUTOSWAP_TEST: ugyanígy lefuttatja az igazítást, és visszaadja a fix pont előtti, adásba kerülő sorokat (sor, elem) és az eltérést (ms).
+    std::pair<QVector<std::pair<int, int>>, qint64> autoSwapForTest(int fixItemId);
     void clearPlaylistForTest();
     void dropOrphanJingles(int fixRowId, const QSet<int> &removed, bool automatic = false);
     QString skipUntilFixForTest();
@@ -1305,6 +1307,29 @@ private:
     void pumpLogger();
 public:
     void configureLogger();                            // a beállítások szerint indítja vagy leállítja
+    void applyStoragePaths();                          // mappaváltás után (Beállítások → Tárhely és mappák)
+    void checkStoragePaths();                          // nem elérhető mappa jelzése; visszatéréskor újra oda ment
+    void watchStoragePaths();                          // időzített ellenőrzés (a próba külön szálon fut)
+    // Adásrögzítés hangkártya-bemenetről.
+    QString loggerInput_;                              // a megnyitott bemenet (null: nincs megnyitva)
+    QString loggerProbe_;                              // a beállítási lap szintmérőjéhez megnyitott bemenet (null: nincs)
+    bool loggerLost_ = false;                          // a rögzítés bemenete nem ad jelet
+    QElapsedTimer loggerSeen_, loggerRetry_, loggerSilence_;
+    QHash<QString, QPair<float, float>> inputPeaks_;   // a beolvasott bemenetek csúcsa (bal, jobb)
+    bool loggerWantsInput() const;
+    void watchLoggerInput();
+public:
+    bool loggerInputLost() const { return loggerLost_; }
+    // A beállítási lap szintmérője: a bemenet megnyitása (null: bezárás) és a csúcsszint az utolsó olvasás óta.
+    bool setLoggerProbe(const QString &device, QString *err = nullptr);
+    QPair<float, float> takeInputPeak(const QString &device) { return inputPeaks_.take(device); }
+    QStringList streamsUsingInput(const QString &device) const;
+private:
+    QStringList lostStorage_;
+    QString talkFolder_;
+    bool storageProbing_ = false;
+    QLabel *storageStatus_ = nullptr;
+public:
     QString loggerStatus() const;
     static QString loggerWhen(const QDateTime &t);
     ProgramLogger *logger() const { return logger_.get(); }

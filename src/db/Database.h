@@ -607,6 +607,9 @@ public:
     bool setItemSpot(const Item &it);                        // szám, változat, ügyfél, bemondó, kimenő szöveg, közös reklám, napok
     void setItemLoudness(int id, double lufs, double peakDb);   // a mérés eredménye
     void setItemGain(int id, double gainDb, bool manual);
+    // Sok elem automatikus erősítése egy tranzakcióban (a kézzel beállítottat nem írja át). A hangtár-gyorsítótárban
+    // helyben módosít, így nagy hangtárnál nem olvassa újra az egészet.
+    void setItemGains(const QVector<QPair<int, double>> &gains);
     QVector<Item> itemVersions(int cartNo);                  // egy szám változatai, sorrendben
     bool setItemNumber(int id, int cartNo, int version);     // hamis: foglalt (a szám nem változott)
     bool claimNumber(int cartNo, int version, int id, const QString &title);   // a cart_numbers sora; hamis: másé
@@ -677,6 +680,9 @@ public:
     void beginBatch();
     void endBatch();
     void notifyItemsChanged() { emit itemsChanged(); }
+    // Mappaváltás (Tárhely és mappák): a hangtárban és a cartwallon szereplő fájlok, és az útvonalak átírása (régi → új).
+    QStringList referencedFiles();
+    int relocateFiles(const QHash<QString, QString> &map);
     void notifyItemAnalyzed(int itemId) { emit itemAnalyzed(itemId); }
     // Elemek ki- és visszakapcsolása (reason: miért; visszakapcsoláskor nem számít). Jelzi az itemsChanged-et.
     void setItemsEnabled(const QVector<int> &ids, bool enabled, const QString &reason = QString());
@@ -975,6 +981,8 @@ private:
     QMutex albumYearsMx_;
     void noteAlbumYear(int itemId, const QString &album, int year, bool onlyEmpty);
     QString ownModSeen_;            // trigger nélküli módban: a szerver ideje (eter_mod) a legutóbbi betöltéskor / behúzáskor
+    bool cacheCurrent() const;                                       // a hangtár-gyorsítótár a saját írásokhoz képest naprakész
+    void patchCache(const QHash<int, std::function<void(Item &)>> &changes);   // a most kiírt mezők átvezetése a gyorsítótárba
     int modColumns_ = -1;           // trigger nélküli mód: van-e eter_mod az items és az item_categories táblán (−1: még nem néztük)
     bool catchUpByModStamp();
     bool catchUpOwnItemWrites();

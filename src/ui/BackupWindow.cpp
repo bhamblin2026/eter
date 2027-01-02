@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "BackupSync.h"
 #include "core/Station.h"
 #include "SettingsTransfer.h"
@@ -56,8 +57,7 @@ BackupConfig BackupWindow::loadConfig()
     c.timeoutS = std::clamp(s.value("backup/timeout", 10).toInt(), 3, 300);
     c.prefs = s.value("backup/prefs", true).toBool();
     c.files = s.value("backup/files", false).toBool();
-    c.folder = s.value("backup/folder").toString();
-    if (c.folder.isEmpty()) c.folder = station::dataDir() + QStringLiteral("/backup-audio");
+    c.folder = paths::dir(paths::AudioBackup);
     // Fejlesztéshez: környezeti változókkal felülbírálható.
     if (qEnvironmentVariableIsSet("ETER_BACKUP_HOST")) c.host = qEnvironmentVariable("ETER_BACKUP_HOST");
     if (qEnvironmentVariableIsSet("ETER_BACKUP_PORT")) c.port = quint16(qEnvironmentVariableIntValue("ETER_BACKUP_PORT"));
@@ -81,7 +81,8 @@ void BackupWindow::saveConfig(const BackupConfig &c)
     s.setValue("backup/timeout", c.timeoutS);
     s.setValue("backup/prefs", c.prefs);
     s.setValue("backup/files", c.files);
-    s.setValue("backup/folder", c.folder);
+    // Csak akkor lesz saját mappa, ha mást választottak, mint ami magától is érvényes.
+    if (QDir::cleanPath(c.folder) != QDir::cleanPath(paths::dir(paths::AudioBackup))) paths::setOwn(paths::AudioBackup, c.folder);
 }
 
 // ------------------------------------------------------------------ ablak

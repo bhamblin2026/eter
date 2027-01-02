@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "core/Station.h"
 #include "RecorderDialog.h"
 #include "Library.h"
@@ -67,7 +68,7 @@ void repolish(QWidget *w)
 
 QString RecorderDialog::defaultFolder()
 {
-    return station::dataDir() + QStringLiteral("/recordings");
+    return paths::dir(paths::Recordings);
 }
 
 RecorderDialog::RecorderDialog(Database *db, Engine *engine, int targetItemId, int categoryId, QWidget *parent)
@@ -120,7 +121,7 @@ RecorderDialog::RecorderDialog(Database *db, Engine *engine, int targetItemId, i
     trim_->setChecked(s.value(QStringLiteral("recorder/trim"), true).toBool());
     normalize_ = new QCheckBox(TR("Hangerő beállítása a célhangosságra (a fájl nem változik)"));
     normalize_->setChecked(s.value(QStringLiteral("recorder/normalize"), true).toBool());
-    normalize_->setToolTip(TR("A mentés után megméri a felvételt, és a lejátszás hangerejét igazítja (cél: Beállítások → Általános és hang → Elemek hangereje)."));
+    normalize_->setToolTip(TR("A mentés után megméri a felvételt, és a lejátszás hangerejét igazítja (cél: Beállítások → Általános és hang → ReplayGain)."));
     root->addWidget(trim_);
     root->addWidget(normalize_);
 

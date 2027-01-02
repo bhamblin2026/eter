@@ -3,6 +3,7 @@
 #include "db/Database.h"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QSettings>
 #include <QTimer>
@@ -20,7 +21,7 @@ LoudnessScanner::Config LoudnessScanner::loadConfig()
     QSettings s;
     Config c;
     c.measureNew = s.value(QStringLiteral("loudness/new"), false).toBool();
-    c.target = std::clamp(s.value(QStringLiteral("loudness/target"), -16.0).toDouble(), -30.0, -8.0);
+    c.target = std::clamp(s.value(QStringLiteral("loudness/target"), -16.0).toDouble(), -30.0, 0.0);
     c.maxPeak = std::clamp(s.value(QStringLiteral("loudness/peak"), -1.0).toDouble(), -9.0, 0.0);
     return c;
 }
@@ -48,6 +49,12 @@ LoudnessScanner::LoudnessScanner(Database *db, QObject *parent) : QObject(parent
     timer_->setInterval(400);
     connect(timer_, &QTimer::timeout, this, &LoudnessScanner::tick);
     timer_->start();
+    applyTimer_ = new QTimer(this);
+    applyTimer_->setSingleShot(true);
+    connect(applyTimer_, &QTimer::timeout, this, &LoudnessScanner::applyStep);
+    // Az átszámolás közben zárták be a programot: folytatja.
+    if (QSettings().value(QStringLiteral("loudness/applying"), false).toBool())
+        QTimer::singleShot(8000, this, [this] { applyTarget(); });
     thread_ = std::thread([this] { worker(); });
 }
 
@@ -98,18 +105,49 @@ void LoudnessScanner::stop()
 
 int LoudnessScanner::applyTarget()
 {
-    int n = 0;
-    db_->beginBatch();
-    for (const Item &it : db_->items()) {
-        if (!it.measured() || it.gainManual) continue;
-        const double g = gainFor(it.lufs, it.peakDb, cfg_);
-        if (std::abs(g - it.gainDb) < 0.05) continue;
-        db_->setItemGain(it.id, g, false);
-        ++n;
+    const bool running = applying();
+    apply_.clear();
+    applyPos_ = 0;
+    {
+        const QVector<Item> all = db_->items();   // csak olvassuk; írás előtt elengedjük (különben másolatot készítene)
+        for (const Item &it : all) {
+            if (!it.measured() || it.gainManual) continue;
+            const double g = gainFor(it.lufs, it.peakDb, cfg_);
+            if (std::abs(g - it.gainDb) >= 0.05) apply_.push_back({it.id, g});
+        }
     }
-    db_->endBatch();
-    if (n) db_->notifyItemsChanged();
-    return n;
+    if (apply_.isEmpty()) {
+        QSettings().remove(QStringLiteral("loudness/applying"));
+        if (running) {          // a korábbi átszámolás egy része már kiíródott
+            db_->notifyItemsChanged();
+            emit applyProgress(0, 0);
+        }
+        return 0;
+    }
+    QSettings().setValue(QStringLiteral("loudness/applying"), true);
+    emit applyProgress(0, applyTotal());
+    applyTimer_->start(0);
+    return applyTotal();
+}
+
+void LoudnessScanner::applyStep()
+{
+    if (!applying()) return;
+    QElapsedTimer t;
+    t.start();
+    const qsizetype n = std::min<qsizetype>(chunk_, apply_.size() - applyPos_);
+    db_->setItemGains(apply_.mid(applyPos_, n));
+    applyPos_ += n;
+    // Egy adag kb. 30 ms: ennél tovább a felület nem várhat.
+    const qint64 ms = std::max<qint64>(1, t.elapsed());
+    chunk_ = int(std::clamp<qint64>(n * 30 / ms, 50, 2000));
+    emit applyProgress(applyDone(), applyTotal());
+    if (applying()) {
+        applyTimer_->start(5);
+        return;
+    }
+    QSettings().remove(QStringLiteral("loudness/applying"));
+    db_->notifyItemsChanged();
 }
 
 void LoudnessScanner::tick()

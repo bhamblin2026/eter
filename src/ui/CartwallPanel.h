@@ -95,6 +95,10 @@ public:
     void fillFromCategory(int wallId, int categoryId, const QString &order, bool follow);
     void sortWall(int wallId, bool byCategory);
     void checkFiles();                         // a gombok hangfájljainak megléte, háttérszálon
+    void reloadFiles() { reloadCarts(); }      // mappaváltás után a gombok útvonalai újra
+    // Lejátszási mód falanként: Mix (több cart szólhat egyszerre) vagy Exkluzív (az új leállítja a fal szólóját).
+    bool exclusive(int wallId) const;
+    void setExclusive(int wallId, bool on);
     QString debugState() const;
 
 signals:
@@ -142,6 +146,7 @@ private:
     QVector<Cart> carts_;                      // kSlots elem; slot < 0: üres
     QLabel *info_;
     QPushButton *stop_;
+    QToolButton *modeMix_ = nullptr, *modeEx_ = nullptr;
     int wallId_ = 0;
     Voice voices_[eter::Engine::kCartVoices];
     QPointer<QDialog> dialog_;

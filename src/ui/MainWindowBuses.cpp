@@ -267,7 +267,7 @@ void MainWindow::feedBusMeters(float *otherPeak)
     for (int k = 0; k < 2; ++k) {
         const float pk = engine_.livePeak(k);
         if (mixer_) mixer_->feed(k ? ChannelMixer::Line : ChannelMixer::Mic, pk, pk);
-        if (engine_.busSend(k ? Engine::BusLine : Engine::BusMic, Engine::Pgm)) *otherPeak = std::max(*otherPeak, pk);
+        if (engine_.busSend(k ? Engine::BusLine : Engine::BusMic, Engine::Pgm)) *otherPeak = std::max(*otherPeak, pk * (mixer_ ? mixer_->gain(ChannelMixer::Out) : 1.f));
     }
     for (int b = 0; b < Engine::BusCount; ++b) {
         busPeak_[b] = engine_.busPeak(Engine::Bus(b));

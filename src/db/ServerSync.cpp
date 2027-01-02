@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "core/StationTime.h"
 #include "core/ErrorLog.h"
 #include "ServerSync.h"
@@ -806,7 +807,8 @@ bool startupCheck(const QString &dbPath, bool interactive)
         }
     }
     // A szerver adatai töltődnek le; a mostani adatbázisról biztonsági mentés készül.
-    const QString backupDir = QFileInfo(dbPath).absolutePath() + QStringLiteral("/biztonsagi-mentesek");
+    const QString backupDir = paths::customized(paths::DbBackups) ? paths::dir(paths::DbBackups)
+                                                                   : QFileInfo(dbPath).absolutePath() + QStringLiteral("/biztonsagi-mentesek");
     QDir().mkpath(backupDir);
     if (QFile::exists(dbPath)) {
         const QString backup = QDir(backupDir).filePath(QStringLiteral("library-szerver-letoltes-elott-%1.sqlite")

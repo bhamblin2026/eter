@@ -354,6 +354,34 @@ CartwallPanel::CartwallPanel(Database *db, eter::Engine *engine, QWidget *parent
     stop_->setFocusPolicy(Qt::NoFocus);
     stop_->setToolTip(TR("Minden szóló cart leállítása"));
     header_->addStretch(1);
+    // A kiválasztott fal lejátszási módja.
+    auto *modeCap = new QLabel(TR("Lejátszás:"));
+    modeCap->setObjectName("small");
+    header_->addWidget(modeCap);
+    auto *modeBox = new QWidget;
+    modeBox->setObjectName("modeSwitch");
+    modeBox->setAttribute(Qt::WA_StyledBackground);
+    auto *ml = new QHBoxLayout(modeBox);
+    ml->setContentsMargins(2, 2, 2, 2);
+    ml->setSpacing(2);
+    modeMix_ = new QToolButton;
+    modeMix_->setText(TR("Mix"));
+    modeMix_->setObjectName("cartModeMix");
+    modeMix_->setToolTip(TR("A fal gombjai egyszerre is szólhatnak"));
+    modeEx_ = new QToolButton;
+    modeEx_->setText(TR("Exkluzív"));
+    modeEx_->setObjectName("cartModeExclusive");
+    modeEx_->setToolTip(TR("Új gomb indításakor a fal éppen szóló gombja leáll (a többi fal nem)"));
+    for (QToolButton *b : {modeMix_, modeEx_}) {
+        b->setCheckable(true);
+        b->setAutoExclusive(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        ml->addWidget(b);
+    }
+    connect(modeMix_, &QToolButton::clicked, this, [this] { setExclusive(wallId_, false); });
+    connect(modeEx_, &QToolButton::clicked, this, [this] { setExclusive(wallId_, true); });
+    header_->addWidget(modeBox);
+    header_->addSpacing(10);
     header_->addWidget(stop_);
     v->addWidget(head);
 
@@ -495,12 +523,13 @@ void CartwallPanel::reloadWalls()
             tabs_->addWidget(cap);
         }
         auto *b = new QToolButton;
-        b->setText(w.name);
+        b->setText(exclusive(w.id) ? w.name + QStringLiteral("  ①") : w.name);
         b->setCheckable(true);
         b->setChecked(w.id == wallId_);
         b->setFocusPolicy(Qt::NoFocus);
         b->setContextMenuPolicy(Qt::CustomContextMenu);
-        b->setToolTip(TR("Jobb gomb: átnevezés, szín, törlés"));
+        b->setToolTip(exclusive(w.id) ? TR("Exkluzív fal: egyszerre egy hang szól rajta") + QLatin1Char('\n') + TR("Jobb gomb: átnevezés, szín, törlés")
+                                      : TR("Jobb gomb: átnevezés, szín, törlés"));
         const QColor c(w.color.isEmpty() ? QStringLiteral("#3a4150") : w.color);
         const QColor idle = mix(kPanel, c, 0.28);
         theme::rawCss(b);
@@ -539,6 +568,7 @@ void CartwallPanel::reloadCarts()
             cols_ = w.cols;
             rows_ = w.rows;
         }
+    if (modeMix_) (exclusive(wallId_) ? modeEx_ : modeMix_)->setChecked(true);
     for (const Cart &c : db_->carts(wallId_)) {
         if (c.slot < 0 || c.slot >= kSlots) continue;
         carts_[c.slot] = c;
@@ -836,8 +866,22 @@ int CartwallPanel::addWall(const QString &name, const QString &color, const QStr
     return id;
 }
 
+bool CartwallPanel::exclusive(int wallId) const
+{
+    return db_->setting(QStringLiteral("cartwall_mode_%1").arg(wallId), QString()) == QLatin1String("exclusive");
+}
+
+void CartwallPanel::setExclusive(int wallId, bool on)
+{
+    if (wallId <= 0 || exclusive(wallId) == on) return;
+    db_->setSetting(QStringLiteral("cartwall_mode_%1").arg(wallId), on ? QStringLiteral("exclusive") : QString());
+    reloadWalls();
+    emit message(on ? TR("A fal lejátszási módja: Exkluzív.") : TR("A fal lejátszási módja: Mix."));
+}
+
 void CartwallPanel::copyWall(int fromId, int toId)
 {
+    db_->setSetting(QStringLiteral("cartwall_mode_%1").arg(toId), exclusive(fromId) ? QStringLiteral("exclusive") : QString());
     for (const Cartwall &w : db_->cartwalls())
         if (w.id == fromId) db_->setCartwallGrid(toId, w.cols, w.rows);
     const QVector<Cart> carts = db_->carts(fromId);
@@ -884,6 +928,13 @@ void CartwallPanel::newWall()
     auto *copy = new QCheckBox(TR("Másolat a mostani falról"));
     copy->setEnabled(wallId_ > 0);
     form->addRow(copy);
+    auto *mode = new QComboBox;
+    mode->setObjectName("newWallMode");
+    mode->addItem(TR("Mix: több hang szólhat egyszerre"));
+    mode->addItem(TR("Exkluzív: az új hang leállítja az előzőt"));
+    form->addRow(TR("Lejátszás:"), mode);
+    // Másolatnál a forrás fal módja az alap.
+    connect(copy, &QCheckBox::toggled, mode, [this, mode](bool on) { mode->setCurrentIndex(on && exclusive(wallId_) ? 1 : 0); });
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     form->addRow(bb);
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -902,6 +953,7 @@ void CartwallPanel::newWall()
     const int from = wallId_;
     const int id = addWall(name, color, own && own->isChecked() ? who : QString());
     if (id && copy->isChecked()) copyWall(from, id);
+    if (id) setExclusive(id, mode->currentIndex() == 1);
     emit message(TR("Új cartwall: %1. A színe a fülén jobb gombbal állítható.").arg(name));
 }
 
@@ -923,6 +975,13 @@ void CartwallPanel::wallMenu(int wallId, const QPoint &globalPos)
 {
     QMenu menu(this);
     menu.addAction(TR("Átnevezés…"), this, [this, wallId] { renameWall(wallId); });
+    QMenu *play = menu.addMenu(TR("Lejátszás"));
+    for (bool ex : {false, true}) {
+        QAction *a = play->addAction(ex ? TR("Exkluzív: az új hang leállítja az előzőt") : TR("Mix: több hang szólhat egyszerre"), this,
+                                     [this, wallId, ex] { setExclusive(wallId, ex); });
+        a->setCheckable(true);
+        a->setChecked(exclusive(wallId) == ex);
+    }
     QMenu *colors = menu.addMenu(TR("Szín"));
     QString current;
     for (const Cartwall &w : walls_)
@@ -1257,6 +1316,17 @@ void CartwallPanel::trigger(int slot)
     int voice = -1;
     for (int v = 0; v < eter::Engine::kCartVoices; ++v)
         if (voices_[v].wallId < 0 && !source(v).playing()) { voice = v; break; }
+    // Exkluzív falon, ha minden hang foglalt, a fal szóló hangjának a helyére indul (ha a fájl megvan).
+    const bool solo = exclusive(wallId_);
+    if (voice < 0 && solo && QFileInfo::exists(cart.path)) {
+        for (int v = 0; v < eter::Engine::kCartVoices && voice < 0; ++v)
+            if (voices_[v].wallId == wallId_) {
+                source(v).stop();
+                buttons_[voices_[v].slot]->setPlaying(false, 0);
+                voices_[v] = Voice();
+                voice = v;
+            }
+    }
     if (voice < 0) {
         emit message(TR("Egyszerre legfeljebb %1 cart szólhat.").arg(eter::Engine::kCartVoices));
         return;
@@ -1295,6 +1365,14 @@ void CartwallPanel::trigger(int slot)
     if (cart.cueInMs > 0) src.seek(cart.cueInMs * eter::kRate / 1000);
     src.setEnd(cart.cueOutMs * eter::kRate / 1000);
     if (cart.loop && !src.setLoop(cart.cueInMs * eter::kRate / 1000)) emit message(TR("Ez a hang túl rövid az ismétléshez, egyszer szól: %1").arg(cart.label));
+    // Csak akkor áll le az előző, ha az új tényleg indulni tud.
+    if (solo)
+        for (int v = 0; v < eter::Engine::kCartVoices; ++v) {
+            if (v == voice || voices_[v].wallId != wallId_) continue;
+            source(v).fadeOutAndStop(100);
+            buttons_[voices_[v].slot]->setPlaying(false, 0);
+            voices_[v] = Voice();
+        }
     src.play();
     voices_[voice] = {wallId_, slot, cart.cueInMs};
     buttons_[slot]->setPlaying(true, 0);

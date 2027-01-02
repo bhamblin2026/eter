@@ -1,5 +1,6 @@
 // A főablak: hangfájlok feltöltése a távoli szerkesztőkből (új hangtárelem vagy voice track). A fájl darabokban érkezik,
 // minden darabot nyugtázunk; a végén a playout ellenőrzi, hogy hangfájl-e, és felveszi a hangtárba.
+#include "core/Paths.h"
 #include "MainWindow.h"
 #include "core/ItemPackage.h"
 #include "core/LoudnessScanner.h"
@@ -73,7 +74,7 @@ QString MainWindow::applyUpload(const QJsonObject &m, remote::Connection *c, QJs
             return {};
         }
         QDir dir(uploadFolder());
-        if (vt) dir.setPath(dir.filePath(QStringLiteral("voicetracks")));
+        if (vt) dir.setPath(paths::customized(paths::VoiceTracks) ? paths::dir(paths::VoiceTracks) : dir.filePath(QStringLiteral("voicetracks")));
         if (!dir.mkpath(QStringLiteral("."))) return TR("A feltöltési mappa nem hozható létre: %1").arg(dir.path());
         // Ha már van ilyen nevű fájl, sorszámot kap.
         QString path = dir.filePath(name);

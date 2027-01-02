@@ -1,3 +1,4 @@
+#include "core/Paths.h"
 #include "core/StationTime.h"
 #include <algorithm>
 #include "core/ErrorLog.h"
@@ -80,6 +81,8 @@ QString resolveDir()
 {
     const QString env = qEnvironmentVariable("ETER_LOG_DIR");
     if (!env.isEmpty() && writable(env)) return QDir(env).absolutePath();
+    // Beállítások → Tárhely és mappák: ha oda nem lehet írni, a szokásos hely.
+    if (paths::customized(paths::Logs) && writable(paths::configured(paths::Logs))) return QDir(paths::configured(paths::Logs)).absolutePath();
     QString dir;
     const QString appImage = qEnvironmentVariable("APPIMAGE");
     if (!appImage.isEmpty()) dir = QFileInfo(appImage).absolutePath() + QStringLiteral("/eter-logs");

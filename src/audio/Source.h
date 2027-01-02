@@ -51,6 +51,8 @@ public:
     void seek(int64_t frame);
     void fadeOutAndStop(int ms, FadeCurve curve = FadeCurve::Quadratic);
     void setGain(float linear) { gain_.store(linear); }
+    // A fő (OUT) fader: a hangra hat, a csatorna mérőjére (takePeaks) nem.
+    void setMaster(float linear) { master_.store(linear); }
     // Halkítás beszéd alatt (voice track): 1,0 = nincs; a váltás kb. 0,2 mp alatt, kattanás nélkül megy végbe.
     void setDuck(float linear) { duck_.store(linear); }
     // Az elem hangerőgörbéje: (frame, lineáris erősítés) párok növekvő sorrendben; üres = nincs.
@@ -130,6 +132,7 @@ private:
     std::atomic<double> tempo_{1.0};
     double posFrac_ = 0;                // a pozíció törtrésze nyújtásnál (a ringMtx_ védi)
     std::atomic<float> gain_{1.f};
+    std::atomic<float> master_{1.f};
     std::atomic<float> duck_{1.f};
     std::atomic<float> itemGain_{1.f};
     float itemGainNow_ = 1.f;           // csak a hangszál használja

@@ -1,4 +1,5 @@
 #include "ArtistInfo.h"
+#include "core/Paths.h"
 #include "core/ErrorLog.h"
 
 #include "core/ArtistSplit.h"
@@ -215,7 +216,7 @@ ArtistData ArtistInfoService::artist(const QString &artistField)
         d.bio = o.value(QStringLiteral("bio_en")).toString();
         d.wikiUrl = o.value(QStringLiteral("wiki_en")).toString();
     }
-    const QString img = QDir(imageDir()).filePath(d.id + QStringLiteral(".jpg"));
+    const QString img = paths::find(paths::ArtistImages, d.id + QStringLiteral(".jpg"));
     if (!d.id.isEmpty() && QFile::exists(img)) d.imageFile = img;
     return d;
 }
@@ -227,16 +228,14 @@ void ArtistInfoService::clearCache()
     mbQueue_.clear();
     mbQueued_.clear();
     db_->clearOnlineMeta();
-    QDir(imageDir()).removeRecursively();
+    // Csak a saját képek (MusicBrainz azonosító nevű .jpg) törölhetők: a mappa a felhasználó által választott hely is lehet.
+    static const QRegularExpression ours(QStringLiteral("^[0-9a-fA-F-]{36}\\.jpg$"));
+    for (const QString &name : QDir(imageDir()).entryList({QStringLiteral("*.jpg")}, QDir::Files))
+        if (ours.match(name).hasMatch()) QFile::remove(QDir(imageDir()).filePath(name));
     reload();
 }
 
-QString ArtistInfoService::imageDir() const
-{
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.eter");
-    return dir + QStringLiteral("/artist-images");
-}
+QString ArtistInfoService::imageDir() const { return paths::dir(paths::ArtistImages); }
 
 QString ArtistInfoService::jobKey(const Job &j) const
 {

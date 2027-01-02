@@ -16,6 +16,8 @@ public:
     struct Config {
         bool enabled = false;
         QString folder;
+        QString source;                 // "": a fő kimenet; "in:<név>": hangkártya-bemenet ("in:": az alapértelmezett)
+        bool fallback = true;           // ha a bemenet kiesik, addig a program kimenetét rögzíti
         int kbps = 128;
         int keepDays = 30;              // 0: örökre megőrzi (soha nem töröl)
         bool weekly = false;            // csak a heti időrend óráiban rögzít
